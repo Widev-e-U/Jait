@@ -1,0 +1,3 @@
+- [x] Compare the current audit report and peak allocation on a synthetic large source.
+- [x] Stream source fingerprints through the existing guarded opener.
+- [x] Verify identical reports, bounded allocation, and the existing audit and matrix checks.

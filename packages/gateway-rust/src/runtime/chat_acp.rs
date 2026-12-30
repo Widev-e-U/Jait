@@ -15,7 +15,8 @@ use crate::{
         acp_provider::{
             AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
             AcpSteeringMode, AcpTransport, AcpTransportEventReceiver, AcpTurnOptions,
-            ReusableAcpTransport, TransportError, find_reasoning_effort_config, model_config,
+            ReusableAcpTransport, ThreadScope, TransportError, find_reasoning_effort_config,
+            model_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::{ProviderEvent, RuntimeMode},
@@ -467,6 +468,7 @@ async fn stop_parked(mut parked: ParkedAcpSession) {
 
 pub struct AcpModel {
     /// Only ordinary chats may inherit a revocable session grant.
+    pub(crate) thread_execution: bool,
     pub(crate) allow_session_approve_all: bool,
     /// Fresh utility turns have no chat grants, steering or consent prompts.
     pub(crate) text_only: Option<Authority>,
@@ -1079,7 +1081,8 @@ impl AcpModel {
             // so provider-side refreshes would keep sessions alive for tool turns and
             // system notifications.
 
-            let allow_live_update = self.allow_session_approve_all
+            let allow_live_update = !self.thread_execution
+                && self.allow_session_approve_all
                 && approval_authority.is_none()
                 && self.persona.is_none()
                 && self.mcp.as_ref().is_none_or(|(_, _, scope)| {
@@ -1284,6 +1287,28 @@ impl AcpModel {
                 }
                 let steering = steering_rx.take().map(|input| (steering_mode, input));
                 let keep_alive = reusable_pool.is_some();
+                let thread = self.thread_execution
+                    || self.session_id.starts_with("thread-run-")
+                    || self
+                        .mcp
+                        .as_ref()
+                        .is_some_and(|(_, _, scope)| scope.selection.thread_execution);
+                let thread_scope = thread.then(|| {
+                    if self.text_only.is_some()
+                        || approval_authority.is_some()
+                        || self.question_branch
+                    {
+                        ThreadScope::Restricted(None)
+                    } else if self.runtime_mode == Some(RuntimeMode::FullAccess) {
+                        ThreadScope::FullAccess
+                    } else {
+                        ThreadScope::Restricted(
+                            mcp_lease
+                                .as_ref()
+                                .map(|lease| lease.thread_dispatch(&self.session_id)),
+                        )
+                    }
+                });
                 let (owner, mut owned) = AcpSessionOwner::start_with_options(
                     transport,
                     events,
@@ -1292,6 +1317,7 @@ impl AcpModel {
                     turn_id,
                     prompt_blocks(&turn_body, text),
                     AcpTurnOptions {
+                        thread_scope,
                         cancellation: cancellation.clone(),
                         steering,
                         keep_alive,
@@ -1775,6 +1801,74 @@ mod tests {
         assert!(!cancelled.wait().await.unwrap().approved);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn thread_provider_calls_use_the_active_assignment_without_chat_approvals() {
+        let (_db, session, mut scope) =
+            crate::services::persona_self_check::active_provider_check(false);
+        scope.selection.thread_execution = true;
+        let grants = crate::runtime::acp_mcp::Grants::default();
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let mut model = super::backpressure_tests::burst_model(0);
+        model.thread_execution = true;
+        model.session_id = session;
+        model.mcp = Some((grants, "u".into(), scope));
+        model.config.provider_type = "mistral-vibe".into();
+        model.config.args[1] = r#"
+IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'
+IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
+IFS= read -r prompt
+send_request() {
+    printf '{"jsonrpc":"2.0","id":"%s","method":"session/request_permission","params":{"sessionId":"agent","toolCall":%s,"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"skip","kind":"reject_once"}]}}\n' "$1" "$2"
+}
+expect_reply() {
+    IFS= read -r reply
+    case "$reply" in *"\"id\":\"$1\""*) ;; *) exit 1 ;; esac
+    case "$reply" in *"\"optionId\":\"$2\""*) ;; *) exit 1 ;; esac
+}
+provider_request() {
+    send_request "$1" "$2"
+    expect_reply "$1" "$3"
+}
+# The reader can enqueue the entire sequence before the owner can run.
+send_request before '{"toolCallId":"burst"}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"burst","status":"pending","title":"mcp_jait_core.team_chat"}}}'
+send_request during '{"toolCallId":"burst"}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"burst","status":"completed"}}}'
+send_request after '{"toolCallId":"burst"}'
+expect_reply before skip
+expect_reply during once
+expect_reply after skip
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"effect-room","status":"pending","title":"mcp_jait_core.team_chat","rawInput":{"action":"list"}}}}'
+provider_request partial '{"toolCallId":"effect-room","title":"team.chat"}' once
+provider_request explicit '{"toolCallId":"effect-search","name":"mcp__jait_core__tools_search","title":"Search tools"}' once
+provider_request unknown '{"toolCallId":"other","title":"team.chat"}' skip
+provider_request native '{"title":"execute","rawInput":{"server":"jait_core","tool":"team_chat"}}' skip
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"effect-room","status":"completed"}}}'
+provider_request stale '{"toolCallId":"effect-room"}' skip
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+IFS= read -r done
+"#.into();
+        let sink: EventSink = Arc::new(|event| {
+            assert_ne!(event["type"], "tool.approval-required");
+            assert_ne!(event["type"], "tool.approval-response");
+            Box::pin(async { Ok(()) })
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(8),
+            model.stream(
+                json!({"messages":[{"role":"user","content":"check progress"}]}),
+                &ProcessCancellation::default(),
+                sink,
+            ),
+        )
+        .await
+        .expect("a Thread cannot wait for Chat")
+        .unwrap();
+        assert!(!result.interrupted);
+        assert_eq!(model.consent.pending_count(), 0);
+    }
+
     #[tokio::test]
     async fn acp_session_approve_all_answers_permission_without_prompting() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1790,6 +1884,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 IFS= read -r done
 "#;
         let model = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: true,
             text_only: None,
             workflow: None,
@@ -1857,6 +1952,7 @@ IFS= read -r done
         manager.disable_approve_all_for_session("gateway").unwrap();
         let script = r#"IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'; IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'; IFS= read -r prompt; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; while [ ! -f "$1" ]; do sleep 0.01; done; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}'; IFS= read -r reply; sleep 5"#;
         let model = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: true,
             text_only: None,
             workflow: None,
@@ -2096,6 +2192,7 @@ for line in sys.stdin:
             selection: Default::default(),
         };
         let make_model = |model_name: Option<&str>| AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: None,
             workflow: None,
@@ -2267,6 +2364,7 @@ for line in sys.stdin:
         sys.exit(0)
 '"#;
         let make_model = || AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: None,
             workflow: None,
@@ -2385,6 +2483,7 @@ for line in sys.stdin:
         let make_model = |steer_rx: Option<
             tokio::sync::mpsc::Receiver<crate::providers::acp_provider::AcpSteeringMessage>,
         >| AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: None,
             workflow: None,

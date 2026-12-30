@@ -14,6 +14,8 @@ mod runtime_state;
 mod supervision;
 #[path = "team_execution.rs"]
 pub(crate) mod team_execution;
+#[path = "chat_temporary.rs"]
+pub(crate) mod temporary;
 #[path = "chat_uploads.rs"]
 mod uploads;
 use crate::runtime::team_chat_mount::DirectRelay;
@@ -116,6 +118,9 @@ pub(crate) struct TerminalNode {
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TurnSelection {
+    /// Set by the authenticated, process-local Chat route.
+    #[serde(skip)]
+    pub(crate) temporary_context: Option<crate::runtime::temporary_chat::Context>,
     /// An explicitly selected provider. `None` allows the configured gateway default.
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -153,6 +158,9 @@ pub struct TurnSelection {
     /// from a request body, so an inherited handoff cannot widen its own tools.
     #[serde(skip)]
     pub(crate) handoff: Option<crate::services::team_handoff_authority::ThreadHandoff>,
+    /// Marks a work thread admitted by the gateway.
+    #[serde(skip)]
+    pub(crate) thread_execution: bool,
     /// Only the scheduler can bind a local provider to a live, assigned project check.
     #[serde(skip)]
     pub(crate) assigned_check: Option<Arc<crate::services::persona_self_check::AssignedCheck>>,
@@ -198,6 +206,10 @@ pub trait ChatFactory: Send + Sync {
     /// Refresh the human-message idle lease for an ACP CLI session. The default keeps test
     /// factories unchanged; production refreshes only on direct sends.
     fn record_user_message(&self, _session_id: &str) {}
+
+    fn retire_provider_session<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 
     /// Gracefully stop every pooled ACP session at gateway shutdown,
     /// mirroring `AcpProvider.dispose` in TypeScript. The default keeps test
@@ -312,7 +324,7 @@ struct ActiveState {
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
     admission_changed: tokio::sync::Notify,
-    device_changes: Mutex<HashSet<String>>,
+    idle_session_changes: Mutex<HashSet<String>>,
     // Guarded by turns when admitting or releasing a lease.
     queue_waiters: Mutex<HashMap<String, (String, tokio::runtime::Handle)>>,
 }
@@ -373,6 +385,7 @@ pub type SessionEventSink = Arc<dyn Fn(&str, &str, &str, Value) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ChatRoutes {
+    pub(crate) temporary: crate::runtime::temporary_chat::Chats,
     pub(crate) auth: AuthState,
     factory: Arc<dyn ChatFactory>,
     manager: SessionTurnManager,
@@ -559,6 +572,7 @@ impl ChatRoutes {
             auth,
             factory,
             manager,
+            temporary: Default::default(),
             #[cfg(target_os = "linux")]
             loop_guards: None,
             project_root,
@@ -601,16 +615,16 @@ impl ChatRoutes {
         self.ws_hub = Some(ws_hub);
         self
     }
-    pub(crate) fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
+    pub(crate) fn reserve_idle_session(&self, session: &str) -> Option<Box<dyn Send>> {
         let turns = self.active.turns.lock().ok()?;
         if turns.contains_key(session) {
             return None;
         }
-        let mut changes = self.active.device_changes.lock().ok()?;
+        let mut changes = self.active.idle_session_changes.lock().ok()?;
         if !changes.insert(session.to_owned()) {
             return None;
         }
-        Some(Box::new(DeviceChangeLease {
+        Some(Box::new(IdleSessionLease {
             routes: self.clone(),
             session: session.to_owned(),
         }))
@@ -742,6 +756,7 @@ impl ChatRoutes {
                 turn.cancellation.cancel();
             }
         }
+        self.temporary.close();
         self.events.close_all();
     }
     #[cfg(test)]
@@ -1017,7 +1032,13 @@ impl ChatRoutes {
                 chat_turn: !turn.thread,
             });
         }
-        if self.active.device_changes.lock().unwrap().contains(session) {
+        if self
+            .active
+            .idle_session_changes
+            .lock()
+            .unwrap()
+            .contains(session)
+        {
             if queued {
                 self.active.queue_waiters.lock().unwrap().insert(
                     session.into(),
@@ -1086,16 +1107,16 @@ impl AdmitError {
         }
     }
 }
-struct DeviceChangeLease {
+struct IdleSessionLease {
     routes: ChatRoutes,
     session: String,
 }
-impl Drop for DeviceChangeLease {
+impl Drop for IdleSessionLease {
     fn drop(&mut self) {
         let turns = self.routes.active.turns.lock().unwrap();
         self.routes
             .active
-            .device_changes
+            .idle_session_changes
             .lock()
             .unwrap()
             .remove(&self.session);
@@ -1186,6 +1207,8 @@ impl Drop for TurnLease {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChatBody {
+    #[serde(rename = "temporaryContext", default)]
+    temporary_context: Option<crate::runtime::temporary_chat::Context>,
     #[serde(rename = "sessionId", alias = "session_id")]
     session_id: String,
     #[serde(alias = "message", default)]
@@ -1409,6 +1432,11 @@ struct WebChoices {
 /// Reads the web options out of the body. A malformed value is refused rather than replaced with a
 /// default, because a silent default would run a provider, model or posture the user did not ask for.
 fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
+    let temporary = value
+        .get("sessionId")
+        .or_else(|| value.get("session_id"))
+        .and_then(Value::as_str)
+        .is_some_and(crate::runtime::temporary_chat::is_temporary);
     let Some(object) = value.as_object_mut() else {
         return Ok(WebChoices::default());
     };
@@ -1490,9 +1518,10 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         return Err(invalid_chat_request());
     }
     // A continuation names its provider even when the owner otherwise defaults to ACP.
-    let provider = provider.filter(|id| id != "jait" || system_notification.is_some());
+    let provider = provider.filter(|id| id != "jait" || temporary || system_notification.is_some());
     Ok(WebChoices {
         selection: TurnSelection {
+            temporary_context: None,
             provider,
             model,
             reasoning_effort,
@@ -1507,6 +1536,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             persona,
             handoff: None,
             assigned_check: None,
+            thread_execution: false,
             runtime_mode,
         },
         display_segments,
@@ -1623,6 +1653,9 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         Ok(input) => input,
         Err(error) => return *error,
     };
+    if crate::runtime::temporary_chat::is_temporary(&input.session_id) {
+        return temporary::send(&state, user, input).await;
+    }
     admit_chat_input(&state, user, input).await
 }
 
@@ -1680,7 +1713,9 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, mut input: ChatBod
     // A turn that carries hidden system text does not need a user message: the reference allows
     // exactly this so an internal continuation can start a turn with no user bubble.
     let carries_notification = input.system_notification.is_some();
-    if input.session_id.starts_with("thread-run-")
+    if input.temporary_context.is_some()
+        || crate::runtime::temporary_chat::is_temporary(&input.session_id)
+        || input.session_id.starts_with("thread-run-")
         || !valid_session(&input.session_id)
         || (input.content.trim().is_empty() && !carries_notification && input.uploads.is_empty())
         || input.content.len() > 32 * 1024
@@ -2718,7 +2753,7 @@ async fn start_scoped_turn_inner(
         {
             admitted.add_system_context(
                 loaded.block,
-                loaded.card,
+                Some(loaded.card),
                 &task,
                 prepared.config.max_history_bytes,
             );
@@ -3932,9 +3967,7 @@ async fn thread_steer(
 ) -> Response {
     thread_turn(state, id, request, ThreadAction::Steer).await
 }
-/// Thread turns here run on the gateway's own agent loop, where tool approvals are consent
-/// requests answered through `/api/consent`. Like Node's built-in provider, there is no provider
-/// approval channel, so a well-formed request for a thread that has a session answers 409.
+/// Compatibility endpoint for older clients. Threads have no approval queue.
 async fn thread_approve(
     State(state): State<ChatRoutes>,
     Path(id): Path<String>,
@@ -4340,6 +4373,7 @@ impl ChatRoutes {
             self,
             owner,
             ChatBody {
+                temporary_context: None,
                 session_id,
                 content: prompt.clone(),
                 selection: saved.selection,
@@ -4860,6 +4894,7 @@ impl RemoteStart {
             rusqlite::params![binding.thread_id,binding.owner,chat,binding.node,self.previous_session,self.previous_status,self.provider,scope.working_directory],
             |row| {
                 let mut params=json!({"providerId":provider,"providerType":kind,"workingDirectory":scope.working_directory,
+                    "threadExecution":true,
                     "mode":if row.get::<_,Option<String>>(2)?.as_deref()==Some("full-access") {"full-access"} else {"supervised"}});
                 for (i,key) in ["model","reasoningEffort"].iter().enumerate() {
                     if let Some(value) = row.get::<_,Option<String>>(i)? {params[*key]=json!(value);}
@@ -5541,6 +5576,12 @@ async fn admit_thread_turn_inner(
             else {
                 return Ok::<_, DbError>(None);
             };
+            let creator = team_handoff_authority::creator_authority(db, &query_owner, &query_lookup)?;
+            if creator.as_ref().is_some_and(|creator| {
+                !creator.allows_binding(persona_agent_id.as_deref(), directory.as_deref())
+            }) {
+                return Ok(None);
+            }
             let persona_agent = match persona_agent_id.as_deref() {
                 Some(_) if db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM session_state WHERE session_id=? AND key='thread.generalWork')",
@@ -5616,7 +5657,34 @@ async fn admit_thread_turn_inner(
                 || effective_model_value.as_deref() != stored.model
                 || effective_effort.as_deref() != stored.reasoning_effort;
             let handoff = team_handoff_authority::for_thread(db, &query_owner, &query_lookup)?;
+            // A scheduled check can create a scoped Jait child. Verify its
+            // existing creator grant and recorded source; the same provider
+            // still enforces the inherited allowlist during the child turn.
+            let scoped_check_child = if let Some(creator) = &creator
+                && creator.handoff.self_check
+                && creator.handoff.allowed_tools.is_some()
+                && handoff.as_ref() == Some(&creator.handoff)
+                && effective_provider.as_deref() == Some("jait")
+                && node.as_deref().is_none_or(|node| node.is_empty() || node == "gateway")
+            {
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_threads source
+                     JOIN session_state marker ON marker.session_id=source.id AND marker.key=?1
+                     WHERE source.id=?2 AND source.user_id=?3 AND source.persona_agent_id=?4
+                       AND source.working_directory=?5 AND NOT EXISTS (
+                           SELECT 1 FROM team_room_deliveries WHERE session_id=?6))",
+                    rusqlite::params![
+                        crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE,
+                        &creator.handoff.consent_session_id, &query_owner,
+                        &creator.persona_agent_id, &creator.project_root, &query_lookup,
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?
+            } else {
+                false
+            };
             let selection = TurnSelection {
+                temporary_context: None,
                 provider: turn_provider_key(effective_provider.as_deref()).map(str::to_owned),
                 model: effective_model_value.clone(),
                 reasoning_effort: effective_effort.clone(),
@@ -5631,6 +5699,7 @@ async fn admit_thread_turn_inner(
                 persona: Default::default(),
                 handoff: handoff.clone(),
                 assigned_check: None,
+                thread_execution: true,
                 runtime_mode: Some(crate::providers::contracts::RuntimeMode::FullAccess),
             };
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
@@ -5652,7 +5721,7 @@ async fn admit_thread_turn_inner(
                 selection_changed,
                 directory,
             );
-            Ok(Some((binding, handoff, repository_device)))
+            Ok(Some((binding, handoff, repository_device, scoped_check_child)))
         })
         .await;
     let (
@@ -5671,6 +5740,7 @@ async fn admit_thread_turn_inner(
         ),
         handoff,
         repository_device,
+        scoped_check_child,
     ) = match row {
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
@@ -5709,7 +5779,7 @@ async fn admit_thread_turn_inner(
             },
         );
     } else if let Some(grant) = &handoff {
-        if grant.requires_supervision() {
+        if grant.requires_supervision() && !scoped_check_child {
             return response(
                 403,
                 json!({"error": "Start a new assignment to authorize this legacy chat handoff."}),
@@ -6092,6 +6162,14 @@ async fn admit_thread_turn_inner(
             return *error;
         }
     }
+    let runtime_mode = selection.handoff.as_ref().map_or_else(
+        || {
+            selection
+                .runtime_mode
+                .map_or(RuntimeMode::Supervised, Into::into)
+        },
+        |grant| grant.executor_runtime_mode(),
+    );
     let prepared = tokio::select! {biased;
         _=restart_stopped()=>return response(409,json!({"error":"THREAD_RECOVERY_CANCELLED"})),
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
@@ -6107,7 +6185,7 @@ async fn admit_thread_turn_inner(
         action_id: uuid::Uuid::new_v4().to_string(),
         project_root,
         origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
+        runtime_mode,
         cancellation: cancellation.clone(),
         on_output: None,
         on_nested_event: None,
@@ -6339,7 +6417,7 @@ async fn admit_thread_turn_inner(
             {
                 admitted.add_system_context(
                     loaded.block,
-                    loaded.card,
+                    Some(loaded.card),
                     &turn.user_content,
                     turn.config.max_history_bytes,
                 );
@@ -6531,8 +6609,6 @@ fn public_error(error: &SessionTurnError) -> &'static str {
                     ACP_DELIVERY_IO => "The gateway could not buffer pending chat updates on disk.",
                     _ => "The gateway could not keep up with provider events.",
                 }
-            } else if detail == "partial response exceeds persistence limit" {
-                "The reply reached the gateway's output limit."
             } else if detail.contains("connection closed")
                 || detail.contains("stream disconnected")
                 || detail.contains("broken pipe")
@@ -6963,19 +7039,6 @@ fn event_batch_sink(
                 let mut any_timed_out = false;
                 for event in events {
                     if event["type"] == "tool.approval-response" {
-                        if !to_persist.is_empty() {
-                            let batch = std::mem::take(&mut to_persist);
-                            if let Err(error) = store.append_stream_events_batch(batch).await {
-                                eprintln!(
-                                    "[chat] append_stream_events_batch failed (session={}): {error}",
-                                    store.identity().1,
-                                );
-                                flags.stream_failed.store(true, Ordering::Release);
-                                cancellation.cancel();
-                                return Err("Chat stream could not be persisted".into());
-                            }
-                        }
-                        store.record_thread_approval_response(event).await?;
                         continue;
                     }
                     let event = bound_stream_event(event, frame_budget);
@@ -7102,9 +7165,9 @@ fn event_sink(
                 if flags.closed.load(Ordering::Acquire) || cancellation.is_cancelled() {
                     return Err("Chat stream cancelled".into());
                 }
-                // ACP decisions are manager-thread activity, outside the chat stream.
+                // Chat permission replies stay internal to the provider.
                 if event["type"] == "tool.approval-response" {
-                    return store.record_thread_approval_response(event).await;
+                    return Ok(());
                 }
                 let frame_budget = limits
                     .event_bytes
@@ -7796,48 +7859,61 @@ async fn session_restart_from(
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
+    let Some(edit_lease) = state.reserve_idle_session(&session) else {
+        return response(
+            409,
+            json!({"error":"CONFLICT","details":"Cannot restart while session is streaming"}),
+        );
+    };
     let selection = edit::Selection {
         message_id,
         from_end,
         index,
         expected,
     };
-    let outcome = state
-        .auth
-        .with_database(move |db| Ok(edit::truncate(db, &admitted, selection)?))
-        .await;
-    match outcome {
-        Ok(Restart::Unavailable) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
-        Ok(Restart::NotFound) => response(
-            404,
-            json!({"error":"NOT_FOUND","details":"Message not found"}),
-        ),
-        Ok(Restart::NotUser) => validation("Only user messages can be edited/restarted"),
-        Ok(Restart::Changed) => response(
-            409,
-            json!({"error":"CONFLICT","details":"The message changed or is no longer present; refresh the chat before editing it"}),
-        ),
-        Ok(Restart::Done) => {
-            match crate::runtime::chat_projection::project_messages(
-                state.auth.clone(),
-                user.id.clone(),
-                session.clone(),
-                None,
-                None,
-            )
-            .await
-            {
-                Ok(mut projected) => {
-                    projected["ok"] = json!(true);
-                    projected["sessionId"] = json!(session);
-                    projected["streaming"] = json!(false);
-                    response(200, projected)
+    // The edit and provider retirement must finish even if the request disconnects.
+    tokio::spawn(async move {
+        let _edit_lease = edit_lease;
+        let outcome = state
+            .auth
+            .with_database(move |db| Ok(edit::truncate(db, &admitted, selection)?))
+            .await;
+        match outcome {
+            Ok(Restart::Unavailable) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
+            Ok(Restart::NotFound) => response(
+                404,
+                json!({"error":"NOT_FOUND","details":"Message not found"}),
+            ),
+            Ok(Restart::NotUser) => validation("Only user messages can be edited/restarted"),
+            Ok(Restart::Changed) => response(
+                409,
+                json!({"error":"CONFLICT","details":"The message changed or is no longer present; refresh the chat before editing it"}),
+            ),
+            Ok(Restart::Done) => {
+                state.factory.retire_provider_session(&session).await;
+                match crate::runtime::chat_projection::project_messages(
+                    state.auth.clone(),
+                    user.id.clone(),
+                    session.clone(),
+                    None,
+                    None,
+                )
+                .await
+                {
+                    Ok(mut projected) => {
+                        projected["ok"] = json!(true);
+                        projected["sessionId"] = json!(session);
+                        projected["streaming"] = json!(false);
+                        response(200, projected)
+                    }
+                    Err(_) => auth::internal_error(),
                 }
-                Err(_) => auth::internal_error(),
             }
+            Err(_) => auth::internal_error(),
         }
-        Err(_) => auth::internal_error(),
-    }
+    })
+    .await
+    .unwrap_or_else(|_| auth::internal_error())
 }
 async fn cancel_request(
     state: ChatRoutes,
@@ -7864,6 +7940,15 @@ async fn cancel_request(
     };
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_CANCEL_REQUEST"}));
+    }
+    if crate::runtime::temporary_chat::is_temporary(&session) {
+        return match temporary::lookup(&state.temporary, &user.id, &session).await {
+            Ok(chat) if send_now.is_none() => {
+                temporary::private(200, json!({"ok":true,"cancelled":chat.cancel()}))
+            }
+            Ok(_) => response(400, json!({"error":"TEMPORARY_CHAT_OPTION_UNSUPPORTED"})),
+            Err(error) => *error,
+        };
     }
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
@@ -7961,7 +8046,7 @@ async fn streaming_sessions(
     match state.owned_active_sessions(user.id).await {
         Ok(mut sessions) => {
             sessions.retain(|id| ids.contains(id));
-            response(200, json!({"sessionIds": sessions}))
+            private_history_response(json!({"sessionIds": sessions}))
         }
         Err(_) => auth::internal_error(),
     }
@@ -7980,8 +8065,18 @@ async fn runtime(
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
+    if crate::runtime::temporary_chat::is_temporary(&session) {
+        let chat = match temporary::lookup(&state.temporary, &user.id, &session).await {
+            Ok(chat) => chat,
+            Err(error) => return *error,
+        };
+        return match chat.snapshot(0, None) {
+            Some(snapshot) => temporary::private(200, snapshot),
+            None => temporary::missing(),
+        };
+    }
     match state.snapshot_for_owner(&user.id, &session, false).await {
-        Ok(snapshot) => response(200, snapshot),
+        Ok(snapshot) => private_history_response(snapshot),
         Err(error) => *error,
     }
 }
@@ -8013,7 +8108,7 @@ async fn session_loop(
         .await;
     match found {
         Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
-        Ok(Some(current)) => response(200, current),
+        Ok(Some(current)) => private_history_response(current),
         Err(_) => auth::internal_error(),
     }
 }
@@ -8406,6 +8501,7 @@ async fn session_plan(
         })
         .await;
     match result {
+        Ok(Some(Some(payload))) if action == "get" => private_history_response(payload),
         Ok(Some(Some(payload))) => response(200, payload),
         Ok(Some(None)) => response(
             404,
@@ -8483,7 +8579,7 @@ async fn message_context_flow(
             let parsed = flow
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .filter(|v| v["rounds"].is_array());
-            response(200, json!({"contextFlow":parsed}))
+            private_history_response(json!({"contextFlow":parsed}))
         }
         Ok(None) => response(
             404,
@@ -8541,7 +8637,7 @@ async fn session_sub_agent(
         })
         .await;
     match found {
-        Ok(Some(sub_agent)) => response(200, json!({"subAgent":sub_agent})),
+        Ok(Some(sub_agent)) => private_history_response(json!({"subAgent":sub_agent})),
         Ok(None) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Sub-agent not found"}),
@@ -8642,7 +8738,7 @@ async fn session_change(
         })
         .await;
     match found {
-        Ok(Some(change)) => response(200, json!({"change": change})),
+        Ok(Some(change)) => private_history_response(json!({"change": change})),
         Ok(None) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Change record not found"}),
@@ -8717,6 +8813,23 @@ async fn messages(
                 break;
             }
         }
+    }
+    if crate::runtime::temporary_chat::is_temporary(&session) {
+        let chat = match temporary::lookup(&state.temporary, &user.id, &session).await {
+            Ok(chat) => chat,
+            Err(error) => return *error,
+        };
+        if invalid_query || prompt_index || metrics_view || window.start.is_some() {
+            return response(400, json!({"error":"INVALID_QUERY"}));
+        }
+        let before = window
+            .before
+            .as_deref()
+            .and_then(|value| value.parse().ok());
+        return match chat.snapshot(window.limit.unwrap_or(50), before) {
+            Some(snapshot) => private_history_response(snapshot),
+            None => temporary::missing(),
+        };
     }
     if invalid_query || prompt_index || metrics_view {
         // Preserve authorization-before-validation behavior.

@@ -1,8 +1,8 @@
 //! Native port of `packages/gateway/src/tools/thread-tools.ts`.
 //!
 //! `thread.control` is the single control surface for agent threads: list/get/
-//! create/create_many/update/delete, running them (start/send/stop/interrupt/
-//! approve), activity history, and pull-request publication.
+//! create/create_many/update/delete, running them (start/send/stop/interrupt),
+//! activity history, and pull-request publication.
 //!
 //! The TS tool is a thin adapter over the gateway's thread service, provider
 //! registry, run engine, git service and GitHub App service. Every one of those
@@ -64,6 +64,22 @@ pub(crate) fn native_metadata(control_available: bool) -> &'static Value {
     } else {
         read_metadata()
     }
+}
+
+pub(crate) fn create_metadata() -> &'static Value {
+    static DATA: LazyLock<Value> = LazyLock::new(|| {
+        let mut definition = metadata().clone();
+        definition["description"] = json!(
+            "Create work threads for your saved agent in the current project. Use kind=delivery for work you want to resume, and start=true to launch it now."
+        );
+        definition["parameters"]["properties"]["action"] = json!({
+            "type": "string",
+            "description": "Action: create or create_many.",
+            "enum": ["create", "create_many"],
+        });
+        definition
+    });
+    &DATA
 }
 
 /// `PREVIEW_MAX_ITEMS` from `list-preview.ts`.
@@ -443,31 +459,6 @@ impl<C: Send + Sync> ThreadTools<C> {
             return Ok(fail_with_data(message, Value::Object(body)));
         }
 
-        // Saved-team agents may not open relay/helper threads of their own.
-        if matches!(action.as_str(), "create" | "create_many") {
-            let caller_id = context["threadId"]
-                .as_str()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .or_else(|| {
-                    context["sessionId"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
-                })
-                .unwrap_or_default();
-            if !caller_id.is_empty() {
-                let caller = (*self.threads)("getById", vec![json!(caller_id)], host)
-                    .await?
-                    .unwrap_or(Value::Null);
-                if !caller["personaAgentId"].is_null() && caller["userId"] == json!(user_id) {
-                    return Ok(fail(
-                        "Saved-team agents coordinate new work through addressed team.chat assignments. Post results directly; do not create relay/helper threads.",
-                    ));
-                }
-            }
-        }
-
         match action.as_str() {
             "list" => self.list(input, &user_id, host).await,
             "get" => self.get(input, &user_id, host).await,
@@ -479,7 +470,6 @@ impl<C: Send + Sync> ThreadTools<C> {
             "send" => self.send(input, context, &user_id, host).await,
             "stop" => self.stop(input, &user_id, host).await,
             "interrupt" => self.interrupt(input, &user_id, host).await,
-            "approve" => self.approve(input, &user_id, host).await,
             "activities" => self.activities(input, &user_id, host).await,
             "create_pr" => self.create_pr(input, context, &user_id, host).await,
             _ => Ok(fail(format!("Unsupported action: {action}"))),
@@ -765,7 +755,9 @@ impl<C: Send + Sync> ThreadTools<C> {
             "create",
             vec![json!({
                 "userId": user_id,
-                "personaAgentId": spec["personaAgentId"],
+                "personaAgentId": context["creatorAuthority"]["personaAgentId"]
+                    .as_str()
+                    .map_or_else(|| spec["personaAgentId"].clone(), |id| json!(id)),
                 "sessionId": spec["sessionId"],
                 "title": title,
                 "providerId": provider_id,
@@ -777,7 +769,7 @@ impl<C: Send + Sync> ThreadTools<C> {
                 "workingDirectory": spec["workingDirectory"],
                 "skillIds": spec["skillIds"],
                 "branch": spec["branch"],
-            })],
+            }), context["creatorAuthority"].clone()],
             host,
         )
         .await?
@@ -1570,55 +1562,6 @@ impl<C: Send + Sync> ThreadTools<C> {
         ))
     }
 
-    async fn approve(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("approve requires `threadId`."));
-        }
-        let request_id = str_of(&input["requestId"]);
-        if request_id.is_empty() {
-            return Ok(fail("approve requires `requestId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
-        let session_id = str_of(&thread["providerSessionId"]);
-        if session_id.is_empty() {
-            return Ok(fail("Thread has no active session."));
-        }
-        let provider_ok = self
-            .optional_call(
-                &self.providers,
-                "get",
-                vec![thread["providerId"].clone()],
-                host,
-            )
-            .await?
-            .is_some_and(|provider| !provider.is_null());
-        if !provider_ok {
-            return Ok(fail(format!(
-                "Provider '{}' not found",
-                str_of(&thread["providerId"])
-            )));
-        }
-        self.optional_call(
-            &self.providers,
-            "respondToApproval",
-            vec![
-                json!(session_id),
-                json!(request_id),
-                input["approve"].clone(),
-                thread["providerId"].clone(),
-            ],
-            host,
-        )
-        .await?;
-        Ok(success_with_data(
-            "Approval response sent",
-            json!({ "threadId": thread["id"] }),
-        ))
-    }
-
     async fn activities(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
         let thread_id = str_of(&input["threadId"]);
         if thread_id.is_empty() {
@@ -2227,48 +2170,6 @@ mod batch_validation_tests {
                 .unwrap()
                 .iter()
                 .any(|c| c.starts_with("threads."))
-        );
-    }
-
-    #[tokio::test]
-    async fn saved_team_caller_uses_session_id_when_thread_id_is_absent() {
-        let host = Host::default();
-        let mut tools = tools();
-        tools.threads = Arc::new(|method, args, host: &Host| {
-            Box::pin(async move {
-                host.calls
-                    .lock()
-                    .unwrap()
-                    .push(format!("{method}:{}", args.first().unwrap_or(&Value::Null)));
-                if method == "getById" && args.first().and_then(Value::as_str) == Some("session") {
-                    Ok(Some(json!({"userId":"alice", "personaAgentId":"agent"})))
-                } else {
-                    Ok(Some(json!({})))
-                }
-            })
-        });
-        let result = tools
-            .dispatch(
-                &json!({"action":"create", "prompt":"work", "providerId":"p"}),
-                &json!({"userId":"alice", "sessionId":"session"}),
-                &host,
-            )
-            .await
-            .unwrap();
-        assert_eq!(result["ok"], false);
-        assert!(
-            result["message"]
-                .as_str()
-                .unwrap()
-                .contains("Saved-team agents")
-        );
-        assert!(
-            !host
-                .calls
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|call| call.starts_with("create:"))
         );
     }
 

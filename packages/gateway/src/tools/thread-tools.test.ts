@@ -14,6 +14,7 @@ import type { GitStepResult } from "../services/git.js";
 import { ProviderUsageService } from "../services/provider-usage.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { SessionStateService } from "../services/session-state.js";
+import { SessionService } from "../services/sessions.js";
 import { ThreadService } from "../services/threads.js";
 import { UserService } from "../services/users.js";
 import { SkillRegistry } from "../skills/index.js";
@@ -173,6 +174,178 @@ describe("thread.control tool", () => {
       }, makeContext("another-user", { providerId: "codex", requestedBy: "scheduler" }));
       expect(denied.ok).toBe(false);
       expect(denied.message).toBe("Agent profile not found.");
+    } finally { sqlite.close(); }
+  });
+
+  it("keeps a self-check's identity, tool limits and project on its new threads", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Verifier", allowedTools: ["thread.control", "file.read"] });
+      threadService.savePersonaAgent("user-1", { id: "agent-2", name: "Reviewer" });
+      const parent = threadService.createSelfCheck({
+        userId: "user-1", personaAgentId: "agent-1", providerId: "jait", title: "Self-check",
+        workingDirectory: process.cwd(), allowedTools: ["thread.control"],
+      });
+      const context = { ...makeContext("user-1", { runtimeMode: "full-access" }), sessionId: parent.id, threadId: parent.id };
+      const providers = new ProviderRegistry();
+      const worker = new MockThreadProvider("jait");
+      providers.register(worker);
+      providers.register(new MockThreadProvider("codex"));
+      const tool = createThreadControlTool({ threadService, providerRegistry: providers });
+      const spec = { title: "Verify", prompt: "Verify assigned work", providerId: "jait", model: "test-model" };
+
+      expect(await tool.execute({ action: "create_many", threads: [spec, { ...spec, workingDirectory: ".." }] }, context))
+        .toMatchObject({ ok: false, message: "New agent work must stay in the current project." });
+      expect(await tool.execute({ action: "create", ...spec, personaAgentId: "agent-2" }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ action: "create", ...spec, providerId: "codex" }, context)).toMatchObject({ ok: false });
+      expect(threadService.list("user-1")).toHaveLength(1);
+
+      const result = await tool.execute({ action: "create_many", threads: [spec, { ...spec, title: "Review" }] }, context);
+      expect(result.ok).toBe(true);
+      const { threads } = result.data as { threads: Array<{ id: string }> };
+      expect(threads).toHaveLength(2);
+      for (const child of threads) {
+        expect(child).toMatchObject({ personaAgentId: "agent-1", sessionId: parent.id, workingDirectory: parent.workingDirectory });
+        expect(threadService.handoffAuthority("user-1", child.id)).toMatchObject({
+          allowedTools: ["thread.control", "team.chat", "todo", "tools.search", "jait.catalog"],
+          consentSessionId: parent.id, selfCheck: true,
+        });
+      }
+      const childId = threads[0]!.id;
+      expect(await tool.execute({ action: "update", threadId: childId, workingDirectory: ".." }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ action: "start", threadId: childId, prompt: spec.prompt, providerId: "codex", model: spec.model }, context))
+        .toMatchObject({ ok: false, message: "This provider cannot enforce the agent thread's tool limits." });
+      expect(await tool.execute({ action: "start", threadId: childId, prompt: spec.prompt }, context)).toMatchObject({ ok: true });
+      expect(worker.lastStartOptions).toMatchObject({ threadId: childId, workingDirectory: parent.workingDirectory });
+    } finally { sqlite.close(); }
+  });
+
+  it("starts and follows up on a scoped Thread's own child without expanding its grant", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Verifier" });
+      const grant = {
+        runtimeMode: "supervised" as const,
+        consentSessionId: "origin-chat",
+        allowedTools: ["thread.control", "file.read"],
+        personaAgentId: "agent-1",
+        projectRoot: process.cwd(),
+      };
+      const spec = { title: "Verify", prompt: "Check the patch", providerId: "jait" as const, model: "test-model" };
+      const parent = threadService.createFromAgent({
+        ...spec, userId: "user-1", workingDirectory: grant.projectRoot, personaAgentId: grant.personaAgentId,
+      }, grant);
+      const outside = threadService.create({ ...spec, userId: "user-1", workingDirectory: grant.projectRoot });
+      const strongerChild = threadService.createFromAgent({
+        ...spec, userId: "user-1", sessionId: parent.id, workingDirectory: grant.projectRoot, personaAgentId: grant.personaAgentId,
+      }, { ...grant, allowedTools: [...grant.allowedTools, "terminal.run"] });
+      const context = {
+        ...makeContext("user-1", { runtimeMode: "supervised" }),
+        sessionId: parent.id, threadId: parent.id, consentSessionId: grant.consentSessionId, supervisedTeamHandoff: true,
+      };
+      const providers = new ProviderRegistry();
+      const worker = new MockThreadProvider("jait");
+      providers.register(worker);
+      providers.register(new MockThreadProvider("codex"));
+      const tool = createThreadControlTool({ threadService, providerRegistry: providers });
+
+      expect(await tool.execute({ action: "start", threadId: outside.id, prompt: spec.prompt }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ action: "send", threadId: outside.id, prompt: spec.prompt }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ action: "start", threadId: strongerChild.id, prompt: spec.prompt }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ ...spec, action: "create", start: true, providerId: "codex" }, context)).toMatchObject({ ok: false });
+      expect(await tool.execute({ ...spec, action: "create", start: true, workingDirectory: ".." }, context)).toMatchObject({ ok: false });
+      const result = await tool.execute({ ...spec, action: "create", kind: "delivery", branch: "verification-branch", start: true }, context);
+      expect(result.ok).toBe(true);
+      const child = (result.data as { thread: { id: string } }).thread;
+      expect(threadService.getById(child.id)).toMatchObject({
+        sessionId: parent.id, personaAgentId: grant.personaAgentId, workingDirectory: grant.projectRoot,
+      });
+      expect(threadService.handoffAuthority("user-1", child.id)).toMatchObject({
+        runtimeMode: "supervised", allowedTools: grant.allowedTools, consentSessionId: grant.consentSessionId,
+      });
+      expect(worker.lastStartOptions).toMatchObject({ threadId: child.id, workingDirectory: grant.projectRoot });
+      expect(await tool.execute({ action: "send", threadId: child.id, prompt: "Check the result" }, context)).toMatchObject({ ok: true });
+    } finally { sqlite.close(); }
+  });
+
+  it("refuses to manage a child outside the parent Thread's current workspace", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Verifier", allowedTools: ["thread.control", "file.read"] });
+      const projectA = fileURLToPath(new URL("../../", import.meta.url));
+      const projectB = fileURLToPath(new URL("../../../shared", import.meta.url));
+      const spec = { title: "Verify project A", prompt: "Check the patch", providerId: "jait" as const, model: "test-model" };
+      const parent = threadService.create({
+        ...spec, userId: "user-1", workingDirectory: projectA, personaAgentId: "agent-1",
+      });
+      const owner = makeContext("user-1", { runtimeMode: "full-access" });
+      const context = { ...owner, sessionId: parent.id, threadId: parent.id, projectRoot: projectA };
+      const providers = new ProviderRegistry();
+      const worker = new MockThreadProvider("jait");
+      providers.register(worker);
+      const tool = createThreadControlTool({ threadService, providerRegistry: providers });
+
+      const created = await tool.execute({ ...spec, action: "create" }, context);
+      expect(created.ok).toBe(true);
+      const child = (created.data as { thread: { id: string } }).thread;
+      expect((await tool.execute({ action: "update", threadId: child.id, title: "In scope" }, context)).ok).toBe(true);
+
+      expect((await tool.execute({ action: "update", threadId: parent.id, workingDirectory: projectB }, owner)).ok).toBe(true);
+      const newSpec = { ...spec, title: "Verify project B" };
+      const staleWorkspace = { ok: false, message: "This Thread's active workspace no longer matches its recorded workspace." };
+      expect(await tool.execute({ ...newSpec, action: "create" }, context)).toMatchObject(staleWorkspace);
+      expect(await tool.execute({ action: "create_many", threads: [newSpec] }, context)).toMatchObject(staleWorkspace);
+
+      const currentContext = { ...context, projectRoot: projectB };
+      const current = await tool.execute({ ...newSpec, action: "create" }, currentContext);
+      expect(current.ok).toBe(true);
+      const currentChild = (current.data as { thread: { id: string } }).thread;
+      const staleCalls = [
+        { action: "start" as const, prompt: spec.prompt },
+        { action: "send" as const, prompt: spec.prompt },
+        { action: "update" as const, title: "Out of scope" },
+      ];
+      for (const call of staleCalls) {
+        for (const threadId of [child.id, currentChild.id]) {
+          expect(await tool.execute({ ...call, threadId }, context)).toMatchObject({
+            ok: false, message: "This Thread can only manage child Threads within its granted scope.",
+          });
+        }
+      }
+      expect((await tool.execute({ action: "update", threadId: currentChild.id, title: "Current scope" }, currentContext)).ok).toBe(true);
+      expect(threadService.getById(child.id)?.title).toBe("In scope");
+      expect(worker.lastStartOptions).toBeNull();
+      expect(worker.sendTurn).not.toHaveBeenCalled();
+    } finally { sqlite.close(); }
+  });
+
+  it("uses the saved agent chat's recorded workspace rather than the request's project override", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Verifier" });
+      const sessions = new SessionService(db);
+      const source = sessions.create({ userId: "user-1", name: "Agent chat", projectPath: process.cwd() });
+      const providers = new ProviderRegistry();
+      providers.register(new MockThreadProvider("jait"));
+      const tool = createThreadControlTool({ threadService, providerRegistry: providers, sessionService: sessions });
+      const context = {
+        ...makeContext("user-1", { runtimeMode: "full-access" }), sessionId: source.id,
+        personaAgentId: "agent-1", projectRoot: "/",
+      };
+      const spec = { action: "create" as const, prompt: "Verify assigned work", providerId: "jait" };
+      expect(await tool.execute({ ...spec, workingDirectory: "/" }, context))
+        .toMatchObject({ ok: false, message: "New agent work must stay in the current project." });
+      expect(await tool.execute(spec, context)).toMatchObject({
+        ok: true, data: { thread: { personaAgentId: "agent-1", workingDirectory: source.projectPath } },
+      });
     } finally { sqlite.close(); }
   });
 

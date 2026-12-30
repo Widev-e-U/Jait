@@ -129,23 +129,37 @@ impl<'a> SessionSearchService<'a> {
         &self,
         options: &SessionSearchOptions,
     ) -> rusqlite::Result<Vec<SessionSearchResult>> {
-        self.search_prefer_project(options, None)
+        self.search_prefer_project(options, None, None)
     }
 
     pub(crate) fn search_prefer_project(
         &self,
         options: &SessionSearchOptions,
         project_id: Option<&str>,
+        bound_session: Option<&str>,
     ) -> rusqlite::Result<Vec<SessionSearchResult>> {
         let Some(query) = build_fts_query(&options.query) else {
             return Ok(vec![]);
         };
         let limit = limit(options.limit, 10, 50);
         let Some(project_id) = project_id else {
-            return self.search_group(options, &query, limit, ProjectMatches::Any, 0);
+            return self.search_group(
+                options,
+                &query,
+                limit,
+                ProjectMatches::Any,
+                0,
+                bound_session,
+            );
         };
-        let mut results =
-            self.search_group(options, &query, limit, ProjectMatches::In(project_id), 0)?;
+        let mut results = self.search_group(
+            options,
+            &query,
+            limit,
+            ProjectMatches::In(project_id),
+            0,
+            bound_session,
+        )?;
         let remaining = limit - results.len() as u32;
         if remaining > 0 {
             results.extend(self.search_group(
@@ -154,6 +168,7 @@ impl<'a> SessionSearchService<'a> {
                 remaining,
                 ProjectMatches::Outside(project_id),
                 results.len(),
+                bound_session,
             )?);
         }
         Ok(results)
@@ -166,6 +181,7 @@ impl<'a> SessionSearchService<'a> {
         limit: u32,
         project_matches: ProjectMatches<'_>,
         rank_offset: usize,
+        bound_session: Option<&str>,
     ) -> rusqlite::Result<Vec<SessionSearchResult>> {
         let (project_id, in_project) = match project_matches {
             ProjectMatches::Any => (None, false),
@@ -187,8 +203,9 @@ impl<'a> SessionSearchService<'a> {
                     AND messages_fts.created_at=m.created_at AND messages_fts.body=m.content
                     AND (?3 IS NULL OR m.session_id=?3)
                     AND (?5 IS NULL OR (s.project_id IS ?5)=?6)
+                    AND (s.isolated_context=0 OR s.id=?7)
                   ORDER BY bm25(messages_fts),m.created_at DESC,m.id LIMIT ?4",
-                params![query, options.user_id, options.session_id, limit, project_id, in_project],
+                params![query, options.user_id, options.session_id, limit, project_id, in_project, bound_session],
             )?;
             for (index, row) in messages.into_iter().enumerate() {
                 results.push(SessionSearchResult {
@@ -228,6 +245,9 @@ impl<'a> SessionSearchService<'a> {
                         SELECT 1 FROM sessions s
                          WHERE s.id=t.session_id AND s.user_id=?2 AND s.project_id=?6
                     )=?7)
+                    AND (t.session_id=?8 OR NOT EXISTS(
+                        SELECT 1 FROM sessions s WHERE s.id=t.session_id AND s.isolated_context=1
+                    ))
                   ORDER BY bm25(agent_thread_activities_fts),a.created_at DESC,a.id LIMIT ?5",
                 params![
                     query,
@@ -237,6 +257,7 @@ impl<'a> SessionSearchService<'a> {
                     limit,
                     project_id,
                     in_project,
+                    bound_session,
                 ],
             )?;
             for (index, row) in activities.into_iter().enumerate() {

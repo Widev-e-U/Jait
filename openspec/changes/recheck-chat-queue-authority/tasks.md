@@ -11,5 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Check wrong owner, missing sessions, archive, failed commit and suppressed publication.
-- [ ] 3.2 Check attachments, held sibling order, duplicate detection and existing mounted and isolated queue controls.
+- [x] 3.2 Check attachments, held sibling order, duplicate detection and existing mounted and isolated queue controls.
 - [x] 3.3 Inspect the queue boundary and update the compliance map.

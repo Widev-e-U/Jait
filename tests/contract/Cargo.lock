@@ -2088,6 +2088,7 @@ dependencies = [
  "jait-gateway-db",
  "jait-gateway-evaluation",
  "jait-gateway-execution",
+ "jait-gateway-messenger",
  "jait-gateway-node-command",
  "jait-gateway-prompts",
  "jait-gateway-providers",
@@ -2206,6 +2207,22 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "jait-gateway-messenger"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "jait-gateway-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
 ]
 
 [[package]]

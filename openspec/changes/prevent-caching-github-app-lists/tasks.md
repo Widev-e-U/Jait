@@ -1,0 +1,3 @@
+- [x] Compare authenticated empty and populated TypeScript lists offline.
+- [x] Prevent storage of successful Rust lists and verify both states through the binary.
+- [x] Review exact evidence, regenerate the matrix and record migration gates.

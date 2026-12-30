@@ -17,6 +17,7 @@ const libraryScope = new Map([
   ['jait-gateway-providers', 'provider-tests'],
   ['jait-gateway-execution', 'execution-tests'],
   // Share the core dependencies of these small packages and bound concurrent compiles.
+  ['jait-gateway-messenger', 'library-tests'],
   ['jait-gateway-node-command', 'library-tests'],
   ['jait-gateway-prompts', 'library-tests'],
 ]);

@@ -1,4 +1,4 @@
-//! Black-box HTTP tests for all 16 `/api/email/*` routes through the composed `jait-gateway` binary.
+//! Black-box HTTP tests for `/api/email/*` routes through the composed `jait-gateway` binary.
 
 use serde_json::{Value, json};
 use std::{
@@ -335,6 +335,48 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
     let accounts = res.json::<Value>().await.unwrap();
     assert_eq!(accounts["accounts"].as_array().unwrap().len(), 1);
     assert_eq!(accounts["accounts"][0]["id"], json!("acct-owner-1"));
+
+    // Review must hide foreign accounts just as it hides unknown ones.
+    let draft_url = format!("{}/api/email/draft", gw.base);
+    let review =
+        |account: &str| json!({"accountId": account, "id": "private-draft", "action": "review"});
+    let anonymous = http
+        .post(&draft_url)
+        .json(&review("acct-owner-1"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status().as_u16(), 401);
+    let denial = anonymous.text().await.unwrap();
+    for private in ["owner@example.com", "acct-owner-1", "private-draft"] {
+        assert!(!denial.contains(private));
+    }
+    for account in ["acct-owner-1", "absent-account"] {
+        let response = http
+            .post(&draft_url)
+            .bearer_auth(&other_token)
+            .json(&review(account))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 404);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error": "Account not found"})
+        );
+    }
+    let incomplete = http
+        .post(&draft_url)
+        .bearer_auth(&owner_token)
+        .json(&json!({"accountId": "acct-owner-1", "action": "review"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(incomplete.status().as_u16(), 400);
+    assert_eq!(
+        incomplete.json::<Value>().await.unwrap(),
+        json!({"error": "Missing draft id"})
+    );
 
     // Other user cannot see or mutate owner's account.
     let res = http

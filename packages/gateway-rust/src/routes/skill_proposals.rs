@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{self, AuthState, response};
-use crate::services::project_skill_proposals::{self as proposals, ProposalError};
+use crate::services::project_skill_proposals::{self as proposals, ProposalAuthor, ProposalError};
+
+mod test_run;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,6 +58,9 @@ pub(crate) async fn dispatch(
                 Err(_) => return response(400, json!({"error":"Invalid skill reversal"})),
             }
         }
+        (&Method::POST, [id, action]) if action == "test" => {
+            return test_run::dispatch(auth, request, owner, project, id.clone()).await;
+        }
         (&Method::POST, [id, decision]) if matches!(decision.as_str(), "apply" | "reject") => {
             Operation::Decide(id.clone(), decision == "apply")
         }
@@ -72,7 +77,9 @@ pub(crate) async fn dispatch(
                 Operation::List => proposals::list(db, &project, &owner),
                 Operation::Skill(skill) => proposals::load_skill(db, &project, &owner, &skill),
                 Operation::Get(id) => proposals::get(db, &project, &owner, &id),
-                Operation::Create(input) => proposals::create(db, &project, &owner, input),
+                Operation::Create(input) => {
+                    proposals::create(db, &project, &owner, input, ProposalAuthor::Owner)
+                }
                 Operation::Revert(id, input) => {
                     proposals::prepare_revert(db, &project, &owner, &id, input.source_session_id)
                 }
@@ -105,6 +112,8 @@ fn proposal_error(error: ProposalError) -> Response {
 
 #[cfg(all(test, unix))]
 mod tests {
+    mod validation;
+
     use super::*;
     use axum::{
         Router,
@@ -281,6 +290,7 @@ mod tests {
         };
         let (status, rejected) = propose().await;
         assert_eq!(status, 201);
+        assert_eq!(rejected["testRequired"], false);
         assert_eq!(rejected["beforeContent"], ORIGINAL);
         assert_eq!(rejected["afterContent"], PROPOSED);
         let rejected_path = format!("{base}/{}", rejected["id"].as_str().unwrap());

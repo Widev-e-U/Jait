@@ -12,6 +12,14 @@ pub(crate) enum SaveOutcome {
     Saved { profile: Value, pause: ProfilePause },
     NotFound,
     InvalidReportingLine,
+    StorageFull,
+    Unconfirmed,
+}
+
+fn remove_runtime_fields(fields: &mut Map<String, Value>) {
+    for field in ["activeTasks", "liveState", "checkHistory"] {
+        fields.remove(field);
+    }
 }
 
 fn persona_agent_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -23,6 +31,8 @@ fn persona_agent_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
     };
+    // Older rows can predate the write filter. Only live queries supply diagnostics.
+    remove_runtime_fields(&mut object);
     object.insert("id".to_string(), Value::String(id));
     object.insert("userId".to_string(), Value::String(user_id));
     object.insert("requiresApproval".to_string(), Value::Bool(false));
@@ -105,40 +115,69 @@ pub(crate) fn save(
     }
     profile =
         crate::services::persona_task_schedules::reconcile_task_schedules(&tx, user_id, &profile)?;
-    for runtime_field in ["activeTasks", "liveState", "checkHistory"] {
-        if let Some(fields) = profile.as_object_mut() {
-            fields.remove(runtime_field);
-        }
+    if let Some(fields) = profile.as_object_mut() {
+        remove_runtime_fields(fields);
     }
     if !valid_reporting_line(&tx, user_id, id, profile["reportsToId"].as_str())? {
         return Ok(SaveOutcome::InvalidReportingLine);
     }
     profile["updatedAt"] = json!(now);
-    tx.execute(
+    let data = profile.to_string();
+    let changed = tx.execute(
         "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at \
          WHERE persona_agents.user_id = excluded.user_id",
-        params![id, user_id, profile.to_string(), now],
+        params![id, user_id, data, now],
     )?;
+    if changed != 1 {
+        return Ok(SaveOutcome::Unconfirmed);
+    }
     let pause = if profile["paused"] == true {
         ProfilePause::record(&tx, user_id, id, &now)?
     } else {
         ProfilePause::default()
     };
+    let confirmed = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM persona_agents
+                       WHERE id = ?1 AND user_id = ?2 AND data = ?3 AND updated_at = ?4)",
+        params![id, user_id, data, now],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !confirmed {
+        return Ok(SaveOutcome::Unconfirmed);
+    }
     tx.commit()?;
     Ok(SaveOutcome::Saved { profile, pause })
 }
 
-/// Delete one owner-scoped profile and detach reports and thread references in
-/// the same transaction. Returns false when no owned row matched.
-pub fn delete(conn: &Connection, user_id: &str, id: &str, now: String) -> rusqlite::Result<bool> {
+pub(crate) enum DeleteOutcome {
+    Deleted,
+    NotFound,
+    Unconfirmed,
+}
+
+/// Remove the owned profile and confirm detachment before committing either change.
+pub(crate) fn delete(
+    conn: &Connection,
+    user_id: &str,
+    id: &str,
+    now: String,
+) -> rusqlite::Result<DeleteOutcome> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let owned = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM persona_agents WHERE id = ?1 AND user_id = ?2)",
+        params![id, user_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !owned {
+        return Ok(DeleteOutcome::NotFound);
+    }
     let changed = tx.execute(
         "DELETE FROM persona_agents WHERE id = ?1 AND user_id = ?2",
         params![id, user_id],
     )?;
-    if changed == 0 {
-        return Ok(false);
+    if changed != 1 {
+        return Ok(DeleteOutcome::Unconfirmed);
     }
     tx.execute(
         "UPDATE persona_agents SET data = json_set(data, '$.reportsToId', NULL, '$.updatedAt', ?3), \
@@ -150,6 +189,124 @@ pub fn delete(conn: &Connection, user_id: &str, id: &str, now: String) -> rusqli
         "UPDATE agent_threads SET persona_agent_id = NULL WHERE persona_agent_id = ?1 AND user_id = ?2",
         params![id, user_id],
     )?;
+    let confirmed = tx.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM persona_agents WHERE id = ?1)
+            AND NOT EXISTS(SELECT 1 FROM persona_agents WHERE user_id = ?2
+                AND CASE WHEN json_valid(data) THEN json_extract(data, '$.reportsToId') END = ?1)
+            AND NOT EXISTS(SELECT 1 FROM agent_threads
+                WHERE persona_agent_id = ?1 AND user_id = ?2)",
+        params![id, user_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !confirmed {
+        return Ok(DeleteOutcome::Unconfirmed);
+    }
     tx.commit()?;
-    Ok(true)
+    Ok(DeleteOutcome::Deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::{auth::AuthState, threads::ThreadRoutes};
+
+    #[tokio::test]
+    async fn mounted_profile_removal_requires_confirmed_storage_and_links() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES
+                ('lead', 'owner', '{}', 'old'),
+                ('report', 'owner', '{"reportsToId":"lead"}', 'old'),
+                ('legacy', 'owner', '{', 'old'),
+                ('other-report', 'other', '{"reportsToId":"lead"}', 'old');
+               INSERT INTO agent_threads
+                   (id, user_id, title, provider_id, created_at, updated_at, persona_agent_id)
+               VALUES ('owned-thread', 'owner', 'Owned', 'jait', 'old', 'old', 'lead'),
+                      ('other-thread', 'other', 'Other', 'jait', 'old', 'old', 'lead');"#,
+        )
+        .unwrap();
+        let auth = AuthState::new(db, "profile-removal-fixture".into()).unwrap();
+        let routes = ThreadRoutes::new(auth.clone());
+        let remove = |owner| {
+            routes.persona_profile_tool(owner, false, json!({"action":"delete","id":"lead"}))
+        };
+        let missing = json!({"ok":false,"message":"Agent profile not found."});
+        assert_eq!(remove("other").await.unwrap(), missing);
+
+        for fault in [
+            "CREATE TRIGGER removal_fault BEFORE DELETE ON persona_agents
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER removal_fault AFTER DELETE ON persona_agents
+             BEGIN INSERT INTO persona_agents (id, user_id, data, updated_at)
+                 VALUES (OLD.id, OLD.user_id, OLD.data, OLD.updated_at); END;",
+            "CREATE TRIGGER removal_fault BEFORE UPDATE OF data ON persona_agents
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER removal_fault BEFORE UPDATE OF persona_agent_id ON agent_threads
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER removal_fault BEFORE DELETE ON persona_agents
+             BEGIN SELECT RAISE(ABORT, 'fixture storage diagnostic'); END;",
+        ] {
+            auth.with_database(move |db| {
+                db.execute_batch(fault)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                remove("owner").await.unwrap(),
+                json!({"ok":false,"message":"Unable to remove agent profile."})
+            );
+            auth.with_database(|db| {
+                assert!(select(db, "lead", "owner")?.is_some());
+                let report = select(db, "report", "owner")?.unwrap();
+                assert_eq!(report["reportsToId"], "lead");
+                assert_eq!(report["updatedAt"], "old");
+                let linked: String = db.query_row(
+                    "SELECT persona_agent_id FROM agent_threads WHERE id = 'owned-thread'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(linked, "lead");
+                db.execute_batch("DROP TRIGGER removal_fault")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            remove("owner").await.unwrap(),
+            json!({
+                "ok":true,
+                "message":"Agent deleted; direct reports and thread references were detached.",
+                "data":{"id":"lead"}
+            })
+        );
+        assert_eq!(remove("owner").await.unwrap(), missing);
+        auth.with_database(|db| {
+            assert!(select(db, "lead", "owner")?.is_none());
+            assert!(select(db, "report", "owner")?.unwrap()["reportsToId"].is_null());
+            assert_eq!(select(db, "legacy", "owner")?.unwrap()["updatedAt"], "old");
+            assert_eq!(
+                select(db, "other-report", "other")?.unwrap()["reportsToId"],
+                "lead"
+            );
+            let owned: Option<String> = db.query_row(
+                "SELECT persona_agent_id FROM agent_threads WHERE id = 'owned-thread'",
+                [],
+                |row| row.get(0),
+            )?;
+            let other: String = db.query_row(
+                "SELECT persona_agent_id FROM agent_threads WHERE id = 'other-thread'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(owned, None);
+            assert_eq!(other, "lead");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
 }

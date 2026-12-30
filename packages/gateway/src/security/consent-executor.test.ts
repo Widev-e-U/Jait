@@ -88,6 +88,68 @@ function createExecutor(extraTools: ToolDefinition[] = []) {
 }
 
 describe("ConsentAwareExecutor consent-sensitive tools", () => {
+  it("runs a saved-memory search from a supervised thread without chat approval", async () => {
+    const execute = vi.fn(async () => ({ ok: true, message: "Memory results" }));
+    const { consentManager, executor } = createExecutor([createMockTool("memory.search", execute)]);
+
+    const result = await executor.execute("memory.search", { query: "preferences" }, {
+      ...context,
+      threadId: "self-check",
+      runtimeMode: "supervised",
+    }, { suppressApprovalPrompt: true });
+
+    expect(result).toMatchObject({ ok: true, message: "Memory results" });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(consentManager.pendingCount).toBe(0);
+  });
+
+  it("uses a supervised thread's scoped Team Chat and terminal tools without approval", async () => {
+    const readRoom = vi.fn(async () => ({ ok: true, message: "Assigned room" }));
+    const { consentManager, executor, executions } = createExecutor([createMockTool("team.chat", readRoom)]);
+    const thread = { ...context, threadId: "self-check", runtimeMode: "supervised" as const, supervisedTeamHandoff: true };
+    const options = { suppressApprovalPrompt: true };
+    const room = { action: "get", roomId: "assigned-room" };
+
+    expect((await executor.execute("team.chat", room, thread, options)).ok).toBe(true);
+    expect((await executor.execute("terminal.run", { command: "git status --short" }, thread, options)).ok).toBe(true);
+    expect((await executor.execute("terminal.run", { command: "id", elevated: true }, thread, options)).ok).toBe(false);
+    expect(consentManager.pendingCount).toBe(0);
+    expect(readRoom).toHaveBeenCalledOnce();
+    expect(executions.get("terminal.run")).toHaveBeenCalledOnce();
+  });
+
+  it("uses a scoped Thread's internal tools while retaining separate action approval", async () => {
+    const run = vi.fn(async () => ({ ok: true, message: "Executed" }));
+    const { consentManager, executor, executions } = createExecutor([
+      createMockTool("thread.control", run), createMockTool("team.chat", run), createMockTool("project.message", run),
+    ]);
+    const thread = {
+      ...context,
+      threadId: context.sessionId,
+      personaAgentId: "saved-agent",
+      runtimeMode: "supervised" as const,
+      supervisedTeamHandoff: true,
+    };
+    const options = { suppressApprovalPrompt: true };
+    const child = { action: "create", title: "Verify", prompt: "Check the patch", start: true };
+    const update = { action: "send", kind: "result", roomId: "assigned-room", content: "Verification passed." };
+    expect((await executor.execute("thread.control", child, thread, options)).ok).toBe(true);
+    expect((await executor.execute("team.chat", update, thread, options)).ok).toBe(true);
+    expect((await executor.execute("team.chat", { ...update, kind: "assignment" }, thread, options)).ok).toBe(false);
+    expect((await executor.execute("team.chat", { ...update, targetSessionId: "other-thread" }, thread, options)).ok).toBe(false);
+    expect((await executor.execute("project.message", { projectId: "other" }, thread, options)).ok).toBe(false);
+    expect((await executor.execute("terminal.run", { command: "git push origin main" }, thread, options)).ok).toBe(false);
+    expect(consentManager.pendingCount).toBe(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(executions.get("terminal.run")).not.toHaveBeenCalled();
+
+    const chatCall = executor.execute("thread.control", child, { ...context, runtimeMode: "supervised" });
+    expect(consentManager.pendingCount).toBe(1);
+    const request = consentManager.listPending()[0]!;
+    consentManager.approve(request.id, "click", "Approved for focused test");
+    expect((await chatCall).ok).toBe(true);
+  });
+
   it.each(["direct", "inherited"])("refuses approval-only tools immediately for a %s self-check", async (kind) => {
     const execute = vi.fn();
     const { consentManager, executor } = createExecutor([createMockTool("calendar_events", execute)]);
@@ -488,7 +550,17 @@ it("rejects cancelled actions and mail without an explicit recipient before appr
 });
 
 describe("agent outgoing actions", () => {
-  const worker = { ...context, threadId: "worker", runtimeMode: "full-access", userId: "owner" };
+  const worker = { ...context, threadId: "worker", consentSessionId: "origin-chat", runtimeMode: "full-access", userId: "owner" };
+  it("refuses an outgoing action without an originating chat", async () => {
+    const execute = vi.fn();
+    const { consentManager, executor } = createExecutor([createMockTool("messenger.send", execute)]);
+    const result = await executor.execute("messenger.send", { roomId: "room", text: "Hi" },
+      { ...worker, consentSessionId: worker.threadId });
+    expect(result.ok).toBe(false);
+    expect(consentManager.pendingCount).toBe(0);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   const projectQuery = "gh api graphql -f query='query($owner:String!,$number:Int!) {organization(login:$owner){projectV2(number:$number){items(first:100){nodes{id}}}}}' -f owner=example -F number=1";
   it.each([
     ["web", { method: "POST", url: "https://example.test/submit" }],
@@ -510,16 +582,13 @@ describe("agent outgoing actions", () => {
     ["jait.terminal", { command: `${projectQuery} & git push origin main` }],
     ["execute", { command: "curl -X POST https://example.test" }],
     ["browser.eval", { expression: "submit()" }],
-  ] as const)("requires individual approval for %s even with agent and session shortcuts", async (name, args) => {
+  ] as const)("blocks %s without forwarding a Thread approval to Chat", async (name, args) => {
     const execute = vi.fn();
     const { consentManager, executor, sessionApprovals } = createExecutor([createMockTool(name, execute)]);
-    consentManager.enableApproveAllForSession(worker.sessionId);
+    consentManager.enableApproveAllForSession(worker.consentSessionId);
     sessionApprovals.add(name);
     const result = executor.execute(name, args, worker, { suppressApprovalPrompt: true });
-    const request = consentManager.listPending()[0]!;
-    expect(request).toMatchObject({ individualApproval: true, risk: "high" });
-    expect(request.canApproveForever).toBeFalsy();
-    consentManager.reject(request.id, "click");
+    expect(consentManager.pendingCount).toBe(0);
     expect((await result).ok).toBe(false);
     expect(execute).not.toHaveBeenCalled();
   });
@@ -559,7 +628,7 @@ describe("agent outgoing actions", () => {
     expect(consentManager.pendingCount).toBe(0);
   });
 
-  it("explains that outgoing commands require explicit approval when consent times out", async () => {
+  it("refuses outgoing Thread commands without waiting for Chat", async () => {
     const execute = vi.fn();
     const { executor } = createExecutor([createMockTool("jait.terminal", execute)]);
     const result = await executor.execute(
@@ -569,8 +638,7 @@ describe("agent outgoing actions", () => {
       { consentTimeoutMs: 10 },
     );
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("Consent timed out for jait.terminal");
-    expect(result.message).toContain("explicit user approval");
+    expect(result.message).toContain("authorization in a chat");
     expect(execute).not.toHaveBeenCalled();
   });
 });

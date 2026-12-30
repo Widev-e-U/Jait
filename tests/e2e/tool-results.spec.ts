@@ -162,6 +162,114 @@ test('tool cards show readable names and display completed MCP answers and cance
 })
 
 
+const liveQuestion = {
+  id: 'publish-fix', sessionId: 'chat-fixture', requestedBy: 'user.ask', status: 'pending',
+  title: 'Release notes', attention: 'normal', expiresAt: null,
+  questions: [{ id: 'format', header: 'Format', question: 'Which format should I use?', options: [{ label: 'Bullet points' }] }],
+}
+
+async function openQuestionPanel(page: import('@playwright/test').Page) {
+  let send: (type: string, payload: object) => void
+  const { sessionId, id } = liveQuestion
+  await page.routeWebSocket('**/*token=fixture-token*', socket => {
+    send = (type, payload) => socket.send(JSON.stringify({ type, sessionId, payload }))
+    socket.onMessage(message => {
+      if (!String(message).includes('root:/pending-questions')) return
+      send('user-question.requested', liveQuestion)
+      send('session-wait.updated', {
+        sessionId, waits: [{ sessionId, key: `question:${id}`, kind: 'question', blocking: true, label: 'Waiting for your answer' }],
+      })
+    })
+  })
+  await page.route('**/api/user-questions/requests', route => route.fulfill({ json: { requests: [liveQuestion] } }))
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/question-resolution.tsx'))
+  const panel = page.getByRole('region', { name: 'Chat panel' })
+  const prompt = panel.getByTestId('inline-user-question-prompt')
+  const waiting = panel.getByTestId('session-row-wait-question')
+  await expect(prompt).toBeVisible()
+  await expect(waiting).toBeVisible()
+  await expect(panel.getByText(/^Waiting for your answer:/)).toHaveCount(1)
+  const resolve = (status = 'submitted', requestId = id) => send('user-question.resolved', { id: requestId, sessionId, status })
+  return { panel, prompt, waiting, resolve, send: send! }
+}
+
+test('Q&A WebSocket resolution updates chat before the next tool or wait event', async ({ page }) => {
+  const { panel, prompt, waiting, resolve } = await openQuestionPanel(page)
+  resolve()
+  await expect(prompt).toHaveCount(0)
+  await expect.soft(waiting).toHaveCount(0, { timeout: 1000 })
+  await expect(panel.getByText(/^Question answered:/)).toHaveCount(1, { timeout: 1000 })
+  await expect(panel.getByText('Waiting for your answers')).toHaveCount(0)
+  await expect(panel.getByText('Answer submitted', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Receive tool result' }).click()
+  await expect(panel.getByText('Bullet points', { exact: true })).toHaveCount(1)
+  await expect(panel.getByText(/^Question answered:/)).toHaveCount(1)
+})
+
+test('Q&A chat shows only accepted local answers and keeps them through socket delivery', async ({ page }) => {
+  let attempts = 0
+  await page.route('**/api/user-questions/requests/publish-fix/submit', route => {
+    attempts++
+    return route.fulfill({ status: attempts === 1 ? 500 : 200, json: { ok: attempts > 1 } })
+  })
+  const { panel, prompt, waiting, resolve } = await openQuestionPanel(page)
+  await prompt.getByRole('radio', { name: 'Bullet points' }).check()
+  const submit = prompt.getByRole('button', { name: 'Submit' })
+  await submit.click()
+  await expect.poll(() => attempts).toBe(1)
+  await expect(submit).toBeEnabled()
+  await expect(waiting).toBeVisible()
+  await expect(panel.getByText(/^Waiting for your answer:/)).toHaveCount(1)
+  await submit.click()
+  await expect(prompt).toHaveCount(0)
+  await expect(panel.getByRole('definition')).toHaveText('Bullet points', { timeout: 1000 })
+  await expect(waiting).toHaveCount(0)
+  resolve()
+  await expect(panel.getByText(/^Question answered:/)).toHaveCount(1)
+  await expect(panel.getByRole('definition')).toHaveText('Bullet points')
+  await panel.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-question-answered.png') })
+})
+
+test('Q&A socket can confirm a submission before the HTTP response', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 })
+  const { panel, prompt, waiting, resolve } = await openQuestionPanel(page)
+  let accept!: () => void
+  const accepted = new Promise<void>(done => { accept = done })
+  await page.route('**/api/user-questions/requests/publish-fix/submit', async route => {
+    resolve()
+    await accepted
+    await route.fulfill({ json: { ok: true } })
+  })
+  await prompt.getByRole('radio', { name: 'Bullet points' }).check()
+  await prompt.getByRole('button', { name: 'Submit' }).click()
+  try {
+    await expect(waiting).toHaveCount(0)
+    await expect(panel.getByText('Answer submitted', { exact: true })).toBeVisible()
+    await expect(panel.getByRole('definition')).toHaveCount(0)
+  } finally {
+    accept()
+  }
+  await expect(panel.getByRole('definition')).toHaveText('Bullet points')
+  await expect(panel.getByText(/^Question answered:/)).toHaveCount(1)
+})
+
+test('Q&A cancellation clears only its own wait and preserves another question', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { panel, prompt, waiting, resolve, send } = await openQuestionPanel(page)
+  send('user-question.requested', { ...liveQuestion, id: 'next', title: 'Review date' })
+  await expect(prompt).toContainText('Review date')
+  resolve('cancelled')
+  await expect(waiting).toHaveCount(0)
+  await expect(panel.getByTestId('session-row-question')).toBeVisible()
+  await expect(panel.getByText(/^Question cancelled:/)).toHaveCount(1)
+  await expect(panel.getByText(/^Question answered:/)).toHaveCount(0)
+  await expect(prompt).toContainText('Review date')
+  resolve('submitted', 'next')
+  await expect(prompt).toHaveCount(0)
+  await expect(panel.getByTestId('session-row-question')).toHaveCount(0)
+})
+
 test('question wait retries update one pending card in streams and replay', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/src/e2e-fixtures/index.html')

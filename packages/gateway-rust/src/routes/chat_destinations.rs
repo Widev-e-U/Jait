@@ -236,11 +236,27 @@ fn inspect(
     {
         return Err(Failure(changed()));
     }
+    let sessions = SessionService::new(db);
+    if action == Action::Status {
+        if sessions.isolated_context(&source.id)? {
+            return Err(Failure(refused(
+                "An isolated chat can inspect its own conversation.",
+            )));
+        }
+        if crate::runtime::chat_store::fresh_context_pending(db, owner, &source.id)? {
+            return Err(Failure(refused(
+                "A fresh chat can inspect other chats after its first completed answer.",
+            )));
+        }
+    }
     let projects = ProjectService::new(db);
     let message = input["message"].as_str().unwrap_or_default().to_owned();
     if action != Action::Create {
         let id = field(input, "sessionId").ok_or_else(|| Failure(changed()))?;
         let target = ordinary(db, owner, id)?;
+        if sessions.isolated_context(id)? {
+            return Err(Failure(refused(format!("Chat {id} not found."))));
+        }
         let root = target
             .project_path
             .as_deref()

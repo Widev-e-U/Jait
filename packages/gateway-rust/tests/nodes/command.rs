@@ -202,7 +202,8 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
     assert!(
         out.contains("paired-shell")
             && out.contains("44 132")
-            && out.contains(root.to_str().unwrap())
+            && out.contains(root.to_str().unwrap()),
+        "unexpected terminal output {out:?}, expected root {root:?}"
     );
     let write = post(&format!("/{tid}/write"), json!({"data":"exit 23\n"}))
         .await

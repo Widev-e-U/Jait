@@ -2117,11 +2117,7 @@ impl<'a> TeamChatService<'a> {
                             "full-access".to_string()
                         },
                         kind: "delivery".to_string(),
-                        skill_ids: if agent.uses_all_skills {
-                            None
-                        } else {
-                            Some(agent.skill_ids.clone())
-                        },
+                        skill_ids: None,
                     });
                     thread.id
                 }
@@ -2516,7 +2512,14 @@ mod steering_reuse_tests {
             } else {
                 "assignment"
             };
-            let (mut store, sessions, profiles, mut threads) = setup();
+            let (mut store, sessions, mut profiles, mut threads) = setup();
+            let developer = profiles
+                .agents
+                .iter_mut()
+                .find(|p| p.id == "developer")
+                .unwrap();
+            developer.uses_all_skills = false;
+            developer.skill_ids = vec!["calendar".into()];
             let room_id = create_room(&mut store, &sessions, &profiles, &mut threads);
             store.reuse_target = Some("must-not-be-used".to_string());
             {
@@ -2530,6 +2533,8 @@ mod steering_reuse_tests {
                 assert_ne!(deliveries[0].session_id, "must-not-be-used");
             }
             assert!(store.reuse_calls.borrow().is_empty());
+            assert_eq!(threads.created.len(), 1);
+            assert!(threads.created[0].skill_ids.is_none());
         }
     }
 }

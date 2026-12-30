@@ -156,6 +156,68 @@ impl Chats {
         assert_eq!(value["ok"], true, "{value}");
         value["data"].clone()
     }
+    async fn assert_streaming_accounts(&self, id: &str) {
+        // While the model is held, the same URL must stay private across accounts.
+        let invitation = self.post("auth/invitations", json!({})).await;
+        let other = self
+        .post(
+            "auth/register",
+            json!({"username":"other","password":"other-test-password","invitation":invitation["invitation"]}),
+        )
+        .await;
+        for (token, expected) in [
+            (self.token.as_str(), json!([id])),
+            (other["access_token"].as_str().unwrap(), json!([])),
+        ] {
+            let list = self
+                .client
+                .get(self.url("sessions/streaming"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(list.status(), 200);
+            assert_eq!(
+                list.headers()[reqwest::header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert_eq!(
+                list.json::<Value>().await.unwrap(),
+                json!({"sessionIds": expected})
+            );
+        }
+    }
+    fn queued_failure(&self, id: &str) -> &'static str {
+        let message = rusqlite::Connection::open_with_flags(
+            self.gateway.directory.join("gateway.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .and_then(|db| {
+            db.query_row(
+                "SELECT json_extract(payload, '$.message') FROM session_events
+                 WHERE session_id=?1 AND type='rust.chat.stream'
+                   AND json_extract(payload, '$.type') IN ('done','error')
+                 ORDER BY log_id DESC LIMIT 1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+        });
+        match message.as_deref() {
+            Ok("A turn is already active") => "busy",
+            Ok("Chat capacity unavailable") => "capacity",
+            Ok("Invalid chat history.") => "history",
+            Ok("Invalid chat configuration.") => "configuration",
+            Ok("The chat context changed.") => "context changed",
+            Ok("The gateway could not read or save the chat.") => "storage",
+            Ok("Chat event delivery failed.") => "delivery",
+            Ok("The provider failed to complete the reply.") => "provider",
+            Ok("Chat history limit reached") => "history limit",
+            Ok(text) if text.starts_with("The request exceeds this model") => "context limit",
+            Ok(_) => "other",
+            Err(_) => "unavailable",
+        }
+    }
+
     async fn await_runtime(&self, id: &str, state: &str) {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
@@ -170,6 +232,61 @@ impl Chats {
         .await
         .unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streaming_lists_are_private_during_and_after_a_turn() {
+    let (writer, mut started) = tokio::sync::mpsc::unbounded_channel();
+    let api = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let writer = writer.clone();
+        async move {
+            if body["stream"] == false {
+                return ([("content-type","application/json")],json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]}).to_string());
+            }
+            let (release, wait) = tokio::sync::oneshot::channel::<()>();
+            writer.send(release).unwrap();
+            wait.await.unwrap();
+            let delta = json!({"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]});
+            ([("content-type","text/event-stream")], format!("data: {delta}\n\ndata: [DONE]\n\n"))
+        }
+    }));
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", socket.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(socket, api).await.unwrap() });
+    let h = Chats::start(&base).await;
+    let id = h.target().await;
+    h.choose(&id, "fixture-model").await;
+    let sent = h
+        .approve(
+            CONTROL,
+            json!({"sessionId":id,"action":"send","message":"Start here"}),
+        )
+        .await;
+    assert_eq!(sent["accepted"], true);
+    let release = tokio::time::timeout(Duration::from_secs(6), started.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    h.assert_streaming_accounts(&id).await;
+    release.send(()).unwrap();
+    h.await_runtime(&id, "completed").await;
+    let idle = h
+        .client
+        .get(h.url("sessions/streaming"))
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(idle.status(), 200);
+    assert_eq!(
+        idle.headers()[reqwest::header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        idle.json::<Value>().await.unwrap(),
+        json!({"sessionIds":[]})
+    );
+    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -384,6 +501,7 @@ async fn cross_chat_receipts_steering_cancellation_and_queue_use_the_target_sess
         .unwrap();
     assert_eq!(incoming["model"], "fixture-model");
     assert!(incoming["messages"].to_string().contains("Start here"));
+    h.assert_streaming_accounts(&id).await;
     h.denied(CONTROL, input("send", "Should not run")).await;
     let steered = h
         .approve(CONTROL, input("steer", "Consider this before finishing"))
@@ -400,10 +518,18 @@ async fn cross_chat_receipts_steering_cancellation_and_queue_use_the_target_sess
     assert_eq!(status["queued"][0]["content"], "z".repeat(200));
     let stopped = h.approve(CONTROL, input("stop", "")).await;
     assert_eq!(stopped["cancelled"], true);
-    let next = tokio::time::timeout(Duration::from_secs(8), requests.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let next = match tokio::time::timeout(Duration::from_secs(8), requests.recv()).await {
+        Ok(request) => request.unwrap(),
+        Err(_) => {
+            let runtime = h.approve(CONTROL, input("status", "")).await;
+            panic!(
+                "queued provider request timed out after stop, state={}, queued={:?}, category={}",
+                runtime["state"],
+                runtime["queued"].as_array().map(Vec::len),
+                h.queued_failure(&id)
+            );
+        }
+    };
     assert_eq!(next["model"], "fixture-model");
     assert!(next["messages"].to_string().contains(&payload));
     assert!(!next["messages"].to_string().contains("Should not run"));

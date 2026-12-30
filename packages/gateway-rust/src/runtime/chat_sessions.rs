@@ -293,7 +293,8 @@ impl SessionTurnManager {
             return Err(SessionTurnError::ContextMismatch);
         }
         request.config.validate().map_err(SessionTurnError::Turn)?;
-        let (system_context, skill_card) = system_context.unzip();
+        let (system_context, skill_card) =
+            system_context.map_or((None, None), |(context, card)| (Some(context), card));
         if let Some(sys) = system_context {
             history_messages.push(sys);
         }
@@ -386,7 +387,7 @@ pub(crate) struct PreparedSessionTurn {
     summarized_imported_prompts: u64,
     todos: Vec<serde_json::Value>,
     deadline: Option<Instant>,
-    system_context: Option<(serde_json::Value, SkillCard)>,
+    system_context: Option<(serde_json::Value, Option<SkillCard>)>,
     pub(crate) upload_event: Option<TurnEvent>,
 }
 
@@ -398,7 +399,7 @@ impl PreparedSessionTurn {
     pub(crate) fn add_system_context(
         &mut self,
         block: String,
-        card: SkillCard,
+        card: Option<SkillCard>,
         content: &str,
         max_history_bytes: usize,
     ) {

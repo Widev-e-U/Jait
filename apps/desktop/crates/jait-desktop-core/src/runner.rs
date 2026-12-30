@@ -101,9 +101,10 @@ pub struct RunnerSpec {
     /// "claude-code" | "codex"
     pub provider: String,
     pub working_directory: String,
-    /// "full-access" → skip-permissions / danger-full-access; anything else is
-    /// the default/sandboxed pair (mirrors `resolveRemoteCodexThreadConfig`).
+    /// "full-access" selects skip-permissions / danger-full-access.
     pub mode: String,
+    /// The gateway is starting a Jait execution thread.
+    pub thread_execution: bool,
     /// Optional `--model` / thread model override.
     pub model: Option<String>,
     /// Optional Claude `--effort` / codex turn `effort`.
@@ -407,12 +408,13 @@ fn codex_handshake_body() -> Value {
 }
 
 fn codex_thread_body(spec: &RunnerSpec) -> Value {
-    // Mirrors resolveRemoteCodexThreadConfig(mode).
+    let full_access = spec.full_access();
+    // Worker turns cannot prompt for approval. Sandboxing still follows the saved mode.
     let mut body = json!({
         "model": spec.model,
         "cwd": spec.working_directory,
-        "approvalPolicy": if spec.full_access() { "never" } else { "on-request" },
-        "sandbox": if spec.full_access() { "danger-full-access" } else { "workspace-write" },
+        "approvalPolicy": if full_access || spec.thread_execution { "never" } else { "on-request" },
+        "sandbox": if full_access { "danger-full-access" } else { "workspace-write" },
         "experimentalRawEvents": false,
     });
     if !spec.mcp_servers.is_empty() {
@@ -492,6 +494,7 @@ fn read_codex_account(
         provider: "codex".into(),
         working_directory,
         mode: "default".into(),
+        thread_execution: false,
         model: None,
         reasoning_effort: None,
         mcp_servers: Vec::new(),

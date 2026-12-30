@@ -1,0 +1,1 @@
+Set Cache-Control in the successful unread-count branch only. Retain the authenticated user filter. Compare Fastify responses offline and check the composed Rust service with two accounts, including anonymous rejection and a view transition.

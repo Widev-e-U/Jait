@@ -1,0 +1,3 @@
+- [x] 1. Add reviewed draft routes and tests
+- [x] 2. Integrate responsive editor
+- [x] 3. Verify with simulated mail

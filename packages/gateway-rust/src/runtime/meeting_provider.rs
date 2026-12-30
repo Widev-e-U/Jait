@@ -296,6 +296,7 @@ impl Session {
         let work = tokio::task::spawn_blocking(WorkDir::new).await.ok()??;
         let launch = source.launch;
         let agent = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: Some(authority.clone()),
             workflow: None,
@@ -353,10 +354,10 @@ impl Drop for CancelTurn {
 }
 
 /// No repository, saved session or tool surface is attached to these turns.
-struct WorkDir(PathBuf);
+pub(super) struct WorkDir(pub(super) PathBuf);
 impl WorkDir {
-    fn new() -> Option<Self> {
-        let path = std::env::temp_dir().join(format!("jait-meeting-{}", uuid::Uuid::new_v4()));
+    pub(super) fn new() -> Option<Self> {
+        let path = std::env::temp_dir().join(format!("jait-text-only-{}", uuid::Uuid::new_v4()));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {

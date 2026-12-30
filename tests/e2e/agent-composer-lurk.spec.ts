@@ -119,7 +119,7 @@ test('hovering the peeking agent animates it jumping up and clicking opens the r
   const opened = await page.evaluate(() => (window as unknown as { __openedAgentThread?: string }).__openedAgentThread)
   expect(opened).toBe('fixture-thread-2')
 
-  // Other reused sections (Skills, Tools, Profile) are accessible in the same panel.
+  await expect(panel.getByRole("button", { name: /^(Skills|Tools)$/ })).toHaveCount(0)
   await panel.getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible()
 

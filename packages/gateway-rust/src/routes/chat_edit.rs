@@ -92,6 +92,13 @@ pub(super) fn truncate(
     }
     let target_id = &visible[target as usize].0;
 
+    crate::runtime::chat_edit_history::record(
+        &tx,
+        target_session,
+        target_id,
+        &visible[target as usize].2,
+    )?;
+
     let ordered_ids = || -> rusqlite::Result<Vec<String>> {
         tx.prepare_cached("SELECT id FROM messages WHERE session_id=?1 ORDER BY created_at,id")?
             .query_map([target_session], |row| row.get(0))?
@@ -288,5 +295,112 @@ mod tests {
             Restart::Done
         );
         assert_eq!(ids(&db), ["f"]);
+    }
+
+    fn native_fixture() -> (Connection, SessionRecord) {
+        let (db, session) = fixture();
+        db.execute_batch(crate::runtime::chat_projection::CLIENT_IDS_SCHEMA)
+            .unwrap();
+        db.execute_batch(r#"
+            INSERT INTO rust_chat_client_ids VALUES('a','chat',1),('c','chat',3);
+            INSERT INTO session_events VALUES
+              ('chat',1,'rust.chat.message','{"version":1,"event":{"type":"user","content":"first"}}',1),
+              ('chat',2,'rust.chat.message','{"version":1,"event":{"type":"assistant","content":"answer","thinking":"","tool_calls":[]}}',2),
+              ('chat',3,'rust.chat.message','{"version":1,"event":{"type":"user","content":"second"}}',3),
+              ('chat',4,'rust.chat.stream','{"sessionId":"chat","type":"tool.output","content":"obsolete"}',4),
+              ('chat',5,'rust.chat.message','{"version":1,"event":{"type":"assistant","content":"response","thinking":"","tool_calls":[]}}',5),
+              ('chat',6,'rust.chat.stream','{"type":"done"}',6),
+              ('unrelated',3,'rust.chat.message','{}',3);
+            INSERT INTO chat_history_checkpoints VALUES('chat','owner','a','c','obsolete');
+        "#).unwrap();
+        (db, session)
+    }
+
+    fn replay_ids(db: &Connection, session: &str) -> Vec<i64> {
+        let events = crate::runtime::chat_edit_history::source(db, session).unwrap();
+        db.prepare(&format!(
+            "SELECT log_id FROM {events} WHERE session_id=? ORDER BY log_id"
+        ))
+        .unwrap()
+        .query_map([session], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    }
+
+    #[test]
+    fn native_edit_keeps_journal_and_later_turns_across_repeated_cuts() {
+        let (db, session) = native_fixture();
+        assert_eq!(truncate(&db, &session, edit()).unwrap(), Restart::Done);
+        assert_eq!(replay_ids(&db, "chat"), [1, 2]);
+        assert_eq!(replay_ids(&db, "unrelated"), [3]);
+        assert_eq!(ids(&db), ["a", "b", "f"]);
+        assert!(!index(&db).iter().any(|(id, _)| id == "c" || id == "e"));
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM chat_history_checkpoints", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        db.execute_batch(r#"
+            INSERT INTO session_events VALUES
+              ('chat',7,'rust.chat.message','{"version":1,"event":{"type":"user","content":"corrected"}}',7),
+              ('chat',8,'rust.chat.message','{"version":1,"event":{"type":"user","content":"second"}}',8);
+            INSERT INTO messages(id,session_id,role,content,created_at) VALUES
+              ('rust-chat:chat:7:user','chat','user','corrected','7'),
+              ('rust-chat:chat:8:user','chat','user','second','8');
+        "#).unwrap();
+        assert_eq!(replay_ids(&db, "chat"), [1, 2, 7, 8]);
+        assert_eq!(truncate(&db, &session, edit()).unwrap(), Restart::Done);
+        assert_eq!(replay_ids(&db, "chat"), [1, 2, 7]);
+        let first = Selection {
+            message_id: "chat-0".into(),
+            expected: Some("first".into()),
+            ..edit()
+        };
+        assert_eq!(truncate(&db, &session, first).unwrap(), Restart::Done);
+        assert!(replay_ids(&db, "chat").is_empty());
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM session_events WHERE session_id='chat'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            8
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM rust_chat_client_ids WHERE session_id='chat'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn native_edit_denials_and_partial_writes_keep_replay_intact() {
+        for sql in [
+            "INSERT INTO rust_chat_client_ids VALUES('alias','chat',3)",
+            "UPDATE rust_chat_client_ids SET log_id=1 WHERE client_id='c'",
+            "UPDATE sessions SET user_id='other' WHERE id='chat'",
+            "CREATE TRIGGER fail_delete BEFORE DELETE ON messages WHEN OLD.id='d' BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TABLE rust_chat_edits(session_id TEXT,first_log INTEGER,last_log INTEGER);
+             CREATE TRIGGER skip_marker BEFORE INSERT ON rust_chat_edits BEGIN SELECT RAISE(IGNORE); END;",
+        ] {
+            let (db,session)=native_fixture();
+            db.execute_batch(sql).unwrap();
+            let before=index(&db);
+            let result=truncate(&db,&session,edit());
+            assert!(matches!(result,Err(_) | Ok(Restart::Unavailable)));
+            assert_eq!(replay_ids(&db,"chat"),[1,2,3,4,5,6]);
+            assert_eq!(index(&db),before);
+            assert_eq!(ids(&db),["a","b","c","d","e","f"]);
+            assert_eq!(db.query_row("SELECT count(*) FROM chat_history_checkpoints",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        }
     }
 }

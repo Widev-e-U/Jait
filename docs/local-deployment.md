@@ -11,6 +11,20 @@ It records a local build ID, original commit and source fingerprint instead.
 With Rust running on Linux, use `./scripts/deploy-rust.sh --restart-rust`.
 Local Rust deployments default to debug for faster rebuilds. Set `JAIT_RUST_BUILD_PROFILE=release` for an optimized binary. Both profiles force `CARGO_INCREMENTAL=1` even if your shell disables it. Each profile warms its own cache.
 
+Concurrent Rust deploy commands in one checkout can share a run. While the
+Rust queue is busy, the deployer waits before taking its source snapshot.
+Requests with matching options and build settings can join until that snapshot
+starts. Later callers compare the checkout with the snapshot. A match shares
+the running build. Changed callers wait and can share the next snapshot of the
+checkout, including edits made while waiting. Different targets, test settings,
+or build profiles run separately. A completed run is never reused.
+
+Each participating command reports its result in its own terminal. For a live
+restart, the command waits for activation and checks the build ID and outcome.
+Look for the shared run directory under `.jait/artifacts/local-deploy/runs/`.
+It contains `deployment.json` and, for completed activations, `activation.json`.
+Stopping a waiting command leaves the original command running.
+
 Linked Git worktrees share Cargo intermediates in the main checkout’s
 `.jait/artifacts/local-deploy/cargo-build`. Each worktree keeps its own output
 binary. The build queue still serializes heavy gateway builds. By default the
@@ -59,8 +73,9 @@ Rust local deployment (`./scripts/deploy-rust.sh` -> `scripts/local-deploy-rust.
 never invokes Bun: it snapshots the checkout, clones the verified JS/web fallback
 runtime without Bun (rebuilding `apps/web` with pure Node + Vite whenever frontend
 sources change or `--rebuild-web` is passed), compiles the native `jait-gateway`
-binary with Cargo, runs Bun-free Node/Cargo verification gates, runs isolated Rust
-and TypeScript-fallback canaries, updates `90-jait-local.conf` to point the switch
+binary with Cargo, runs Bun-free Node/Cargo verification gates, checks staged files
+without executing the TypeScript gateway, runs an isolated Rust health check,
+updates `90-jait-local.conf` to point the switch
 supervisor at the newly built Rust binary, verifies `/health` and the live service,
 and recovers on TypeScript if activation fails.
 

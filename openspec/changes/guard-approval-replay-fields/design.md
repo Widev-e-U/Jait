@@ -1,0 +1,1 @@
+Validate tool and args alongside requestId in the durable reader before projection. Require a nonblank string tool and a present args key, allowing any JSON value. Use the existing incomplete replay response and cursor. Exercise both HTTP streams with identical stored rows and distinct owners.

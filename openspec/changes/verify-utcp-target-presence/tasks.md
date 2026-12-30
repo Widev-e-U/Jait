@@ -1,0 +1,3 @@
+- [x] Extend the staged lock regression and run the warm tests.
+- [x] Verify offline reference behavior and public denial.
+- [x] Record separate migration checks and audit the regenerated matrix.

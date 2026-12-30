@@ -1,0 +1,1 @@
+Wrap the existing result in private_job_response after the visibility checks. Compare with an offline provider registry. Exercise the binary with the existing local catalogue and stalled provider under the original timeout.

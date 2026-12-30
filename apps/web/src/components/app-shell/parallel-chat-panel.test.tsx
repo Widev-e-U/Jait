@@ -22,7 +22,8 @@ vi.mock('@/components/chat', () => ({
     return null
   },
   Message: () => null,
-  PromptInput: () => null,
+  PromptInput: ({ provider, cliModel, reasoningEffort }: Record<string, unknown>) =>
+    JSON.stringify([provider, cliModel, reasoningEffort]),
 }))
 import {
   ParallelChatPanel,
@@ -59,6 +60,15 @@ describe('areParallelChatPanelPropsEqual', () => {
     onClose,
   })
 
+  it('opens a question with the external parent model and effort', () => {
+    const props = baseProps()
+    props.session.metadata = JSON.stringify({ branch: { kind: 'question' } })
+    const html = renderToString(createElement(ParallelChatPanel, {
+      ...props, model: 'parent-model', reasoningEffort: 'high',
+    }))
+    expect(html).toContain('[&quot;codex&quot;,&quot;parent-model&quot;,&quot;high&quot;]')
+  })
+
   it('bails out when App re-creates the session object with identical fields', () => {
     const prev = baseProps()
     const next = baseProps()
@@ -79,6 +89,7 @@ describe('areParallelChatPanelPropsEqual', () => {
     for (const patch of [
       { lastActiveAt: '2024-01-02T00:00:00.000Z' },
       { id: 'panel-2' },
+      { metadata: '{"branch":{"kind":"question"}}' },
       { projectId: 'project-2' },
     ]) {
       const next = { ...baseProps(), session: { ...session, ...patch } as never }

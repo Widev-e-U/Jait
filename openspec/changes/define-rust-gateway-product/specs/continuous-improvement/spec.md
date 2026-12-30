@@ -58,7 +58,7 @@ Jait SHALL compare prevention options using evidence of frequency, impact, recov
 
 ### Requirement: Govern autonomous changes to Jait
 
-Jait SHALL independently improve authorized skills, tools, workflows and instructions when the intended change is clear and within scope. It SHALL test each revision before activation, preserve a recoverable prior version and make the rationale, changes, test results and rollback path visible to the user. It SHALL pause the affected change and ask the user whenever unsure. Changes affecting fundamental behavior, security or permissions SHALL require explicit approval from the responsible authority regardless of editing access.
+Jait SHALL independently improve authorized skills, tools, workflows and instructions when the change is clear and in scope. It SHALL test revisions before activation, retain a recoverable prior version and show the user the rationale, changes, test results and rollback path. When unsure it SHALL pause the affected change and ask the user. Changes to fundamental behavior, security or permissions SHALL require explicit approval from the responsible authority regardless of editing access.
 
 #### Scenario: An authorized skill revision passes validation
 

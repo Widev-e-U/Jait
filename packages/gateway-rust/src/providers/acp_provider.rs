@@ -27,6 +27,8 @@
 //! exact shared representation) and adds only those two extras.
 
 mod compaction;
+mod thread_scope;
+pub(crate) use thread_scope::{ThreadDispatch, ThreadScope};
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -2060,6 +2062,9 @@ pub struct AcpCallback {
     pub id: RpcId,
     pub method: String,
     pub params: Value,
+    // Both queues share the stdout reader. A partial Thread request can only
+    // use tool metadata from updates preceding it on that stream.
+    after_updates: u64,
     writer: AcpWriter,
     replied: bool,
 }
@@ -2072,7 +2077,7 @@ pub struct AcpPermissionRequest {
 }
 
 /// Parse only the permission callback for this session. This performs no
-/// authorization: callers must obtain an explicit decision through the owner.
+/// authorization. The owning Chat or admitted Thread supplies the scope.
 pub fn parse_permission_callback(
     method: &str,
     params: &Value,
@@ -2486,15 +2491,30 @@ impl AcpTransportEvent {
 
 /// Receive decoded ACP transport events, releasing the transport budget as
 /// each event leaves the queue.
-pub struct AcpTransportEventReceiver(mpsc::Receiver<AcpTransportEvent>);
+pub struct AcpTransportEventReceiver {
+    events: mpsc::Receiver<AcpTransportEvent>,
+    updates_read: u64,
+}
 
 impl AcpTransportEventReceiver {
+    fn new(events: mpsc::Receiver<AcpTransportEvent>) -> Self {
+        Self {
+            events,
+            updates_read: 0,
+        }
+    }
+
     pub async fn recv(&mut self) -> Option<AcpEvent> {
-        self.0.recv().await.map(|frame| frame.event)
+        let event = self.events.recv().await?.event;
+        if matches!(&event, AcpEvent::Provider(ProviderEvent::Activity { kind, .. }) if kind == "session/update")
+        {
+            self.updates_read += 1;
+        }
+        Some(event)
     }
 
     fn len(&self) -> usize {
-        self.0.len()
+        self.events.len()
     }
 }
 
@@ -2763,6 +2783,7 @@ impl AcpTransport {
         let reader_cancel = cancel.clone();
         let reader = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
+            let mut updates_sent = 0u64;
             let local_delivery_error = loop {
                 match read_acp_frame(&mut reader).await {
                     Ok(Some(line)) => match decode_message(&line) {
@@ -2816,6 +2837,7 @@ impl AcpTransport {
                                     }
                                     break Some(error);
                                 }
+                                updates_sent += 1;
                             }
                         }
                         Ok(Some(AcpInbound::Request { id, method, params })) => {
@@ -2823,6 +2845,7 @@ impl AcpTransport {
                                 id,
                                 method,
                                 params,
+                                after_updates: updates_sent,
                                 writer: reader_writer.clone(),
                                 replied: false,
                             };
@@ -2942,7 +2965,7 @@ impl AcpTransport {
                 _reader: reader,
                 _stderr: stderr_task,
             },
-            AcpTransportEventReceiver(event_rx),
+            AcpTransportEventReceiver::new(event_rx),
             cancel,
         ))
     }
@@ -3362,6 +3385,7 @@ fn steering_prompt(text: String, images: impl IntoIterator<Item = Value>) -> Vec
 }
 
 pub struct AcpTurnOptions {
+    pub(crate) thread_scope: Option<ThreadScope>,
     pub cancellation: ProcessCancellation,
     pub steering: Option<(AcpSteeringMode, mpsc::Receiver<AcpSteeringMessage>)>,
     /// Keep the live transport alive on a clean, non-cancelled turn completion
@@ -3623,6 +3647,7 @@ impl AcpSessionOwner {
             turn_id,
             prompt,
             AcpTurnOptions {
+                thread_scope: None,
                 cancellation,
                 steering: None,
                 keep_alive: false,
@@ -3640,6 +3665,7 @@ impl AcpSessionOwner {
         options: AcpTurnOptions,
     ) -> Result<(Self, mpsc::Receiver<AcpOwnedEvent>), &'static str> {
         let AcpTurnOptions {
+            thread_scope,
             cancellation,
             mut steering,
             keep_alive,
@@ -3647,8 +3673,17 @@ impl AcpSessionOwner {
         if turn_id.is_empty() {
             return Err("Turn identity must be nonempty");
         }
-        let mut approvals =
-            AcpApprovalOwner::new(gateway_session_id.clone(), acp_session_id.clone())?;
+        if gateway_session_id.is_empty() || acp_session_id.is_empty() {
+            return Err("Session identities must be nonempty");
+        }
+        let mut approvals = if thread_scope.is_none() {
+            Some(AcpApprovalOwner::new(
+                gateway_session_id.clone(),
+                acp_session_id.clone(),
+            )?)
+        } else {
+            None
+        };
         let mut callbacks = transport
             .take_callbacks()
             .ok_or("ACP callback receiver already taken")?;
@@ -3732,13 +3767,32 @@ impl AcpSessionOwner {
                     let mut events_open = true;
                     let mut settlement = None;
                     let mut settling_updates = 0usize;
+                    let mut pending_thread_call: Option<AcpCallback> = None;
                     'deliver: loop {
+                        let mapped = transport_events.updates_read;
+                        if let Some(scope) = &thread_scope
+                            && let Some(call) =
+                                pending_thread_call.take_if(|c| c.after_updates <= mapped)
+                        {
+                            if let Err(error) = scope
+                                .reply_in_order(call, mapped, &acp_session_id, &mapper)
+                                .await
+                            {
+                                break Err(error);
+                            }
+                            continue;
+                        }
                         if settling_updates == 0
                             && output.is_empty()
                             && steering_receipts.is_empty()
                             && let Some(result) = settlement.take()
                         {
-                            if !callbacks.is_empty() || !approvals.pending.is_empty() {
+                            if pending_thread_call.is_some()
+                                || !callbacks.is_empty()
+                                || approvals
+                                    .as_ref()
+                                    .is_some_and(|chat| !chat.pending.is_empty())
+                            {
                                 break Err("ACP prompt settled with an unanswered callback".into());
                             }
                             break result;
@@ -3771,6 +3825,25 @@ impl AcpSessionOwner {
                                     continue;
                                 };
                                 settling_updates = settling_updates.saturating_sub(1);
+                                // The update queue may win select even when an earlier
+                                // request is already queued. Do not let a later update
+                                // supply an identity or retire an earlier pending call.
+                                if let Some(scope) = &thread_scope
+                                    && pending_thread_call.is_none()
+                                    && settlement.is_none()
+                                {
+                                    for _ in 0..callbacks.len() {
+                                        let Ok(call) = callbacks.try_recv() else { break };
+                                        replay_blocked = true;
+                                        if call.after_updates > mapped {
+                                            pending_thread_call = Some(call);
+                                            break;
+                                        }
+                                        if let Err(error) = scope.reply_in_order(call, mapped, &acp_session_id, &mapper).await {
+                                            break 'deliver Err(error);
+                                        }
+                                    }
+                                }
                                 match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
                                     Ok(events) => for event in events {
                                         if let AcpEvent::Provider(ProviderEvent::Token { content, .. }) = &event
@@ -3803,9 +3876,16 @@ impl AcpSessionOwner {
                             }
                             // EOF closes callbacks too. Let the prompt settle through its
                             // drain path so the last buffered stdout updates are delivered.
-                            Some(callback) = callbacks.recv(), if settlement.is_none() => {
+                            Some(callback) = callbacks.recv(), if settlement.is_none() && pending_thread_call.is_none() => {
                                 replay_blocked = true;
-                                match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
+                                if thread_scope.is_some() {
+                                    pending_thread_call = Some(callback);
+                                    continue;
+                                }
+                                let Some(chat) = &mut approvals else {
+                                    break Err("Missing callback handler".into());
+                                };
+                                match tokio::time::timeout(Duration::from_secs(1), chat.admit(callback)).await {
                                     Ok(Ok(Some(event))) => {
                                         let owned = AcpOwnedEvent {
                                             turn_id: turn_id.clone(),
@@ -3845,6 +3925,10 @@ impl AcpSessionOwner {
                                         if failed { break Err("ACP interrupt failed".into()); }
                                     }
                                     OwnerControl::Approval { session_id, request_id, approved, reply } => {
+                                        let Some(approvals) = &mut approvals else {
+                                            let _ = reply.send(Ok(false));
+                                            continue;
+                                        };
                                         let result = tokio::select! {
                                             biased;
                                             _ = cancellation.wait_cancelled() => Err("ACP turn cancelled".to_string()),
@@ -3864,7 +3948,7 @@ impl AcpSessionOwner {
                                 // response. Capture that boundary before waiting for delivery,
                                 // so a provider sending after settlement cannot extend the turn.
                                 settling_updates = transport_events.len();
-                                settlement = Some(if !callbacks.is_empty() || !approvals.pending.is_empty() {
+                                settlement = Some(if pending_thread_call.is_some() || !callbacks.is_empty() || approvals.as_ref().is_some_and(|chat| !chat.pending.is_empty()) {
                                     replay_blocked = true;
                                     Err("ACP prompt settled with an unanswered callback".into())
                                 } else {
@@ -4030,8 +4114,9 @@ impl AcpSessionOwner {
                 );
             }
             // A timeout or dropped reply closes the writer through callback guards.
-            let _ = tokio::time::timeout(Duration::from_secs(1), approvals.cancel_all()).await;
-            drop(approvals);
+            if let Some(mut chat) = approvals {
+                let _ = tokio::time::timeout(Duration::from_secs(1), chat.cancel_all()).await;
+            }
             let can_reuse = keep_alive
                 && !cancellation.is_cancelled()
                 && !task_stop.is_cancelled()
@@ -4667,7 +4752,7 @@ while IFS= read -r line; do :; done"#;
             drop(event_tx);
             let (owner, _events) = AcpSessionOwner::start(
                 transport,
-                AcpTransportEventReceiver(events),
+                AcpTransportEventReceiver::new(events),
                 "gateway".into(),
                 "agent".into(),
                 "turn".into(),
@@ -5247,6 +5332,7 @@ while IFS= read -r line; do :; done"#;
                 .waiters
                 .insert(RpcId::Num(99), tx);
             let callback = AcpCallback {
+                after_updates: 0,
                 id: RpcId::Num(1),
                 method: "session/request_permission".into(),
                 params: json!({"sessionId":"agent","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"}]}),
@@ -5514,6 +5600,7 @@ while IFS= read -r line; do :; done"#;
             "turn".into(),
             json!([]),
             AcpTurnOptions {
+                thread_scope: None,
                 cancellation: ProcessCancellation::default(),
                 steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
                 keep_alive: false,
@@ -5582,6 +5669,7 @@ while IFS= read -r line; do :; done"#;
             "turn".into(),
             json!([]),
             AcpTurnOptions {
+                thread_scope: None,
                 cancellation: ProcessCancellation::default(),
                 steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
                 keep_alive: false,
@@ -7158,6 +7246,7 @@ while IFS= read -r line; do :; done"#;
             "turn".into(),
             json!([]),
             AcpTurnOptions {
+                thread_scope: None,
                 cancellation: ProcessCancellation::default(),
                 steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
                 keep_alive: false,

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   activateRustLocal,
+  compileWebLibraries,
   restartForRustCheck,
   detectLiveRustGateway,
   frontendSourcesChanged,
@@ -36,6 +37,53 @@ async function fixture(t) {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+async function webFixture(t) {
+  const root = await fixture(t);
+  const compiler = join(root, 'node_modules/typescript/bin');
+  await fs.mkdir(compiler, { recursive: true });
+  await fs.writeFile(join(compiler, 'tsc'), '');
+  for (const pkg of ['shared', 'api-client', 'ui-shared', 'screen-share']) {
+    const dir = join(root, 'packages', pkg);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(join(dir, 'tsconfig.json'), '{}');
+  }
+  return root;
+}
+
+test('web libraries keep serial order on limited hosts', async (t) => {
+  const calls = [];
+  await compileWebLibraries(await webFixture(t), async (id) => {
+    calls.push(id);
+    await Promise.resolve();
+    calls.push('done');
+  }, 1);
+  assert.deepEqual(calls, ['tsc-shared', 'done', 'tsc-api-client', 'done',
+    'tsc-ui-shared', 'done', 'tsc-screen-share', 'done']);
+});
+
+test('web libraries run in dependency order with at most two workers', async (t) => {
+  const calls = [];
+  await compileWebLibraries(await webFixture(t), async (id) => {
+    calls.push(id);
+    await Promise.resolve();
+    calls.push('done');
+  }, 8);
+  assert.deepEqual(calls, ['tsc-shared', 'tsc-ui-shared', 'done', 'done',
+    'tsc-api-client', 'tsc-screen-share', 'done', 'done']);
+});
+
+test('a failed web compiler waits for its sibling and stops the build', async (t) => {
+  const calls = [];
+  const root = await webFixture(t);
+  await assert.rejects(compileWebLibraries(root, async (id) => {
+    calls.push(id);
+    if (id === 'tsc-shared') throw new Error('compiler failed');
+    await new Promise((resolve) => setImmediate(resolve));
+    calls.push('done');
+  }, 2), /compiler failed/);
+  assert.deepEqual(calls, ['tsc-shared', 'tsc-ui-shared', 'done']);
+});
 
 test('Rust deploy concurrency respects CPU and memory headroom', () => {
   const GiB = 2 ** 30;
@@ -129,6 +177,14 @@ test('local Rust builds default to debug and always enable incremental compilati
     () => rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', { JAIT_RUST_BUILD_PROFILE: 'bogus' }),
     /Invalid JAIT_RUST_BUILD_PROFILE/,
   );
+});
+
+test('Rust deployment checks staged files and probes only Rust', async () => {
+  const source = await fs.readFile(new URL('./local-deploy-rust.mjs', import.meta.url), 'utf8');
+  assert.match(source, /await validatePackageFiles\(gateway\)/);
+  assert.doesNotMatch(source, /canaryTs|canary-ts|validatePackage\(/);
+  assert.match(source, /await canaryRust\(runtime,/);
+  assert.match(source, /await canaryRust\(plan\.runtime,/);
 });
 
 test('Rust local deploy never invokes Bun in scripts or verification steps', async () => {
@@ -313,6 +369,7 @@ test('deploy-rust.sh and local-deploy.sh dispatch --plan cleanly without Bun', (
   );
   assert.equal(rustPlan.runtimeTarget, 'rust');
   assert.equal(rustPlan.usesBun, false);
+  assert.match(rustPlan.activation, /isolated Rust health check/);
   assert.equal(rustPlan.activationTarget, 'rust');
   assert(rustPlan.checks.every((check) => check.command === 'node'));
 

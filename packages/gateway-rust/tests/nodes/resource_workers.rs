@@ -99,6 +99,43 @@ async fn resource_worker_list_requires_current_paired_owner() {
         json!([{"id":"worker-pc","name":"Fixture PC","sharing":false,"terminalGranted":false}])
     );
 
+    // A replacement desktop can be a terminal target without registering files or workers.
+    let mut ordinary = node_ws_connect(base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut ordinary).await["payload"]["authenticated"],
+        true
+    );
+    let mut plain = hello.clone();
+    plain["payload"]["capabilities"]["tools"] = json!(["terminal.run"]);
+    node_ws_send(&mut ordinary, plain).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = node_ws_read(&mut observer).await;
+            if frame["type"] == "node.updated"
+                && frame["payload"]["id"] == "worker-pc"
+                && frame["payload"]["capabilities"]["tools"] == json!(["terminal.run"])
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("ordinary desktop registered");
+    let targets = desktops(&client, base, owner, &owner_session).await;
+    assert_eq!(targets.as_array().unwrap().len(), 1);
+    assert_eq!(targets[0]["nodeId"], "worker-pc");
+    assert_eq!(targets[0]["platform"], "windows");
+    assert_eq!(targets[0]["terminalGranted"], false);
+    assert_eq!(targets[0]["available"], false);
+    assert_eq!(
+        desktops(&client, base, other, &other_session).await,
+        json!([])
+    );
+    assert_eq!(
+        approved_list(&client, base, owner, &owner_session).await["data"]["nodes"],
+        json!([])
+    );
+
     // The old socket is still open. Its file registration cannot carry over.
     let mut replacement = node_ws_connect(base, Some(credential)).await;
     assert_eq!(
@@ -133,9 +170,30 @@ async fn resource_worker_list_requires_current_paired_owner() {
     );
     drop(db);
     assert_eq!(
+        desktops(&client, base, owner, &owner_session).await,
+        json!([])
+    );
+    assert_eq!(
         approved_list(&client, base, owner, &owner_session).await["data"]["nodes"],
         json!([])
     );
+}
+
+async fn desktops(client: &reqwest::Client, base: &str, token: &str, session: &str) -> Value {
+    let result = client
+        .post(format!("{base}/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"computer.targets","sessionId":session,"input":{}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    result["data"]["targets"].clone()
 }
 
 async fn create_session(client: &reqwest::Client, gateway: &Gateway, token: &str) -> String {

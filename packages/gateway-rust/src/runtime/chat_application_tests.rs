@@ -403,6 +403,15 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
             .unwrap()
             .error_for_status()
             .unwrap();
+        client
+            .patch(format!("{base}/api/skills/fixture-turn-context"))
+            .bearer_auth(token)
+            .json(&json!({"enabled": false}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
         ranking_release.notify_one();
     };
     tokio::join!(revoked, change_profile);
@@ -414,9 +423,17 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     let excluded = excluded.text().await.unwrap();
     assert!(excluded.contains("\"type\":\"done\""));
     assert!(!excluded.contains("tool_start"));
-    // The first message selecting a restricted agent must not inherit the
-    // previous chat's full skill access. Explicit detach restores it.
-    for (agent, enabled) in [(json!("skill-fixture"), false), (Value::Null, true)] {
+    // Re-enabling the shared skill applies even to a legacy empty profile selection.
+    client
+        .patch(format!("{base}/api/skills/fixture-turn-context"))
+        .bearer_auth(token)
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    for agent in [json!("skill-fixture"), Value::Null] {
         let response =
             send(json!({"sessionId":id,"content":"/fixture-turn-context","personaAgentId":agent}))
                 .await
@@ -427,11 +444,12 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
                 .await
                 .unwrap();
         assert!(response.contains("\"type\":\"done\""), "{response}");
-        assert_eq!(response.contains("tool_start"), enabled, "{response}");
+        assert!(response.contains("tool_start"), "{response}");
     }
     {
         let seen = requests.lock().unwrap();
         assert_eq!(seen.len(), 9);
+        assert!(seen[7].to_string().contains("private fixture guidance"));
         assert!(seen[8].to_string().contains("private fixture guidance"));
         assert!(seen.iter().all(|body| {
             !body
@@ -440,7 +458,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         }));
         assert!(seen[4].to_string().contains("private fixture guidance"));
         assert!(
-            seen[5..8]
+            seen[5..7]
                 .iter()
                 .all(|body| !body.to_string().contains("private fixture guidance"))
         );

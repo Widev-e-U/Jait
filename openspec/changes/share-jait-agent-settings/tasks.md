@@ -1,0 +1,8 @@
+- [x] 1. Remove profile controls
+- [x] 2. Inherit configuration in both gateways
+- [x] 3. Verify regression tests and UI
+- [x] 4. Align Decision 6 and verify inherited settings through the Rust gateway.
+- [x] 5. Preserve previously admitted Plan Run scopes and recheck saved worker authority at dispatch.
+- [x] 6. Record the migration, inherited settings and scoped execution evidence.
+- [x] 7. Use the enabled registry for saved-agent turns and preserve explicit Thread pins.
+- [x] 8. Verify new team and scheduled Threads inherit the registry and keep existing authority checks.

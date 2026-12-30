@@ -181,6 +181,9 @@ pub fn generate_certificate(root: &Path) -> Result<(PathBuf, PathBuf), SmokeErro
     let key = root.join("key.pem");
     let output = Command::new("openssl")
         .args(certificate_argv(&key, &certificate))
+        // Some system openssl.cnf files default self-signed certificates to
+        // CA:TRUE. The loopback server must present an end-entity certificate.
+        .args(["-addext", "basicConstraints=critical,CA:FALSE"])
         .output()
         .map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => SmokeError::MissingTool {

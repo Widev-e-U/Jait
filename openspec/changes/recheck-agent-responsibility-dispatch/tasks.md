@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and corrected paths and inspect cancellation, disclosure and transaction boundaries.
-- [ ] 3.2 Run gateway controls and update the decision map with evidence and limitations.
+- [x] 3.2 Run gateway controls and update the decision map with evidence and limitations.

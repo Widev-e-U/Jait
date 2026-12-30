@@ -661,12 +661,15 @@ impl PlanWorker {
             .await
             .map_err(|_| "command gate repository is unavailable".to_owned())?;
         let session_id = format!("workflow:{}", attempt.run);
-        let (_, mut executor) = chat_tools::project_tools_with_policy(
+        let (_, mut executor) = chat_tools::project_tools_with_terminals(
             &attempt.owner,
             &session_id,
             self.consent.clone(),
-            None,
-            disabled.into_iter().collect(),
+            chat_tools::ProjectToolOptions {
+                disabled_tools: disabled.into_iter().collect(),
+                account_tool_db: Some(self.database.clone()),
+                ..Default::default()
+            },
         )?;
         let database = self.database.clone();
         let authority_attempt = attempt.clone();
@@ -1132,29 +1135,227 @@ mod profile_pause_tests {
         )
     }
 
-    async fn save_http(routes: &ThreadRoutes, owner: &str, profile: &Value) -> u16 {
-        let token = http_auth::sign_auth_token(
-            &http_auth::AuthUser {
-                id: owner.into(),
-                username: owner.into(),
-            },
-            KEY,
-        )
-        .unwrap();
+    async fn save_http_response(
+        routes: &ThreadRoutes,
+        owner: Option<&str>,
+        profile: &Value,
+    ) -> axum::response::Response {
+        let id = profile["id"].as_str().unwrap();
+        let mut request = Request::put(format!("/api/persona-agents/{id}"))
+            .header("content-type", "application/json");
+        if let Some(owner) = owner {
+            let token = http_auth::sign_auth_token(
+                &http_auth::AuthUser {
+                    id: owner.into(),
+                    username: owner.into(),
+                },
+                KEY,
+            )
+            .unwrap();
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
         routes
             .clone()
             .router()
-            .oneshot(
-                Request::put("/api/persona-agents/reviewer")
-                    .header("authorization", format!("Bearer {token}"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(profile.to_string()))
-                    .unwrap(),
-            )
+            .oneshot(request.body(Body::from(profile.to_string())).unwrap())
             .await
             .unwrap()
+    }
+
+    async fn save_http(routes: &ThreadRoutes, owner: &str, profile: &Value) -> u16 {
+        save_http_response(routes, Some(owner), profile)
+            .await
             .status()
             .as_u16()
+    }
+
+    #[tokio::test]
+    async fn agent_profile_creation_requires_a_persisted_row() {
+        let (db, _, mut profile) = saved_worker_run();
+        db.execute_batch(
+            "CREATE TRIGGER skip_new_profile BEFORE INSERT ON persona_agents
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+        let auth = AuthState::new(db, KEY.into()).unwrap();
+        let (events, mut changes) = tokio::sync::mpsc::unbounded_channel();
+        let routes = ThreadRoutes::new(auth.clone()).with_thread_lifecycle(Arc::new(
+            move |owner, kind, _| {
+                events.send((owner.to_owned(), kind.to_owned())).unwrap();
+            },
+        ));
+        profile["id"] = json!("new-profile");
+        assert_eq!(save_http(&routes, "owner", &profile).await, 500);
+        let reply = routes
+            .persona_profile_tool(
+                "owner",
+                false,
+                json!({"action":"create","profile":{"name":"New helper","providerId":"jait"}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            reply,
+            json!({"ok":false,"message":"Unable to save agent profile."})
+        );
+        assert!(changes.try_recv().is_err());
+
+        auth.with_database(|db| {
+            assert_eq!(
+                crate::services::persona_profiles::list(db, "owner")?.len(),
+                1
+            );
+            db.execute_batch("DROP TRIGGER skip_new_profile")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(save_http(&routes, "owner", &profile).await, 200);
+        assert_eq!(
+            changes.try_recv().unwrap(),
+            ("owner".into(), "agent.profile.changed".into())
+        );
+        assert!(changes.try_recv().is_err());
+        auth.with_database(|db| {
+            let profiles = crate::services::persona_profiles::list(db, "owner")?;
+            assert_eq!(profiles.len(), 2);
+            assert!(
+                profiles
+                    .iter()
+                    .any(|profile| profile["id"] == "new-profile")
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_profile_creation_reports_storage_exhaustion_and_allows_retry() {
+        use crate::services::persona_profiles;
+
+        let (db, _, mut profile) = saved_worker_run();
+        let auth = AuthState::new(db, KEY.into()).unwrap();
+        let (events, mut changes) = tokio::sync::mpsc::unbounded_channel();
+        let routes = ThreadRoutes::new(auth.clone()).with_thread_lifecycle(Arc::new(
+            move |owner, kind, _| {
+                events.send((owner.to_owned(), kind.to_owned())).unwrap();
+            },
+        ));
+        let (existing, page_limit) = auth
+            .with_database(|db| {
+                let existing = persona_profiles::list(db, "owner")?;
+                db.execute_batch("VACUUM")?;
+                let page_count: u32 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+                let page_limit: u32 =
+                    db.query_row("PRAGMA max_page_count", [], |row| row.get(0))?;
+                let limit: u32 = db.query_row(
+                    &format!("PRAGMA max_page_count = {page_count}"),
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(limit, page_count);
+                Ok((existing, page_limit))
+            })
+            .await
+            .unwrap();
+
+        profile["id"] = json!("new-profile");
+        profile["reportsToId"] = json!("reviewer");
+        // Force new SQLite pages within the valid profile size.
+        profile["persona"] = json!("fixture ".repeat(1_100));
+        let input = json!({"action":"create","profile":{
+            "name":"New helper", "providerId":"jait",
+            "persona":profile["persona"], "reportsToId":"reviewer"
+        }});
+        let anonymous = save_http_response(&routes, None, &profile).await;
+        assert_eq!(anonymous.status(), 401);
+        let mut foreign_profile = profile.clone();
+        foreign_profile["id"] = json!("reviewer");
+        assert_eq!(save_http(&routes, "other", &foreign_profile).await, 404);
+        let denied = routes
+            .persona_profile_tool(
+                "other",
+                false,
+                json!({"action":"update","id":"reviewer","profile":{"name":"Renamed"}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            denied,
+            json!({"ok":false,"message":"Agent profile not found."})
+        );
+
+        let full = save_http_response(&routes, Some("owner"), &profile).await;
+        assert_eq!(full.status(), 507);
+        let body = axum::body::to_bytes(full.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"Insufficient storage to save the agent profile."})
+        );
+        let tool_failure = routes
+            .persona_profile_tool("owner", false, input.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            tool_failure,
+            json!({"ok":false,"message":"Insufficient storage to save the agent profile."})
+        );
+        assert!(changes.try_recv().is_err());
+
+        let retained = existing.clone();
+        auth.with_database(move |db| {
+            assert_eq!(persona_profiles::list(db, "owner")?, retained);
+            let restored: u32 = db.query_row(
+                &format!("PRAGMA max_page_count = {page_limit}"),
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(restored, page_limit);
+            db.execute_batch(
+                "CREATE TRIGGER reject_profile_save BEFORE INSERT ON persona_agents
+                 BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        // A different SQLite error with the same diagnostic text stays generic.
+        assert_eq!(save_http(&routes, "owner", &profile).await, 500);
+        let generic_failure = routes
+            .persona_profile_tool("owner", false, input)
+            .await
+            .unwrap();
+        assert_eq!(
+            generic_failure,
+            json!({"ok":false,"message":"Unable to save agent profile."})
+        );
+        assert!(changes.try_recv().is_err());
+        let retained = existing;
+        auth.with_database(move |db| {
+            assert_eq!(persona_profiles::list(db, "owner")?, retained);
+            db.execute_batch("DROP TRIGGER reject_profile_save")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(save_http(&routes, "owner", &profile).await, 200);
+        assert_eq!(
+            changes.try_recv().unwrap(),
+            ("owner".into(), "agent.profile.changed".into())
+        );
+        assert!(changes.try_recv().is_err());
+        auth.with_database(|db| {
+            let saved = persona_profiles::select(db, "new-profile", "owner")?.unwrap();
+            assert_eq!(saved["reportsToId"], "reviewer");
+            assert_eq!(persona_profiles::list(db, "owner")?.len(), 2);
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -1232,6 +1433,37 @@ mod profile_pause_tests {
         assert_eq!(foreign["ok"], false);
         assert_eq!(foreign["message"], "Agent profile not found.");
         assert_eq!(save_http(&routes, "owner", &paused).await, 500);
+        auth.with_database(|db| {
+            db.execute_batch(
+                "DROP TRIGGER reject_interruption;
+                 CREATE TRIGGER skip_profile_update BEFORE UPDATE OF data ON persona_agents
+                 BEGIN SELECT RAISE(IGNORE); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(save_http(&routes, "owner", &paused).await, 500);
+
+        auth.with_database(|db| {
+            db.execute_batch(
+                "DROP TRIGGER skip_profile_update;
+                 CREATE TRIGGER rewrite_profile_update AFTER UPDATE OF data ON persona_agents
+                 WHEN json_extract(NEW.data, '$.paused') = 1
+                 BEGIN UPDATE persona_agents SET data = OLD.data WHERE id = NEW.id; END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let unconfirmed = routes
+            .persona_profile_tool("owner", false, input.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            unconfirmed,
+            json!({"ok":false,"message":"Unable to save agent profile."})
+        );
         assert!(!stopped.is_cancelled());
         assert!(changes.try_recv().is_err());
 
@@ -1247,7 +1479,7 @@ mod profile_pause_tests {
             );
             assert!(matches!(store.attempts("owner", &run_ref, "produce")?,
                 AttemptHistory::Found(attempts) if attempts[0]["state"] == "running"));
-            db.execute_batch("DROP TRIGGER reject_interruption")?;
+            db.execute_batch("DROP TRIGGER rewrite_profile_update")?;
             Ok(())
         })
         .await

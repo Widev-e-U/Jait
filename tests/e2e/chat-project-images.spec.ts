@@ -21,6 +21,14 @@ test('persisted image cards load with their owning chat and refetch on chat chan
   for (const tool of ['image.view', 'browser.screenshot']) {
     const image = page.getByTestId(tool).locator('img')
     await expect(image).toBeVisible()
+    const trigger = page.getByTestId(tool).getByRole('button', { name: /^Expand (image|browser screenshot)$/ })
+    await expect(trigger).toBeEnabled()
+    const src = await image.getAttribute('src')
+    await trigger.press('Space')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('img')).toHaveAttribute('src', src!)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
     await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1)
   }
   expect(requests).toHaveLength(2)

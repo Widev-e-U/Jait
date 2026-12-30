@@ -199,6 +199,7 @@ fn spec(provider: &str, dir: &std::path::Path) -> RunnerSpec {
         provider: provider.into(),
         working_directory: dir.to_string_lossy().into_owned(),
         mode: "default".into(),
+        thread_execution: false,
         model: Some("fake-model".into()),
         reasoning_effort: Some("medium".into()),
         env: HashMap::new(),
@@ -257,6 +258,7 @@ fn registry_evicts_beyond_cap() {
                 provider: "codex".into(),
                 working_directory: ".".into(),
                 mode: "default".into(),
+                thread_execution: false,
                 model: None,
                 reasoning_effort: None,
                 env: HashMap::new(),
@@ -309,7 +311,7 @@ fn claude_argv_matches_legacy_flags() {
 }
 
 #[test]
-fn codex_thread_body_maps_mode_like_resolveRemoteCodexThreadConfig() {
+fn codex_thread_body_preserves_sandbox_and_disables_thread_approvals() {
     let dir = temp_dir();
     let mut spec = spec("codex", &dir);
     spec.mode = "default".into();
@@ -320,7 +322,14 @@ fn codex_thread_body_maps_mode_like_resolveRemoteCodexThreadConfig() {
     assert_eq!(body["cwd"], dir.to_string_lossy().as_ref() as &str);
     assert_eq!(body["experimentalRawEvents"], false);
 
+    spec.mode = "supervised".into();
+    spec.thread_execution = true;
+    let body = codex_thread_body(&spec);
+    assert_eq!(body["approvalPolicy"], "never");
+    assert_eq!(body["sandbox"], "workspace-write");
+
     spec.mode = "full-access".into();
+    spec.thread_execution = false;
     let body = codex_thread_body(&spec);
     assert_eq!(body["approvalPolicy"], "never");
     assert_eq!(body["sandbox"], "danger-full-access");

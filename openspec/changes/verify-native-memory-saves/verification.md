@@ -25,3 +25,13 @@ Execution `6f2e63be-43d8-480a-a09f-91c36eedc510` on `term-01a2c066-39e4-75fd-b5e
 ## Public worker message
 
 Execution `2b21961a-d088-419b-bb59-f960a5fb19b1` confirmed that the worker maps the internal save failure to `database operation failed`. The current registry assertion incorrectly expects the internal string. The [entry removal comparison](../confirm-native-entry-removal/verification.md#storage-comparison-before-integration) includes the correction for the next registry run. The inner operation must still return its fixed save error.
+
+## Mounted scoped writes
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+The mounted store and registry checks passed persisted-row verification, rollback, private and shared source separation, denied foreign IDs and a session project change during approval. The Rust memory and memory-tool contracts are tracked separately.
+
+## Memory tool contract
+
+The [Rust memory tool contract](../../../.jait/artifacts/contract-parallel/run-ybfHhu/0-gateway_rust_memory_tools.log) passed all 11 cases. It covered save source and expiration, owner-scoped reminders and failed service calls that produce no later effects. The mounted registry and scoped storage checks above verified persisted-row equality and rollback for native chat.

@@ -1,0 +1,1 @@
+Set Cache-Control after resolving the owner-scoped detail lookup. Apply the same directive to both lookup outcomes so a shared cache cannot reuse a foreign miss. Leave writes and the common error helper unchanged. Test a restarted isolated gateway with two accounts and a deleted profile.

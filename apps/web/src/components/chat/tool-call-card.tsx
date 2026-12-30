@@ -4,7 +4,7 @@ import { coalesceQuestionCalls } from './user-question-calls'
 import { UserQuestionResult } from './user-question-result'
 import { EmailToolView } from '@/components/email/email-tool-view'
 import { MermaidToolResult } from './mermaid-tool-result'
-import { ImageViewerContent } from './image-viewer'
+import { ExpandableImage, ImageViewerContent } from './image-viewer'
 import { ChatImageConsent } from './chat-image-consent'
 import { memo, useCallback, useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from 'react'
 import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle, Code, Video } from 'lucide-react'
@@ -2789,19 +2789,14 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
   const isGif = /\.gif$/i.test(path ?? '')
   const [playing, setPlaying] = useState(false)
   const label = isGif ? 'Browser GIF' : 'Browser screenshot'
-  const [loaded, setLoaded] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [expanded, setExpanded] = useState(false)
   const [requested, setRequested] = useState(false)
   const source = getChatImageSource(path ? resolveChatImageUrl(path, getApiUrl(), sessionId) : null)
   const consentHost = requested ? undefined : source?.externalHost
   const { src, failed: fetchFailed } = useGatewayImage(consentHost ? null : source?.src ?? null)
 
-  useEffect(() => {
-    setLoaded(false)
-    setFailed(false)
-    setExpanded(false)
-  }, [src])
+  const unavailable = <div className="rounded bg-background p-2 text-muted-foreground">
+    {isGif ? 'GIF unavailable. Capture a new recording to try again.' : 'Screenshot unavailable. Capture a new screenshot to try again.'}
+  </div>
 
   return (
     <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
@@ -2811,42 +2806,18 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
           variant="outline"
           size="sm"
           disabled={!src}
-          onClick={() => {
-            setPlaying(!playing)
-            if (playing) setLoaded(false)
-          }}
+          onClick={() => setPlaying(!playing)}
         >
           {playing ? 'Stop GIF' : 'Play GIF'}
         </Button>
       ) : path && <div className="text-xs text-muted-foreground">Captured page</div>}
       {consentHost && <ChatImageConsent host={consentHost} onLoad={() => setRequested(true)} />}
       {src && (!isGif || playing) && (
-        <button type="button" aria-label={`Expand ${label.toLowerCase()}`} onClick={() => loaded && setExpanded(true)} className="group relative block w-full overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
-          <img
-            src={src}
-            alt={label}
-            referrerPolicy="no-referrer"
-            className="max-h-80 w-full cursor-pointer object-contain transition-opacity group-hover:opacity-80"
-            onLoad={() => { setLoaded(true); setFailed(false) }}
-            onError={() => { setLoaded(false); setFailed(true) }}
-          />
-          {loaded && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-              <span className="rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white">Click to expand</span>
-            </div>
-          )}
-        </button>
+        <ExpandableImage src={src} alt={label} triggerLabel={`Expand ${label.toLowerCase()}`} fallback={unavailable}
+          triggerClassName="w-full bg-background/90 ring-1 ring-inset ring-border/35"
+          className="max-h-80 w-full object-contain" />
       )}
-      {(!source || fetchFailed || failed) && (
-        <div className="rounded bg-background p-2 text-muted-foreground">
-          {isGif ? 'GIF unavailable. Capture a new recording to try again.' : 'Screenshot unavailable. Capture a new screenshot to try again.'}
-        </div>
-      )}
-      {src && expanded && (
-        <Dialog open onOpenChange={(open) => !open && setExpanded(false)}>
-          <ImageViewerContent src={src} alt={label} />
-        </Dialog>
-      )}
+      {(!source || fetchFailed) && unavailable}
     </div>
   )
 }
@@ -2859,8 +2830,6 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
  */
 function ImageView({ src, path, alt, caption }: { src?: string | null; path?: string | null; alt: string; caption?: string }) {
   const { sessionId } = useContext(SubAgentAuthContext)
-  const [loaded, setLoaded] = useState(false)
-  const [expanded, setExpanded] = useState(false)
   // An inline data URI can still arrive truncated when a very large chat forced
   // the gateway's deeper compaction passes. Remember which one failed so those
   // bytes get retried through the path route instead of showing a broken image.
@@ -2873,53 +2842,24 @@ function ImageView({ src, path, alt, caption }: { src?: string | null; path?: st
   const source = getChatImageSource(useInline ? trimmedSrc : pathSource)
   const consentHost = requested ? undefined : source?.externalHost
   const fetched = useGatewayImage(consentHost ? null : source?.src ?? null)
-  const failed = Boolean(source) && fetched.failed
-  const loading = Boolean(source) && !fetched.src && !failed
-  useEffect(() => {
-    setLoaded(false)
-    setExpanded(false)
-  }, [fetched.src])
+  const unavailable = <div className="rounded bg-background p-2 text-muted-foreground">
+    {fetched.failed
+      ? `Image unavailable. The gateway could not load ${trimmedPath || 'this image'}.`
+      : brokenSrc
+        ? 'Image could not be displayed. Its inline data was incomplete and no usable path was reported.'
+        : 'Image could not be displayed.'}
+  </div>
   return (
     <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
-      {caption && (
-        <div className="text-xs text-muted-foreground">{caption}</div>
-      )}
+      {caption && <div className="text-xs text-muted-foreground">{caption}</div>}
       {consentHost && <ChatImageConsent host={consentHost} onLoad={() => setRequested(true)} />}
-      {fetched.src ? (
-        <div className="group relative overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
-          <img
-            src={fetched.src}
-            alt={alt}
-            referrerPolicy="no-referrer"
-            className="max-h-80 w-full cursor-pointer object-contain transition-opacity group-hover:opacity-80"
-            onLoad={() => setLoaded(true)}
-            onError={() => {
-              setLoaded(false)
-              if (useInline && pathSource) setBrokenSrc(trimmedSrc)
-            }}
-            onClick={() => loaded && setExpanded(true)}
-          />
-          {loaded && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-              <span className="rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white">Click to expand</span>
-            </div>
-          )}
-        </div>
-      ) : null}
-      {!consentHost && !loading && (!fetched.src || !loaded) ? (
-        <div className="rounded bg-background p-2 text-muted-foreground">
-          {failed
-            ? `Image unavailable. The gateway could not load ${trimmedPath || 'this image'}.`
-            : brokenSrc
-              ? 'Image could not be displayed. Its inline data was incomplete and no usable path was reported.'
-              : 'Image could not be displayed.'}
-        </div>
-      ) : null}
-      {fetched.src && expanded && (
-        <Dialog open onOpenChange={(open) => !open && setExpanded(false)}>
-          <ImageViewerContent src={fetched.src} alt={alt} />
-        </Dialog>
+      {fetched.src && (
+        <ExpandableImage src={fetched.src} alt={alt} triggerLabel="Expand image" fallback={unavailable}
+          triggerClassName="w-full bg-background/90 ring-1 ring-inset ring-border/35"
+          className="max-h-80 w-full object-contain"
+          onError={() => { if (useInline && pathSource) setBrokenSrc(trimmedSrc) }} />
       )}
+      {(!source || fetched.failed) && unavailable}
     </div>
   )
 }
@@ -4609,6 +4549,10 @@ function ToolCallCardInner({
     : summary || (isActive ? 'Working' : 'Completed')
   let invocationLabel = isActive ? invocationLabels.running : invocationLabels.done
   if (call.status === 'error' && agentOperationLabels) invocationLabel = agentOperationLabels.failed
+  if (call.status === 'error' && displayTool === 'user.ask') {
+    invocationLabel = resultData?.status === 'timeout' ? 'Question expired'
+      : resultData?.status === 'cancelled' || /cancelled/i.test(call.result?.message ?? '') ? 'Question cancelled' : 'Question failed'
+  }
   if (call.status === 'error' && isBrowserAction(displayTool)) {
     invocationLabel = displayTool === 'browser.open' || displayTool === 'preview.open'
       ? 'Could not open browser'

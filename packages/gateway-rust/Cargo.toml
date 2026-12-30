@@ -7,6 +7,7 @@ members = [
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/messenger",
     "crates/node-command",
     "crates/prompts",
     "crates/providers",
@@ -20,6 +21,7 @@ default-members = [
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/messenger",
     "crates/node-command",
     "crates/prompts",
     "crates/providers",
@@ -65,6 +67,7 @@ jait-gateway-core = { path = "crates/core" }
 jait-gateway-db = { path = "crates/db" }
 jait-gateway-evaluation = { path = "crates/evaluation" }
 jait-gateway-execution = { path = "crates/execution" }
+jait-gateway-messenger = { path = "crates/messenger" }
 jait-gateway-node-command = { path = "crates/node-command" }
 jait-gateway-prompts = { path = "crates/prompts" }
 jait-gateway-providers = { path = "crates/providers" }

@@ -59,7 +59,10 @@ impl Review<'_> {
             })
             .await
             .unwrap();
-            assert_eq!(item["individualApproval"], true);
+            assert_eq!(
+                item["individualApproval"], true,
+                "expected individual approval for {name}"
+            );
             assert_ne!(item["canApproveForever"], true);
             assert_eq!(item["sessionId"], self.session);
             assert_eq!(item["toolName"], name);

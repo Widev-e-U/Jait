@@ -1,7 +1,5 @@
 import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
-import { ConsentQueue } from '@/components/consent'
 import { LoadingState } from '@/components/ui/loading-state'
-import { ThreadApprovalNotice } from './thread-approval-notice'
 import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
 import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 
@@ -173,11 +171,6 @@ export function ThreadsPage({
     const activity = await agentsApi.getThreadToolDetails(activeThreadId, call.detailsActivityId, signal)
     return resolveThreadToolDetails(call, activity)
   }, [activeThreadId])
-  const handleApprovalResponse = useCallback(async (requestId: string, approved: boolean) => {
-    if (!activeThreadId) throw new Error('No thread selected')
-    await agentsApi.approveToolCall(activeThreadId, requestId, approved)
-    await automation.refreshSelectedThread()
-  }, [activeThreadId, automation.refreshSelectedThread])
   const run = useRunWorkspace(activeThreadId, token, true)
   const threadRunning = automation.selectedThread?.status === 'running'
   const threadProvider = automation.selectedThread?.providerId as ProviderId | undefined
@@ -204,7 +197,6 @@ export function ThreadsPage({
   )
   const sharedRenderInputs = [
     threadProvider,
-    handleApprovalResponse,
     loadToolDetails,
     threadControlFingerprint,
     renderInlineSecretPrompt,
@@ -284,7 +276,6 @@ export function ThreadsPage({
           provider={threadProvider}
           threadControlThreads={managerThreads as unknown as Record<string, unknown>[]}
           renderInlineSecretPrompt={renderInlineSecretPrompt}
-          onApprovalResponse={handleApprovalResponse}
           onOpenPath={onOpenMessagePath}
           onOpenDiff={onChangedFileClick}
           onOpenMemorySource={onMemorySourceOpen}
@@ -382,7 +373,6 @@ export function ThreadsPage({
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />
                   )}
-                  <ConsentQueue compact merged thread sessionId={automation.selectedThread.id} />
                   {inlinePrompts}
                 </div>
                 <ErrorBoundary name="Thread composer" variant="section" resetKeys={[automation.selectedThread?.id, inputVersion]}>
@@ -538,7 +528,6 @@ export function ThreadsPage({
                 </Button>
               </TooltipHint>
             </div>
-            <div className="px-3 py-1"><ThreadApprovalNotice /></div>
             {managerThreads.length === 0 ? (
               automation.loading ? <LoadingState label="Loading threads…" /> : (
                 <div className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">No threads yet</div>

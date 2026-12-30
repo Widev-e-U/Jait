@@ -50,6 +50,10 @@ test('browser recording GIF plays and can stop in the tool card', async ({ page 
     await page.waitForTimeout(650) // Capture the demo after its menu enters.
     await page.screenshot({ path: screenshot })
   }
+  await page.getByRole('button', { name: 'Expand browser GIF' }).click()
+  await expect(page.getByRole('dialog', { name: 'Browser GIF' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button', { name: 'Stop GIF' }).click()
   await expect(image).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Play GIF' })).toBeVisible()
@@ -127,28 +131,62 @@ test('blob URLs are released and remote screenshots wait for consent', async ({ 
   await expect.poll(() => page.evaluate(() => (window as any).revokedImages)).toContain(last)
 })
 
-test('screenshots and project GIFs embedded in markdown use authenticated images and links', async ({ page }) => {
-  let servedGif = false
-  await page.route('**/api/browser/screenshot?**', async (route) => {
+test('Markdown previews reuse authenticated screenshots and GIFs in the viewer', async ({ page, context }) => {
+  const paths: string[] = []
+  const downloads: string[] = []
+  await page.route('**/api/project/download?**', route => {
+    downloads.push(route.request().url())
+    return route.fulfill({ contentType: 'image/png', body: PNG })
+  })
+  await page.route('**/api/browser/screenshot?**', route => {
     const request = route.request()
     expect(request.headers().authorization).toBe('Bearer screenshot-test-token')
     const params = new URL(request.url()).searchParams
     expect(params.get('sessionId')).toBe('screenshot-chat')
-    if (params.get('path') === '.jait/artifacts/interaction.gif') {
-      servedGif = true
-      await route.fulfill({ contentType: 'image/gif', body: GIF })
-      return
-    }
-    await route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
+    const path = params.get('path')!
+    paths.push(path)
+    return route.fulfill(path.endsWith('.gif')
+      ? { contentType: 'image/gif', body: GIF }
+      : { contentType: 'image/png', body: PNG })
   })
   await page.goto(`${FIXTURE}?markdown`, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
-  for (const name of ['Markdown screenshot', 'Legacy screenshot', 'Interaction']) {
-    const image = page.getByRole('img', { name })
-    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
-    await expect(image.locator('..')).toHaveAttribute('href', /^blob:/)
+  for (const name of ['Markdown screenshot', 'Legacy screenshot', 'Interaction', 'Linked preview']) {
+    const trigger = page.getByRole('button', { name: `Expand image ${name}` })
+    await expect(trigger).toBeEnabled()
+    const image = trigger.getByRole('img', { name })
+    const src = await image.getAttribute('src')
+    expect(src).toMatch(/^blob:/)
+    if (name === 'Legacy screenshot') await trigger.press('Enter')
+    else await image.click()
+    const dialog = page.getByRole('dialog', { name })
+    await expect(dialog.getByRole('img', { name })).toHaveAttribute('src', src!)
+    await expect(dialog.getByLabel('Image zoom')).toHaveText('100%')
+    await dialog.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(dialog.getByLabel('Image zoom')).toHaveText('150%')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toBeFocused()
   }
-  expect(servedGif).toBe(true)
+  expect(context.pages()).toHaveLength(1)
+  expect(downloads).toEqual([])
+  await expect(page.getByRole('link', { name: 'Download linked.png' })).toBeVisible()
+  expect(paths.sort()).toEqual([
+    '/project/.jait/shots/browser-test.png', '/project/.jait/shots/markdown.png',
+    '.jait/artifacts/interaction.gif', '.jait/shots/legacy.png', '.jait/shots/linked.png',
+  ].sort())
+})
+
+test('failed Markdown images leave no active viewer controls', async ({ page }) => {
+  await page.route('**/api/browser/screenshot?**', route =>
+    route.request().url().includes('markdown.png')
+      ? route.fulfill({ contentType: 'image/png', body: 'broken image data' })
+      : route.fulfill({ status: 404, body: 'missing' }))
+  await page.goto(`${FIXTURE}?markdown`, { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
+  await expect(page.getByText('image unavailable', { exact: true })).toHaveCount(4)
+  await expect(page.getByRole('button', { name: /^Expand image/ })).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('markdown contacts only the image host the user chooses', async ({ page }) => {
@@ -174,7 +212,26 @@ test('markdown contacts only the image host the user chooses', async ({ page }) 
   await button.click()
   const image = page.getByRole('img', { name: 'Architecture diagram' })
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await image.click()
+  const dialog = page.getByRole('dialog', { name: 'Architecture diagram' })
+  const expanded = dialog.getByRole('img')
+  await expect(expanded).toHaveAttribute('src', 'https://external.test/sample.png')
+  await dialog.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(expanded).toHaveCSS('transform', 'matrix(1.5, 0, 0, 1.5, 0, 0)')
+  // Simulate the last chunk arriving while the reader has the dialog open.
+  await page.getByText('Finish reply', { exact: true }).dispatchEvent('click')
+  await expect(page.getByText('Reply complete.', { exact: true })).toBeAttached()
+  await expect(dialog.getByLabel('Image zoom')).toHaveText('150%')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(image).toHaveCSS('transform', 'none')
+  await image.click()
+  await expect(dialog.getByLabel('Image zoom')).toHaveText('100%')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await expect(otherButton).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', 'https://reference.test/docs')
+  await expect(page.locator('a button')).toHaveCount(0)
   expect(requested).toEqual(['https://external.test/sample.png'])
 
   await page.getByRole('button', { name: 'Update image URL' }).focus()

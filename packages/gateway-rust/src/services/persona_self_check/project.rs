@@ -166,6 +166,37 @@ fn current_assignments(
     }))
 }
 
+fn recent_owner_messages(
+    db: &Connection,
+    room: &str,
+    owner: &str,
+    agent: &str,
+) -> rusqlite::Result<Vec<Value>> {
+    let mut statement = db.prepare(
+        "SELECT m.data FROM team_room_messages m
+         JOIN team_rooms r ON r.id=m.room_id AND r.user_id=?1
+         WHERE r.id=?2 AND CASE WHEN json_valid(m.data) THEN
+           json_extract(m.data,'$.roomId')=r.id AND json_extract(m.data,'$.id')=m.id
+           AND json_extract(m.data,'$.sender.kind')='user'
+           AND json_extract(m.data,'$.sender.id')=?1
+           AND json_type(m.data,'$.recipientIds')='array'
+           AND ?3 IN (SELECT value FROM json_each(m.data,'$.recipientIds'))
+         END
+         ORDER BY m.rowid DESC LIMIT 6",
+    )?;
+    statement
+        .query_map(params![owner, room, agent], |row| {
+            let data = row.get::<_, String>(0)?;
+            let message: Value = serde_json::from_str(&data).unwrap_or_default();
+            Ok(json!({
+                "kind": message["kind"],
+                "at": message["createdAt"],
+                "text": excerpt(&message["content"], 350),
+            }))
+        })?
+        .collect()
+}
+
 pub(super) fn project_check(
     db: &Connection,
     owner: &str,
@@ -318,6 +349,7 @@ pub(super) fn project_check(
         "currentAssignments":outcomes,
         "teamGoal":{"revision":goal["revision"],"description":excerpt(&goal["description"], 900),"status":"active"},
         "ownOpenMilestones":assigned,
+        "recentOwnerMessages":recent_owner_messages(db, &room.id, owner, agent)?,
         "adaptiveRules":redact_text(rules).chars().take(2500).collect::<String>(),
         "sourceReviewOnly":assigned.is_empty(),
     });
@@ -678,6 +710,11 @@ pub(super) mod tests {
             .store(&db, "u", "room", "message")
             .unwrap();
         assert_eq!(current().mode(), "full-access");
+        db.execute_batch("SAVEPOINT interrupted; UPDATE agent_threads SET error=NULL")
+            .unwrap();
+        assert_eq!(current().mode(), "supervised");
+        db.execute_batch("ROLLBACK TO interrupted; RELEASE interrupted")
+            .unwrap();
         let check = record(&db);
         let grant = team_handoff_authority::for_thread(&db, "u", "check")
             .unwrap()
@@ -968,6 +1005,28 @@ pub(super) mod tests {
             assert!(check.assigned_check().is_none());
             assert!(!check.matches_start("check", Some("muse-code-local"), None));
         }
+    }
+
+    #[test]
+    fn project_decision_only_sees_owner_history_addressed_to_the_agent() {
+        let db = fixture();
+        db.execute_batch(
+            r#"INSERT INTO team_room_messages VALUES
+                ('owner-note','room','owned','{"id":"owner-note","roomId":"room","sender":{"kind":"user","id":"u"},"kind":"discussion","recipientIds":["a"],"content":"Verify the release counter before reporting"}'),
+                ('other-agent-note','room','other-agent','{"id":"other-agent-note","roomId":"room","sender":{"kind":"user","id":"u"},"kind":"discussion","recipientIds":["lead"],"content":"Unrelated work"}'),
+                ('other-user-note','room','other-user','{"id":"other-user-note","roomId":"room","sender":{"kind":"user","id":"other"},"kind":"discussion","recipientIds":["a"],"content":"Foreign owner note"}');
+                UPDATE persona_agents SET data = json_set(data, '$.tasks', json('[{"name":"Private morning briefing"}]')) WHERE id='a';"#,
+        )
+        .unwrap();
+        let check = snapshot(&db).unwrap();
+        assert!(
+            check
+                .state
+                .contains("Verify the release counter before reporting")
+        );
+        assert!(!check.state.contains("Unrelated work"));
+        assert!(!check.state.contains("Foreign owner note"));
+        assert!(!check.state.contains("Private morning briefing"));
     }
 
     #[test]

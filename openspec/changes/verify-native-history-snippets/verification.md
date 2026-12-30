@@ -15,3 +15,13 @@ Execution `0e337997-da2e-4c02-b7e9-dc5cc15000b6` detected concurrent changes bef
 ## Applied search checks
 
 Inspections `8dbb7eea-fd77-4ddb-aa53-fd3289fbd88f`, `463a55d0-a187-4550-88fd-69bb97ebbc56`, `e14b494d-3725-4908-8ecc-fe380942b4c3` and `aab1b279-8b29-4f3e-8c1b-ac56d38da455` identified a further concurrent change to personal chat consent handling. The search patch does not touch that code. Execution `a5123d36-8ffb-4c40-9edd-ddbb9a5c0a28` on `term-01a2c1c6-072b-7dc8-9580-753a0b31b06d` verified the patch digest, applied the two files, checked reverse applicability, whitespace and formatting and verified [the applied inputs](../../../.jait/artifacts/bible-snippets-01a2bd25/live.sha256). The [applied search comparison](../../../.jait/artifacts/bible-snippets-01a2bd25/live.log) passed. This probe uses the real service with a local adapter and cached dependencies. Gateway registration and contracts remain separate checks.
+
+## Mounted search
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+The current-index-source test passed through the native history registry. It rejected stale previews and preserved valid matches under the configured result limits. The Rust history and conversation contracts are tracked separately.
+
+## History contract
+
+The [direct Rust history suite](../../../.jait/artifacts/bible-acp-edit-01a2bd25/owner-profile-history-contracts.log) passed all 16 cases. It verified owner, Thread and session filters, indexed result ordering, insert/update/delete effects and preview boundaries. The mounted registry case above covers stale message and Thread sources. Other suites in the same execution had separate failures.

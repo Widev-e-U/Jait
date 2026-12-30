@@ -1,0 +1,1 @@
+Apply the cache directive to the successful list response after authenticated lookup. Leave service operations and error paths intact. Compare empty and populated lists using in-memory TypeScript route injection and the isolated Rust binary with mock GitHub. Require unchanged owner scoping and list contents.

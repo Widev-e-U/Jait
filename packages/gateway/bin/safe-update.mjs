@@ -13,7 +13,7 @@ export async function run(command, args, options = {}) {
   return exec(command, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024, ...options });
 }
 
-export async function validatePackage(root, runCommand = run) {
+export async function validatePackageFiles(root) {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   if (pkg.name !== "@jait/gateway" || !/^\d+\.\d+\.\d+/.test(pkg.version)) {
     throw new Error("Invalid staged gateway package");
@@ -27,6 +27,11 @@ export async function validatePackage(root, runCommand = run) {
     const dependencyPackage = JSON.parse(await readFile(join(root, "node_modules", dependency, "package.json"), "utf8"));
     if (dependencyPackage.name !== dependency) throw new Error(`Invalid installed dependency: ${dependency}`);
   }
+  return pkg.version;
+}
+
+export async function validatePackage(root, runCommand = run) {
+  const version = await validatePackageFiles(root);
   await runCommand(process.execPath, ["--check", join(root, "dist/index.js")]);
   await runCommand(process.execPath, [join(root, "bin/jait.mjs"), "--version"], { timeout: 30_000 });
   // --check and --version never link the gateway's imports. Load the real
@@ -36,7 +41,7 @@ export async function validatePackage(root, runCommand = run) {
     `process.env.__JAIT_CLI = "1"; await import(${JSON.stringify(pathToFileURL(resolve(root, "dist/index.js")).href)}); process.exit(0);`], {
     timeout: 30_000,
   });
-  return pkg.version;
+  return version;
 }
 
 export async function prepareUpdate({ live = resolve(dirname(modulePath), ".."), version = "latest", runCommand = run } = {}) {

@@ -1,6 +1,6 @@
 //! Thread turns through the production binary: send, steer, approve, stop and interrupt. The
-//! owner's OpenAI-compatible model asks for a consent-gated file write, so a turn waits for a
-//! decision before it changes anything. Chat sends that arrive during a turn are queued, and the
+//! owner's OpenAI-compatible model can write files within a thread's project. Supervised chats
+//! wait for approval before writing. Chat sends that arrive during a turn are queued, and the
 //! queue starts once the turn ends or the owner writes it while the session is idle.
 use futures_util::StreamExt;
 use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
@@ -14,6 +14,7 @@ use std::{
 };
 
 const WAIT: Duration = Duration::from_secs(20);
+const HELD_THREAD_PROMPT: &str = "start the note after the provider gate";
 
 struct Gateway {
     child: Child,
@@ -62,6 +63,11 @@ impl Gateway {
         let mut child = Command::new(binary)
             .env_clear()
             .env("HOME", directory)
+            // Keep private provider workspaces outside the simulated project.
+            .env(
+                "TMPDIR",
+                directory.parent().expect("fixture disposable root"),
+            )
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
@@ -121,6 +127,15 @@ struct Model {
 }
 
 impl Model {
+    fn gated() -> (Self, Arc<ModelTurnGate>) {
+        let gate = Arc::new(ModelTurnGate::default());
+        let model = Self {
+            turn_gate: Some(gate.clone()),
+            ..Self::default()
+        };
+        (model, gate)
+    }
+
     /// Every tool message the model has been sent, so a tool that did not run shows its result.
     fn tool_results(&self) -> Value {
         let requests = self.requests.lock().unwrap();
@@ -272,7 +287,7 @@ fn text_event(text: &str) -> Value {
     json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]})
 }
 
-/// Asks for the consent-gated `file_write` tool on `thread-note.txt`.
+/// Asks for the `file_write` tool on `thread-note.txt`.
 fn tool_call_event() -> Value {
     tool_call_for(
         "call_1",
@@ -330,7 +345,10 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
                 if let Some(gate) = &model.turn_gate
                     && body["messages"].as_array().and_then(|messages| messages.last())
                         .and_then(|message| message["content"].as_str())
-                        .is_some_and(|content| content.contains("wait for the goal change"))
+                        .is_some_and(|content| {
+                        content.contains("wait for the goal change")
+                            || content == HELD_THREAD_PROMPT
+                    })
                 {
                     gate.received.notify_one();
                     gate.release.notified().await;
@@ -1373,16 +1391,15 @@ async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_throug
     assert_eq!(session_wait_snapshot(&mut waits).await, json!([]));
 
     // A tool waiting for consent raises "Waiting for approval" on its chat.
-    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
-    let (status, body) = post_json(
-        &client,
-        base,
-        &owner,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"content":"start the note","runtimeMode":"supervised"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
     let required = owner_socket.until("consent.required", WAIT).await.unwrap();
     let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
     let consent_wait = json!({
@@ -1417,7 +1434,12 @@ async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_throug
         cleared["payload"],
         json!({"sessionId": session, "waits": []})
     );
-    wait_for_status(&client, base, &owner, &thread, "completed").await;
+    assert_eq!(
+        stream_events(&response.text().await.unwrap())
+            .last()
+            .unwrap()["type"],
+        "done"
+    );
 
     // A `user.ask` question raises "Waiting for your answer" with the first question.
     let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
@@ -1443,6 +1465,15 @@ async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_throug
             "label": "Waiting for your answer", "detail": "Which color?", "blocking": true,
         }]})
     );
+    let (status, runtime) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/runtime"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200, "{runtime}");
+    assert_eq!(runtime["state"], "running", "{runtime}");
+    assert!(runtime["startedAt"].is_string(), "{runtime}");
     let (status, body) = post_json(
         &client,
         base,
@@ -1487,18 +1518,25 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     let mut desktop = WsClient::connect(base, &format!("{owner}&surface=desktop")).await;
     let mut stranger_socket = WsClient::connect(base, &stranger).await;
 
-    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
-    let (status, body) = post_json(
-        &client,
-        base,
-        &owner,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let on_web = web.until("attention.raised", WAIT).await.unwrap();
-    let on_desktop = desktop.until("attention.raised", WAIT).await.unwrap();
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "sessionId":session,"content":"start the note","runtimeMode":"supervised"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let on_web = web
+        .until("attention.raised", WAIT)
+        .await
+        .expect("supervised Chat raises approval attention on web");
+    let on_desktop = desktop
+        .until("attention.raised", WAIT)
+        .await
+        .expect("supervised Chat raises approval attention on Desktop");
     let consent_id = on_web["payload"]["requestId"].as_str().unwrap().to_owned();
     let key = format!("consent:{consent_id}");
     for raised in [&on_web, &on_desktop] {
@@ -1568,7 +1606,7 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
         .await
         .unwrap();
     let deliveries = snapshot["payload"]["deliveries"].as_array().unwrap();
-    // The thread can complete before reconnect and publish its own notification.
+    // Chat completion can also publish a notification before reconnect.
     let mut receipts = deliveries.iter().filter(|entry| entry["id"] == key);
     let receipt = receipts
         .next()
@@ -1576,7 +1614,12 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     assert!(receipts.next().is_none(), "duplicate consent receipt");
     assert!(receipt["createdAt"].is_number());
     assert_eq!(receipt.as_object().unwrap().len(), 2);
-    wait_for_status(&client, base, &owner, &thread, "completed").await;
+    let turn = stream_events(&response.text().await.unwrap());
+    assert_eq!(turn.last().unwrap()["type"], "done", "{turn:?}");
+    assert_eq!(
+        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
+        "from thread\n"
+    );
 
     let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
     let (status, body) = post_json(
@@ -1591,7 +1634,13 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     let raised = web.until("attention.raised", WAIT).await.unwrap();
     let item = &raised["payload"];
     let question_id = item["requestId"].as_str().unwrap().to_owned();
-    assert_eq!(item["key"], format!("question:{question_id}"));
+    let question_key = format!("question:{question_id}");
+    assert_eq!(item["key"], question_key);
+    let desktop_question = desktop.until("attention.raised", WAIT).await.unwrap();
+    assert_eq!(desktop_question["payload"]["key"], question_key);
+    assert_eq!(desktop_question["sessionId"], session);
+    assert_eq!(item["native"], false);
+    assert_eq!(desktop_question["payload"]["native"], true);
     assert_eq!(item["kind"], "question");
     assert_eq!(item["sessionId"], session);
     assert_eq!(item["body"], "Which color?");
@@ -1608,9 +1657,11 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let cleared = web.until("attention.cleared", WAIT).await.unwrap();
-    assert_eq!(cleared["payload"]["key"], format!("question:{question_id}"));
-    assert_eq!(cleared["payload"]["reason"], "answered");
+    for socket in [&mut web, &mut desktop] {
+        let cleared = socket.until("attention.cleared", WAIT).await.unwrap();
+        assert_eq!(cleared["payload"]["key"], question_key);
+        assert_eq!(cleared["payload"]["reason"], "answered");
+    }
     wait_for_status(&client, base, &owner, &thread, "completed").await;
 
     let leaked = stranger_socket
@@ -1618,6 +1669,7 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
             event["type"]
                 .as_str()
                 .is_some_and(|kind| kind.starts_with("attention."))
+                || (event["type"] == "notification.cleared" && event["payload"]["id"] == key)
         })
         .await;
     assert!(
@@ -1634,7 +1686,7 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
 }
 
 #[tokio::test]
-async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
+async fn thread_turn_writes_without_approval_through_the_binary() {
     let model = Model::default();
     let (model_base, model_task) = serve_model(model.clone()).await;
     let gateway = Gateway::start();
@@ -1677,55 +1729,7 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         started["payload"]["event"],
         json!({"type":"tool.start","sessionId":session,"tool":"file.write","callId":"call_1","args":args})
     );
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("the owner's socket receives the consent prompt");
-    assert_eq!(required["payload"]["toolName"], "file.write", "{required}");
-    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(
-        thread_json(&client, &base, &token, &thread).await["status"],
-        "running"
-    );
-    let (status, runtime) = send_json(
-        client
-            .get(format!("{base}/api/threads/{thread}/runtime"))
-            .bearer_auth(&token),
-    )
-    .await;
-    assert_eq!(status, 200);
-    let started_at = &user_activity["payload"]["activity"]["createdAt"];
-    assert!(started_at.is_string());
-    assert_eq!(
-        runtime,
-        json!({"running":true,"startedAt":started_at,"state":"waiting"})
-    );
-
-    let (status, activities) = send_json(
-        client
-            .get(format!("{base}/api/threads/{thread}/activities"))
-            .bearer_auth(&token),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert!(
-        activities["activities"]
-            .as_array()
-            .unwrap()
-            .contains(&started["payload"]["activity"])
-    );
-
-    // While the turn waits for consent, the thread is running and another message is refused.
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/threads/{thread}/send"),
-        json!({"message": "follow up please"}),
-    )
-    .await;
-    assert_eq!(status, 409, "{body}");
-    assert_eq!(body["error"], "A turn is already in progress");
+    assert!(user_activity["payload"]["activity"]["createdAt"].is_string());
 
     // The approve route validates its body and refuses approval for native turns, as Node does.
     let (status, body) = post_json(
@@ -1742,7 +1746,7 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         &base,
         &token,
         "/api/threads/nope/approve",
-        json!({"requestId": consent_id, "approved": true}),
+        json!({"requestId": "unavailable", "approved": true}),
     )
     .await;
     assert_eq!(status, 404, "{body}");
@@ -1751,36 +1755,10 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         &base,
         &token,
         &format!("/api/threads/{thread}/approve"),
-        json!({"requestId": consent_id, "approved": true}),
+        json!({"requestId": "unavailable", "approved": true}),
     )
     .await;
     assert_eq!(status, 409, "{body}");
-    assert_eq!(
-        body["error"],
-        "Thread approval is not supported by this provider"
-    );
-    assert_eq!(
-        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
-        "original\n",
-        "the write must wait for consent"
-    );
-
-    // Approving the consent request runs the write, then the turn answers and completes.
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let resolved = ws
-        .until("consent.resolved", WAIT)
-        .await
-        .expect("the owner's socket receives the decision");
-    assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
-    assert_eq!(resolved["payload"]["approved"], true, "{resolved}");
     let completed = ws.activities_before_status(&thread, "completed").await;
     assert_eq!(completed.len(), 3, "{completed:?}");
     assert_eq!(completed[2]["event"]["type"], "turn.completed");
@@ -1804,10 +1782,18 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
             .is_empty()
     );
     wait_for_status(&client, &base, &token, &thread, "completed").await;
+    let (status, pending) = send_json(
+        client
+            .get(format!("{base}/api/consent/pending"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{pending}");
+    assert_eq!(pending["requests"], json!([]), "{pending}");
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
         "from thread\n",
-        "the approved write did not run; tool results: {}",
+        "the write did not run; tool results: {}",
         model.tool_results()
     );
     assert!(
@@ -1823,7 +1809,7 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
                 .and_then(|messages| messages.last())
                 .is_some_and(|last| last["role"] == "tool")
         }),
-        "the approved write's result must reach the model"
+        "the write's result must reach the model"
     );
 
     let (status, runtime) = send_json(
@@ -2133,72 +2119,67 @@ async fn failed_thread_turn_persists_public_error_before_broadcasting_status() {
     model_task.abort();
 }
 
+async fn start_held_thread(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    thread: &str,
+    gate: &ModelTurnGate,
+) {
+    let (status, body) = post_json(
+        client,
+        base,
+        token,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message":HELD_THREAD_PROMPT}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    tokio::time::timeout(WAIT, gate.received.notified())
+        .await
+        .expect("the provider received the thread prompt");
+}
+
 #[tokio::test]
-async fn thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary() {
-    let model = Model::default();
-    let (model_base, model_task) = serve_model(model.clone()).await;
+async fn thread_steer_replaces_an_in_progress_turn_through_the_binary() {
+    let (model, gate) = Model::gated();
+    let (model_base, model_task) = serve_model(model).await;
     let gateway = Gateway::start();
     let client = client();
     let base = gateway.base.clone();
     let token = register(&client, &base).await;
     configure_model(&client, &base, &token, &model_base).await;
     let (thread, session) = new_thread(&client, &base, &token, &gateway.directory).await;
-    let mut ws = WsClient::connect(&base, &token).await;
+    start_held_thread(&client, &base, &token, &thread, &gate).await;
 
     let (status, body) = post_json(
         &client,
         &base,
         &token,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
+        &format!("/api/threads/{thread}/send"),
+        json!({"message":"follow up please"}),
     )
     .await;
-    assert_eq!(status, 200, "{body}");
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("the owner's socket receives the consent prompt");
-    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "A turn is already in progress");
 
-    // Steering stops the turn that waits for consent and starts a new one with the message.
     let (status, body) = post_json(
         &client,
         &base,
         &token,
         &format!("/api/threads/{thread}/steer"),
-        json!({"message": "steer please"}),
+        json!({"message":"steer please"}),
     )
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["steered"], true, "{body}");
+    gate.release.notify_one();
     wait_for_status(&client, &base, &token, &thread, "completed").await;
     assert!(
         session_messages(&client, &base, &token, &session)
             .await
             .contains("Steered answer.")
     );
-
-    // The steered-away request is no longer open, so no stale prompt remains.
-    let (status, pending) = send_json(
-        client
-            .get(format!("{base}/api/consent/pending"))
-            .bearer_auth(&token),
-    )
-    .await;
-    assert_eq!(status, 200, "{pending}");
-    assert_eq!(pending["requests"], json!([]), "{pending}");
-
-    // Approving the steered-away request cannot run its write.
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_ne!(status, 200, "{body}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
         "original\n",
@@ -2253,13 +2234,11 @@ async fn thread_stop_and_interrupt_match_the_node_contract_through_the_binary() 
     wait_for_status(&client, &base, &token, &thread, "interrupted").await;
 }
 
-/// Stopping a native turn that waits for consent interrupts it. The owner's socket hears the
-/// interruption, no completed or error status follows, and approving the stale consent request
-/// cannot run its write.
+/// Stopping a turn interrupts pending provider work and prevents a late write or completion.
 #[tokio::test]
-async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write() {
-    let model = Model::default();
-    let (model_base, model_task) = serve_model(model.clone()).await;
+async fn thread_stop_cancels_pending_provider_work_through_the_binary() {
+    let (model, gate) = Model::gated();
+    let (model_base, model_task) = serve_model(model).await;
     let gateway = Gateway::start();
     let client = client();
     let base = gateway.base.clone();
@@ -2267,28 +2246,14 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
     configure_model(&client, &base, &token, &model_base).await;
     let (thread, _session) = new_thread(&client, &base, &token, &gateway.directory).await;
     let mut ws = WsClient::connect(&base, &token).await;
+    start_held_thread(&client, &base, &token, &thread, &gate).await;
 
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
     let running = ws
         .until("thread.status", WAIT)
         .await
         .expect("the owner's socket hears the turn start");
     assert_eq!(running["payload"]["status"], "running", "{running}");
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("the owner's socket receives the consent prompt");
-    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
 
-    // Stop answers once the stopped turn has released its session.
     let (status, body) = post_json(
         &client,
         &base,
@@ -2299,36 +2264,12 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["ok"], true, "{body}");
-    // Cancellation finalizes off the turn's worker. The same socket must deliver
-    // both events regardless of which producer wins the race.
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let mut interrupted = None;
-    let mut resolved = None;
-    while interrupted.is_none() || resolved.is_none() {
-        let Some(message) = ws
-            .next(
-                deadline.saturating_duration_since(tokio::time::Instant::now()),
-                "thread.status and consent.resolved after stop",
-            )
-            .await
-        else {
-            break;
-        };
-        match message["type"].as_str() {
-            Some("thread.status") => interrupted = Some(message),
-            Some("consent.resolved") => resolved = Some(message),
-            Some("thread.activity") => {
-                let activity = &message["payload"]["activity"];
-                assert_ne!(activity["payload"]["role"], "assistant");
-                assert!(!matches!(
-                    activity["kind"].as_str(),
-                    Some("tool.result" | "tool.error")
-                ));
-            }
-            _ => {}
-        }
-    }
-    let interrupted = interrupted.expect("the owner's socket hears the stop");
+    gate.release.notify_one();
+
+    let interrupted = ws
+        .until("thread.status", WAIT)
+        .await
+        .expect("the owner's socket hears the stop");
     assert_eq!(interrupted["payload"]["threadId"], thread.as_str());
     assert_eq!(
         interrupted["payload"]["status"], "interrupted",
@@ -2337,27 +2278,6 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
     assert_eq!(
         interrupted["payload"]["thread"]["status"], "interrupted",
         "{interrupted}"
-    );
-    let resolved = resolved.expect("the same socket receives the cancelled consent decision");
-    assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
-    assert_eq!(resolved["payload"]["approved"], false);
-    wait_for_status(&client, &base, &token, &thread, "interrupted").await;
-
-    // Approving the stale request cannot run its write.
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_ne!(status, 200, "{body}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
-        "original\n",
-        "a stopped turn's write must never run"
     );
 
     // The stopped turn must not publish a completed outcome or an assistant message.
@@ -2412,12 +2332,14 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
         thread_json(&client, &base, &token, &thread).await["status"],
         "interrupted"
     );
+    assert_eq!(
+        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
+        "original\n",
+        "a stopped turn's write must never run"
+    );
     model_task.abort();
 }
 
-/// File tools in a native thread: an approved write creates a file in a directory that does not
-/// exist yet, and a read of a denied secret path completes without consent and never returns the
-/// file's contents to the model.
 #[tokio::test]
 async fn explicit_ask_mode_only_advertises_and_executes_read_only_tools() {
     let model = Model::default();
@@ -2464,6 +2386,7 @@ async fn explicit_ask_mode_only_advertises_and_executes_read_only_tools() {
     model_task.abort();
 }
 
+/// A thread can create a project file and is denied access to protected paths.
 #[tokio::test]
 async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary() {
     let model = Model::default();
@@ -2487,30 +2410,11 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("the owner's socket receives the consent prompt");
-    assert_eq!(required["payload"]["toolName"], "file.write", "{required}");
-    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
-    assert!(
-        !gateway.directory.join("notes").exists(),
-        "the create must wait for consent"
-    );
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
     wait_for_status(&client, &base, &token, &thread, "completed").await;
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("notes/report.md")).unwrap(),
         "report from thread\n",
-        "the approved create did not run; tool results: {}",
+        "the create did not run; tool results: {}",
         model.tool_results()
     );
 
@@ -2564,9 +2468,8 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     model_task.abort();
 }
 
-/// Starts `message` as a turn of `thread`, approves the `terminal.run` it asks for, and returns
-/// the claim the owner's socket receives on `terminal.execution`.
-async fn approved_terminal_claim(
+/// Starts a thread turn and returns its terminal claim without approving a tool.
+async fn thread_terminal_claim(
     client: &reqwest::Client,
     base: &str,
     token: &str,
@@ -2584,37 +2487,19 @@ async fn approved_terminal_claim(
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("the command waits for the owner's consent");
-    assert_eq!(
-        required["payload"]["toolName"], "terminal.run",
-        "{required}"
-    );
-    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
-    let (status, body) = post_json(
-        client,
-        base,
-        token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
     ws.until("terminal.execution", WAIT)
         .await
         .expect("the claim is pushed while the command runs")
 }
 
-/// Chat `terminal.run` runs in a real terminal the owner can watch, as in Node. Before the command
+/// Thread `terminal.run` runs in a real terminal the owner can watch, as in Node. Before the command
 /// reaches the PTY the owner's sockets get a `terminal.execution` claim with the terminal id and
 /// the output offset the tool card attaches at, then the completion with the end offset, and that
 /// slice replays exactly the command's output. The next command reuses the session's shell. A
 /// stopped turn kills the running job and releases the terminal with `execution: null`. Another
 /// account hears none of it.
 #[tokio::test]
-async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary() {
+async fn thread_terminal_run_without_approval_announces_executions_through_the_binary() {
     let model = Model::default();
     let (model_base, model_task) = serve_model(model.clone()).await;
     let gateway = Gateway::start();
@@ -2627,7 +2512,7 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
     let mut ws = WsClient::connect(&base, &owner).await;
     let mut stranger_ws = WsClient::connect(&base, &stranger).await;
 
-    let claim = approved_terminal_claim(
+    let claim = thread_terminal_claim(
         &client,
         &base,
         &owner,
@@ -2706,7 +2591,7 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
     );
 
     // The next command reuses the session's shell, so the variable is still set.
-    let claim = approved_terminal_claim(
+    let claim = thread_terminal_claim(
         &client,
         &base,
         &owner,
@@ -2717,12 +2602,28 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
     )
     .await;
     assert_eq!(claim["payload"]["terminalId"], terminal.as_str(), "{claim}");
+    let execution = &claim["payload"]["execution"];
+    assert_eq!(execution["command"], TERMINAL_SECOND_COMMAND, "{claim}");
+    assert!(execution["completedAt"].is_null(), "{claim}");
+    let done = ws
+        .until("terminal.execution", WAIT)
+        .await
+        .expect("the second command completion is pushed");
+    assert_eq!(done["payload"]["terminalId"], terminal.as_str(), "{done}");
+    assert_eq!(
+        done["payload"]["execution"]["actionId"], execution["actionId"],
+        "{done}"
+    );
+    assert!(
+        done["payload"]["execution"]["completedAt"].is_string(),
+        "{done}"
+    );
     wait_for_status(&client, &base, &owner, &thread, "completed").await;
     let results = model.tool_results().to_string();
     assert!(results.contains("again-kept-42"), "{results}");
 
     // Stopping the turn kills the job and releases the terminal.
-    let claim = approved_terminal_claim(
+    let claim = thread_terminal_claim(
         &client,
         &base,
         &owner,
@@ -2733,6 +2634,14 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
     )
     .await;
     assert_eq!(claim["payload"]["terminalId"], terminal.as_str(), "{claim}");
+    assert_eq!(
+        claim["payload"]["execution"]["command"], TERMINAL_SLEEP_COMMAND,
+        "{claim}"
+    );
+    assert!(
+        claim["payload"]["execution"]["completedAt"].is_null(),
+        "{claim}"
+    );
     let deadline = tokio::time::Instant::now() + WAIT;
     while !sleeper_running() {
         assert!(
@@ -2796,7 +2705,7 @@ async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_b
     let mut ws = WsClient::connect(&base, &owner).await;
     let mut stranger_ws = WsClient::connect(&base, &stranger).await;
 
-    approved_terminal_claim(
+    thread_terminal_claim(
         &client,
         &base,
         &owner,
@@ -2821,7 +2730,13 @@ async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_b
     let id = request["id"].as_str().expect("request id").to_owned();
 
     // The pending request is listed for the owner only, and a stranger cannot answer it.
-    let (status, listed) = send_json(
+    let private_list = |request: reqwest::RequestBuilder| async move {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let status = response.status().as_u16();
+        (status, response.json::<Value>().await.unwrap())
+    };
+    let (status, listed) = private_list(
         client
             .get(format!("{base}/api/secrets/requests?sessionId={session}"))
             .bearer_auth(&owner),
@@ -2829,7 +2744,7 @@ async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_b
     .await;
     assert_eq!(status, 200, "{listed}");
     assert_eq!(listed["requests"][0]["id"], id.as_str(), "{listed}");
-    let (status, listed) = send_json(
+    let (status, listed) = private_list(
         client
             .get(format!("{base}/api/secrets/requests"))
             .bearer_auth(&stranger),
@@ -2898,7 +2813,7 @@ async fn chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_th
     let (thread, session) = new_thread(&client, &base, &owner, &gateway.directory).await;
     let mut ws = WsClient::connect(&base, &owner).await;
 
-    approved_terminal_claim(
+    thread_terminal_claim(
         &client,
         &base,
         &owner,
@@ -2976,18 +2891,17 @@ async fn consent_approve_all_resolves_the_pending_request_through_the_binary() {
     let base = gateway.base.clone();
     let owner = register(&client, &base).await;
     configure_model(&client, &base, &owner, &model_base).await;
-    let (thread, session) = new_thread(&client, &base, &owner, &gateway.directory).await;
+    let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
     let mut ws = WsClient::connect(&base, &owner).await;
 
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &owner,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"content":"start the note","runtimeMode":"supervised"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
     let required = ws
         .until("consent.required", WAIT)
         .await
@@ -3013,12 +2927,73 @@ async fn consent_approve_all_resolves_the_pending_request_through_the_binary() {
     .await;
     assert_eq!(status, 404, "{body}");
     assert_eq!(body["error"], "NOT_FOUND", "{body}");
-    let (_, pending) = send_json(
-        client
+    let detail = format!("{base}/api/consent/{consent_id}");
+    let (status, body) = send_json(client.get(&detail)).await;
+    assert_eq!(status, 401, "{body}");
+    assert!(!body.to_string().contains(&consent_id));
+    let (status, body) = send_json(client.get(&detail).bearer_auth(&stranger)).await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body, json!({"error":"NOT_FOUND"}));
+    let request = client
+        .get(&detail)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(request.status(), 200);
+    assert_eq!(request.headers()["cache-control"], "private, no-store");
+    let snapshot: Value = serde_json::from_str(&request.text().await.unwrap()).unwrap();
+    assert_eq!(snapshot["id"], consent_id.as_str());
+    assert_eq!(snapshot["sessionId"], session.as_str());
+    assert_eq!(snapshot["status"], "pending");
+
+    let session_url = format!("{base}/api/consent/pending/{session}");
+    let (status, body) = send_json(client.get(&session_url)).await;
+    assert_eq!(status, 401, "{body}");
+    assert!(!body.to_string().contains(&consent_id));
+    let (status, body) = send_json(client.get(&session_url).bearer_auth(&stranger)).await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body, json!({"error":"NOT_FOUND"}));
+
+    async fn session_pending(client: &reqwest::Client, url: &str, token: &str) -> Value {
+        let response = client.get(url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        serde_json::from_str(&response.text().await.unwrap()).unwrap()
+    }
+    let scoped = session_pending(&client, &session_url, &owner).await;
+    assert_eq!(scoped, json!({"requests": [snapshot]}));
+
+    async fn pending_list(client: &reqwest::Client, base: &str, token: &str) -> Value {
+        let response = client
             .get(format!("{base}/api/consent/pending"))
-            .bearer_auth(&owner),
-    )
-    .await;
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let list: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+        let count = client
+            .get(format!("{base}/api/consent/count"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(count.status(), 200);
+        assert_eq!(count.headers()["cache-control"], "private, no-store");
+        let body: Value = serde_json::from_str(&count.text().await.unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"count": list["requests"].as_array().unwrap().len()})
+        );
+        list
+    }
+
+    let foreign = pending_list(&client, &base, &stranger).await;
+    assert_eq!(foreign["requests"], json!([]));
+    let pending = pending_list(&client, &base, &owner).await;
+    assert_eq!(pending["requests"][0]["id"], consent_id.as_str());
     assert_eq!(
         pending["requests"].as_array().map(Vec::len),
         Some(1),
@@ -3043,7 +3018,12 @@ async fn consent_approve_all_resolves_the_pending_request_through_the_binary() {
         .expect("the owner's socket receives the decision");
     assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
     assert_eq!(resolved["payload"]["approved"], true, "{resolved}");
-    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    assert_eq!(
+        stream_events(&response.text().await.unwrap())
+            .last()
+            .unwrap()["type"],
+        "done"
+    );
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
         "from thread\n",
@@ -3051,13 +3031,15 @@ async fn consent_approve_all_resolves_the_pending_request_through_the_binary() {
         model.tool_results()
     );
 
-    let (_, pending) = send_json(
-        client
-            .get(format!("{base}/api/consent/pending"))
-            .bearer_auth(&owner),
-    )
-    .await;
+    let scoped = session_pending(&client, &session_url, &owner).await;
+    assert_eq!(scoped, json!({"requests": []}));
+    let pending = pending_list(&client, &base, &owner).await;
+    let foreign = pending_list(&client, &base, &stranger).await;
+    assert_eq!(foreign["requests"], json!([]));
     assert_eq!(pending["requests"], json!([]), "{pending}");
+    let (status, body) = send_json(client.get(&detail).bearer_auth(&owner)).await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body, json!({"error":"NOT_FOUND"}));
     let (status, body) = send_json(
         client
             .post(approve_all.as_str())
@@ -3532,8 +3514,8 @@ async fn session_fork_freezes_live_chat_progress_through_the_binary() {
 }
 
 #[tokio::test]
-async fn execution_sessions_recover_chat_and_thread_waiting_for_approval() {
-    let model = Model::default();
+async fn execution_sessions_recover_chat_waiting_for_approval_and_running_thread() {
+    let (model, gate) = Model::gated();
     let (model_base, model_task) = serve_model(model.clone()).await;
     let mut gateway = Gateway::start();
     let client = client();
@@ -3554,23 +3536,14 @@ async fn execution_sessions_recover_chat_and_thread_waiting_for_approval() {
     let approval = ws.until("consent.required", WAIT).await.unwrap();
     assert_eq!(approval["payload"]["toolName"], "file.write");
 
-    let (status, body) = post_json(
-        &client,
-        &base,
-        &token,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message":"start the note in the thread"}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let approval = ws.until("consent.required", WAIT).await.unwrap();
-    assert_eq!(approval["payload"]["toolName"], "file.write");
+    start_held_thread(&client, &base, &token, &thread, &gate).await;
     assert_eq!(
         thread_json(&client, &base, &token, &thread).await["status"],
         "running"
     );
 
     gateway.restart();
+    gate.release.notify_one();
     wait_for_message(&client, &gateway.base, &token, &chat, "Saved work resumed.").await;
     wait_for_status(&client, &gateway.base, &token, &thread, "completed").await;
     wait_for_message(
@@ -3604,7 +3577,7 @@ async fn execution_sessions_recover_chat_and_thread_waiting_for_approval() {
         assert_eq!(resumed.len(), 2);
         for (original, model) in [
             ("start the note in chat", "chosen-chat-model"),
-            ("start the note in the thread", "test-model"),
+            (HELD_THREAD_PROMPT, "test-model"),
         ] {
             let request = resumed
                 .iter()
@@ -3618,13 +3591,14 @@ async fn execution_sessions_recover_chat_and_thread_waiting_for_approval() {
                 .unwrap();
             assert_eq!(request["model"], model);
             let messages = request["messages"].as_array().unwrap();
-            assert!(messages.iter().any(|message| {
+            let unknown_tool = messages.iter().any(|message| {
                 message["role"] == "tool"
                     && message["content"]
                         .as_str()
                         .unwrap_or_default()
                         .contains("outcome is unknown")
-            }));
+            });
+            assert_eq!(unknown_tool, original == "start the note in chat");
         }
     }
     model_task.abort();
@@ -3946,7 +3920,7 @@ async fn verification_pause_notifies_only_the_owner_once_through_the_binary() {
         assert_eq!(status, 200, "{events:?}");
         assert_eq!(
             ws.until("notification", WAIT).await.unwrap()["payload"]["title"],
-            "Response ready"
+            "Follow-up answered."
         );
         assert_eq!(
             loops.get(&session, None).unwrap().unwrap().revision,
@@ -4089,8 +4063,12 @@ async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
     let notification = ws.until("notification", WAIT).await.unwrap();
-    assert_eq!(notification["payload"]["title"], "Response ready");
-    assert_eq!(notification["payload"]["body"], "Follow-up answered.");
+    assert_eq!(notification["payload"]["title"], "Follow-up answered.");
+    assert_eq!(notification["payload"]["body"], "");
+    assert_eq!(
+        notification["payload"]["expandedBody"],
+        "Follow-up answered."
+    );
     assert!(model.summary_requests.lock().unwrap().is_empty());
     model_task.abort();
 }
@@ -4338,7 +4316,8 @@ async fn continuous_chat_notifies_only_after_the_final_answer() {
         );
     }
     let alert = ws.until("notification", WAIT).await.unwrap();
-    assert_eq!(alert["payload"]["body"], "Checkpoint passed.");
+    assert_eq!(alert["payload"]["body"], "");
+    assert_eq!(alert["payload"]["expandedBody"], "Checkpoint passed.");
     assert_eq!(alert["sessionId"], session);
 
     let replay = client
@@ -4441,8 +4420,9 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     assert_eq!(payload["sessionId"], session);
     assert_eq!(payload["level"], "success");
     assert_eq!(payload["includeToast"], false);
-    assert_eq!(payload["title"], "Response ready");
-    assert_eq!(payload["body"], "Follow-up answered.");
+    assert_eq!(payload["title"], "Follow-up answered.");
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["expandedBody"], "Follow-up answered.");
     assert!(model.summary_requests.lock().unwrap().is_empty());
     assert!(
         payload["link"]
@@ -4531,8 +4511,9 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
     let next = ws.until("notification", WAIT).await.unwrap();
-    assert_eq!(next["payload"]["title"], "Response ready");
-    assert_eq!(next["payload"]["body"], "Unexpected request.");
+    assert_eq!(next["payload"]["title"], "Unexpected request.");
+    assert_eq!(next["payload"]["body"], "");
+    assert_eq!(next["payload"]["expandedBody"], "Unexpected request.");
     assert_ne!(next["payload"]["id"], id);
     assert!(model.summary_requests.lock().unwrap().is_empty());
     let state = session_state(&client, &base, &owner, &session).await;
@@ -5314,6 +5295,153 @@ async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_
 }
 
 #[tokio::test]
+async fn accepted_chat_edit_retires_only_its_warm_acp_session_through_the_binary() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("history-edit").to_string(),
+    )]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let edited = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let unrelated_root = gateway.directory.join("unrelated-chat");
+    std::fs::create_dir(&unrelated_root).unwrap();
+    let unrelated = new_chat_session(&client, base, &owner, &unrelated_root).await;
+
+    let send = async |session: &str, content: &str, id: &str| {
+        let (status, events) =
+            acp_turn(&client, base, &owner, session, content, id, json!({})).await;
+        assert_eq!(status, 200, "{events:?}");
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    };
+    let methods_seen = |root: &std::path::Path, method: &str| {
+        acp_requests(root)
+            .iter()
+            .filter(|request| request["method"].as_str() == Some(method))
+            .count()
+    };
+    let retained = "Remember the retained agenda.";
+    let original = "Draft the superseded checklist.";
+    let corrected = "Draft the corrected checklist.";
+    send(&edited, retained, "retained").await;
+    send(&edited, original, "edited").await;
+    send(&unrelated, "Use a different project.", "unrelated").await;
+    assert_eq!(methods_seen(&gateway.directory, "session/new"), 1);
+    assert_eq!(methods_seen(&unrelated_root, "session/new"), 1);
+
+    let path = format!("/api/sessions/{edited}/restart-from");
+    let edit_payload = json!({"messageId":format!("{edited}-2"),"expectedContent":original});
+    assert_eq!(
+        post_json(&client, base, &stranger, &path, edit_payload.clone())
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        post_json(
+            &client,
+            base,
+            &owner,
+            &path,
+            json!({
+                "messageId":format!("{edited}-2"), "expectedContent":"a change never saved"
+            })
+        )
+        .await
+        .0,
+        409
+    );
+    let database = gateway.directory.join("gateway.sqlite");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER skip_superseded_message BEFORE DELETE ON messages
+         WHEN OLD.content='Draft the superseded checklist.'
+         BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+    let (status, failed) = post_json(&client, base, &owner, &path, edit_payload.clone()).await;
+    assert_eq!(status, 500, "{failed}");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch("DROP TRIGGER skip_superseded_message;")
+        .unwrap();
+    assert_eq!(methods_seen(&gateway.directory, "session/close"), 0);
+    send(&edited, "Check the pending draft.", "before-edit").await;
+    assert_eq!(methods_seen(&gateway.directory, "session/new"), 1);
+
+    let (status, saved) = post_json(&client, base, &owner, &path, edit_payload).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(methods_seen(&gateway.directory, "session/close"), 1);
+    assert_eq!(methods_seen(&unrelated_root, "session/close"), 0);
+
+    send(&edited, corrected, "corrected").await;
+    let requests = acp_requests(&gateway.directory);
+    let prompt = requests
+        .iter()
+        .rev()
+        .find(|request| request["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains(retained), "{prompt}");
+    assert!(prompt.contains("Retained provider answer."), "{prompt}");
+    assert!(prompt.contains(corrected), "{prompt}");
+    for discarded in [
+        original,
+        "Superseded provider answer.",
+        "Check the pending draft.",
+    ] {
+        assert!(!prompt.contains(discarded), "{prompt}");
+    }
+
+    send(&unrelated, "Continue the independent chat.", "unrelated-2").await;
+    send(&edited, "Summarize the correction.", "follow-up").await;
+    assert_eq!(methods_seen(&gateway.directory, "session/new"), 2);
+    assert_eq!(methods_seen(&unrelated_root, "session/new"), 1);
+}
+
+#[tokio::test]
+async fn question_fork_accepts_explicit_ask_with_selected_provider() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("history-edit").to_string(),
+    )]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        branch["id"].as_str().unwrap(),
+        "Explain the above",
+        "explicit-side-ask",
+        json!({"mode":"ask", "runtimeMode":"full-access", "model":"agent-model",
+            "reasoningEffort":"high", "responseStyle":"simple"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    assert!(
+        json!(events)
+            .to_string()
+            .contains("Follow-up provider answer.")
+    );
+    assert!(!gateway.directory.join("acp-requests.log").exists());
+}
+
+#[tokio::test]
 async fn question_fork_sends_bounded_ask_context_to_acp() {
     let gateway =
         Gateway::start_with(&[("JAIT_ACP_PROVIDERS", fake_acp_providers("none").to_string())]);
@@ -5415,7 +5543,22 @@ while IFS= read -r line; do
         *'"value":"rejected-model"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"model not available"}}\n' "$id" ;;
         *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
       esac ;;
+    *'"method":"session/close"'*)
+      if [ "$2" = history-edit ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      fi ;;
     *'"method":"session/prompt"'*)
+      if [ "$2" = history-edit ]; then
+        case "$line" in
+          *'Draft the corrected checklist.'*) answer='Corrected provider answer.' ;;
+          *'Draft the superseded checklist.'*) answer='Superseded provider answer.' ;;
+          *'Remember the retained agenda.'*) answer='Retained provider answer.' ;;
+          *) answer='Follow-up provider answer.' ;;
+        esac
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$answer"
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+        continue
+      fi
       if [ "$2" = crash-recovery ]; then
         case "$line" in
           *'Resume the recovery fixture now'*)
@@ -5842,8 +5985,8 @@ async fn assert_acp_agents_exited(directory: &std::path::Path) {
 }
 
 #[tokio::test]
-async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() {
-    for (approve, hold_prompt) in [(true, true), (true, false), (false, false)] {
+async fn acp_thread_permission_ignores_live_chat_mode_and_never_prompts() {
+    for hold_prompt in [false, true] {
         let gateway = Gateway::start_with(&[(
             "JAIT_ACP_PROVIDERS",
             fake_acp_providers("thread-approval").to_string(),
@@ -5851,20 +5994,18 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
         let client = client();
         let base = &gateway.base;
         let owner = register(&client, base).await;
-        let stranger = register_stranger(&client, base, &owner).await;
         let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
         let (status, thread) = post_json(
             &client,
             base,
             &owner,
             "/api/threads",
-            json!({"title":"ACP approvals","providerId":"fake-acp","sessionId":session}),
+            json!({"title":"ACP thread","providerId":"fake-acp","sessionId":session}),
         )
         .await;
         assert_eq!(status, 201, "{thread}");
         let id = thread["id"].as_str().unwrap();
         let mut ws = WsClient::connect(base, &owner).await;
-        let mut stranger_socket = WsClient::connect(base, &stranger).await;
         let (status, body) = post_json(
             &client,
             base,
@@ -5875,8 +6016,7 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
         .await;
         assert_eq!(status, 200, "{body}");
 
-        // A thread starts autonomously. Switch its active session via the
-        // owner's real mode-change route before the provider asks for consent.
+        // The linked session's chat preference can change while this thread runs.
         let ready = gateway.directory.join("acp-prompt-ready");
         tokio::time::timeout(WAIT, async {
             while !ready.exists() {
@@ -5885,50 +6025,51 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
         })
         .await
         .expect("fake ACP provider did not receive the prompt");
-        let response = client
-            .patch(format!("{base}/api/sessions/{session}/state"))
-            .bearer_auth(&owner)
-            .json(&json!({"chat.providerRuntimeMode":"supervised"}))
-            .send()
-            .await
-            .unwrap();
-        assert!(response.status().is_success(), "{response:?}");
+        let (status, body) = send_json(
+            client
+                .patch(format!("{base}/api/sessions/{session}/state"))
+                .bearer_auth(&owner)
+                .json(&json!({"chat.providerRuntimeMode":"supervised"})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
         std::fs::write(gateway.directory.join("acp-request-permission"), b"").unwrap();
 
-        let mut approval = None;
-        let deadline = tokio::time::Instant::now() + WAIT;
-        let request = loop {
-            let event = ws
-                .next(
-                    deadline.saturating_duration_since(tokio::time::Instant::now()),
-                    "ACP activity and consent request",
-                )
-                .await
-                .expect("ACP request must appear while the provider waits");
-            let payload = event["payload"].clone();
-            match event["type"].as_str() {
-                Some("thread.activity") if payload["activity"]["kind"] == "tool.approval" => {
-                    assert!(approval.replace(payload).is_none());
+        let permission = tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(permission) = acp_requests(&gateway.directory)
+                    .into_iter()
+                    .find(|event| event["id"] == "permission")
+                {
+                    break permission;
                 }
-                Some("consent.required") => break payload,
-                _ => {}
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        };
-        let approval = approval.expect("thread activity is delivered before consent");
-        assert_eq!(approval["threadId"], id);
-        assert_eq!(approval["event"]["type"], "tool.approval-required");
-        assert_eq!(approval["event"]["sessionId"], session);
+        })
+        .await
+        .expect("thread permission must resolve without a chat decision");
         assert_eq!(
-            approval["activity"]["summary"],
-            "Approval required: Inspect fixture"
+            permission["result"]["outcome"]["optionId"], "yes",
+            "{permission}"
         );
-        assert_eq!(
-            approval["activity"]["payload"],
-            json!({
-                "tool":"Inspect fixture", "args":{"fixture":"sample"},
-                "requestId":request["actionId"],
-            })
-        );
+
+        if hold_prompt {
+            let (status, body) = post_json(
+                &client,
+                base,
+                &owner,
+                &format!("/api/threads/{id}/stop"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            wait_for_status(&client, base, &owner, id, "interrupted").await;
+        } else {
+            wait_for_status(&client, base, &owner, id, "completed").await;
+            let messages = session_messages(&client, base, &owner, &session).await;
+            assert!(messages.contains("ACP approved."), "{messages}");
+        }
+
         let (status, saved) = send_json(
             client
                 .get(format!("{base}/api/threads/{id}/activities"))
@@ -5940,125 +6081,19 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
             saved["activities"]
                 .as_array()
                 .unwrap()
-                .contains(&approval["activity"])
+                .iter()
+                .all(|activity| {
+                    !matches!(
+                        activity["kind"].as_str(),
+                        Some("tool.approval" | "tool.approval-response")
+                    )
+                }),
+            "{saved}"
         );
         assert!(
-            stranger_socket
-                .until("thread.activity", Duration::from_millis(250))
+            ws.until("consent.required", Duration::from_millis(250))
                 .await
                 .is_none()
-        );
-
-        assert!(
-            !session_messages(&client, base, &owner, &session)
-                .await
-                .contains("ACP approved.")
-        );
-        let runtime_url = format!("{base}/api/threads/{id}/runtime");
-        let (status, runtime) = send_json(client.get(&runtime_url).bearer_auth(&owner)).await;
-        assert_eq!(status, 200);
-        assert_eq!(runtime["state"], "waiting", "{runtime}");
-
-        let consent_id = request["id"].as_str().unwrap();
-        let approve_path = format!("/api/consent/{consent_id}/approve");
-        let (status, body) = post_json(&client, base, &stranger, &approve_path, json!({})).await;
-        assert_eq!(status, 404, "{body}");
-        assert!(
-            acp_requests(&gateway.directory)
-                .iter()
-                .all(|event| event["id"] != "permission")
-        );
-        if approve {
-            let (status, body) = post_json(&client, base, &owner, &approve_path, json!({})).await;
-            assert_eq!(status, 200, "{body}");
-            if hold_prompt {
-                let deadline = tokio::time::Instant::now() + WAIT;
-                loop {
-                    let (status, runtime) =
-                        send_json(client.get(&runtime_url).bearer_auth(&owner)).await;
-                    assert_eq!(status, 200);
-                    if runtime["state"] == "running" {
-                        break;
-                    }
-                    assert!(tokio::time::Instant::now() < deadline, "{runtime}");
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                let response = ws.until("thread.activity", WAIT).await.unwrap();
-                assert_eq!(response["payload"]["threadId"], id);
-                let activity = &response["payload"]["activity"];
-                assert_eq!(activity["kind"], "tool.approval-response");
-                assert_eq!(activity["summary"], "Tool approved");
-                assert_eq!(
-                    activity["payload"],
-                    json!({"requestId":request["actionId"],"approved":true})
-                );
-                assert!(
-                    stranger_socket
-                        .until("thread.activity", Duration::from_millis(250))
-                        .await
-                        .is_none()
-                );
-                let (status, saved) = send_json(
-                    client
-                        .get(format!("{base}/api/threads/{id}/activities"))
-                        .bearer_auth(&owner),
-                )
-                .await;
-                assert_eq!(status, 200, "{saved}");
-                assert!(saved["activities"].as_array().unwrap().contains(activity));
-                let (status, body) = post_json(
-                    &client,
-                    base,
-                    &owner,
-                    &format!("/api/threads/{id}/stop"),
-                    json!({}),
-                )
-                .await;
-                assert_eq!(status, 200, "{body}");
-                wait_for_status(&client, base, &owner, id, "interrupted").await;
-                assert!(acp_requests(&gateway.directory).iter().any(|event| {
-                    event["id"] == "permission" && event["result"]["outcome"]["optionId"] == "yes"
-                }));
-                continue;
-            }
-            wait_for_status(&client, base, &owner, id, "completed").await;
-            assert!(
-                session_messages(&client, base, &owner, &session)
-                    .await
-                    .contains("ACP approved.")
-            );
-        } else {
-            let (status, body) = post_json(
-                &client,
-                base,
-                &owner,
-                &format!("/api/threads/{id}/stop"),
-                json!({}),
-            )
-            .await;
-            assert_eq!(status, 200, "{body}");
-            let resolved = ws
-                .until("consent.resolved", WAIT)
-                .await
-                .expect("stop cancels consent");
-            assert_eq!(resolved["payload"]["requestId"], consent_id);
-            assert_eq!(resolved["payload"]["approved"], false);
-            wait_for_status(&client, base, &owner, id, "interrupted").await;
-            let (status, body) = post_json(&client, base, &owner, &approve_path, json!({})).await;
-            assert_ne!(status, 200, "{body}");
-            assert!(
-                !session_messages(&client, base, &owner, &session)
-                    .await
-                    .contains("ACP approved.")
-            );
-        }
-        let requests = acp_requests(&gateway.directory);
-        assert_eq!(
-            requests.iter().any(|event| {
-                event["id"] == "permission" && event["result"]["outcome"]["optionId"] == "yes"
-            }),
-            approve,
-            "{requests:?}"
         );
     }
 }
@@ -6568,6 +6603,12 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
     let owner = register(&client, base).await;
     let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
     let mut ws = WsClient::connect(base, &owner).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let (status, own) = post_json(&client, base, &stranger, "/api/sessions", json!({})).await;
+    assert_eq!(status, 201);
+    let own_id = own["id"].as_str().unwrap();
+    let mut observer = WsClient::connect(base, &stranger).await;
+    observer.until("session.created", WAIT).await.unwrap();
     let turn = acp_turn(
         &client,
         base,
@@ -6585,6 +6626,9 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         let request = &event["payload"];
         let consent_id = request["id"].as_str().unwrap();
         let action_id = request["actionId"].as_str().unwrap();
+        let path = format!("/api/consent/{consent_id}/approve");
+        let (foreign, _) = post_json(&client, base, &stranger, &path, json!({})).await;
+        assert_eq!(foreign, 404);
         let messages = session_messages(&client, base, &owner, &session).await;
         let (status, body) = post_json(
             &client,
@@ -6595,6 +6639,34 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         )
         .await;
         assert_eq!(status, 200, "{body}");
+        let (repeated, _) = post_json(&client, base, &owner, &path, json!({})).await;
+        assert_eq!(repeated, 404);
+
+        // Require a live response after the decision and inspect intervening frames.
+        observer
+            .send(json!({"type":"subscribe","sessionId":own_id}))
+            .await;
+        observer
+            .until_where(WAIT, |frame| {
+                let wire = frame.to_string();
+                for private in [
+                    "tool.approval-required",
+                    "approval_required",
+                    "consent.required",
+                    "Inspect fixture",
+                    consent_id,
+                    action_id,
+                    session.as_str(),
+                ] {
+                    assert!(
+                        !wire.contains(private),
+                        "foreign socket exposed approval data"
+                    );
+                }
+                frame["type"] == "session.created" && frame["sessionId"] == own_id
+            })
+            .await
+            .expect("foreign socket must acknowledge its own session");
         (action_id.to_owned(), messages)
     };
     let ((status, events), (action_id, pending_messages)) = tokio::join!(turn, approve);
@@ -7033,8 +7105,9 @@ async fn acp_completion_notification_uses_the_owners_jait_backend_default() {
 }
 
 #[tokio::test]
-async fn delegation_resumes_after_native_interruption_without_approving_pending_write() {
-    let (model_base, model_task) = serve_model(Model::default()).await;
+async fn delegation_resumes_after_native_interruption() {
+    let (model, gate) = Model::gated();
+    let (model_base, model_task) = serve_model(model).await;
     let gateway = Gateway::start();
     let base = &gateway.base;
     let client = client();
@@ -7042,21 +7115,7 @@ async fn delegation_resumes_after_native_interruption_without_approving_pending_
     configure_model(&client, base, &token, &model_base).await;
     let (thread, session) =
         new_thread_of_kind(&client, base, &token, &gateway.directory, "delegation").await;
-    let mut ws = WsClient::connect(base, &token).await;
-    let (status, body) = post_json(
-        &client,
-        base,
-        &token,
-        &format!("/api/threads/{thread}/start"),
-        json!({"message": "start the note"}),
-    )
-    .await;
-    assert_eq!(status, 200, "start: {body}");
-    let required = ws
-        .until("consent.required", WAIT)
-        .await
-        .expect("pending write");
-    let consent_id = required["payload"]["id"].as_str().unwrap();
+    start_held_thread(&client, base, &token, &thread, &gate).await;
 
     let (status, body) = post_json(
         &client,
@@ -7067,25 +7126,10 @@ async fn delegation_resumes_after_native_interruption_without_approving_pending_
     )
     .await;
     assert_eq!(status, 200, "stop: {body}");
-    let resolved = ws
-        .until("consent.resolved", WAIT)
-        .await
-        .expect("stop cancels the pending write");
-    assert_eq!(resolved["payload"]["requestId"], consent_id);
-    assert_eq!(resolved["payload"]["approved"], false);
+    gate.release.notify_one();
     let saved = wait_for_status(&client, base, &token, &thread, "interrupted").await;
     assert_eq!(saved["kind"], "delegation");
     assert_eq!(saved["sessionId"], session);
-
-    let (status, body) = post_json(
-        &client,
-        base,
-        &token,
-        &format!("/api/consent/{consent_id}/approve"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, 404, "stale approval: {body}");
 
     let (status, body) = post_json(
         &client,
@@ -7229,5 +7273,174 @@ async fn supervision_side_fork_has_no_tools_and_records_composition() {
     );
     assert_eq!(review["requests"][0]["composition"]["bytes"]["schemas"], 0);
     assert!(!review.to_string().contains("read the Ask fixture"));
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn worker_pins_use_global_skills_with_legacy_profile_rows() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start_seeded(&[], |root| {
+        for id in ["calendar", "email"] {
+            let body = format!(
+                "---\nname: {id}\ndescription: Fixture {id}\n---\nPrivate {id} instructions"
+            );
+            let dir = root.join("packages/gateway/skills").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), body).unwrap();
+        }
+    });
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+
+    for (agent, all) in [("legacy", false), ("control", true)] {
+        let (thread, _) = new_thread(&client, base, &token, &gateway.directory).await;
+        let profile = json!({
+            "id": agent, "name": "Worker", "providerId": "jait",
+            "usesAllSkills": all, "skillIds": ["calendar", "debugging"]
+        });
+        assert_eq!(
+            db.execute(
+                "INSERT INTO persona_agents(id,user_id,data,updated_at)
+                 SELECT ?1,user_id,?2,'now' FROM agent_threads WHERE id=?3",
+                [agent, &profile.to_string(), &thread],
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.execute(
+                "UPDATE agent_threads SET persona_agent_id=?1,skill_ids=?2 WHERE id=?3",
+                [agent, r#"["email","calendar"]"#, &thread],
+            )
+            .unwrap(),
+            1
+        );
+        let before = model.requests.lock().unwrap().len();
+        let (status, body) = post_json(
+            &client,
+            base,
+            &token,
+            &format!("/api/threads/{thread}/start"),
+            json!({"message":"follow up please"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        wait_for_status(&client, base, &token, &thread, "completed").await;
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(requests.len(), before + 1);
+        let messages = requests[before]["messages"].to_string();
+        assert!(
+            messages.contains("Private calendar instructions"),
+            "{agent}"
+        );
+        assert!(messages.contains("Private email instructions"), "{agent}");
+    }
+
+    let session = new_chat_session(&client, base, &token, &gateway.directory).await;
+    let before = model.requests.lock().unwrap().len();
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "sessionId":session,"personaAgentId":"legacy","content":"/email follow up please"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let events = stream_events(&response.text().await.unwrap());
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let requests = model.requests.lock().unwrap();
+    assert!(requests[before..].iter().any(|request| {
+        request["messages"]
+            .to_string()
+            .contains("Private email instructions")
+    }));
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn saved_agent_thread_pins_follow_global_skill_settings() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start_seeded(&[], |root| {
+        for id in ["calendar", "email"] {
+            let dir = root.join("packages/gateway/skills").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {id}\ndescription: Fixture {id}\n---\nShared {id} instructions"
+                ),
+            )
+            .unwrap();
+        }
+    });
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let (status, profile) = send_json(
+        client
+            .put(format!("{base}/api/persona-agents/shared-settings"))
+            .bearer_auth(&owner)
+            .json(&json!({
+                "name":"Worker","avatar":"Nova","providerId":"jait","usesAllSkills":false,
+                "persona":"","paused":false,"repositoryIds":[],"skillIds":["calendar"],
+                "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],
+                "notificationEvents":[]
+            })),
+    )
+    .await;
+    assert_eq!(status, 200, "{profile}");
+    assert_eq!(profile["usesAllSkills"], true);
+    assert_eq!(profile["skillIds"], json!([]));
+
+    for (enabled, pins, expect_email) in [
+        (true, json!(["calendar", "email"]), true),
+        (false, json!(["calendar", "email"]), false),
+        (true, json!(["calendar"]), false),
+    ] {
+        let (status, skill) = send_json(
+            client
+                .patch(format!("{base}/api/skills/email"))
+                .bearer_auth(&owner)
+                .json(&json!({"enabled":enabled})),
+        )
+        .await;
+        assert_eq!(status, 200, "{skill}");
+        assert_eq!(skill["enabled"], enabled);
+
+        let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+        let (status, scoped) = send_json(
+            client
+                .patch(format!("{base}/api/threads/{thread}"))
+                .bearer_auth(&owner)
+                .json(&json!({"personaAgentId":"shared-settings","skillIds":pins})),
+        )
+        .await;
+        assert_eq!(status, 200, "{scoped}");
+        let before = model.requests.lock().unwrap().len();
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/threads/{thread}/start"),
+            json!({"message":"follow up please"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        wait_for_status(&client, base, &owner, &thread, "completed").await;
+
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(requests.len(), before + 1);
+        let messages = requests[before]["messages"].to_string();
+        assert!(messages.contains("Shared calendar instructions"));
+        assert_eq!(messages.contains("Shared email instructions"), expect_email);
+    }
     model_task.abort();
 }

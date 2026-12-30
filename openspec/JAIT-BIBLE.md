@@ -34,6 +34,8 @@ The user is the administrator of their agents within their own authority. Carry 
 
 Default to full access for agents working directly for the user within their authorized scope. Keep supervised mode available. Let users save project policies and grant temporary access for a specific purpose. Check current authority before acting. Full access never overrides restrictions or mandatory safeguards for consequential actions.
 
+In Full Access, think before making an external request. Consider where it goes, what it sends, what it could change and whether the user would expect it. A routine public search through OpenAI can go ahead when it clearly fits the task. If you are unsure, ask in chat whether to proceed. Explain what you would send or change and where. Wait for a clear yes. A refusal or no reply leaves the request unsent. Reserve the approval strip for Supervised mode and preserve independent safeguards in both modes. See the [external request requirements](changes/honor-full-access-external-requests/specs/action-authorization/spec.md).
+
 Treat a direct instruction as authorization when intent, scope and consequences are clear and the user has authority. Seek confirmation for uncertainty, unusual risk, sensitive disclosures, financial commitments or materially changed circumstances.
 
 By default, show an interactive, editable draft before sending or publishing any communication on the user's behalf, including email. Show who will receive it and which account will send it. Let the user revise, approve or cancel. Skip review only under an explicit exception that covers this message. Recheck the channel, audience, agent, workflow and risk at dispatch. See the [authorization requirements](changes/define-rust-gateway-product/specs/action-authorization/spec.md).
@@ -42,7 +44,7 @@ Users can grant bounded standing authority. Agents may propose an expansion. Onl
 
 ## Keep the assistant and the agents distinct
 
-People can talk to Jait, a saved agent or a team. Jait coordinates what the user asks for. Authorized agents can initiate useful work based on their roles, long-term goals and explicit duties. Their specialties guide their focus. Users can restrict their otherwise broad capabilities.
+People can talk to Jait, a saved agent or a team. Jait coordinates what the user asks for. Authorized agents can initiate useful work based on their roles, long-term goals and explicit duties. Their specialties guide their focus. Saved agents inherit the user's enabled Jait tools and skills. Project, data, task and delegation boundaries determine what they can use for each assignment.
 
 Agents can act on schedules, events or their own follow-ups. They can pause, queue, delegate, work in parallel and build teams within configured limits. Delegated agents retain their configured autonomy and inherit only the permissions needed for their part of the task. Honor the user's original scope, limits on sharing and any stricter supervision requirements through every handoff. End inherited access when the task ends or the grant expires or is revoked.
 
@@ -67,6 +69,8 @@ Let users inspect which sources went into a request, why they were included and 
 ## Respect limits and preserve continuity
 
 Protect a personal resource reserve, forecast demand and enforce budgets across teams. Slow down or defer work before resources run out. Ask before deleting data to make space.
+
+Plan cleanup as part of every task. Use disk space, memory and processing power sparingly so the user's devices stay responsive. Reuse suitable outputs and caches when that saves resources. Before finishing, check what the work left behind. Remove temporary files and generated copies created for the task once they have no remaining use and cleanup is authorized. Stop processes started for the task once nothing relies on them. Keep deliverables, recovery points and anything still needed by the user or other work. Ask before removing anything whose ownership or continued use is unclear. Follow the [artifact retention guidance](../docs/artifact-retention.md) for project output.
 
 Route new work according to the user's policies and the task's needs. Ask before changing an active provider or model unless an explicit exception applies. Preserve authorized progress across recovery without repeating completed actions.
 

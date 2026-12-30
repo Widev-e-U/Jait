@@ -11,6 +11,29 @@ impl Drop for Invalidate<'_> {
 }
 
 impl EmailService {
+    pub(crate) fn draft_patch_with_signature(
+        account: &EmailAccount,
+        patch: &Value,
+    ) -> Result<Value, Error> {
+        let body = patch["body"]
+            .as_str()
+            .ok_or_else(|| fail("Include a body when requesting the saved signature."))?;
+        let html = patch["html"] == true;
+        let suffix = Self::signature_suffix(account, html)
+            .ok_or_else(|| fail("This mailbox has no enabled Jait signature."))?;
+        let insertion = if html {
+            body.to_ascii_lowercase()
+                .rfind("</body>")
+                .unwrap_or(body.len())
+        } else {
+            body.len()
+        };
+        let (before, after) = body.split_at(insertion);
+        let mut prepared = patch.clone();
+        prepared["body"] = json!(format!("{before}{suffix}{after}"));
+        Ok(prepared)
+    }
+
     pub(crate) async fn review_draft(
         &self,
         owner: &str,
@@ -55,6 +78,15 @@ impl EmailService {
             let folders = target.client.list_folders(&target.token).await?;
             return Ok(json!({"accountId":account.id,"folders":folders}));
         }
+        let prepared;
+        let args = if name == "email_draft_update" && args["patch"]["includeSignature"] == true {
+            let mut update = args.clone();
+            update["patch"] = Self::draft_patch_with_signature(&account, &args["patch"])?;
+            prepared = update;
+            &prepared
+        } else {
+            args
+        };
         let target = self
             .write_target(Some(owner), Some(&account.id), Some(&account))
             .await?;

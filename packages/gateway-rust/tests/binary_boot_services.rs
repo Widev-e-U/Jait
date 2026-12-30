@@ -799,6 +799,25 @@ async fn ws_persona_profile_changes_are_owner_scoped_through_the_binary() {
         );
     }
     assert_no_profile_change(&mut owner_ws).await;
+
+    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER keep_removed_profile AFTER DELETE ON persona_agents
+         WHEN OLD.id = 'helper'
+         BEGIN INSERT INTO persona_agents (id, user_id, data, updated_at)
+             VALUES (OLD.id, OLD.user_id, OLD.data, OLD.updated_at); END;",
+    )
+    .unwrap();
+    let unconfirmed = delete(owner.as_str()).await.unwrap();
+    assert_eq!(unconfirmed.status(), 500);
+    assert_eq!(
+        unconfirmed.json::<Value>().await.unwrap(),
+        json!({"error":"Internal Server Error"})
+    );
+    assert_no_profile_change(&mut owner_ws).await;
+    db.execute_batch("DROP TRIGGER keep_removed_profile")
+        .unwrap();
+
     assert_eq!(delete(owner.as_str()).await.unwrap().status(), 200);
     assert_profile_changed(&mut owner_ws).await;
     assert_eq!(delete(owner.as_str()).await.unwrap().status(), 404);
@@ -1489,6 +1508,17 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
             json!({"error":"Invalid event"})
         );
     }
+    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(3)).unwrap();
+    let event_count = || -> i64 {
+        db.query_row(
+            "SELECT count(*) FROM agent_events WHERE resource=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(event_count(), 0);
     let list = |token: &str| http.get(&url).bearer_auth(token).send();
     assert_eq!(
         list(&owner).await.unwrap().json::<Value>().await.unwrap()["work"],
@@ -1499,6 +1529,7 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         assert_eq!(response.status(), 200);
         assert_eq!(response.json::<Value>().await.unwrap(), json!({"ok":true}));
     }
+    assert_eq!(event_count(), 1);
     let model = tokio::time::timeout(Duration::from_secs(12), requests.recv())
         .await
         .unwrap()
@@ -1535,8 +1566,6 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
     .await
     .expect("private runner did not complete");
 
-    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
-    db.busy_timeout(Duration::from_secs(3)).unwrap();
     for revision in [
         "refused",
         "nul-result",
@@ -1623,14 +1652,7 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         .unwrap();
     let next = json!({"item":"ticket","revision":"r2","timestamp":now});
     assert_eq!(send(secret, &next).await.unwrap().status(), 401);
-    let events: i64 = db
-        .query_row(
-            "SELECT count(*) FROM agent_events WHERE resource=?1",
-            [id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(events, 6);
+    assert_eq!(event_count(), 6);
     assert!(requests.try_recv().is_err());
     server.abort();
 }

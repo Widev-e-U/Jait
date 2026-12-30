@@ -11,7 +11,11 @@ use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -37,6 +41,7 @@ impl Gateway {
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-github-apps-secret")
             .env("GITHUB_API_URL", github_api_url)
+            .env("JAIT_PUBLIC_URL", "https://fixture.invalid")
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -78,13 +83,17 @@ impl Drop for Gateway {
     }
 }
 
-async fn start_mock_github(pem: String) -> (String, tokio::task::JoinHandle<()>) {
+async fn start_mock_github(
+    pem: String,
+    conversions: Arc<AtomicUsize>,
+) -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route(
             "/app-manifests/{code}/conversions",
             post({
                 let pem = pem.clone();
                 move |Path(_code): Path<String>| {
+                    conversions.fetch_add(1, Ordering::SeqCst);
                     let pem = pem.clone();
                     async move {
                         axum::Json(json!({
@@ -174,7 +183,8 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
     assert!(key_output.status.success(), "test key generation failed");
     let pem = String::from_utf8(key_output.stdout).unwrap();
 
-    let (github_api_url, _mock_github) = start_mock_github(pem.clone()).await;
+    let conversions = Arc::new(AtomicUsize::new(0));
+    let (github_api_url, _mock_github) = start_mock_github(pem.clone(), conversions.clone()).await;
     let gateway = Gateway::start(&github_api_url);
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -258,6 +268,7 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
         .await
         .unwrap();
     assert_eq!(list.status(), 200);
+    assert_eq!(list.headers()["cache-control"], "no-store");
     let list_json: Value = list.json().await.unwrap();
     assert_eq!(list_json["configured"], 0);
     assert_eq!(list_json["connections"], json!([]));
@@ -270,24 +281,65 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
         .await
         .unwrap();
     assert_eq!(get_empty.status(), 200);
+    assert_eq!(get_empty.headers()["cache-control"], "no-store");
     assert_eq!(
-        get_empty.json::<Value>().await.unwrap()["connection"],
-        Value::Null
+        get_empty.json::<Value>().await.unwrap(),
+        json!({"connection":null,"webhookSecretAvailable":false})
     );
 
     // 3. POST /api/agents/:agent/github-app/setup -> manifest + state.
+    let setup_url = url(&format!("/api/agents/{agent_id}/github-app/setup"));
+    for (token, name, status) in [
+        (None, "Jait Test Bot", 401),
+        (Some(&other), "Jait Test Bot", 404),
+        (Some(&owner), "  ", 400),
+    ] {
+        let mut request = client.post(&setup_url);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let denied = request.json(&json!({"appName":name})).send().await.unwrap();
+        assert_eq!(denied.status(), status);
+        let body: Value = denied.json().await.unwrap();
+        assert!(body.get("state").is_none());
+        assert!(body.get("manifest").is_none());
+    }
     let setup = client
-        .post(url(&format!("/api/agents/{agent_id}/github-app/setup")))
+        .post(&setup_url)
         .bearer_auth(&owner)
         .json(&json!({"appName": "Jait Test Bot"}))
         .send()
         .await
         .unwrap();
     assert_eq!(setup.status(), 200);
+    assert_eq!(setup.headers()["cache-control"], "no-store");
     let setup_json: Value = setup.json().await.unwrap();
     let state_param = setup_json["state"].as_str().unwrap().to_owned();
 
     // 4. GET /api/github/apps/callback -> exchanges manifest code with mock GitHub.
+    for (query, expected) in [
+        (
+            "state=bad&code=x".to_owned(),
+            "error&reason=invalid_state".to_owned(),
+        ),
+        (
+            format!("state={state_param}"),
+            format!("error&agentId={agent_id}&reason=missing_code"),
+        ),
+    ] {
+        let rejected = client
+            .get(url(&format!("/api/github/apps/callback?{query}")))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 302);
+        assert_eq!(
+            rejected.headers()["location"],
+            format!("https://fixture.invalid/agents?github={expected}")
+        );
+        assert_eq!(rejected.headers()["cache-control"], "no-store");
+        assert_eq!(conversions.load(Ordering::SeqCst), 0);
+    }
     let callback = client
         .get(url(&format!(
             "/api/github/apps/callback?code=manifest-code-1&state={state_param}"
@@ -296,6 +348,12 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
         .await
         .unwrap();
     assert_eq!(callback.status(), 302);
+    assert_eq!(
+        callback.headers()["location"],
+        format!("https://fixture.invalid/agents?github=installed&agentId={agent_id}")
+    );
+    assert_eq!(callback.headers()["cache-control"], "no-store");
+    assert_eq!(conversions.load(Ordering::SeqCst), 1);
 
     // 5. POST /api/agents/:agent/github-app/installation-url
     let install_url = client
@@ -353,6 +411,32 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
     assert_eq!(test_res.status(), 200);
     let test_json: Value = test_res.json().await.unwrap();
     assert_eq!(test_json["ok"], true, "test_json={test_json}");
+
+    let connected = client
+        .get(url("/api/github-apps"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(connected.status(), 200);
+    assert_eq!(connected.headers()["cache-control"], "no-store");
+    let connected: Value = connected.json().await.unwrap();
+    assert_eq!(connected["configured"], 1);
+    assert_eq!(connected["connections"].as_array().unwrap().len(), 1);
+    assert_eq!(connected["connections"][0]["agentId"], agent_id);
+
+    let empty_intake = client
+        .get(url(&format!("/api/agents/{agent_id}/github-app/intake")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty_intake.status(), 200);
+    assert_eq!(empty_intake.headers()["cache-control"], "no-store");
+    assert_eq!(
+        empty_intake.json::<Value>().await.unwrap(),
+        json!({"mode":"observe","rules":[],"decisions":[]})
+    );
 
     // 9 & 10. PUT + GET /api/agents/:agent/github-app/intake
     let rules = json!([{
@@ -413,7 +497,10 @@ process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
         .await
         .unwrap();
     assert_eq!(get_intake.status(), 200);
+    assert_eq!(get_intake.headers()["cache-control"], "no-store");
     let intake_json: Value = get_intake.json().await.unwrap();
+    assert_eq!(intake_json["mode"], "observe");
+    assert_eq!(intake_json["rules"], rules);
     let decisions = intake_json["decisions"].as_array().unwrap();
     assert_eq!(decisions.len(), 1, "{intake_json}");
     assert_eq!(decisions[0]["deliveryId"], "delivery-binary-1");

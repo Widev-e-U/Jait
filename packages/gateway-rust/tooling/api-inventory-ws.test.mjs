@@ -105,6 +105,20 @@ test('provider events do not count as socket envelopes, while direct gateway sen
   assert.equal(nodeWsOutboundTypes([...files, providerSocket]).has('session.completed'), true);
 });
 
+test('only the ACP approval callback is separated from socket sends', () => {
+  const path = 'providers/acp-provider.ts';
+  const type = 'tool.approval-required';
+  const text = 'this.provider.emitEvent({ type: "tool.approval-required" });';
+  const callbacks = [];
+  assert.equal(nodeWsOutboundTypes([{ path, text }], '', callbacks).has(type), false);
+  assert.deepEqual(callbacks, [{ type, source: path, emitter: 'this.provider.emitEvent' }]);
+  for (const send of ['ws.send({ type: "tool.approval-required" });',
+    'broadcastAll({ type: "tool.approval-required" });']) {
+    assert.ok(nodeWsOutboundTypes([{ path, text: text + send }]).has(type));
+  }
+  assert.ok(nodeWsOutboundTypes([{ path: 'routes/chat.ts', text }]).has(type));
+});
+
 test('the generated WS inventory lists frames that are sent outside ws.ts', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const outbound = new Set(

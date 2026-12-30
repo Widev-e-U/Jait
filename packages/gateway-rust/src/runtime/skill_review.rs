@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,8 +19,10 @@ use crate::{
     services::{
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
-        project_skill_proposals::{self as proposals, CreateProposal, ProposalError},
-        projects::local_execution_allowed,
+        project_skill_proposals::{
+            self as proposals, CreateProposal, ProposalAuthor, ProposalError,
+        },
+        projects::{ProjectService, local_execution_allowed},
         users::UserService,
     },
     tools::{project_skill_proposals, tool_names::is_tool_disabled},
@@ -44,6 +46,7 @@ struct Input {
     model: String,
 }
 
+#[derive(PartialEq, Eq)]
 struct Evidence {
     session: String,
     thread: String,
@@ -51,17 +54,24 @@ struct Evidence {
     transcript: Vec<Value>,
 }
 
-fn evidence(db: &Connection, owner: &str, project: &str) -> rusqlite::Result<Option<Evidence>> {
+fn evidence(
+    db: &Connection,
+    owner: &str,
+    project: &str,
+    thread_id: Option<&str>,
+) -> rusqlite::Result<Option<Evidence>> {
     let source = db
         .query_row(
             "SELECT t.session_id, t.id, t.completed_at FROM agent_threads t
          JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id
          WHERE t.user_id=?1 AND s.project_id=?2 AND t.kind='delivery' AND t.status='completed'
+           AND s.isolated_context=0
            AND t.completed_at IS NOT NULL AND COALESCE(s.status, 'active') IN ('active', 'archived')
+           AND (?3 IS NULL OR t.id=?3)
            AND EXISTS(SELECT 1 FROM messages m WHERE m.session_id=s.id AND m.role='assistant'
                       AND m.created_at<=t.completed_at AND length(trim(m.content))>0)
          ORDER BY t.completed_at DESC, t.id DESC LIMIT 1",
-            params![owner, project],
+            params![owner, project, thread_id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -136,7 +146,11 @@ fn ready(db: &Connection, owner: &str, input: &Input) -> rusqlite::Result<bool> 
         .disabled_tools
         .into_iter()
         .collect();
-    Ok(local_execution_allowed(db, owner, Some(&input.project_id))?
+    let active = ProjectService::new(db)
+        .get(&input.project_id, Some(owner))?
+        .is_some_and(|project| project.status.as_deref() == Some("active"));
+    Ok(active
+        && local_execution_allowed(db, owner, Some(&input.project_id))?
         && !is_tool_disabled(NAME, &disabled)
         && !is_tool_disabled(project_skill_proposals::NAME, &disabled))
 }
@@ -180,7 +194,7 @@ pub(super) async fn execute(
                 Ok(skill) => skill,
                 Err(error) => return Ok(Err(proposal_error(error))),
             };
-            let Some(source) = evidence(db, &user, &lookup.project_id)? else {
+            let Some(source) = evidence(db, &user, &lookup.project_id, None)? else {
                 return Ok(Ok(None));
             };
             if already_proposed(db, &lookup, &source.session)?
@@ -249,37 +263,55 @@ pub(super) async fn execute(
     let replacement = reply.content_text.trim();
     let mut result = json!({"review":NAME,"projectId":input.project_id,"skillId":input.skill_id,
         "threadId":source.thread,"completedAt":source.completed_at});
-    let message = if replacement == "NO_CHANGE"
-        || Some(replacement) == skill["content"].as_str().map(str::trim)
-    {
-        "No skill change was proposed"
+    let changed =
+        replacement != "NO_CHANGE" && Some(replacement) != skill["content"].as_str().map(str::trim);
+    let staged = auth
+        .with_database(move |db| {
+            let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+            if cancel.is_cancelled()
+                || UserService::new(&transaction).find_by_id(&owner)?.is_none()
+                || !ready(&transaction, &owner, &input)?
+            {
+                return Ok(Err("Skill review is no longer authorized".into()));
+            }
+            let current = evidence(
+                &transaction,
+                &owner,
+                &input.project_id,
+                Some(&source.thread),
+            )?;
+            if current.as_ref() != Some(&source) {
+                return Ok(Err("Skill review evidence changed before completion".into()));
+            }
+            if !changed || already_proposed(&transaction, &input, &source.session)? {
+                return Ok(Ok(None));
+            }
+            let proposal = CreateProposal {
+                source_session_id: source.session,
+                skill_id: input.skill_id.clone(),
+                base_digest: skill["digest"].as_str().unwrap_or_default().into(),
+                after_content: reply.content_text,
+            };
+            Ok(proposals::create_in_transaction(
+                transaction,
+                &input.project_id,
+                &owner,
+                proposal,
+                ProposalAuthor::Jait,
+            )
+            .map(Some)
+            .map_err(proposal_error))
+        })
+        .await
+        .map_err(|_| "Could not finalize skill review")??;
+    let message = if let Some(proposal) = staged {
+        result["proposalId"] = proposal["id"].clone();
+        result["testRequired"] = proposal["testRequired"].clone();
+        "Skill proposal saved for owner review in Settings → Skills. Run the project skill tests before applying."
+    } else if changed {
+        "A proposal already exists for this skill review"
     } else {
-        let proposal = CreateProposal {
-            source_session_id: source.session,
-            skill_id: input.skill_id.clone(),
-            base_digest: skill["digest"].as_str().unwrap_or_default().into(),
-            after_content: reply.content_text,
-        };
-        let staged = auth
-            .with_database(move |db| {
-                if cancel.is_cancelled() || !ready(db, &owner, &input)? {
-                    return Ok(Err("Skill review is no longer authorized".into()));
-                }
-                if already_proposed(db, &input, &proposal.source_session_id)? {
-                    return Ok(Ok(None));
-                }
-                Ok(proposals::create(db, &input.project_id, &owner, proposal)
-                    .map(Some)
-                    .map_err(proposal_error))
-            })
-            .await
-            .map_err(|_| "Could not stage skill review")??;
-        if let Some(proposal) = staged {
-            result["proposalId"] = proposal["id"].clone();
-            "Skill proposal is ready for owner review in Settings → Skills"
-        } else {
-            "A proposal already exists for this skill review"
-        }
+        "No skill change was proposed"
     };
     Ok(json!({"ok":true,"message":message,"data":result}))
 }
@@ -314,7 +346,7 @@ mod tests {
              INSERT INTO scheduled_job_runs(id,job_id,status,started_at,output)
                 VALUES ('legacy','job','completed','2026-12-01','a plain text job result');",
         ).unwrap();
-        let source = evidence(&db, "owner", "project").unwrap().unwrap();
+        let source = evidence(&db, "owner", "project", None).unwrap().unwrap();
         assert_eq!(source.thread, "completed");
         assert_eq!(
             source.transcript,
@@ -323,7 +355,11 @@ mod tests {
                 json!({"role":"assistant","content":"bounded result"}),
             ]
         );
-        assert!(evidence(&db, "another-user", "project").unwrap().is_none());
+        assert!(
+            evidence(&db, "another-user", "project", None)
+                .unwrap()
+                .is_none()
+        );
         let input = Input {
             project_id: "project".into(),
             skill_id: "example".into(),
@@ -337,5 +373,257 @@ mod tests {
         ).unwrap();
         assert!(reviewed(&db, "job", &input, &source).unwrap());
         assert!(!reviewed(&db, "another-job", &input, &source).unwrap());
+        crate::services::sessions::SessionService::new(&db)
+            .mark_context_isolated("owned", "owner")
+            .unwrap();
+        assert!(
+            evidence(&db, "owner", "project", Some("completed"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn isolated_chat_cannot_supply_a_project_skill_proposal() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+                VALUES ('owner','owner','fixture','old','old');
+             INSERT INTO projects(id,user_id,title,root_path,created_at,last_active_at,status)
+                VALUES ('project','owner','Project','/fixture','old','old','active');
+             INSERT INTO sessions(id,user_id,project_id,created_at,last_active_at,isolated_context)
+                VALUES ('private','owner','project','old','old',1),('ordinary','owner','project','old','old',0);
+             INSERT INTO project_skill_proposals
+                (id,project_id,project_root,skill_id,source_session_id,base_digest,before_content,after_content,status,created_at)
+                VALUES ('private-proposal','project','/fixture','skill','private','digest','before','after','pending','old'),
+                       ('normal-proposal','project','/fixture','skill','ordinary','digest','before','after','pending','old');",
+        )
+        .unwrap();
+        let listed = proposals::list(&db, "project", "owner").unwrap();
+        assert_eq!(listed["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["proposals"][0]["id"], "normal-proposal");
+        assert!(matches!(
+            proposals::get(&db, "project", "owner", "private-proposal"),
+            Err(ProposalError::Missing)
+        ));
+        assert!(matches!(
+            proposals::create(
+                &db,
+                "project",
+                "owner",
+                CreateProposal {
+                    skill_id: "skill".into(),
+                    source_session_id: "private".into(),
+                    base_digest: "digest".into(),
+                    after_content:
+                        "---\nname: Fixture\ndescription: Check project work\n---\nRevised\n".into(),
+                },
+                ProposalAuthor::Jait,
+            ),
+            Err(ProposalError::Invalid(
+                "Select a source chat from this project"
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn scheduled_skill_review_rechecks_evidence_after_model_reply() {
+        use crate::db::identifiers::uuidv7;
+        use crate::services::{projects::CreateProject, users::UserSettingsPatch};
+        use std::{fs, path::PathBuf};
+        use tokio::sync::{mpsc, oneshot};
+
+        const ORIGINAL: &str =
+            "---\nname: Fixture\ndescription: Check project work\n---\nOriginal\n";
+        const REVISED: &str = "---\nname: Fixture\ndescription: Check project work\n---\nRevised\n";
+        struct FixtureDirectory(PathBuf);
+
+        impl Drop for FixtureDirectory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let fixture = FixtureDirectory(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .canonicalize()
+                .unwrap()
+                .join(".jait/artifacts/disposable")
+                .join(format!("scheduled-skill-review-{}", uuidv7())),
+        );
+        let skill = fixture.0.join(".jait/skills/fixture/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(&skill, ORIGINAL).unwrap();
+
+        let (requests, mut incoming) =
+            mpsc::unbounded_channel::<(Value, oneshot::Sender<&'static str>)>();
+        let model = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let requests = requests.clone();
+                async move {
+                    let (reply, result) = oneshot::channel();
+                    requests.send((body, reply)).unwrap();
+                    let content = result.await.unwrap();
+                    let chunk =
+                        json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let users = UserService::new(&db);
+        let owner = users
+            .create_user_with_hash("skill-review-owner", "test-hash")
+            .unwrap();
+        users
+            .update_settings(
+                &owner.id,
+                UserSettingsPatch {
+                    api_keys: Some(
+                        [
+                            ("OPENAI_BASE_URL".into(), base),
+                            ("OPENAI_API_KEY".into(), "fixture-key".into()),
+                        ]
+                        .into(),
+                    ),
+                    jait_backend: Some("openai".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let project = ProjectService::new(&db)
+            .create(CreateProject {
+                user_id: Some(owner.id.clone()),
+                root_path: Some(fixture.0.to_str().unwrap().into()),
+                ..Default::default()
+            })
+            .unwrap();
+        db.execute(
+            "INSERT INTO sessions(id,user_id,project_id,created_at,last_active_at) VALUES
+                ('source',?1,?2,'2026-12-01','2026-12-01'),
+                ('newer',?1,?2,'2026-12-02','2026-12-02')",
+            params![owner.id, project.id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,kind,status,created_at,updated_at,completed_at) VALUES
+                ('source-thread',?1,'source','Review source','jait','delivery','completed','2026-12-01','2026-12-02','2026-12-02'),
+                ('newer-thread',?1,'newer','Still running','jait','delivery','running','2026-12-02','2026-12-02',NULL)",
+            [&owner.id],
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO messages(id,session_id,role,content,created_at) VALUES
+                ('result','source','assistant','Original procedure','2026-12-02'),
+                ('newer-result','newer','assistant','Unrelated procedure','2026-12-03');",
+        )
+        .unwrap();
+        let auth = AuthState::new(db, "scheduled-skill-review-test-secret".into()).unwrap();
+        let start = || {
+            tokio::spawn(execute(
+                auth.clone(),
+                owner.id.clone(),
+                "job".into(),
+                json!({"projectId":project.id,"skillId":"fixture","model":"fixture-model"}),
+                ProcessCancellation::default(),
+            ))
+        };
+
+        for (excerpt, edit, response) in [
+            (
+                "Original procedure",
+                "UPDATE messages SET content='Corrected procedure' WHERE id='result'",
+                REVISED,
+            ),
+            (
+                "Corrected procedure",
+                "UPDATE sessions SET status='deleted' WHERE id='source'",
+                "NO_CHANGE",
+            ),
+        ] {
+            let review = start();
+            let (body, reply) = tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(body.to_string().contains(excerpt));
+            auth.with_database(move |db| Ok(db.execute_batch(edit)?))
+                .await
+                .unwrap();
+            reply.send(response).unwrap();
+            assert_eq!(
+                review.await.unwrap().unwrap_err(),
+                "Skill review evidence changed before completion"
+            );
+        }
+        let count = auth
+            .with_database(|db| {
+                db.execute("UPDATE sessions SET status='active' WHERE id='source'", [])?;
+                Ok(
+                    db.query_row("SELECT COUNT(*) FROM project_skill_proposals", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), ORIGINAL);
+
+        let review = start();
+        let (_, reply) = tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        reply.send("NO_CHANGE").unwrap();
+        let result = review.await.unwrap().unwrap();
+        assert_eq!(result["data"]["threadId"], "source-thread");
+        assert!(result["data"].get("proposalId").is_none());
+
+        let review = start();
+        let (_, reply) = tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        auth.with_database(|db| {
+            db.execute(
+                "UPDATE agent_threads SET status='completed', completed_at='2026-12-03' WHERE id='newer-thread'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        reply.send(REVISED).unwrap();
+        let result = review.await.unwrap().unwrap();
+        assert_eq!(result["data"]["threadId"], "source-thread");
+        let proposal_id = result["data"]["proposalId"].as_str().unwrap().to_owned();
+        auth.with_database(move |db| {
+            let proposal = proposals::get(db, &project.id, &owner.id, &proposal_id).unwrap();
+            assert_eq!(proposal["sourceSessionId"], "source");
+            assert_eq!(proposal["status"], "pending");
+            assert_eq!(proposal["afterContent"], REVISED);
+            assert_eq!(proposal["testRequired"], true);
+            assert!(matches!(
+                proposals::decide(db, &project.id, &owner.id, &proposal_id, true),
+                Err(ProposalError::Conflict(_))
+            ));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(fs::read_to_string(&skill).unwrap(), ORIGINAL);
+        server.abort();
     }
 }

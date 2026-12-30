@@ -233,15 +233,17 @@ async fn github_app_connections_and_intake_are_persisted_and_owner_scoped() {
         json!({"agentId":"owned","status":"connected","hasPrivateKey":true})
     );
     for path in [detail_path, intake_path] {
+        let denied = client
+            .get(url(&gateway, path))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        assert_eq!(denied.headers()["cache-control"], "no-store");
         assert_eq!(
-            client
-                .get(url(&gateway, path))
-                .bearer_auth(&other)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            404
+            denied.json::<Value>().await.unwrap(),
+            json!({"detail":"agent_not_found"})
         );
     }
     let rules = json!([{"repository":"acme/example","sender":"dependabot[bot]","event":"issues","action":"opened"}]);

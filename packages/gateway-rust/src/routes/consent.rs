@@ -802,12 +802,35 @@ async fn handle(State(state): State<ConsentRoutes>, request: Request) -> Respons
         Ok(u) => u,
         Err(e) => return *e,
     };
+    let private_read = matches!(method, Method::GET | Method::HEAD)
+        && match parts.as_slice() {
+            [api, consent, _] => api == "api" && consent == "consent",
+            [api, consent, pending, _] => {
+                api == "api" && consent == "consent" && pending == "pending"
+            }
+            [api, consent, pending, _, action] => {
+                api == "api"
+                    && consent == "consent"
+                    && pending == "pending"
+                    && action == "approve-all"
+            }
+            _ => false,
+        };
     let lane = state.lane.clone();
     match lane
         .run(move || state.run(method, parts, user.id, body))
         .await
     {
-        Ok(Ok((status, body))) => response(status, body),
+        Ok(Ok((status, body))) => {
+            let mut result = response(status, body);
+            if status == 200 && private_read {
+                result.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+            }
+            result
+        }
         result => {
             let message = match result {
                 Ok(Err(e)) => e,

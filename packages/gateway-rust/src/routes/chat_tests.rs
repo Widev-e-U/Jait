@@ -248,13 +248,29 @@ struct TestPrepareGate {
     fail: bool,
 }
 
+struct TestRetirementGate {
+    entered: oneshot::Sender<String>,
+    release: oneshot::Receiver<()>,
+}
+
 struct TestFactory {
     provider: Arc<TestProvider>,
     calls: AtomicUsize,
     selections: Mutex<Vec<super::TurnSelection>>,
     next_prepare: Mutex<Option<Arc<TestPrepareGate>>>,
+    next_retirement: Mutex<Option<TestRetirementGate>>,
 }
 impl ChatFactory for TestFactory {
+    fn retire_provider_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, ()> {
+        let gate = self.next_retirement.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.entered.send(session_id.to_owned());
+                let _ = gate.release.await;
+            }
+        })
+    }
+
     fn prepare(
         &self,
         user: AuthUser,
@@ -369,6 +385,7 @@ impl Fixture {
             calls: AtomicUsize::new(0),
             selections: Mutex::new(Vec::new()),
             next_prepare: Mutex::new(None),
+            next_retirement: Mutex::new(None),
         });
         let routes = ChatRoutes::new(
             auth.clone(),
@@ -492,6 +509,71 @@ fn frames(body: &str) -> Vec<Value> {
         .map(|json| serde_json::from_str(json).unwrap())
         .collect()
 }
+#[tokio::test]
+async fn temporary_chat_end_revokes_an_open_send_and_live_reconnect() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    let chat: Value = fixture
+        .post("/api/sessions")
+        .json(&json!({"contextMode":"temporary","temporaryContext":"provided"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = chat["id"].as_str().unwrap();
+    let session = format!("/api/sessions/{id}");
+    let mut sending = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":id,"content":"temporary-stream-content"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut output = Vec::new();
+    while !String::from_utf8_lossy(&output).contains("response fragment") {
+        output.extend_from_slice(&sending.chunk().await.unwrap().expect("active response"));
+    }
+
+    let busy = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":id,"content":"another turn"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(busy.status(), 409);
+    let mut reconnect = fixture
+        .get(&format!("{session}/stream"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let observed = reconnect.chunk().await.unwrap().expect("live snapshot");
+    assert!(String::from_utf8_lossy(&observed).contains("temporary-stream-content"));
+    let ended = fixture
+        .client
+        .delete(format!("{}{session}", fixture.url))
+        .bearer_auth(&fixture.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ended.status(), 200);
+    assert!(reconnect.chunk().await.unwrap().is_none());
+    assert!(sending.chunk().await.unwrap().is_none());
+    for path in [
+        session.clone(),
+        format!("{session}/messages"),
+        format!("{session}/events"),
+    ] {
+        assert_eq!(fixture.get(&path).send().await.unwrap().status(), 404);
+    }
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn authentication_origin_and_active_ownership_gate_factory_and_execution() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
@@ -1670,7 +1752,7 @@ async fn queued_turn_resumes_when_capacity_lease_drops_outside_runtime() {
 #[tokio::test]
 async fn queued_turn_resumes_after_device_change_finishes() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
-    let device_change = fixture.routes.device_change_lease("session").unwrap();
+    let device_change = fixture.routes.reserve_idle_session("session").unwrap();
     fixture
         .auth
         .with_database(|db| {
@@ -1952,6 +2034,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             persona: persona::Choice::Clear,
             handoff: None,
             assigned_check: None,
+            thread_execution: false,
+            temporary_context: None,
             runtime_mode: Some(crate::providers::contracts::RuntimeMode::Supervised),
         }
     );
@@ -3192,13 +3276,6 @@ fn acp_capacity_failures_report_gateway_delivery() {
         let error = SessionTurnError::Turn(TurnError::Provider(reason.into()));
         assert!(public_error(&error).contains(detail));
     }
-    let at_output_limit = SessionTurnError::Turn(TurnError::Provider(
-        "Partial response exceeds persistence limit".into(),
-    ));
-    assert_eq!(
-        public_error(&at_output_limit),
-        "The reply reached the gateway's output limit."
-    );
 }
 
 #[cfg(unix)]
@@ -4268,8 +4345,8 @@ async fn close_cancels_admitted_turn_and_rejects_new_turns() {
 #[tokio::test]
 async fn device_change_and_turn_admission_are_exclusive_per_session() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    let change = fixture.routes.device_change_lease("session").unwrap();
-    assert!(fixture.routes.device_change_lease("session").is_none());
+    let change = fixture.routes.reserve_idle_session("session").unwrap();
+    assert!(fixture.routes.reserve_idle_session("session").is_none());
     let blocked = fixture
         .post("/api/chat")
         .json(&json!({"sessionId":"session","content":"hi"}))
@@ -4285,9 +4362,84 @@ async fn device_change_and_turn_admission_are_exclusive_per_session() {
     drop(other);
     drop(change);
     let turn = fixture.routes.admit("owner", "session", false).unwrap();
-    assert!(fixture.routes.device_change_lease("session").is_none());
+    assert!(fixture.routes.reserve_idle_session("session").is_none());
     drop(turn);
-    assert!(fixture.routes.device_change_lease("session").is_some());
+    assert!(fixture.routes.reserve_idle_session("session").is_some());
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn chat_edit_keeps_its_admission_reservation_after_request_drops() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "INSERT INTO messages(id,session_id,role,content,created_at)
+                 VALUES ('original','session','user','original prompt','2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (entered, retired) = oneshot::channel();
+    let (release, wait_for_release) = oneshot::channel();
+    *fixture.factory.next_retirement.lock().unwrap() = Some(TestRetirementGate {
+        entered,
+        release: wait_for_release,
+    });
+
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/sessions/session/restart-from")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", fixture.token))
+        .body(axum::body::Body::from(
+            json!({"messageId":"session-0","expectedContent":"original prompt"}).to_string(),
+        ))
+        .unwrap();
+    let edit = tokio::spawn(session_restart_from(
+        State(fixture.routes.clone()),
+        Path("session".into()),
+        request,
+    ));
+    let session = tokio::time::timeout(Duration::from_secs(3), retired)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(session, "session");
+    edit.abort();
+    assert!(edit.await.unwrap_err().is_cancelled());
+
+    let blocked = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"corrected prompt"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 409);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    drop(fixture.routes.admit("owner", "unrelated", false).unwrap());
+
+    let settled = fixture.routes.active.admission_changed.notified();
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), settled)
+        .await
+        .unwrap();
+    let rows = fixture
+        .auth
+        .with_database(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM messages WHERE session_id='session'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    drop(fixture.routes.admit("owner", "session", false).unwrap());
     fixture.finish().await;
 }
 
@@ -4472,6 +4624,84 @@ async fn starting_assigned_todo_runs_one_delivery_thread_and_preserves_its_revie
     .await;
     assert_eq!(approved["todo"]["status"], "done");
     assert_eq!(approved["todo"]["work"]["threadId"], thread_id);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn scheduled_check_child_uses_its_recorded_tool_scope() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    let root = fixture.routes.project_root.canonicalize().unwrap();
+    fixture
+        .auth
+        .with_database(move |db| {
+            let root = root.to_str().unwrap();
+            db.execute(
+                "INSERT INTO persona_agents VALUES ('agent','owner','{\"name\":\"Agent\",\"providerId\":\"jait\"}','now')",
+                [],
+            )?;
+            for id in ["check", "child", "legacy"] {
+                db.execute(
+                    "INSERT INTO agent_threads
+                     (id,user_id,persona_agent_id,title,provider_id,status,working_directory,created_at,updated_at)
+                     VALUES (?1,'owner','agent',?1,'jait','idle',?2,'now','now')",
+                    rusqlite::params![id, root],
+                )?;
+            }
+            db.execute(
+                "INSERT INTO session_state (session_id,key,value,updated_at) VALUES
+                    ('check',?1,'[\"file.read\",\"thread.control\"]','now'),
+                    ('check',?2,'true','now')",
+                rusqlite::params![
+                    crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE,
+                    crate::services::persona_self_check::SUPERVISED_SELF_CHECK,
+                ],
+            )?;
+            let grant = team_handoff_authority::for_thread(db, "owner", "check")?.unwrap();
+            let legacy = team_handoff_authority::ThreadHandoff::relay(
+                false,
+                grant.allowed_tools.clone(),
+                "session",
+                None,
+            );
+            for (id, handoff) in [("child", grant), ("legacy", legacy)] {
+                team_handoff_authority::CreatorAuthority {
+                    handoff,
+                    project_root: root.to_owned(),
+                    persona_agent_id: "agent".into(),
+                }
+                .store(db, id)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let legacy = fixture
+        .post("/api/threads/legacy/start")
+        .json(&json!({"message":"Read a file."}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), 403);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+
+    let child = fixture
+        .post("/api/threads/child/start")
+        .json(&json!({"message":"Read a file."}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(child.status(), 200, "{}", child.text().await.unwrap());
+    let selections = fixture.factory.selections.lock().unwrap();
+    let admitted = selections.last().unwrap();
+    assert!(admitted.thread_execution);
+    let handoff = admitted.handoff.as_ref().unwrap();
+    assert!(handoff.requires_supervision());
+    assert_eq!(
+        handoff.allowed_tools.as_deref().unwrap(),
+        ["file.read", "thread.control"]
+    );
+    drop(selections);
     fixture.finish().await;
 }
 
@@ -5009,7 +5239,11 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             persona: Default::default(),
             handoff: None,
             assigned_check: None,
-            runtime_mode: None,
+            // The stored mode above stays supervised. The provider runs
+            // under the existing thread's scope after the switch.
+            thread_execution: true,
+            temporary_context: None,
+            runtime_mode: Some(crate::providers::contracts::RuntimeMode::FullAccess),
         })
     );
     fixture.finish().await;

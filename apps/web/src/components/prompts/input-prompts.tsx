@@ -1,10 +1,12 @@
 import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { MessageLink } from '@/components/ui/message-link'
+import { useChatMarkdownImage } from '@/components/chat/markdown-image'
+import { remarkImageLinks } from '@/lib/remark-image-links'
 import { chatNotificationLink, type AgentQuestionNotification } from '@jait/shared'
 import { useState, useEffect, useCallback, useRef, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUpRight, Check, ChevronDown, ChevronLeft, CornerDownLeft, Eye, EyeOff, KeyRound, Loader2, MessageCircleQuestion } from 'lucide-react'
 import { toast } from 'sonner'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { attentionKey } from '@jait/shared'
 import { Button } from '@/components/ui/button'
@@ -535,9 +537,11 @@ export async function cancelUserQuestionRequest(requestId: string, token: string
 export function useUserQuestionPrompt({
   token,
   sessionId,
+  onResolved,
 }: {
   token: string | null
   sessionId: string | null
+  onResolved?: (request: UserQuestionRequest, status: 'submitted' | 'cancelled', answers?: Record<string, UserQuestionAnswer>) => void
 }) {
   const [requests, setRequests] = useState<UserQuestionRequest[]>([])
   const [answers, setAnswers] = useState<Record<string, UserQuestionAnswer>>({})
@@ -546,13 +550,6 @@ export function useUserQuestionPrompt({
   const activeRequest = getActiveUserQuestion(requests, sessionId)
   // Browser handoffs stay inline so a native question modal cannot cover the browser.
   const nativeRequest = requests.find(request => request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
-
-  const authHeaders = useCallback((contentType = false) => {
-    const headers: Record<string, string> = {}
-    if (token) headers.Authorization = `Bearer ${token}`
-    if (contentType) headers['Content-Type'] = 'application/json'
-    return headers
-  }, [token])
 
   useEffect(() => {
     if (!token) return
@@ -579,20 +576,15 @@ export function useUserQuestionPrompt({
   ) => {
     setSubmitting(true)
     try {
-      const res = await fetch(`${API_URL}/api/user-questions/requests/${request.id}/submit`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        credentials: 'include',
-        body: JSON.stringify({ answers: requestAnswers }),
-      })
-      if (!res.ok) throw new Error('Failed to submit answers')
+      if (!(await submitUserQuestionAnswers(request.id, requestAnswers, token))) throw new Error('Failed to submit answers')
+      onResolved?.(request, 'submitted', request.requestedBy === 'user.ask' ? requestAnswers : undefined)
       setRequests((prev) => prev.filter((item) => item.id !== request.id))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to submit answers')
     } finally {
       setSubmitting(false)
     }
-  }, [authHeaders])
+  }, [onResolved, token])
 
   const presentNativeQuestion = useCallback(async (request: UserQuestionRequest) => {
     if (nativeQuestionStatesRef.current.has(request.id)) return
@@ -646,7 +638,7 @@ export function useUserQuestionPrompt({
   useEffect(() => {
     if (!token) return
     return subscribePendingRequests<UserQuestionRequest>(
-      '/api/user-questions/requests', authHeaders(), ['user-question.requested', 'user-question.resolved'],
+      '/api/user-questions/requests', { Authorization: `Bearer ${token}` }, ['user-question.requested', 'user-question.resolved'],
       pending => {
         for (const [id, status] of nativeQuestionStatesRef.current) {
           if (status === 'presenting' && !pending.some(request => request.id === id)) dismissNativeQuestion(id)
@@ -676,7 +668,7 @@ export function useUserQuestionPrompt({
         }
       },
     )
-  }, [authHeaders, dismissNativeQuestion, sessionId, token])
+  }, [dismissNativeQuestion, sessionId, token])
 
   useEffect(() => {
     if (!nativeRequest) return
@@ -704,17 +696,16 @@ export function useUserQuestionPrompt({
     if (!activeRequest) return
     setSubmitting(true)
     try {
-      await fetch(`${API_URL}/api/user-questions/requests/${activeRequest.id}/cancel`, {
-        method: 'POST',
-        headers: authHeaders(),
-        credentials: 'include',
-      })
+      if (!(await cancelUserQuestionRequest(activeRequest.id, token))) throw new Error('Failed to cancel question')
+      onResolved?.(activeRequest, 'cancelled')
       setRequests((prev) => prev.filter((item) => item.id !== activeRequest.id))
       setAnswers({})
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to cancel question')
     } finally {
       setSubmitting(false)
     }
-  }, [activeRequest, authHeaders])
+  }, [activeRequest, onResolved, token])
 
   const setAnswer = useCallback((questionId: string, update: Partial<UserQuestionAnswer>) => {
     setAnswers((prev) => ({
@@ -761,11 +752,14 @@ export function BrowserHandoffPrompt({ message, submitting, onRespond }: {
   </div>
 }
 
-function QuestionText({ children }: { children: string }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-    p: ({ children }) => <span className="block whitespace-pre-wrap">{children}</span>,
-    a: ({ node: _node, ...props }) => <MessageLink {...props} />,
-  }}>{children}</ReactMarkdown>
+const questionComponents: Components = {
+  p: ({ children }) => <span className="block whitespace-pre-wrap">{children}</span>,
+  a: ({ node: _node, ...props }) => <MessageLink {...props} />,
+}
+
+function QuestionText({ children, sessionId }: { children: string; sessionId: string }) {
+  const img = useChatMarkdownImage(sessionId)
+  return <ReactMarkdown remarkPlugins={[remarkGfm, remarkImageLinks]} components={{ ...questionComponents, img }}>{children}</ReactMarkdown>
 }
 
 export function UserQuestionForm({
@@ -809,8 +803,8 @@ export function UserQuestionForm({
       </div>}
       {question && answer && <div key={question.id} className="max-h-[min(32dvh,20rem)] space-y-2.5 overflow-y-auto overscroll-contain p-3">
         <div className="space-y-1">
-          <p className="text-sm font-medium leading-5 text-foreground"><QuestionText>{question.header}</QuestionText></p>
-          <div className="text-xs leading-5 text-muted-foreground"><QuestionText>{question.question}</QuestionText></div>
+          <p className="text-sm font-medium leading-5 text-foreground"><QuestionText sessionId={request.sessionId}>{question.header}</QuestionText></p>
+          <div className="text-xs leading-5 text-muted-foreground"><QuestionText sessionId={request.sessionId}>{question.question}</QuestionText></div>
         </div>
         {question.options?.length ? <div className="space-y-1.5">
           {question.options.map((option) => {
@@ -830,10 +824,10 @@ export function UserQuestionForm({
                 }} />
               <span className="min-w-0 flex-1 space-y-0.5">
                 <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  <span className="font-medium text-foreground"><QuestionText>{option.label}</QuestionText></span>
+                  <span className="font-medium text-foreground"><QuestionText sessionId={request.sessionId}>{option.label}</QuestionText></span>
                   {option.recommended && <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">Recommended</Badge>}
                 </span>
-                {option.description && <span className="block leading-4 text-muted-foreground"><QuestionText>{option.description}</QuestionText></span>}
+                {option.description && <span className="block leading-4 text-muted-foreground"><QuestionText sessionId={request.sessionId}>{option.description}</QuestionText></span>}
               </span>
             </label>
           })}

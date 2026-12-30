@@ -53,6 +53,14 @@ fn filtered(body: &Value, create: bool) -> Value {
     }
     result
 }
+fn private_profile_response(mut result: Response) -> Response {
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    result
+}
+
 async fn handle(State(state): State<AssistantProfileRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();
     let user = match auth::require_user(&state.auth, &headers).await {
@@ -85,7 +93,8 @@ async fn handle(State(state): State<AssistantProfileRoutes>, request: Request) -
             };
             Ok(match (method, id) {
                 (Method::GET, None) => {
-                    response(200, json!({"profiles":service.list(Some(&user.id))?}))
+                    let profiles = service.list(Some(&user.id))?;
+                    private_profile_response(response(200, json!({ "profiles": profiles })))
                 }
                 (Method::POST, None) => {
                     if js_trim(body["name"].as_str().unwrap_or("")).is_empty() {
@@ -100,10 +109,12 @@ async fn handle(State(state): State<AssistantProfileRoutes>, request: Request) -
                         )
                     }
                 }
-                (Method::GET, Some(id)) => service
-                    .get(&id, Some(&user.id))?
-                    .map(|p| response(200, json!({"profile":p})))
-                    .unwrap_or_else(missing),
+                (Method::GET, Some(id)) => private_profile_response(
+                    service
+                        .get(&id, Some(&user.id))?
+                        .map(|p| response(200, json!({"profile":p})))
+                        .unwrap_or_else(missing),
+                ),
                 (Method::PATCH, Some(id)) => service
                     .update(&id, &user.id, &filtered(&body, false))?
                     .map(|p| response(200, json!({"profile":p})))

@@ -21,3 +21,13 @@ Inspections `302e8c23-cc76-4e19-bca9-084b4dea5c9b` and `448c1c1d-6ed3-4012-ba7b-
 ## Gateway admission
 
 Execution `025c38a9-1ffa-4e00-9c1a-69d85ea6ff79` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` hit the [900-second queue limit](../../../.jait/artifacts/bible-removal-01a2bd25/entry1-library.log) before any library test ran. The [outer check](../../../.jait/artifacts/bible-removal-01a2bd25/entry1.log) also detected a changed module list. Inspections `e62febaf-6028-4a82-b6b8-4dfc3ac98d1c`, `c3cfb016-e301-4550-be6a-b9b7667397c6` and `88725209-c344-4d09-a8c4-5a16daf0f3fe` found lock holder 2636234 followed by 2663570 with four waiters. The sole focused difference added the meeting provider module. Preserve it and refresh the snapshot with the memory source changes. The first check can use the runner's compile-only path while the execution queue is occupied.
+
+## Mounted removal controls
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+The mounted reminder and memory cases rolled back a restored ID or a late failure and allowed a clean retry. A matched reminder failure ended the operation before a colliding memory could be touched. The binary and contract controls have separate evidence.
+
+## Binary and HTTP contracts
+
+The [authenticated engine-memory case](../../../.jait/artifacts/gateway-rust/matrix-batch-erwipa5s/report.json) exercised colliding IDs, ignored and failed deletions, private error handling and successful retry. The mounted controls above covered a restored entry under changed provenance and a failed commit. Execution `77dbfec8-bb88-4f61-b986-d44cd01793ab` on terminal `term-01a2c53b-25cb-7295-acd9-2fa9cda3a695` passed all seven [Rust reminder HTTP contract cases](../../../.jait/artifacts/bible-acp-edit-01a2bd25/owner-profile-corrected-contracts.log) with matching selected inputs. The memory storage and tool suites also passed.

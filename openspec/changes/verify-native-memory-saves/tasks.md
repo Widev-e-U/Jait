@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Check independent storage observations for allowed and denied writes and inspect the commit boundary.
-- [ ] 3.2 Run mounted registry, scoped controls and memory contracts and update the compliance map.
+- [x] 3.2 Run mounted registry, scoped controls and memory contracts and update the compliance map.

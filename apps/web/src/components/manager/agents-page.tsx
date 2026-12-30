@@ -32,7 +32,7 @@ import {
 import { appendUploadedAttachmentPromptBlock, getUploadedAttachmentDisplayLabel } from '@/lib/uploaded-attachment-prompt'
 import { buildReferencedChatTeamPromptSections, userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
 import { AgentAvatar } from './agent-avatar'
-import { AgentDetailsPanel, AgentSkillsTable, agentSkillIds, type AgentDetailTab, type AgentRepositoryChoice } from './agent-details-panel'
+import { AgentDetailsPanel, type AgentDetailTab, type AgentRepositoryChoice } from './agent-details-panel'
 import { AgentRow } from './agent-row'
 import { AgentsGraph } from './agents-graph'
 
@@ -45,7 +45,6 @@ interface AgentsPageProps {
   threads: AgentThread[]
   onOpenThread: (id: string) => void
   onRefreshThreads: () => void
-  onOpenSettings: (tab: 'skills' | 'tools') => void
   onRefreshSkills: () => void
 }
 
@@ -71,12 +70,14 @@ function AgentTemplatePicker({ apply, hasText }: {
           setName('')
         }}>{hasText ? 'Replace profile text' : 'Use template'}</Button>
       </div>
-      {template && <p className="text-sm text-muted-foreground">{template.role}. Fills in name, role and responsibilities. Configure scheduled work separately.</p>}
+      {template && <p className="text-sm text-muted-foreground">
+        {template.role}. Fills in name, role and responsibilities. {template.paused ? 'Scheduled tasks start paused. You can enable them from the saved profile.' : 'Configure scheduled work separately.'}
+      </p>}
     </div>
   )
 }
 
-export function AgentsPage({ token, repositories, availableSkills, threads, onOpenThread, onRefreshThreads, onOpenSettings, onRefreshSkills }: AgentsPageProps) {
+export function AgentsPage({ token, repositories, availableSkills, threads, onOpenThread, onRefreshThreads, onRefreshSkills }: AgentsPageProps) {
   const [agents, setAgents] = useState<PersonaAgentDraft[]>([])
   const providerSaveRevision = useRef(0)
   const providerSavePending = useRef(0)
@@ -95,7 +96,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     if (typeof window === 'undefined') return 'chat'
     try {
       const savedTab = JSON.parse(window.sessionStorage.getItem(AGENT_VIEW_KEY) ?? 'null')?.tab
-      return ['chat', 'runs', 'skills', 'tools', 'profile'].includes(savedTab) ? savedTab : 'chat'
+      return ['chat', 'runs', 'profile'].includes(savedTab) ? savedTab : 'chat'
     } catch { return 'chat' }
   })
   const [busy, setBusy] = useState(false)
@@ -103,7 +104,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const resumePending = useRef(new Set<string>())
   const [chatInput, setChatInput] = useState('')
   const [chatInputVersion, setChatInputVersion] = useState(0)
-  const [builderMode, setBuilderMode] = useState<'skill' | 'task' | null>(null)
+  const [builderMode, setBuilderMode] = useState<'task' | null>(null)
   const [pendingTaskPrompt, setPendingTaskPrompt] = useState<{ prompt: string; version: number } | null>(null)
   const [chatFullscreen, setChatFullscreen] = useState(false)
   const [chatLoading, setChatLoading] = useState(false)
@@ -116,7 +117,6 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const saveQueue = useRef<Promise<void | { draft: PersonaAgentDraft; saved: PersonaAgentDraft }>>(Promise.resolve())
   const selected = agents.find((agent) => agent.id === selectedId) ?? null
   const current = creating ?? selected
-  const skillIdsFor = (agent: PersonaAgentDraft) => agentSkillIds(agent, availableSkills)
   const selectedAgentId = selected?.id
   const agentThreads = useMemo(() => selectedAgentId
     ? threads.filter((thread) => thread.personaAgentId === selectedAgentId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -259,7 +259,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           await jobsApi.updateJob(task.jobId, {
             name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, agentsRef.current)}`,
             provider: saved.providerId, model: saved.model ?? null,
-            payload: { personaAgentId: saved.id, skillIds: skillIdsFor(saved) },
+            payload: { personaAgentId: saved.id },
           })
         }
       } catch (error) { throw new Error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
@@ -291,7 +291,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         await jobsApi.updateJob(task.jobId, {
           name: `${agent.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(agent, task.prompt, agentsRef.current)}`,
           provider: agent.providerId, model: agent.model ?? null,
-          payload: { personaAgentId: agent.id, skillIds: skillIdsFor(agent) },
+          payload: { personaAgentId: agent.id },
         })
       }
     }).catch((error) => { toast.error(error instanceof Error ? error.message : 'Could not update scheduled tasks') })
@@ -302,16 +302,14 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     if (creating) setCreating(next)
     else {
       save(next)
-      if (patch.providerId !== undefined || patch.model !== undefined || patch.skillIds !== undefined || patch.role !== undefined || patch.reportsToId !== undefined) syncSchedules(next)
+      if (patch.providerId !== undefined || patch.model !== undefined || patch.role !== undefined || patch.reportsToId !== undefined) syncSchedules(next)
     }
   }
-  const prepareBuilderChat = (kind: 'skill' | 'task') => {
+  const prepareBuilderChat = (kind: 'task') => {
     setBuilderMode(kind)
     setConversationThreadId(null)
     setTab('chat')
-    setChatInput(kind === 'skill'
-      ? `Help me create a reusable skill for ${selected?.name}. Ask what I need it to do, which tools or sources it should use, and when to use it. Then create or import the skill, and help me test it.`
-      : `Help me set up a task for ${selected?.name}. Ask what outcome I want, which skills it needs, and whether it should run on a schedule. Help me turn it into clear instructions and save it as a task.`)
+    setChatInput(`Help me set up a task for ${selected?.name}. Ask what outcome I want, which skills it needs, and whether it should run on a schedule. Help me turn it into clear instructions and save it as a task.`)
     setChatInputVersion((version) => version + 1)
   }
   const create = async () => {
@@ -361,7 +359,6 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         : await agentsApi.createThread({
             personaAgentId: chatAgent.id, title: displayContent.trim().slice(0, 100) || chatAgent.name,
             providerId: chatAgent.providerId, model: chatAgent.model ?? undefined,
-            skillIds: skillIdsFor(chatAgent),
           })
       if (!activeChatThreadId) {
         save({ ...chatAgent, chatThreadId: thread.id, updatedAt: new Date().toISOString() })
@@ -431,7 +428,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             {selfCheckingAll ? 'Starting…' : 'Run self-checks'}
           </Button>
         </TooltipHint>
-        <Button size="panel" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus aria-hidden="true" />New agent</Button>
+        <Button size="panel" onClick={() => { setCreating(newPersonaAgentDraft()) }}><Plus aria-hidden="true" />New agent</Button>
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
@@ -506,7 +503,6 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
               </div>
             </div>
             <fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={creating.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${creating.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset>
-            <details className="text-sm"><summary className="cursor-pointer py-2 text-muted-foreground">{skillIdsFor(creating).length} skills selected · Customize</summary><AgentSkillsTable skills={availableSkills} selectedIds={skillIdsFor(creating)} onChange={(skillIds) => change({ skillIds, usesAllSkills: skillIds.length === availableSkills.length })} onOpenStore={() => onOpenSettings('skills')} /></details>
             <Button disabled={busy || !creating.name.trim()} onClick={() => void create()}>{busy ? 'Creating…' : 'Create agent'}</Button>
           </div></div>
         </aside>
@@ -516,7 +512,6 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           agents={agents}
           threads={agentThreads}
           repositories={repositories}
-          availableSkills={availableSkills}
           tab={tab}
           onTabChange={(nextTab) => { setTab(nextTab); if (nextTab !== 'chat') setChatFullscreen(false) }}
           running={activeChatStatus === 'running'}
@@ -544,11 +539,10 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
               <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6"><div className="mx-auto max-w-4xl">
                 <div className="mb-2 flex flex-wrap justify-end gap-2">
                   {builderMode === 'task' && latestAssistant && activeChatStatus !== 'running' && <Button variant="secondary" size="sm" onClick={() => { setPendingTaskPrompt({ prompt: latestAssistant.content, version: Date.now() }); setBuilderMode(null); setTab('runs') }}>Review as task</Button>}
-                  {builderMode === 'skill' && latestAssistant && activeChatStatus !== 'running' && <Button variant="ghost" size="sm" onClick={() => { onRefreshSkills(); setTab('skills') }}>View skills</Button>}
                   {(activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}
                 </div>
                 <AgentComposerLurk agent={{ name: selected.name, avatar: selected.avatar }} running={activeChatStatus === 'running'} onAgentClick={() => { setTab('profile'); setChatFullscreen(false) }}>
-                  <PromptInput key={selected.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || chatLoading} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatThreadId ?? 'new'}`} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatThreadId} allowPersonalChatNode={false} />
+                  <PromptInput key={selected.id} availableSkills={availableSkills} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || chatLoading} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatThreadId ?? 'new'}`} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatThreadId} allowPersonalChatNode={false} />
                 </AgentComposerLurk>
               </div></div>
             </div>
@@ -565,8 +559,6 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           onDeleteAgent={remove}
           onOpenThread={onOpenThread}
           onRefreshThreads={onRefreshThreads}
-          onOpenSettings={onOpenSettings}
-          onRefreshSkills={onRefreshSkills}
           className={`${chatFullscreen ? 'absolute inset-0' : 'absolute inset-y-0 right-0 w-full sm:w-[min(560px,50%)]'} z-20 flex min-h-0 flex-col border-l bg-background`}
         />
       ) : null}

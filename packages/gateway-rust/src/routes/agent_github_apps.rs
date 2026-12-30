@@ -108,6 +108,9 @@ fn redirect(location: String) -> Response {
         .headers_mut()
         .insert("location", location.parse().expect("encoded redirect"));
     result
+        .headers_mut()
+        .insert("cache-control", "no-store".parse().unwrap());
+    result
 }
 fn redirect_agent(origin: &str, agent: &str, status: &str, reason: Option<&str>) -> Response {
     redirect(format!(
@@ -466,9 +469,29 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
     };
     let call = |op| (state.port)(op);
     if path == "/api/github-apps" {
-        return async {let connections=call(Op::List(user)).await?;let base=call(Op::PublicBaseUrl).await?;
-            Ok(response(200,json!({"configured":connections.as_array().expect("typed connection list").iter().filter(|v|v["status"]=="connected").count(),"connections":connections,"webhookUrl":format!("{}/api/github/apps/webhook",js_text(&base))})))
-        }.await.unwrap_or_else(failure);
+        return async {
+            let connections = call(Op::List(user)).await?;
+            let base = call(Op::PublicBaseUrl).await?;
+            let configured = connections
+                .as_array()
+                .expect("typed connection list")
+                .iter()
+                .filter(|v| v["status"] == "connected")
+                .count();
+            let mut list = response(
+                200,
+                json!({
+                    "configured": configured,
+                    "connections": connections,
+                    "webhookUrl": format!("{}/api/github/apps/webhook", js_text(&base))
+                }),
+            );
+            list.headers_mut()
+                .insert("cache-control", "no-store".parse().unwrap());
+            Ok(list)
+        }
+        .await
+        .unwrap_or_else(failure);
     }
     let parts: Vec<_> = path.split('/').collect();
     let agent = match percent_encoding::percent_decode_str(parts[3]).decode_utf8() {
@@ -481,7 +504,15 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
     {
         match exists(user.clone(), agent.clone()).await {
             Ok(true) => {}
-            Ok(false) => return response(404, json!({"detail":"agent_not_found"})),
+            Ok(false) => {
+                let mut missing = response(404, json!({"detail":"agent_not_found"}));
+                if method == Method::GET && matches!(action, "" | "intake") {
+                    missing
+                        .headers_mut()
+                        .insert("cache-control", "no-store".parse().unwrap());
+                }
+                return missing;
+            }
             Err(error) => return failure(error),
         }
     }
@@ -491,10 +522,16 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         };
         if method == Method::GET {
             return match intake(GithubIntakeOperation::Get { user, agent }).await {
-                Ok(value) => response(
-                    200,
-                    json!({"mode":"observe","rules":value["rules"],"decisions":value["decisions"]}),
-                ),
+                Ok(value) => {
+                    let mut result = response(
+                        200,
+                        json!({"mode":"observe","rules":value["rules"],"decisions":value["decisions"]}),
+                    );
+                    result
+                        .headers_mut()
+                        .insert("cache-control", "no-store".parse().unwrap());
+                    result
+                }
                 Err(e) => failure(e),
             };
         }
@@ -606,7 +643,7 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         ),
         Err(e) => response(400, json!({"detail":message(e)})),
     };
-    if action == "installation-url" {
+    if action == "installation-url" || (action == "setup" && result.status().is_success()) {
         result
             .headers_mut()
             .insert("cache-control", "no-store".parse().unwrap());

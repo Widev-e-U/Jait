@@ -68,6 +68,32 @@ impl Uploads {
         self.0.len()
     }
 
+    pub(crate) fn encoded_bytes(&self) -> usize {
+        self.0.iter().map(|file| file.data.len()).sum()
+    }
+
+    pub(crate) fn attachment_rows(&self, message_id: &str) -> impl Iterator<Item = Value> + '_ {
+        let message_id = message_id.to_owned();
+        self.0.iter().enumerate().map(move |(index, file)| {
+            json!({
+                "messageId": message_id,
+                "index": index,
+                "name": file.name,
+                "mimeType": file.mime_type,
+            })
+        })
+    }
+
+    pub(crate) fn read_attachment(&self, index: usize, input: &Value) -> Value {
+        let Some(file) = self.0.get(index) else {
+            return super::fail(super::UNAVAILABLE);
+        };
+        match super::paging::ReadRequest::parse(input) {
+            Ok(request) => super::paging::read(request, file),
+            Err(message) => super::fail(message),
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -128,6 +154,20 @@ impl Uploads {
     /// The display text and saved file segments stay separate from the
     /// transient multimodal prompt. No binary string enters the stream log.
     pub(crate) fn user_event(&self, content: &str) -> TurnEvent {
+        self.event(
+            content,
+            "Use chat.attachment.list to locate the original in this chat, then chat.attachment.read for text or chat.attachment.save for an exact copy to process locally.",
+        )
+    }
+
+    pub(crate) fn temporary_user_event(&self, content: &str) -> TurnEvent {
+        self.event(
+            content,
+            "Use chat.attachment.list to locate the original in this chat, then chat.attachment.read to read its contents.",
+        )
+    }
+
+    fn event(&self, content: &str, attachment_hint: &str) -> TurnEvent {
         if self.is_empty() {
             return TurnEvent::User {
                 content: content.into(),
@@ -165,7 +205,7 @@ impl Uploads {
                 } else {
                     None
                 };
-                let text=format!("{label}\n{}",preview.unwrap_or("Use chat.attachment.list to locate the original in this chat, then chat.attachment.read for text or chat.attachment.save for an exact copy to process locally."));
+                let text = format!("{label}\n{}", preview.unwrap_or(attachment_hint));
                 parts.push(json!({"type":"text","text":text}));
             }
         }

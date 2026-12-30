@@ -1,0 +1,2 @@
+- [x] Exercise malformed target owners after lock admission for new and existing manuals.
+- [x] Compare offline behavior and verify public denial, migration checks and matrix freshness.

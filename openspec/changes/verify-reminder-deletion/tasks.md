@@ -11,5 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Check denial, collision, skipped deletion, late failure and retry through authenticated routes.
-- [ ] 3.2 Run binary and contract controls and inspect transaction scope and stored rows.
-- [ ] 3.3 Record outcomes and update the compliance map.
+- [x] 3.2 Run binary and contract controls and inspect transaction scope and stored rows.
+- [x] 3.3 Record outcomes and update the compliance map.

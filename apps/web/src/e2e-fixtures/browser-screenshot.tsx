@@ -34,19 +34,22 @@ function Harness() {
     {new URLSearchParams(window.location.search).has('markdown') && <AssistantMarkdown sessionId="screenshot-chat" content={[
       '![Markdown screenshot](/project/.jait/shots/markdown.png)',
       '![Interaction](.jait/artifacts/interaction.gif)',
+      '[![Linked preview](.jait/shots/linked.png)](/api/project/download?path=%2Fproject%2Flinked.png)',
       '![Legacy screenshot](/api/browser/screenshot?path=.jait%2Fshots%2Flegacy.png)',
     ].join('\n\n')} />}
   </TooltipProvider>
 }
 function RemoteMarkdownHarness() {
   const [filename, setFilename] = useState('sample.png')
+  const [streaming, setStreaming] = useState(true)
   return <TooltipProvider>
     <main className="mx-auto max-w-2xl p-8">
-      <AssistantMarkdown content={`Here’s the diagram from the documentation.
+      <AssistantMarkdown isStreaming={streaming} content={`Here’s the diagram from the documentation.
 
 ![Architecture diagram](https://external.test/${filename})
 
-![Reference diagram](//reference.test/sample.png)`} />
+[![Reference diagram](//reference.test/sample.png)](https://reference.test/docs)${streaming ? '' : '\n\nReply complete.'}`} />
+      <button type="button" className="sr-only" onClick={() => setStreaming(false)}>Finish reply</button>
       <button type="button" className="sr-only" onClick={() => setFilename('updated.png')}>Update image URL</button>
     </main>
   </TooltipProvider>

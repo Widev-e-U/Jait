@@ -641,9 +641,8 @@ fn append_display_text(
     frame: &Value,
 ) -> Result<(), Error> {
     let text = frame["content"].as_str().ok_or("Invalid display frame")?;
-    if content.len() + thinking.len() + text.len() > 128 * 1024 {
-        return Err("Partial response exceeds limits".into());
-    }
+    // Each frame is validated on read. A turn may span many frames and
+    // assistant records, including the reasoning between provider tools.
     let (target, segment_type) = if kind == "token" {
         (content, "text")
     } else {
@@ -1009,11 +1008,12 @@ pub(crate) fn recent_terminal_receipts(
     db: &Connection,
     session: &str,
 ) -> Result<Vec<TerminalReceiptReference>, rusqlite::Error> {
-    let mut statement = db.prepare(
+    let events = super::chat_edit_history::source(db, session)?;
+    let mut statement = db.prepare(&format!(
         "SELECT json_extract(payload,'$.terminalId'), json_extract(payload,'$.executionId'),
                 json_extract(payload,'$.content')
-         FROM session_events WHERE session_id=?1 AND type=?2 ORDER BY log_id DESC LIMIT 8",
-    )?;
+         FROM {events} WHERE session_id=?1 AND type=?2 ORDER BY log_id DESC LIMIT 8",
+    ))?;
     statement
         .query_map(params![session, TERMINAL_RECEIPT_EVENT], |row| {
             Ok(TerminalReceiptReference {
@@ -1043,11 +1043,12 @@ struct ProjectionBatch {
 }
 
 fn discarded_provider_attempts(db: &Connection, session: &str) -> Result<HashSet<String>, Error> {
-    let mut query = db.prepare_cached(
-        "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
+    let events = super::chat_edit_history::source(db, session)?;
+    let mut query = db.prepare_cached(&format!(
+        "SELECT json_extract(payload,'$.providerAttemptId') FROM {events}
          WHERE session_id=?1 AND type='rust.chat.stream'
            AND json_extract(payload,'$.type')='content_rollback'",
-    )?;
+    ))?;
     let mut rows = query.query([session])?;
     let mut discarded = HashSet::new();
     while let Some(row) = rows.next()? {
@@ -1062,6 +1063,7 @@ fn discarded_provider_attempts(db: &Connection, session: &str) -> Result<HashSet
 // The latest turn's uncommitted tail is handled separately by stream_tail.
 fn project_turn_stream(
     db: &Connection,
+    events: &str,
     session: &str,
     batch: &mut ProjectionBatch,
     next_user: Option<i64>,
@@ -1079,9 +1081,9 @@ fn project_turn_stream(
         .last_model_log_id
         .ok_or("Missing model record for turn")?;
     let stream_end = next_user.unwrap_or(last_model);
-    let mut stmt = db.prepare_cached(
-        "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=?1 AND type='rust.chat.stream' AND log_id>?2 AND log_id<?3 ORDER BY log_id",
-    )?;
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM {events} WHERE session_id=?1 AND type='rust.chat.stream' AND log_id>?2 AND log_id<?3 ORDER BY log_id",
+    ))?;
     let mut rows = stmt.query(params![session, turn, stream_end])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
     let mut calls = assistant_index
@@ -1386,8 +1388,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         } else {
             discarded_provider_attempts(db, session)?
         };
+    let events = super::chat_edit_history::source(db, session)?;
     let mut flush = |batch: &mut ProjectionBatch, next_user| -> Result<(), Error> {
-        project_turn_stream(db, session, batch, next_user, &discarded)?;
+        project_turn_stream(db, events, session, batch, next_user, &discarded)?;
         for mut row in batch.rows.drain(..) {
             let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
             row.created_at = next_stamp(millis, &mut last_stamp)?;
@@ -1460,14 +1463,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
 
     // Merge two ordered index scans. Sorting all payloads would defeat the
     // per-turn memory savings when a long transcript needs repair.
-    let mut statement = db.prepare_cached(
+    let mut statement = db.prepare_cached(&format!(
         "SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
-         FROM session_events WHERE session_id=?1 AND type=?2 AND log_id>?4
+         FROM {events} WHERE session_id=?1 AND type=?2 AND log_id>?4
          UNION ALL
          SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
-         FROM session_events WHERE session_id=?1 AND type=?3 AND log_id>?4
+         FROM {events} WHERE session_id=?1 AND type=?3 AND log_id>?4
          ORDER BY log_id",
-    )?;
+    ))?;
     let mut records = statement.query(params![
         session,
         EVENT_TYPE,
@@ -1705,8 +1708,19 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         .prepare_cached("SELECT count(*) FROM messages WHERE session_id=?1")?
         .query_row([session], |row| row.get(0))?;
     let last_created_at_ms = last_stamp.unwrap_or(0);
+    let edited = events != "session_events";
+    if edited {
+        // Freshness and appended IDs refer to the unfiltered journal.
+        (max_event_log_id, projected_event_count) = db.query_row(
+            "SELECT COALESCE(max(log_id),0),count(*) FROM session_events
+             WHERE session_id=?1 AND type IN (?2,?3) AND log_id>?4",
+            params![session, EVENT_TYPE, TERMINAL_RECEIPT_EVENT, through],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+    }
     let has_complex = i64::from(
-        through > 0
+        edited
+            || through > 0
             || tables.fork_messages
             || tables.briefings
             || tables.imports
@@ -2031,6 +2045,13 @@ fn is_non_message_frame(frame: &Value, session: &str) -> bool {
             "content_rollback" | "context_usage" | "todo_list" | "file_changed" | "request"
             | "done",
         ) => true,
+        // The owner stream replays this receipt. It never adds transcript content.
+        Some("steering.undelivered") => {
+            frame.as_object().is_some_and(|fields| fields.len() == 2)
+                && frame["queuedMessageId"]
+                    .as_str()
+                    .is_some_and(|id| !id.trim().is_empty())
+        }
         Some("steering") => frame["hidden"] == true,
         Some(
             "mode_notice" | "context_flow" | "session_info" | "provider_fallback" | "plan_complete",
@@ -2094,7 +2115,8 @@ fn stream_tail_with_stats(
     } else {
         HashSet::new()
     };
-    let mut statement = db.prepare_cached("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
+    let events = super::chat_edit_history::source(db, session)?;
+    let mut statement = db.prepare_cached(&format!("SELECT payload,created_at FROM {events} WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id"))?;
     let mut rows = statement.query(params![session, last_turn_boundary])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
     let mut calls_loaded = false;
@@ -5234,6 +5256,19 @@ mod tests {
         assert_eq!(segment["displaySegments"].as_array().map(Vec::len), Some(2));
     }
 
+    #[test]
+    fn undelivered_steering_requires_the_exact_persisted_receipt() {
+        for frame in [
+            json!({"type":"steering.undelivered"}),
+            json!({"type":"steering.undelivered","queuedMessageId":"   "}),
+            json!({"type":"steering.undelivered","queuedMessageId":42}),
+            json!({"type":"steering.undelivered","queuedMessageId":"q","sessionId":"other"}),
+            json!({"type":"steering.undelivered","queuedMessageId":"q","content":"unexpected"}),
+        ] {
+            assert!(!is_non_message_frame(&frame, "s"));
+        }
+    }
+
     #[tokio::test]
     async fn repro_chat_reliability_projection_handles_hidden_steering_and_extra_frames() {
         let (auth, store) = setup();
@@ -5248,6 +5283,7 @@ mod tests {
             .await
             .unwrap();
         for frame in [
+            json!({"type":"steering.undelivered","queuedMessageId":"unhandled-ticket"}),
             json!({"type":"steering","hidden":true,"message":"The model rejected the context size. Retrying with a smaller request."}),
             json!({"type":"mode_notice","mode":"ask"}),
             json!({"type":"context_flow","round":1}),
@@ -5271,6 +5307,11 @@ mod tests {
         .expect("mid-stream projection must not 500 on hidden steering or side-channel frames")
         .expect("session snapshot must exist");
         assert_eq!(snapshot["messages"][1]["content"], "partial");
+        assert!(
+            !snapshot["messages"]
+                .to_string()
+                .contains("unhandled-ticket")
+        );
         let mid_segments = snapshot["messages"][1]["segments"]
             .as_array()
             .cloned()
@@ -5303,6 +5344,7 @@ mod tests {
         .await
         .expect("history projection must tolerate hidden steering and extra side-channel frames")
         .expect("session snapshot must exist");
+        assert!(!done["messages"].to_string().contains("unhandled-ticket"));
         let done_segments = done["messages"][1]["segments"]
             .as_array()
             .cloned()

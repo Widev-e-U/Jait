@@ -20,18 +20,31 @@ export function createInlineImageNode(image: UserImageAttachment, onRemove: (ref
   chip.dataset.tooltip = image.name
   chip.className = 'mx-0.5 inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted/45 px-1 py-0.5 align-middle select-none text-sm'
 
+  const expand = document.createElement('button')
+  expand.type = 'button'
+  expand.disabled = true
+  expand.dataset.imagePreview = ''
+  expand.setAttribute('aria-label', `Expand image ${image.name}`)
+  expand.setAttribute('aria-haspopup', 'dialog')
+  expand.className = 'inline-flex min-w-0 cursor-zoom-in items-center gap-1 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring'
+  // Let the button handle Enter and Space without sending or editing the draft.
+  expand.addEventListener('keydown', event => event.stopPropagation())
+
   const preview = document.createElement('img')
-  preview.src = image.data.startsWith('data:') ? image.data : `data:${image.mimeType};base64,${image.data}`
   preview.alt = image.name
   preview.draggable = false
   preview.className = 'h-12 w-12 shrink-0 rounded-sm object-contain'
-  chip.appendChild(preview)
+  expand.appendChild(preview)
 
   const label = document.createElement('span')
   label.dataset.imageName = ''
   label.className = 'min-w-0 max-w-[min(200px,40vw)] truncate'
   label.textContent = image.name
-  chip.appendChild(label)
+  expand.appendChild(label)
+  chip.appendChild(expand)
+  preview.addEventListener('load', () => { expand.disabled = false }, { once: true })
+  preview.addEventListener('error', () => expand.replaceWith(label), { once: true })
+  preview.src = image.data.startsWith('data:') ? image.data : `data:${image.mimeType};base64,${image.data}`
 
   const remove = document.createElement('button')
   remove.type = 'button'

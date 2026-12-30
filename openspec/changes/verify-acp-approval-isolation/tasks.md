@@ -1,0 +1,3 @@
+- [x] Verify owner correlation, foreign socket isolation and one-time decisions in the isolated binary.
+- [x] Compare the offline reference and assess the mapping without raw broadcast credit.
+- [x] Recheck affected reviews, matrix and separate migration gates.

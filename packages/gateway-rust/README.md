@@ -850,13 +850,15 @@ checks the `secret` session wait and that cancelling the prompt interrupts the c
 
 ## Chat completion notifications — 2026-12-03
 
-A web chat turn that finishes normally now publishes the reference's completion `notification`
-(`runtime/chat_completion.rs`, called from the chat route before the queue drain). The notification has the id
-`chat-complete:<session>:<uuid>`, the replace id `chat-complete:<session>`, a `/chat?sessionId=…&projectId=…` link,
-the trimmed chat name as its title (or `Chat`), and a one-line body from the turn's configured Jait API model.
-A summary failure leaves the body empty. The notification goes to the owner's sockets and,
-when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
-turn, a turn that starts with a running goal or sees a goal change, and a chat with queued messages get none.
+A completed Chat turn publishes a `notification` before the queue drains. Its ID is
+`chat-complete:<session>:<uuid>`, its replacement ID is `chat-complete:<session>`, and its link opens
+`/chat?sessionId=…&projectId=…`. Ordinary Chat uses the first sentence of the cleaned reply preview
+as the headline and keeps the preview for expanded notifications. An empty preview shows “New reply”.
+Direct Agent chats can use a short model summary and fall back to the same preview.
+
+The gateway sends notifications to the owner's sockets and, when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON`
+is set, to the owner's phones. Failed turns can send a generic alert that keeps provider diagnostics private.
+Cancellations, running goals, goal changes and queued follow-ups suppress completion alerts.
 Only the id and read state are stored
 (`notification.completion` session state).
 

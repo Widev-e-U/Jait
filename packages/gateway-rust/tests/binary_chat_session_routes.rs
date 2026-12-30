@@ -296,6 +296,18 @@ async fn message_context_and_sub_agent_bodies_are_read_from_persisted_rows() {
     .unwrap();
 
     let flow_path = |index: &str| format!("/api/sessions/{session}/messages/{index}/context-flow");
+    for index in ["0", "1"] {
+        let snapshot = client
+            .get(format!("{base}{}", flow_path(index)))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(snapshot.status(), 200);
+        assert_eq!(snapshot.headers()["cache-control"], "private, no-store");
+        let body: Value = snapshot.json().await.unwrap();
+        assert_eq!(body["contextFlow"].is_null(), index == "0");
+    }
     // A message with no snapshot answers null, not an error.
     let (status, body) = call(
         &client,
@@ -351,6 +363,16 @@ async fn message_context_and_sub_agent_bodies_are_read_from_persisted_rows() {
     assert!(body.get("contextFlow").is_none(), "{body}");
 
     let sub = |id: &str| format!("/api/sessions/{session}/sub-agents/{id}");
+    let saved = client
+        .get(format!("{base}{}", sub("sa1")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    assert_eq!(saved.headers()["cache-control"], "private, no-store");
+    let saved_body: Value = saved.json().await.unwrap();
+    assert_eq!(saved_body["subAgent"]["content"], "done");
     let (status, body) = call(
         &client,
         &base,

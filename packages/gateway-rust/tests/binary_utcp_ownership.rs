@@ -19,6 +19,11 @@ async fn utcp_rejects_repeated_owner_before_discovery() {
     );
     let path = dir.join("utcp-manuals.json");
     fs::write(&path, &body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
         .env_clear()
         .env("HOME", &dir)

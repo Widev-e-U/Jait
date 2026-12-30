@@ -49,6 +49,7 @@ export function UserQuestionResult({ args, data, status, message }: {
   if (!answers) {
     return <p className="px-3 py-2 text-xs text-muted-foreground" role="status">
       {status === 'error' ? message || 'Question cancelled'
+        : status === 'success' && record(data)?.status === 'submitted' ? 'Answer submitted'
         : status === 'success' ? 'Answer unavailable' : 'Waiting for your answers'}
     </p>
   }

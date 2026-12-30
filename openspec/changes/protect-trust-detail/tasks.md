@@ -1,0 +1,3 @@
+- [x] Validate the change and compare the offline handler.
+- [x] Protect successful detail reads and verify the mapped binary plus list regressions.
+- [x] Check inventory and separate gates, review evidence and regenerate and check the matrix.

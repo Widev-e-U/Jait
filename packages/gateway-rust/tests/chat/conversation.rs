@@ -271,7 +271,6 @@ async fn stale_prompt_edit_preserves_the_saved_turn_and_follow_up_context() {
 }
 
 #[tokio::test]
-#[ignore = "restart-from still replays the discarded turn from saved chat events"]
 async fn accepted_prompt_edit_replaces_the_turn_in_history_and_provider_context() {
     let first = "Make a review checklist.";
     let checklist = "Start by checking the date.";

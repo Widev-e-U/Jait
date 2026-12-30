@@ -1004,6 +1004,143 @@ async fn plan_runs_recover_and_cancel_through_the_binary() {
 }
 
 #[tokio::test]
+async fn plan_retry_requires_current_prerequisites_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let repository_root = gateway.directory.join("retry-repo");
+    std::fs::create_dir(&repository_root).unwrap();
+    std::fs::write(repository_root.join("verified.txt"), "fixture").unwrap();
+    let repository: Value = client
+        .post(format!("{}/api/repos", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"name":"retry-fixture","localPath":repository_root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let repo_id = repository["repo"]["id"].as_str().unwrap();
+
+    // Seed a paused native run so the test controls exactly when the prerequisite changes.
+    let definition = json!({
+        "rustQueue":"text-only-v1",
+        "order":["prepare","dependent"],
+        "tasks":[
+            {"id":"prepare","title":"Prepare","worker":{"kind":"none"},
+                "dependsOn":[],"claims":{"reads":[],"writes":[]},"maxAttempts":2},
+            {"id":"dependent","title":"Check output","dependsOn":["prepare"],
+                "claims":{"reads":[],"writes":[]},"maxAttempts":2,
+                "worker":{"kind":"none"},"verification":[
+                    {"id":"output","label":"Output","artifactPath":"verified.txt","required":true}
+                ]}
+        ]
+    });
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        db.execute(
+            "INSERT INTO orchestration_runs
+                (id, user_id, repo_id, title, status, paused, max_workers, definition, created_at, updated_at)
+             SELECT 'retry', id, ?1, 'Retry fixture', 'interrupted', 1, 1, ?2, '2026-01-01', '2026-01-02'
+             FROM users WHERE username = 'owner'",
+            rusqlite::params![repo_id, definition.to_string()],
+        )
+        .unwrap(),
+        1
+    );
+    db.execute_batch(
+        "INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, updated_at)
+         VALUES ('retry', 'prepare', 'failed', 1, '2026-01-02'),
+                ('retry', 'dependent', 'interrupted', 1, '2026-01-02');
+         INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at, finished_at)
+         VALUES ('prior', 'retry', 'dependent', 1, 'interrupted', '2026-01-01', '2026-01-02');",
+    )
+    .unwrap();
+
+    let run = format!("{}/api/plan-runs/retry", gateway.base);
+    let attempts = format!("{run}/tasks/dependent/attempts");
+    let read = |url: &str| {
+        let request = client.get(url).bearer_auth(&owner);
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status();
+            let path = response.url().path().to_owned();
+            let body = response.text().await.unwrap();
+            assert_eq!(status, 200, "GET {path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        }
+    };
+    let retry = || {
+        client.post(format!("{run}/resume")).json(&json!({
+            "decisions":[{"taskId":"dependent","decision":"retry","note":"Reviewed interrupted task"}],
+        }))
+    };
+    let saved_run = read(&run).await;
+    let saved_attempts = read(&attempts).await;
+    assert_eq!(saved_run["run"]["status"], "interrupted");
+    assert_eq!(saved_run["run"]["paused"], true);
+    assert_eq!(saved_attempts["attempts"][0]["state"], "interrupted");
+
+    assert_eq!(retry().send().await.unwrap().status(), 401);
+    let denial = retry().bearer_auth(&other).send().await.unwrap();
+    assert_eq!(denial.status(), 404);
+    assert_eq!(
+        denial.json::<Value>().await.unwrap(),
+        json!({"error":"run not found"})
+    );
+    let conflict = retry().bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["error"],
+        r#"task "dependent" cannot retry until its prerequisites have passed"#
+    );
+    assert_eq!(read(&run).await, saved_run);
+    assert_eq!(read(&attempts).await, saved_attempts);
+
+    assert_eq!(
+        db.execute(
+            "UPDATE orchestration_task_runs SET state='passed', result=json_object('summary','reviewed prerequisite')
+             WHERE run_id='retry' AND task_id='prepare'",
+            [],
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let resumed = retry().bearer_auth(&owner).send().await.unwrap();
+    let status = resumed.status();
+    let resumed: Value = resumed.json().await.unwrap();
+    assert_eq!(status, 200, "{resumed}");
+    assert_eq!(resumed["run"]["paused"], false);
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let state = read(&run).await;
+            if state["run"]["status"] != "running" {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("retried task settles");
+    assert_eq!(settled["run"]["status"], "passed", "{settled}");
+    let history = read(&attempts).await;
+    let attempts = history["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0], saved_attempts["attempts"][0]);
+    assert_eq!(attempts[1]["attemptNo"], 2);
+    assert_eq!(attempts[1]["state"], "passed");
+    assert_eq!(attempts[1]["verification"][0]["passed"], true);
+}
+
+#[tokio::test]
 async fn meeting_settings_and_live_preview_through_the_binary() {
     use axum::{
         Json, Router,

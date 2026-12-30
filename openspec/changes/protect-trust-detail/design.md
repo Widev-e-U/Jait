@@ -1,0 +1,1 @@
+Use one private response helper for successful list and detail reads. Keep the existing reset path and database errors separate. Test the mapped binary route with two authenticated callers across a reset and an anonymous caller. Compare the retired handler offline using an in-memory trust engine.

@@ -9,7 +9,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "description": "Action: list, get, create, create_many, update, delete, start, send, stop, interrupt, approve, activities, create_pr.",
+        "description": "Action: list, get, create, create_many, update, delete, start, send, stop, interrupt, activities, create_pr.",
         "enum": [
           "list",
           "get",
@@ -21,7 +21,6 @@
           "send",
           "stop",
           "interrupt",
-          "approve",
           "activities",
           "create_pr"
         ]
@@ -183,14 +182,6 @@
             "title"
           ]
         }
-      },
-      "requestId": {
-        "type": "string",
-        "description": "Approval request ID for approve action."
-      },
-      "approved": {
-        "type": "boolean",
-        "description": "Approval decision (default true)."
       },
       "limit": {
         "type": "number",

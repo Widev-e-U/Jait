@@ -1,0 +1,3 @@
+- [x] Guard the tool and arguments during replay.
+- [x] Exercise valid and malformed rows on both routes through the isolated binary.
+- [x] Compare offline projections, verify independent gates and audit the matrix.

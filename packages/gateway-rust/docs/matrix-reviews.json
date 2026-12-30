@@ -1,109 +1,109 @@
 [
   {
-    "item": "Comparisons · Archived project access",
+    "item": "Comparisons \u00b7 Archived project access",
     "advantage": "Rust excludes members from archived project listings. TypeScript still lists them.",
     "test": "project_membership_is_owner_managed_and_revocable",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "36d64a05-fa14-4497-bb87-52579fb5d953",
     "files": {
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
-      "packages/gateway-rust/tests/binary_project_membership.rs": "f756deb1e2bc002d3e3661b2d9c4bad9b4f2c06c9a37b8faafc0198d9052959c"
+      "packages/gateway-rust/src/services/projects.rs": "c744c40289c875b98cf7eb81fe98afc206340c50fa270d886986fee23682c7dd",
+      "packages/gateway-rust/tests/binary_project_membership.rs": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
     }
   },
   {
-    "item": "Comparisons · Activity recipients",
+    "item": "Comparisons \u00b7 Activity recipients",
     "advantage": "Rust sends one event per client when an owner also has a stored membership. TypeScript sends the owner two.",
     "test": "project_activity_reaches_only_current_members_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "e43679db-5361-4e86-8d50-44c4a9612117",
     "files": {
       "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
       "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
-      "packages/gateway-rust/src/ws.rs": "1ce68945af6296e5252585f29ede94efed002125b668fab6d853f28a338e5d32",
-      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
-      "packages/gateway-rust/tests/binary_ws_messages.rs": "d2632a4de15eeeebc61a746d87e83cb5e5fd7a0fd3950934f5f4e31493e5d96c"
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
+      "packages/gateway-rust/src/ws.rs": "3908cc927eb212ff66973ba0b1f5c8745e815286b94430257457d3e89a15e300",
+      "packages/gateway-rust/src/services/projects.rs": "c744c40289c875b98cf7eb81fe98afc206340c50fa270d886986fee23682c7dd",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
     }
   },
   {
-    "item": "WebSocket · server-to-client-candidate project.activity",
+    "item": "WebSocket \u00b7 server-to-client-candidate project.activity",
     "advantage": "Rust sends one event per client when an owner also has a stored membership. TypeScript sends the owner two.",
     "test": "project_activity_reaches_only_current_members_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "e43679db-5361-4e86-8d50-44c4a9612117",
     "files": {
       "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
       "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
-      "packages/gateway-rust/src/ws.rs": "1ce68945af6296e5252585f29ede94efed002125b668fab6d853f28a338e5d32",
-      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
-      "packages/gateway-rust/tests/binary_ws_messages.rs": "d2632a4de15eeeebc61a746d87e83cb5e5fd7a0fd3950934f5f4e31493e5d96c"
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
+      "packages/gateway-rust/src/ws.rs": "3908cc927eb212ff66973ba0b1f5c8745e815286b94430257457d3e89a15e300",
+      "packages/gateway-rust/src/services/projects.rs": "c744c40289c875b98cf7eb81fe98afc206340c50fa270d886986fee23682c7dd",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
     }
   },
   {
-    "item": "HTTP · POST /api/tools/execute",
+    "item": "HTTP \u00b7 POST /api/tools/execute",
     "advantage": "An approved floor plan status request with a blank root uses the session folder in Rust. TypeScript returns an error.",
     "test": "floorplan_lookup_uses_the_authorized_session_root",
-    "execution": "e91e113f-6c02-47e5-b180-8ff55526508b",
+    "execution": "98e6b78a-0c13-42b2-9d98-40c173c92264",
     "files": {
       "packages/gateway/src/routes/terminals.ts": "2592e8e36bba8f2fb72d0dd1a7b457ef73ca5fbe100f5ac6a86db2408287d3e1",
       "packages/gateway/src/tools/floorplan-tools.ts": "7c6cf7d45c26087a2f2adff34f119c9804178da6b9c79507e15fefbf28184bfd",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
       "packages/gateway-rust/src/runtime/floorplan_tools.rs": "e8edb595e876c6f604ab1caa252892b1ff79dc0aef1b83164b98d6ef1d2abb7a",
-      "packages/gateway-rust/src/runtime/tools_mount.rs": "b14428aa9e8fa0f3642838bbaf697dcf66a654b2a047291866527956e32acd04",
+      "packages/gateway-rust/src/runtime/tools_mount.rs": "d7193dc1bd72cb8d79e835fde01f5e254844c08e072d7a135a75a7839b69b92b",
       "packages/gateway-rust/src/services/floorplan.rs": "58509b661216072b47217f5f86c6c41c2496d56410844474833cedc9996f6c8a",
       "packages/gateway-rust/tests/binary_floorplan.rs": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295",
       "packages/gateway-rust/src/services/floorplan/worksheets.rs": "c9a4d89e0bc2cd416f4eccbfbb027e00c52e30b2f53e7b7242cd46832967925d"
     }
   },
   {
-    "item": "HTTP · POST /api/threads/:id/stop",
+    "item": "HTTP \u00b7 POST /api/threads/:id/stop",
     "advantage": "Rust returns a conflict and keeps a newer recovery record when an earlier Stop reply arrives. TypeScript clears the replacement.",
     "test": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
     "files": {
-      "packages/gateway/src/routes/threads.ts": "71d4c73ec0f2965c12ba2a0ce0201ee8ec3baff6fcbcb5e4d7eb7a7b3151246a",
-      "packages/gateway/src/services/threads.ts": "3bdd5baf6fa524a541f370689f5977bd517c58766534b4964c99833ee069a0b2",
-      "packages/gateway-rust/src/routes/threads.rs": "1ef2a27acac468903e10e36d4a8691f18d8a1153e5b11c20ffe779203b647efb",
-      "packages/gateway-rust/src/services/thread_recovery.rs": "f2349c9000b35993af5fea5833bc6527287389f0691285f5deb71425601339f5",
+      "packages/gateway/src/routes/threads.ts": "9896a6b16ce75b0f4469c3a9014372d0579577ca73017ebf9cae0dfbc32b0a3c",
+      "packages/gateway/src/services/threads.ts": "da4d0ab3582f68d20dcb5e214d9670804a41cb21d0850d48de83cb4c6319f680",
+      "packages/gateway-rust/src/routes/threads.rs": "1123b72d2799c9a891329e014b2989716dc794b20c8e0cff18bd2e9e4b2a7f0f",
+      "packages/gateway-rust/src/services/thread_recovery.rs": "9b05a2a5407c27b1157b0eb7997d581dbfbdcd10ba64e7820c1718123ebe1d16",
       "packages/gateway-rust/tests/binary_ws_remote_ops.rs": "7489b5ba29eac5016271c9f1476ec0a8f8bdf897e8dd03deeb1f8b4c7fd41f2e"
     }
   },
   {
-    "item": "HTTP · POST /api/sessions/:id/generate-title",
+    "item": "HTTP \u00b7 POST /api/sessions/:id/generate-title",
     "advantage": "When the owner renames the chat during startup, Rust skips the paired title prompt and closes the temporary session. TypeScript completes that remote turn before closing it.",
     "test": "named_paired_account_titles_project_chats_and_stops_after_an_owner_rename",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "4a0d25d2-2e97-48f6-be54-0e7517e8cb74",
     "files": {
       "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
       "packages/gateway/src/services/session-title.ts": "ace9dd581c477e51bdca0e5cda6b4a4529aa1453c552cfa1f67a03422c2e1dc2",
       "packages/gateway/src/providers/remote-cli-provider.ts": "093a445086c9f93e0cdcdd901dae86d85ee8bdc9ed89da8fda3f48e8ef904d39",
       "packages/gateway/src/services/sessions.ts": "79880a4ac359c3937632957a0f307be49fe2ff34aaa486e96ff91d5db8731e4f",
-      "packages/gateway-rust/src/providers/remote_cli.rs": "2846651855bf8016f32d0381debab0e1b2b05d86171502c18c43df726b234c8c",
-      "packages/gateway-rust/src/runtime/session_title.rs": "cd75edfebf881298201e76664b270f29ccf19b12248e0b5078918148918c5fd3",
-      "packages/gateway-rust/src/routes/sessions.rs": "22bdef458b128b5fdd9a6fe3d2a02020a53492aa6909235b811679b9b8e05b63",
+      "packages/gateway-rust/src/providers/remote_cli.rs": "7f7ac9c3b3f68a31eaaa19e726f88a05ce487fc20be4a8c35bcdd2abb5cd7d4e",
+      "packages/gateway-rust/src/runtime/session_title.rs": "c4ed6752fffd5ca33ad164281778eb62bca1f93cc94e8ec65d018968e8310ae8",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
       "packages/gateway-rust/tests/binary_ws_remote_ops.rs": "7489b5ba29eac5016271c9f1476ec0a8f8bdf897e8dd03deeb1f8b4c7fd41f2e"
     }
   },
   {
-    "item": "Services · utcpConfiguredConnections",
+    "item": "Services \u00b7 utcpConfiguredConnections",
     "advantage": "Rust rejects conflicting saved owner fields before discovery and leaves the file unchanged. TypeScript loads the last owner.",
     "test": "utcp_rejects_repeated_owner_before_discovery",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "e43679db-5361-4e86-8d50-44c4a9612117",
     "files": {
       "packages/gateway/src/tools/utcp-server-tools.ts": "0c2b353b633741ab90c1974f4e7a492c3c707ecebadbe58ca5ab550392addcaa",
-      "packages/gateway-rust/src/runtime/utcp.rs": "145a731118934e031c8eb281c743d175183aea4c4f80d9c0d764ff76ee26d685",
+      "packages/gateway-rust/src/runtime/utcp.rs": "218398ce92d0e938852bd5747736f6f500ef070009ea91e00623ba0203b3f556",
       "packages/gateway-rust/src/runtime/utcp/config_json.rs": "fa64c2be8646cc8ef12b8c1b0b27afcd6c44b9c102e52d0fd90b11209b277266",
       "packages/gateway-rust/src/runtime/utcp/startup.rs": "b7a9a04c75dbdb82882b73c06ef89f9585518298323bd6065fe9389b2bab2b3a",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
-      "packages/gateway-rust/tests/binary_utcp_ownership.rs": "0ede96d3870a0ae419c2b3c6d401fcd1ea4bb5ce9327cc6aa24822ee013aa82d",
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
+      "packages/gateway-rust/tests/binary_utcp_ownership.rs": "920738bb39f5e27375077fdcb32593430652bd110cc636ec332bee38df74acfe",
       "packages/gateway-rust/tests/fixtures/utcp-owner-conflict.json": "d040a2f8dbab7d07f9f949eea1edc81dd72375550a28a5fd769878d4b6129105",
       "packages/gateway-rust/tests/boot/utcp.rs": "55e12a9c8f217152604b949542b20ffac1c0e7625a072e941197ea7629890da1",
       "packages/gateway-rust/tooling/verify-utcp-ownership.mjs": "e48956fe500395fd96243c33c916f398f20aaa818b0f0d3f44efbfc555fe0133"
     }
   },
   {
-    "item": "HTTP · POST /api/floorplan/api/flows",
+    "item": "HTTP \u00b7 POST /api/floorplan/api/flows",
     "advantage": "Concurrent Rust saves persist every distinct flow. In the offline TypeScript route fixture, concurrent saves read the same list and one successful save was lost.",
     "test": "floorplan_concurrent_flow_saves_preserve_all_distinct_ids",
     "execution": "d757e345-af5c-44b4-bcb6-c7fbeedea71d",
@@ -118,10 +118,10 @@
     }
   },
   {
-    "item": "HTTP · POST /api/floorplan/refresh",
+    "item": "HTTP \u00b7 POST /api/floorplan/refresh",
     "advantage": "A Rust refresh build can finish with its scan cache intact before a queued same-project scan starts. In the offline TypeScript fixture, a scan changed that cache during the build.",
     "test": "floorplan_refresh_build_excludes_same_project_scan",
-    "execution": "d757e345-af5c-44b4-bcb6-c7fbeedea71d",
+    "execution": "abc685a5-a80e-472c-940f-cc2a92371b80",
     "files": {
       "packages/gateway/src/routes/floorplan.ts": "610f52c7dd7f2e368d02255297c5147014bc877fce31af8ae39d4cc9bbb61b54",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
@@ -135,7 +135,7 @@
       "packages/gateway-rust/src/services/floorplan/file_labels.rs": "d5ff6b60e99eb7a83ea07a7ea354ac7cc59fce7d1197aa404890924b0fd030c2",
       "packages/gateway-rust/src/services/floorplan/supabase_routes.rs": "c99e58625c0e5b3287cf37320dafc804653fac4588220df6a43c22a38e1a7d3a",
       "packages/gateway-rust/src/services/floorplan/bun_route_tables.rs": "8f203cba150df52da3ca3262f288d77e8c36603c91dd7f8a9cbb17aec2f11b7e",
-      "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs": "a609c0652c5bdca2c93a621a1e95d4a987aa31689c5987277a13519e95798201",
+      "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs": "2a25e2250ac78e4c84071547b24da49e0d87db3b3637bcd2985eb627a8f25215",
       "packages/gateway-rust/src/services/floorplan/csharp_comment_guards.rs": "db4939d5514e8c6ea679a207d3c4eef0d1360edf18c5a4e77d8066023c871d65",
       "packages/gateway-rust/src/services/floorplan/fetch_body_links.rs": "791c50242cb3bce6278f76218741fd4a49a58fe13224c8252e15e725a162c565",
       "packages/gateway/skills/floorplan/scripts/lib/extract.mjs": "c499cb0aa661b8289e701c0c55ca3675be38c3ef31dbba1731e9800f799dedc3",
@@ -147,7 +147,7 @@
     }
   },
   {
-    "item": "HTTP · GET /api/floorplan",
+    "item": "HTTP \u00b7 GET /api/floorplan",
     "advantage": "Rust reports when the current graph was built even after the HTML is copied. The offline TypeScript gateway reported the HTML copy time for that graph.",
     "test": "floorplan_status_uses_recorded_graph_build_time",
     "execution": "d757e345-af5c-44b4-bcb6-c7fbeedea71d",
@@ -165,10 +165,10 @@
     }
   },
   {
-    "item": "HTTP · POST /api/floorplan/build",
+    "item": "HTTP \u00b7 POST /api/floorplan/build",
     "advantage": "Rust keeps both ordinary and nested Next Pages screens when an index directory would collapse their URLs. The bundled TypeScript builder merges the colliding hints.",
     "test": "floorplan_build_and_refresh_preserve_nested_index_screens",
-    "execution": "e91e113f-6c02-47e5-b180-8ff55526508b",
+    "execution": "abc685a5-a80e-472c-940f-cc2a92371b80",
     "files": {
       "packages/gateway/src/routes/floorplan.ts": "610f52c7dd7f2e368d02255297c5147014bc877fce31af8ae39d4cc9bbb61b54",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
@@ -185,7 +185,7 @@
       "packages/gateway-rust/src/services/floorplan/next_pages_screens.rs": "27a28af7b788d8e7f188b237730389922e0d53a20a20533a5be33945f7bc41e3",
       "packages/gateway-rust/src/services/floorplan/supabase_routes.rs": "c99e58625c0e5b3287cf37320dafc804653fac4588220df6a43c22a38e1a7d3a",
       "packages/gateway-rust/src/services/floorplan/bun_route_tables.rs": "8f203cba150df52da3ca3262f288d77e8c36603c91dd7f8a9cbb17aec2f11b7e",
-      "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs": "a609c0652c5bdca2c93a621a1e95d4a987aa31689c5987277a13519e95798201",
+      "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs": "2a25e2250ac78e4c84071547b24da49e0d87db3b3637bcd2985eb627a8f25215",
       "packages/gateway-rust/src/services/floorplan/csharp_comment_guards.rs": "db4939d5514e8c6ea679a207d3c4eef0d1360edf18c5a4e77d8066023c871d65",
       "packages/gateway-rust/src/services/floorplan/fetch_body_links.rs": "791c50242cb3bce6278f76218741fd4a49a58fe13224c8252e15e725a162c565",
       "packages/gateway/skills/floorplan/scripts/lib/extract.mjs": "c499cb0aa661b8289e701c0c55ca3675be38c3ef31dbba1731e9800f799dedc3",
@@ -196,7 +196,7 @@
     }
   },
   {
-    "item": "HTTP · POST /api/floorplan/api/export",
+    "item": "HTTP \u00b7 POST /api/floorplan/api/export",
     "advantage": "Rust refreshes the shared Health counts from the selected project's current dismissal list and omits private reasons. The TypeScript export retained the list and counts embedded at build time.",
     "test": "floorplan_export_refreshes_health_dismissals_without_private_reasons",
     "execution": "c55c693f-3c7f-4d97-b6ca-ca0122ac6fe5",
@@ -212,23 +212,23 @@
     }
   },
   {
-    "item": "HTTP · POST /api/update/apply",
+    "item": "HTTP \u00b7 POST /api/update/apply",
     "advantage": "Rust rejects a linked staged runtime entry and cleans up before activation. The bundled JavaScript package inspector accepts the linked entry.",
     "test": "gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary",
-    "execution": "c55c693f-3c7f-4d97-b6ca-ca0122ac6fe5",
+    "execution": "d8907cb2-cf5b-431e-affc-624465bc1b3f",
     "files": {
-      "packages/gateway/bin/safe-update.mjs": "6d0eb24aefe019cff0e12d1f605a92ad89be53baadc047a8c6b8a7d344d25577",
+      "packages/gateway/bin/safe-update.mjs": "daaa720bcf577070680ffee7d2326a836499f3ff1e90499b1f4cc58be94e918c",
       "packages/gateway/src/routes/update.ts": "650861a5f0318ba3abd8d7e5527c2b0efabb54046a2173a14f1636c941c3a7cd",
       "packages/gateway-rust/src/routes/update.rs": "2d5411d4da07484ebe9c552d99a46714b4ce291be7901a7f659229b5b4fe5c8f",
       "packages/gateway-rust/src/update/safe_update.rs": "5b903dae2db64d89d2b3c2e81de3cd6fe9ac4f574764adbf8d101e8543480735",
       "packages/gateway-rust/src/security/scoped_file.rs": "c8a80fa577e0dc0e549b3fd0247dfe7ffad00d5582ce7e7e731c10abc7a77660",
-      "packages/gateway-rust/tests/binary_coverage_100_batch1.rs": "805b9f921aa939bf8ea78b8b775a55035a2f0771bf3e296cc8ee3cefd9865e49",
+      "packages/gateway-rust/tests/binary_coverage_100_batch1.rs": "107ea80140066d1cb05cd5cf0e128465701583b8602daf06ecadcd646a913b7a",
       "packages/gateway-rust/tests/fixtures/update-command-stubs/npm-stub": "b15a4a40267380fb51ae18af9595dedf543443899333c451c9e6e9f1b2e14d39",
       "packages/gateway-rust/tests/fixtures/update-command-stubs/systemd-run-stub": "21adf7024b7174184dfdfc399f285c85fea361592f926e818391b9c35b327bb1"
     }
   },
   {
-    "item": "HTTP · POST /api/user-questions/requests/:id/cancel",
+    "item": "HTTP \u00b7 POST /api/user-questions/requests/:id/cancel",
     "advantage": "An authenticated caller cannot cancel a request without a stored owner in Rust. The request remains pending without a resolution event. The offline TypeScript HTTP comparison accepts the same cancellation and resolves the request.",
     "test": "pending_questions_are_answered_and_cancelled_by_their_owner_only",
     "execution": "4f94148f-88f8-43b4-b017-3a31bf5974af",
@@ -241,7 +241,7 @@
     }
   },
   {
-    "item": "HTTP · GET /api/user-questions/requests",
+    "item": "HTTP \u00b7 GET /api/user-questions/requests",
     "advantage": "The Rust public list omits pending requests without a stored owner. The offline TypeScript HTTP reference includes the unowned fixture in unfiltered and repeated-session-filter listings.",
     "test": "pending_questions_are_answered_and_cancelled_by_their_owner_only",
     "execution": "660871ac-03be-420d-a249-55a8641aeb67",
@@ -254,7 +254,7 @@
     }
   },
   {
-    "item": "HTTP · POST /api/user-questions/requests/:id/submit",
+    "item": "HTTP \u00b7 POST /api/user-questions/requests/:id/submit",
     "advantage": "The Rust public answer route refuses an authenticated answer to a request without a stored owner and keeps the request pending. The offline TypeScript HTTP reference accepts the answer and records a result and resolution event.",
     "test": "pending_questions_are_answered_and_cancelled_by_their_owner_only",
     "execution": "1531976c-4481-4973-b09d-5b26987efeb9",
@@ -267,50 +267,50 @@
     }
   },
   {
-    "item": "HTTP · GET /api/projects",
+    "item": "HTTP \u00b7 GET /api/projects",
     "advantage": "For archived projects, Rust returns an owner's project and omits it from a member's list. The authenticated offline TypeScript HTTP reference lists it for both the owner and member.",
     "test": "project_membership_is_owner_managed_and_revocable",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "36d64a05-fa14-4497-bb87-52579fb5d953",
     "files": {
       "packages/gateway/src/routes/projects.ts": "0c45fa5c62a4a2ca9e0925004fdefb7d56437db5d30e204105f5973940d7ced3",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/routes/projects.rs": "f34f45fafcdc0a6e07b6e2ca2e79b53cf9111464af1fed7553bb9388aa1e8260",
-      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
-      "packages/gateway-rust/tests/binary_project_membership.rs": "f756deb1e2bc002d3e3661b2d9c4bad9b4f2c06c9a37b8faafc0198d9052959c"
+      "packages/gateway-rust/src/routes/projects.rs": "83129f7f695c2c1dc464f5adbb2cb23507569178c346e9605c555d5a987645cd",
+      "packages/gateway-rust/src/services/projects.rs": "c744c40289c875b98cf7eb81fe98afc206340c50fa270d886986fee23682c7dd",
+      "packages/gateway-rust/tests/binary_project_membership.rs": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
     }
   },
   {
-    "item": "services · packages/gateway/src/services/projects.ts",
+    "item": "services \u00b7 packages/gateway/src/services/projects.ts",
     "advantage": "For project activity, Rust's audience query deduplicates an owner who also has a stored membership. The offline TypeScript reference includes that owner twice. The gateway test checks one delivery to the owner and member, and verifies that delivery stops after membership revocation.",
     "test": "project_activity_reaches_only_current_members_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "e43679db-5361-4e86-8d50-44c4a9612117",
     "files": {
       "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
       "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
-      "packages/gateway-rust/src/ws.rs": "1ce68945af6296e5252585f29ede94efed002125b668fab6d853f28a338e5d32",
-      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
-      "packages/gateway-rust/tests/binary_ws_messages.rs": "d2632a4de15eeeebc61a746d87e83cb5e5fd7a0fd3950934f5f4e31493e5d96c"
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
+      "packages/gateway-rust/src/ws.rs": "3908cc927eb212ff66973ba0b1f5c8745e815286b94430257457d3e89a15e300",
+      "packages/gateway-rust/src/services/projects.rs": "c744c40289c875b98cf7eb81fe98afc206340c50fa270d886986fee23682c7dd",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
     }
   },
   {
-    "item": "WebSocket · server-to-client-candidate chat.shutdown",
+    "item": "WebSocket \u00b7 server-to-client-candidate chat.shutdown",
     "advantage": "Rust's offline importer queues the matching interrupted turn once and preserves the stale marker without queuing a recovery. The TypeScript startup selector admits both markers. The replay and socket exclusion remains verified.",
     "test": "offline_import_refuses_a_shutdown_checkpoint_for_another_turn",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "e43679db-5361-4e86-8d50-44c4a9612117",
     "exclusionTest": "offline_node_history_import_resumes_shutdown_once",
     "files": {
       "packages/gateway/src/services/chat-session-turns.ts": "a23c5b036e041b9c44ac73100d53491c88d80f0dc09b4895a54249effdba289a",
-      "packages/gateway/src/routes/chat.ts": "138626cfe06789c893f58aa0b1e99727758493f44b9ac30405c147c6890b5a2f",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
       "packages/gateway-rust/src/runtime/chat_history_import/interrupted.rs": "a6ce4473fa8b5e6dcfd9d1db6c1fadb9a7a2c77956dcbd41bb31295be2525d2a",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
       "packages/gateway-rust/tests/binary_node_shutdown_checkpoint.rs": "8c17b9525b774e074d805d78f81e01b2473140b395a5662a46d2567a1a767cb3",
       "packages/gateway-rust/tests/thread/node_recovery.rs": "21cb27957d4cfe247acc146664f073d545ebf6f2879422984d5eb3ba0757cf56"
     }
   },
   {
-    "item": "routes · packages/gateway/src/routes/user-questions.ts",
+    "item": "routes \u00b7 packages/gateway/src/routes/user-questions.ts",
     "advantage": "The reviewed Rust Question HTTP routes hide unowned requests from public lists and refuse public submission and cancellation while preserving pending state. The offline TypeScript routes list the unowned request and accept its resolution. The existing owned-request and resume contracts still pass.",
     "test": "pending_questions_are_answered_and_cancelled_by_their_owner_only",
     "execution": "bc53a324-1a43-40ef-8c46-0dd67a84badc",
@@ -323,68 +323,68 @@
     }
   },
   {
-    "item": "services · packages/gateway/src/services/user-questions.ts",
+    "item": "services \u00b7 packages/gateway/src/services/user-questions.ts",
     "advantage": "For pending questions in an accessible session, the Rust registry includes only requests owned by the signed-in user in the reconnect snapshot. The isolated TypeScript control plane includes the internal request as well. Rust preserves that internal request for service cancellation.",
     "test": "question_snapshot_keeps_internal_questions_out_of_an_accessible_session",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "bb891f3a-75cf-4124-9c1a-40e87762f359",
     "files": {
-      "packages/gateway/src/index.ts": "c9304ea3fcac08a002ba07ede62564760d60be3a69c4e650c861f64fbd572ec0",
+      "packages/gateway/src/index.ts": "291d3b122ca008f940d2b06b8c180aa40f04d6b8498405707021fedafaf2e346",
       "packages/gateway/src/services/user-questions.ts": "b9aa62cb0ff78d465d53bb9088c1ef84312b7438e188cd2f4b660c1509918489",
       "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
       "packages/gateway-rust/src/services/input_requests.rs": "3594b376bec954622c88b8767a09d4c9927b339fdf9ab5b8b5c196d08f5b183a",
-      "packages/gateway-rust/src/ws.rs": "1ce68945af6296e5252585f29ede94efed002125b668fab6d853f28a338e5d32",
+      "packages/gateway-rust/src/ws.rs": "3908cc927eb212ff66973ba0b1f5c8745e815286b94430257457d3e89a15e300",
       "packages/gateway-rust/tests/question_registry_snapshot.rs": "51d02c279b78fc1a398cdc9d0a362e627473392226b5daef94349005e9c0d8c2"
     }
   },
   {
-    "item": "services · packages/gateway/src/services/session-search.ts",
+    "item": "services \u00b7 packages/gateway/src/services/session-search.ts",
     "advantage": "At the candidate limit, Rust selects the same record for equal relevance and timestamps in either search index by ordering on record ID. The isolated TypeScript service selected whichever record was inserted first.",
     "test": "session_search_limits_tied_candidates_by_id_in_both_indexes",
-    "execution": "dcf1fc7d-eb31-4376-972b-6948097427ef",
+    "execution": "d854d604-46ca-4491-b6fd-7ad4fc82fd1b",
     "files": {
       "packages/gateway/src/services/session-search.ts": "4174099709917f068e27811192e95d5779faea5ee1d3b22218644665bedfef0e",
-      "packages/gateway-rust/src/services/session_search.rs": "8c927612f3a2f259c209c8296e2136e642ebbd5607850fb1d8d7363956f9fdbd",
+      "packages/gateway-rust/src/services/session_search.rs": "759af72c44cf15d957b3b7e04c75f6d91341a314cf9c887880d677b5f9324a35",
       "packages/gateway-rust/tests/session_search_order.rs": "32a471046d0ec435f04231761a9b74a1085fabbd5d1afbeca6e303f25a1de0db"
     }
   },
   {
-    "item": "HTTP · POST /api/meeting-recordings/ask",
+    "item": "HTTP \u00b7 POST /api/meeting-recordings/ask",
     "advantage": "Rust discards provider-filtered meeting answers and returns HTTP 502. TypeScript returns the filtered text with HTTP 200.",
     "test": "meeting_settings_and_live_preview_through_the_binary",
-    "execution": "3605585d-f212-471a-88bb-48b3ca41bfce",
+    "execution": "23372888-1c74-4688-a5c8-822782feb846",
     "files": {
       "packages/gateway/src/routes/meeting-recordings.ts": "e8816a6e66b1eaaefe562abb4776347ed7045127aebc9072ec7a830d4e268487",
       "packages/gateway/src/meetings/endpoints.ts": "ab1aa20c68729447bc30697be9840deeca137647372c7dad089db09e51261af5",
       "packages/gateway/src/meetings/provider.ts": "d6ab7cf2b7dda26965360deb06281c45c07d2203bdc176f6619d988b11622b0e",
       "packages/gateway/src/services/jait-llm.ts": "680e180fdb80c146efd647705d52be8e00377a32cff1abdaebc984ed58d04b81",
       "packages/gateway/src/services/opencode-go-fetch.ts": "5df8e44f13198f8c56df3ab9b96b8849252aa2b6dc1c1a8a14c780ccaf4a8c9b",
-      "packages/gateway-rust/src/routes/meeting_recordings.rs": "81eb92bcee1359d835056394ba4e8d4e99608102eb76d23c2df0f69b2602aa15",
-      "packages/gateway-rust/src/services/meeting_recordings.rs": "a85c34d008b6348495b56f99c0e0922f11c9084cfc871892f1a221e63e7c4db7",
-      "packages/gateway-rust/tests/binary_plans_routes.rs": "8fef45ef41de8c70cb7cb1db9e6be04ed2f16811087da74137b4fd1d3bec74b2"
+      "packages/gateway-rust/src/routes/meeting_recordings.rs": "d7e4413e861cf4e182862d9c295b84fd0631146b2c1d93762ba9a7f54053fdd9",
+      "packages/gateway-rust/src/services/meeting_recordings.rs": "da94f0c14cf61671bd30f341ecc821047efa6198cadd931ccaf3a3d1a74e9bbf",
+      "packages/gateway-rust/tests/binary_plans_routes.rs": "aed1d045e54b4b2ff592944f9c56b437d69b63c8f2dac1bebdef92c00638497b"
     }
   },
   {
-    "item": "HTTP · POST /api/persona-agents/:id/subscriptions",
+    "item": "HTTP \u00b7 POST /api/persona-agents/:id/subscriptions",
     "advantage": "Rust sends Cache-Control: no-store for malformed and oversized authenticated subscription bodies. TypeScript omits the header in both cases.",
     "test": "persona_subscriptions_through_the_binary",
-    "execution": "42eb7892-5fa3-40a2-8e21-a7af3e3de935",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
     "files": {
       "packages/gateway/src/routes/agent-work.ts": "733242fda3a86225a0f864604c17912a32a75aa4c228713d34ef2f2beacb9879",
       "packages/gateway/src/services/agent-work.ts": "6489a0b3e88bed3d85becf5c70b8f3eea9087c28ed0f16074a6b4a432c9d11cb",
       "packages/gateway/src/services/agent-sources.ts": "7b7b1aee803e74d797425a7a8af001622b37d2e90dbd2a92cf089a1e420e5bda",
       "packages/gateway/src/services/agent-runner.ts": "06a4193e50f4c83f6013b5fa43d132c153724e4f2e53cd1c39991c6973fafa6f",
       "packages/gateway/src/services/agent-work.json": "6d41f5ad0b3c3a236a84e3ae6977e17c1081f4b14c3a02c3e1a373186312443e",
-      "packages/gateway-rust/src/routes/threads/responsibilities.rs": "3d4272984ed6f3221881a420cfdff49a945def56d92889cd4a849997b9f122d4",
-      "packages/gateway-rust/src/routes/threads.rs": "1ef2a27acac468903e10e36d4a8691f18d8a1153e5b11c20ffe779203b647efb",
-      "packages/gateway-rust/tests/binary_boot_services.rs": "f3d23dced3bb92195ac8ac70071b0b4a5a97f484641f6d4b4ab3d47a6044e130"
+      "packages/gateway-rust/src/routes/threads/responsibilities.rs": "07941b4ec49bcff9e625ee4e767e827d8c40de8811cc62bcecef5a64b9b9d059",
+      "packages/gateway-rust/src/routes/threads.rs": "1123b72d2799c9a891329e014b2989716dc794b20c8e0cff18bd2e9e4b2a7f0f",
+      "packages/gateway-rust/tests/binary_boot_services.rs": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f"
     }
   },
   {
-    "item": "Services · agentResponsibilityRunner",
+    "item": "Services \u00b7 agentResponsibilityRunner",
     "advantage": "Rust preserves the last result and checkpoint and schedules a retry on an explicit provider refusal. TypeScript saves the refused reply as the new result and checkpoint. Rust also rejects embedded NUL in either field before saving. TypeScript persists it and SQLite text projection drops the suffix. Rust also rejects an embedded NUL in any peer question before saving the outcome. TypeScript stores the question in child work.",
     "test": "responsibility_webhook_and_private_runner_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "5eb8e331-63da-413f-9580-98b2f117618c",
     "files": {
       "packages/gateway/src/services/agent-runner.ts": "06a4193e50f4c83f6013b5fa43d132c153724e4f2e53cd1c39991c6973fafa6f",
       "packages/gateway/src/services/agent-sources.ts": "7b7b1aee803e74d797425a7a8af001622b37d2e90dbd2a92cf089a1e420e5bda",
@@ -394,58 +394,58 @@
       "packages/gateway/src/services/opencode-go-fetch.ts": "5df8e44f13198f8c56df3ab9b96b8849252aa2b6dc1c1a8a14c780ccaf4a8c9b",
       "packages/gateway/src/services/llm-headers.ts": "a771dcf7bfde6506bd98ceed53984240e3c1d6af4a3baaf2dfc2e6a1e7edeb11",
       "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
-      "packages/gateway-rust/src/runtime/application.rs": "f58e67b3e078e1a6bc138303d0c69dd75b6702891d14075ab5608b1a9fda8d93",
-      "packages/gateway-rust/src/services/agent_work.rs": "5fb23d13165bb96b2238515f2999e49fc767cf3b740a9b198fca1a43bcefd918",
-      "packages/gateway-rust/src/services/jait_llm.rs": "c06b0971dff0b1bba31444f2eaa498561fabb3be0afbe2b74fbff55d1fa59d9f",
-      "packages/gateway-rust/tests/binary_boot_services.rs": "f3d23dced3bb92195ac8ac70071b0b4a5a97f484641f6d4b4ab3d47a6044e130",
-      "packages/gateway/src/db/migrations.ts": "5c5a4123b0d6ea204897476c01770febeec2c7511beaf8735c6f960ea8be0a2f"
+      "packages/gateway-rust/src/runtime/application.rs": "d680491ffde20bb965fceccef897da2d133a8985a85538281970b0ddbd31c745",
+      "packages/gateway-rust/src/services/agent_work.rs": "342fa6c257e426b8644883b1e7eabc20d3b7c6607129710c1525865ab19f65e6",
+      "packages/gateway-rust/src/services/jait_llm.rs": "e35afaaac1aaa9a2136a9637914bed9a2cc1c0649792ec1401e9042a9ebaff8d",
+      "packages/gateway-rust/tests/binary_boot_services.rs": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f",
+      "packages/gateway/src/db/migrations.ts": "f7a0b7e37d3bd1b3b014a526b5dbe6dc50a7b2a5c8a8eb7123e8ebfdd4304d2c"
     }
   },
   {
-    "item": "HTTP · POST /hooks/responsibilities/:id",
+    "item": "HTTP \u00b7 POST /hooks/responsibilities/:id",
     "advantage": "Rust rejects an embedded NUL in either webhook identifier with HTTP 400 before storing the event. TypeScript accepts and stores either identifier, and SQLite length omits its suffix.",
     "test": "responsibility_webhook_and_private_runner_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
     "files": {
       "packages/gateway/src/routes/agent-work.ts": "733242fda3a86225a0f864604c17912a32a75aa4c228713d34ef2f2beacb9879",
       "packages/gateway/src/routes/agent-work.test.ts": "27a2f163c55c069d0d72eaa3a8dd866e1bcf1df00c260799ab75c84d7b361a56",
       "packages/gateway/src/services/agent-work.ts": "6489a0b3e88bed3d85becf5c70b8f3eea9087c28ed0f16074a6b4a432c9d11cb",
       "packages/gateway/src/services/agent-work.json": "6d41f5ad0b3c3a236a84e3ae6977e17c1081f4b14c3a02c3e1a373186312443e",
       "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
-      "packages/gateway/src/db/migrations.ts": "5c5a4123b0d6ea204897476c01770febeec2c7511beaf8735c6f960ea8be0a2f",
-      "packages/gateway-rust/src/routes/threads/responsibilities.rs": "3d4272984ed6f3221881a420cfdff49a945def56d92889cd4a849997b9f122d4",
-      "packages/gateway-rust/tests/binary_boot_services.rs": "f3d23dced3bb92195ac8ac70071b0b4a5a97f484641f6d4b4ab3d47a6044e130",
-      "packages/gateway-rust/src/routes/threads.rs": "1ef2a27acac468903e10e36d4a8691f18d8a1153e5b11c20ffe779203b647efb",
-      "packages/gateway-rust/src/services/agent_work.rs": "5fb23d13165bb96b2238515f2999e49fc767cf3b740a9b198fca1a43bcefd918"
+      "packages/gateway/src/db/migrations.ts": "f7a0b7e37d3bd1b3b014a526b5dbe6dc50a7b2a5c8a8eb7123e8ebfdd4304d2c",
+      "packages/gateway-rust/src/routes/threads/responsibilities.rs": "07941b4ec49bcff9e625ee4e767e827d8c40de8811cc62bcecef5a64b9b9d059",
+      "packages/gateway-rust/tests/binary_boot_services.rs": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f",
+      "packages/gateway-rust/src/routes/threads.rs": "1123b72d2799c9a891329e014b2989716dc794b20c8e0cff18bd2e9e4b2a7f0f",
+      "packages/gateway-rust/src/services/agent_work.rs": "342fa6c257e426b8644883b1e7eabc20d3b7c6607129710c1525865ab19f65e6"
     }
   },
   {
-    "item": "HTTP · POST /api/team-rooms/:id/messages",
+    "item": "HTTP \u00b7 POST /api/team-rooms/:id/messages",
     "advantage": "Rust rejects an embedded NUL in a projectless team reply before saving the assistant activity or posting a room result. TypeScript completes delivery and saves the reply with the embedded NUL. Rust also cancels an active request when its saved persona changes. TypeScript can deliver the reply generated for the previous persona.",
     "test": "unbound_team_delivery_validates_private_replies_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "5eb8e331-63da-413f-9580-98b2f117618c",
     "files": {
       "packages/gateway/src/routes/team-chat.ts": "647966866e5c23220fcdb9eb0a7bdc7e3eaa022e0c57d3db0f590cd5de32e0be",
       "packages/gateway/src/routes/agent-work.test.ts": "27a2f163c55c069d0d72eaa3a8dd866e1bcf1df00c260799ab75c84d7b361a56",
-      "packages/gateway/src/services/team-chat.ts": "e1792990291cf9b373a2402f4445197b52b0275787df18a1fee8d694aeffece2",
+      "packages/gateway/src/services/team-chat.ts": "b96bf53cc1786ca629d59e020851609f496324648c01ea76d0813936984f2f04",
       "packages/gateway/src/services/agent-runner.ts": "06a4193e50f4c83f6013b5fa43d132c153724e4f2e53cd1c39991c6973fafa6f",
       "packages/gateway/src/services/jait-llm.ts": "680e180fdb80c146efd647705d52be8e00377a32cff1abdaebc984ed58d04b81",
       "packages/gateway/src/services/opencode-go-fetch.ts": "5df8e44f13198f8c56df3ab9b96b8849252aa2b6dc1c1a8a14c780ccaf4a8c9b",
       "packages/gateway/src/services/llm-headers.ts": "a771dcf7bfde6506bd98ceed53984240e3c1d6af4a3baaf2dfc2e6a1e7edeb11",
-      "packages/gateway/src/services/threads.ts": "3bdd5baf6fa524a541f370689f5977bd517c58766534b4964c99833ee069a0b2",
+      "packages/gateway/src/services/threads.ts": "da4d0ab3582f68d20dcb5e214d9670804a41cb21d0850d48de83cb4c6319f680",
       "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
-      "packages/gateway-rust/src/routes/team_execution.rs": "1b2cc6841ef95bf832057f6abdedcc7c44ec05f24d8c53ff060cf96d13f8723a",
+      "packages/gateway-rust/src/routes/team_execution.rs": "ec20a231705fdfa4ce912d912d932788f126c9567f2b7cce57068b6a041c00f0",
       "packages/gateway-rust/src/routes/team_chat.rs": "8f4b0c6ce378110a6ed14395571172781b3607be25f8ceb1711ac903de581c85",
-      "packages/gateway-rust/src/runtime/team_chat_mount.rs": "39e3d58a94fa0acfcd0b4c427eda10069ae13fbc73c570efa8323e3a1121ec1e",
-      "packages/gateway-rust/src/services/team_chat.rs": "782771411419ffba73cffa2311f2dc5e6daea1d9001f723c11f2d456e0fa660e",
-      "packages/gateway-rust/src/services/jait_llm.rs": "c06b0971dff0b1bba31444f2eaa498561fabb3be0afbe2b74fbff55d1fa59d9f",
-      "packages/gateway-rust/tests/binary_boot_services.rs": "f3d23dced3bb92195ac8ac70071b0b4a5a97f484641f6d4b4ab3d47a6044e130",
-      "packages/gateway-rust/src/services/team_handoff_authority.rs": "bce2f20f3ce3e1eba8de7011f4317048c35de7036d3f01d0d7ba47ca5a9c5d26",
-      "packages/gateway-rust/src/routes/team_coordination.rs": "3c1ef399980c77ac6cef4a995b86981bc0ff1690b5d218187ca6fd208708c81e"
+      "packages/gateway-rust/src/runtime/team_chat_mount.rs": "f6dd9506d01c67ec005e1c8820999f42a6204514acfacc8b7434be1946308774",
+      "packages/gateway-rust/src/services/team_chat.rs": "a72641838ceb7c1bbdeb835de45165e9fd75ca9b1d711419da10fbdcabb62df2",
+      "packages/gateway-rust/src/services/jait_llm.rs": "e35afaaac1aaa9a2136a9637914bed9a2cc1c0649792ec1401e9042a9ebaff8d",
+      "packages/gateway-rust/tests/binary_boot_services.rs": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f",
+      "packages/gateway-rust/src/services/team_handoff_authority.rs": "496bcf6dd386abff319bf474a5186131a50200804140c4061b2b71d5463908b4",
+      "packages/gateway-rust/src/routes/team_coordination.rs": "58c30106489d6bd6eb44c5b83928a4e1af11326cc88ad9b256ba33a161ede37b"
     }
   },
   {
-    "item": "HTTP · POST /api/auth/login",
+    "item": "HTTP \u00b7 POST /api/auth/login",
     "advantage": "Rust rejects repeated username or password fields before credential verification. TypeScript accepts the last value.",
     "test": "binary_authentication_and_invitation_enforce_ownership",
     "execution": "d757e345-af5c-44b4-bcb6-c7fbeedea71d",
@@ -456,62 +456,580 @@
     }
   },
   {
-    "item": "HTTP · POST /api/sessions",
+    "item": "HTTP \u00b7 POST /api/sessions",
     "advantage": "Rust rejects repeated project or device selectors before creating a session or project. TypeScript accepts the last value.",
     "test": "session_creation_rejects_repeated_routing_fields",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "4a0d25d2-2e97-48f6-be54-0e7517e8cb74",
     "files": {
       "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
       "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
-      "packages/gateway-rust/src/routes/sessions.rs": "22bdef458b128b5fdd9a6fe3d2a02020a53492aa6909235b811679b9b8e05b63",
-      "packages/gateway-rust/tests/binary_sessions_projects.rs": "7a8debff670aef2e4725d86fae7370c204cdbb36efa794c9ccbba6051ded4d0a"
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/tests/binary_sessions_projects.rs": "aadf8975ef3a3a480c97271d58e395b168464e7ddcbc63074f9d7fd099d1282c"
     }
   },
   {
-    "item": "HTTP · POST /api/sessions/:id/move",
+    "item": "HTTP \u00b7 POST /api/sessions/:id/move",
     "advantage": "Rust rejects repeated projectId keys and leaves the chat in its original project. TypeScript moves the chat to the last destination, including null.",
     "test": "session_move_trust_and_project_search_through_the_binary",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "4a0d25d2-2e97-48f6-be54-0e7517e8cb74",
     "files": {
       "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
       "packages/gateway/src/services/sessions.ts": "79880a4ac359c3937632957a0f307be49fe2ff34aaa486e96ff91d5db8731e4f",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
       "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
-      "packages/gateway-rust/src/routes/sessions.rs": "22bdef458b128b5fdd9a6fe3d2a02020a53492aa6909235b811679b9b8e05b63",
-      "packages/gateway-rust/tests/binary_move_trust.rs": "16f76f342df8d35e1bedb5bdae4607a1ab64b329175e221ce1d9443035206448"
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/tests/binary_move_trust.rs": "09ab01deb29c3960ce8c8841ce562a29dd33e9809babc8818cb5fa09147f463c"
     }
   },
   {
-    "item": "HTTP · PATCH /api/sessions/:id/share",
+    "item": "HTTP \u00b7 PATCH /api/sessions/:id/share",
     "advantage": "Rust rejects repeated sharedWithProject fields and preserves the saved sharing choice and member access. TypeScript accepts the last value, which can expose a private chat or revoke access.",
     "test": "project_membership_is_owner_managed_and_revocable",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
+    "execution": "36d64a05-fa14-4497-bb87-52579fb5d953",
     "files": {
       "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
       "packages/gateway/src/services/sessions.ts": "79880a4ac359c3937632957a0f307be49fe2ff34aaa486e96ff91d5db8731e4f",
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
       "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
-      "packages/gateway-rust/src/routes/sessions.rs": "22bdef458b128b5fdd9a6fe3d2a02020a53492aa6909235b811679b9b8e05b63",
-      "packages/gateway-rust/tests/binary_project_membership.rs": "f756deb1e2bc002d3e3661b2d9c4bad9b4f2c06c9a37b8faafc0198d9052959c"
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/tests/binary_project_membership.rs": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
     }
   },
   {
-    "item": "WebSocket · server-to-client-candidate resource.worker-changed",
+    "item": "WebSocket \u00b7 server-to-client-candidate resource.worker-changed",
     "test": "resource_worker_list_requires_current_paired_owner",
     "exclusionTest": "desktop_worker_sharing_refresh_preserves_terminal_denial",
-    "execution": "d09351b9-88b8-4bd4-9f58-dbd0045699e3",
-    "advantage": "Rust hides the worker until the replacement connection registers for file access. TypeScript lists it using the previous connection’s registration. The tray event stays local.",
+    "execution": "40d38d4f-5960-4619-aba6-c8b07946b12a",
+    "advantage": "Rust hides the worker until the replacement connection registers for file access. TypeScript lists it using the previous connection\u2019s registration. The tray event stays local.",
     "files": {
       "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
       "packages/gateway/src/services/node-state-manager.ts": "048bdaeabad02062d37ec61a3b2b750c9a52fcd6eb654bf8514b4390c4fe4bbd",
       "packages/gateway/src/tools/resource-worker.ts": "5711f1f322d9895c4ccbf3d3ede61bbf443f5b578503731369c0eb9a6e8c745c",
-      "packages/gateway-rust/src/ws.rs": "1ce68945af6296e5252585f29ede94efed002125b668fab6d853f28a338e5d32",
+      "packages/gateway-rust/src/ws.rs": "3908cc927eb212ff66973ba0b1f5c8745e815286b94430257457d3e89a15e300",
       "packages/gateway-rust/src/runtime/node_ws.rs": "ae9a81320d8b02181a00d1113ab09f4b9e552c04e30eae9dd089297ef783a043",
-      "packages/gateway-rust/src/runtime/query_tools.rs": "ae3372d60d4311aa687a1067b22e43eaa42030b7c9962260caf1ebe7698ec344",
+      "packages/gateway-rust/src/runtime/query_tools.rs": "73787bec32e12f4d63a395c7008eb5fe739da30ee82c4f8bcf33c3694e14d1b9",
       "packages/gateway-rust/src/services/node_state_manager.rs": "68cc575152b834a2d72fff50bf309bf01e42ea1dde378df74b4ba74ea961bc0d",
-      "packages/gateway-rust/tests/nodes/resource_workers.rs": "c7f3dd5e7a6305d0cb223fcca4ad521918b4b0aba19760f365caaf7de05cb6ee",
-      "packages/gateway-rust/tests/binary_node_credentials.rs": "433e67344d9de7c7d20bf66a192894a4d49779bbe5ca8f501aa25b80d3c345fd",
-      "packages/gateway-rust/tests/binary_ws_messages.rs": "d2632a4de15eeeebc61a746d87e83cb5e5fd7a0fd3950934f5f4e31493e5d96c"
+      "packages/gateway-rust/tests/nodes/resource_workers.rs": "20c51b16c6e6a7a7615ff2e05c231f38a7b4bc0be6f5aa6f1de6b8d0715394d3",
+      "packages/gateway-rust/tests/binary_node_credentials.rs": "333d16a4e7506d4ee9f9f17131a1c8836dd16d569f2543df120ac1099dbcce51",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
     }
+  },
+  {
+    "item": "tools \u00b7 packages/gateway/src/tools/prompts/prompt-registry.ts",
+    "advantage": "Rust scans owner instruction files in fixed-size chunks and retains a bounded prompt prefix. TypeScript reads the entire file before truncating to the same prefix.",
+    "test": "owner_instruction_file_keeps_a_bounded_prefix_and_reloads_the_selected_path",
+    "execution": "d8907cb2-cf5b-431e-affc-624465bc1b3f",
+    "files": {
+      "packages/gateway/src/tools/prompts/prompt-registry.ts": "b46550cff34ba2ce1b6b08f4fd01bd901d85b722c5b96a164e1b4963b0de8f7b",
+      "packages/gateway-rust/crates/prompts/src/lib.rs": "0b8d64ee300142cd605f8906338bea58cb9603afa55c366c413ea0ca3040669a",
+      "packages/gateway-rust/tests/binary_prompt_instructions.rs": "befea0d93f6dbb0a82dd8e8f623c619efb043d819767a284b6e65de4be448c13"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/browser-profiles",
+    "advantage": "Rust sends Cache-Control: no-store for malformed and oversized browser-profile request bodies. TypeScript omits the header on both parser errors at its configured body limit.",
+    "test": "browser_profiles_routes_persist_and_enforce_isolation_through_the_binary",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway/src/routes/browser-profiles.ts": "54682d9f353d9a412a0a798a388e60988d39434ff2fd15b36ecedfa8c9c8f33e",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/browser_profiles.rs": "4301d4b1c4a8a26439de81f921fbc6027702d9a8adc969eb021da80d3de09dbd",
+      "packages/gateway-rust/tests/binary_profiles_and_services.rs": "b4ff8b1d1c9c25489ae865af57bc81d92d882ae0bd86dd9c70c395ca39443680"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/persona-agents",
+    "advantage": "Rust returns the owner's ten newest live checks in order. TypeScript returns stale history saved in the agent profile.",
+    "test": "thread_routes_through_the_binary",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
+    "files": {
+      "packages/gateway/src/routes/threads.ts": "9896a6b16ce75b0f4469c3a9014372d0579577ca73017ebf9cae0dfbc32b0a3c",
+      "packages/gateway/src/services/threads.ts": "da4d0ab3582f68d20dcb5e214d9670804a41cb21d0850d48de83cb4c6319f680",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/threads.rs": "1123b72d2799c9a891329e014b2989716dc794b20c8e0cff18bd2e9e4b2a7f0f",
+      "packages/gateway-rust/src/services/persona_self_check.rs": "3dc91673db42c990b04994db9d3455ed5fe8055e57dae4394eee7149ff6a125f",
+      "packages/gateway-rust/tests/binary_thread_routes.rs": "c2eab3963455314b713e6de695200c893a8a336572da4fe6d553eacb02b5c0a4"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/github-apps",
+    "advantage": "Rust sends Cache-Control: no-store for empty and populated owner connection lists. TypeScript omits the header in both states.",
+    "test": "agent_github_app_routes_and_intake_work_through_the_binary",
+    "execution": "ef7a0639-4133-4e19-9368-05ec6208f9b3",
+    "files": {
+      "packages/gateway/src/routes/agent-github-apps.ts": "39c29da85895d3d5dcb4255e4cccc58fdcb32b7117f5597f71a848bec69ab987",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/agent_github_apps.rs": "0725c8201886a74530a524742693fa85d190caf64e510b2779d25810f9bec4f5",
+      "packages/gateway-rust/tests/binary_agent_github_apps.rs": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074",
+      "packages/gateway-rust/tests/binary_github_app_routes.rs": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/agents/:agentId/github-app/intake",
+    "advantage": "Rust sends Cache-Control: no-store on empty and populated owner intake reads. TypeScript omits the header in both states.",
+    "test": "agent_github_app_routes_and_intake_work_through_the_binary",
+    "execution": "ef7a0639-4133-4e19-9368-05ec6208f9b3",
+    "files": {
+      "packages/gateway/src/routes/agent-github-apps.ts": "39c29da85895d3d5dcb4255e4cccc58fdcb32b7117f5597f71a848bec69ab987",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/agent_github_apps.rs": "0725c8201886a74530a524742693fa85d190caf64e510b2779d25810f9bec4f5",
+      "packages/gateway-rust/tests/binary_agent_github_apps.rs": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074",
+      "packages/gateway-rust/tests/binary_github_app_routes.rs": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/agents/:agentId/github-app",
+    "advantage": "Rust sends Cache-Control: no-store on owner connection reads and cross-owner 404s. TypeScript omits the header in both cases.",
+    "test": "github_app_connections_and_intake_are_persisted_and_owner_scoped",
+    "execution": "ef7a0639-4133-4e19-9368-05ec6208f9b3",
+    "files": {
+      "packages/gateway/src/routes/agent-github-apps.ts": "39c29da85895d3d5dcb4255e4cccc58fdcb32b7117f5597f71a848bec69ab987",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/agent_github_apps.rs": "0725c8201886a74530a524742693fa85d190caf64e510b2779d25810f9bec4f5",
+      "packages/gateway-rust/tests/binary_agent_github_apps.rs": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074",
+      "packages/gateway-rust/tests/binary_github_app_routes.rs": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/agents/:agentId/github-app/setup",
+    "advantage": "Rust sends Cache-Control: no-store when returning GitHub App registration state. TypeScript returns the state without a cache directive.",
+    "test": "agent_github_app_routes_and_intake_work_through_the_binary",
+    "execution": "ef7a0639-4133-4e19-9368-05ec6208f9b3",
+    "files": {
+      "packages/gateway/src/routes/agent-github-apps.ts": "39c29da85895d3d5dcb4255e4cccc58fdcb32b7117f5597f71a848bec69ab987",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/agent_github_apps.rs": "0725c8201886a74530a524742693fa85d190caf64e510b2779d25810f9bec4f5",
+      "packages/gateway-rust/tests/binary_agent_github_apps.rs": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074",
+      "packages/gateway-rust/tests/binary_github_app_routes.rs": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/events",
+    "advantage": "Rust stops before an approval with an invalid request ID or tool name or absent arguments. TypeScript emits the malformed event and advances the cursor.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/runtime/chat_events.rs": "be9ae17d2689277f24b5380fd2332b2c676b3536b43ef57b7482feae04962d43",
+      "packages/gateway-rust/src/routes/chat_events.rs": "491d1c777d1a882071b6047052ae6e17e5ebac266b1244a7a4587387c931aeec",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/trajectory",
+    "advantage": "Rust stops trajectory replay at the last valid approval and requests a replay. TypeScript wraps the malformed approval in a trajectory event and sends the next row too.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/runtime/chat_events.rs": "be9ae17d2689277f24b5380fd2332b2c676b3536b43ef57b7482feae04962d43",
+      "packages/gateway-rust/src/routes/chat_events.rs": "491d1c777d1a882071b6047052ae6e17e5ebac266b1244a7a4587387c931aeec",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/github/apps/callback",
+    "advantage": "Rust sends Cache-Control: no-store on invalid-state, missing-code and installed redirects. TypeScript omits the header on all three. Both skip the exchange on errors and exchange once on success.",
+    "test": "agent_github_app_routes_and_intake_work_through_the_binary",
+    "execution": "ef7a0639-4133-4e19-9368-05ec6208f9b3",
+    "files": {
+      "packages/gateway/src/routes/agent-github-apps.ts": "39c29da85895d3d5dcb4255e4cccc58fdcb32b7117f5597f71a848bec69ab987",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/agent_github_apps.rs": "0725c8201886a74530a524742693fa85d190caf64e510b2779d25810f9bec4f5",
+      "packages/gateway-rust/tests/binary_agent_github_apps.rs": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074",
+      "packages/gateway-rust/tests/binary_github_app_routes.rs": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/stream",
+    "advantage": "Rust sends Cache-Control: no-store on 404 responses for foreign and missing sessions. The TypeScript stream handler omits Cache-Control when the owner lookup fails.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/runtime/chat_events.rs": "be9ae17d2689277f24b5380fd2332b2c676b3536b43ef57b7482feae04962d43",
+      "packages/gateway-rust/src/routes/chat_events.rs": "491d1c777d1a882071b6047052ae6e17e5ebac266b1244a7a4587387c931aeec",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/last-active",
+    "advantage": "Rust sends Cache-Control: private, no-store for both the owner's last active session and another owner's empty result. The TypeScript handler omits Cache-Control on both responses.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
+    "files": {
+      "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/src/services/sessions.rs": "b749f84a073a654a3a172211ee89266366c98e1885a17e1e8d16abb12ba71fe8",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/streaming",
+    "advantage": "Rust sends Cache-Control: private, no-store for populated and empty owner-filtered lists. The TypeScript handler omits Cache-Control for both responses.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/tests/thread/chat_actions.rs": "ebaca2ca8b33bda1a597f945a3148a63923c61949e27487ecb2eb4975ff1c4cc"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/unread-count",
+    "advantage": "Rust sends Cache-Control: private, no-store for zero and nonzero unread counts. The TypeScript handler omits Cache-Control for both.",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "execution": "caa0aab9-856a-4aff-90e1-ed9223d6377e",
+    "files": {
+      "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/src/services/sessions.rs": "b749f84a073a654a3a172211ee89266366c98e1885a17e1e8d16abb12ba71fe8",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/pending",
+    "advantage": "Rust sends Cache-Control: private, no-store for empty and populated pending consent lists. The TypeScript handler omits Cache-Control in both cases.",
+    "test": "consent_approve_all_resolves_the_pending_request_through_the_binary",
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/count",
+    "advantage": "Rust sends Cache-Control: private, no-store for zero and nonzero pending consent counts. The TypeScript count handler omits Cache-Control in both cases.",
+    "test": "consent_approve_all_resolves_the_pending_request_through_the_binary",
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/tool-approvals",
+    "advantage": "Rust sends Cache-Control: private, no-store for empty and populated saved tool approval lists. The TypeScript handler omits Cache-Control in both cases.",
+    "test": "state_trust_and_consent_routes_are_owned_through_the_binary",
+    "execution": "4aef9f6d-0b5c-4a85-b6ad-8960508bbcfb",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_state_consent.rs": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/policy",
+    "advantage": "Rust sends Cache-Control: private, no-store on successful authenticated policy reads. The TypeScript handler omits Cache-Control with empty and populated permissions.",
+    "test": "state_trust_and_consent_routes_are_owned_through_the_binary",
+    "execution": "4aef9f6d-0b5c-4a85-b6ad-8960508bbcfb",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_state_consent.rs": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/:id",
+    "advantage": "Rust sends Cache-Control: private, no-store when the owner reads a pending consent request. The TypeScript handler returns the request without this header.",
+    "test": "consent_approve_all_resolves_the_pending_request_through_the_binary",
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321",
+      "packages/gateway/src/security/control-access.ts": "224d48925039e76ec0394dee94e42a4582647df3299f836ad768f242d68eea3b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/pending/:sessionId/approve-all",
+    "advantage": "Rust sends Cache-Control: private, no-store when the owner reads approval status before enabling it, while enabled and after revocation. The offline TypeScript handler omits Cache-Control in all three states.",
+    "test": "state_trust_and_consent_routes_are_owned_through_the_binary",
+    "execution": "4aef9f6d-0b5c-4a85-b6ad-8960508bbcfb",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_state_consent.rs": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7",
+      "packages/gateway/src/security/control-access.ts": "224d48925039e76ec0394dee94e42a4582647df3299f836ad768f242d68eea3b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/consent/pending/:sessionId",
+    "advantage": "Rust sends Cache-Control: private, no-store on the owner\u2019s session list while a request is pending and after approval clears it. The offline TypeScript handler omits Cache-Control on both responses.",
+    "test": "consent_approve_all_resolves_the_pending_request_through_the_binary",
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0",
+    "files": {
+      "packages/gateway/src/routes/consent.ts": "6aab2d5bb5d0633ea653daffaf5e480c5a3a9d0ae973d4c71cd185fb1aabbf07",
+      "packages/gateway-rust/src/routes/consent.rs": "13f168f6e52bd926abbc0dffa6484fb567b589421e3ed0778e7fc513b9710577",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/consent_manager.rs": "fad4c2ccf7d7eabf029ea6e27584c0d63bae9466d323e0cf0153d6d8b8a8777c",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321",
+      "packages/gateway/src/security/control-access.ts": "224d48925039e76ec0394dee94e42a4582647df3299f836ad768f242d68eea3b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/trust/levels",
+    "advantage": "Rust sends Cache-Control: private, no-store on authenticated trust lists before and after a reset. The offline TypeScript handler omits Cache-Control on empty and populated lists.",
+    "test": "state_trust_and_consent_routes_are_owned_through_the_binary",
+    "files": {
+      "packages/gateway/src/routes/trust.ts": "73699483c39a63bc8f6ff099d3a34227e890a198e5c30265bfb00253cb0640a3",
+      "packages/gateway-rust/src/routes/trust.rs": "118ce7dfc6c044ed4b9275fbb798110836c7108c6d3da1ac4dd92983eaa30359",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/trust_engine.rs": "e97980c17a17b18c4ddc390dac97d71bc1c184b479aa17611442be087992d64a",
+      "packages/gateway-rust/src/security/trust_worker.rs": "add99037975de2206f7378c5313ebada42b571440a032ead0653ab1b8e2538fb",
+      "packages/gateway-rust/tests/binary_state_consent.rs": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    },
+    "execution": "8d65931d-aab9-4921-b232-ac1222e20944"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/trust/levels/:actionType",
+    "advantage": "Rust sends Cache-Control: private, no-store on individual trust reads before and after a reset. The offline TypeScript handler returned both sample states without a cache header.",
+    "test": "session_move_trust_and_project_search_through_the_binary",
+    "files": {
+      "packages/gateway/src/routes/trust.ts": "73699483c39a63bc8f6ff099d3a34227e890a198e5c30265bfb00253cb0640a3",
+      "packages/gateway-rust/src/routes/trust.rs": "118ce7dfc6c044ed4b9275fbb798110836c7108c6d3da1ac4dd92983eaa30359",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/security/trust_engine.rs": "e97980c17a17b18c4ddc390dac97d71bc1c184b479aa17611442be087992d64a",
+      "packages/gateway-rust/src/security/trust_worker.rs": "add99037975de2206f7378c5313ebada42b571440a032ead0653ab1b8e2538fb",
+      "packages/gateway-rust/tests/binary_move_trust.rs": "09ab01deb29c3960ce8c8841ce562a29dd33e9809babc8818cb5fa09147f463c"
+    },
+    "execution": "8d65931d-aab9-4921-b232-ac1222e20944"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/secrets",
+    "advantage": "Rust sends Cache-Control: private, no-store for empty, populated, filtered and other-account secret lists. The offline TypeScript handler omitted the directive in all four cases.",
+    "test": "secrets_routes_through_the_binary",
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0",
+    "files": {
+      "packages/gateway-rust/src/routes/secrets.rs": "be82ca8b23a33ca4ff049cf1d8d638c21830687ba30f5a1bf8a053be331149b2",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/services/user_secrets.rs": "b2a064d36a549a32ed4a93d2e4717c8a0e4b383c6f5badd126a7ccb3923eb202",
+      "packages/gateway-rust/tests/binary_secrets_routes.rs": "66542f0abd99f42c0c8fc2bf78c0510f3061651209fbea01b28784a7b7205d0a",
+      "packages/gateway/src/routes/secrets.ts": "826503815b9b4117b53b6eae3e1c0570eb84f6488c84156408fe7f436cc1c288"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/secrets/requests",
+    "advantage": "Rust forbids caching pending secret requests. The terminal fixture checked a session-filtered owner prompt and another account\u2019s empty list. The offline TypeScript handler omitted Cache-Control on both responses.",
+    "test": "secrets_routes_through_the_binary",
+    "files": {
+      "packages/gateway-rust/src/routes/secrets.rs": "be82ca8b23a33ca4ff049cf1d8d638c21830687ba30f5a1bf8a053be331149b2",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway-rust/src/services/input_requests.rs": "3594b376bec954622c88b8767a09d4c9927b339fdf9ab5b8b5c196d08f5b183a",
+      "packages/gateway-rust/tests/binary_thread_turns.rs": "7aa519d0ea743256f6d8a228a0eaa665c87cf77a1b39b29b248428bd55933321",
+      "packages/gateway-rust/tests/binary_secrets_routes.rs": "66542f0abd99f42c0c8fc2bf78c0510f3061651209fbea01b28784a7b7205d0a",
+      "packages/gateway/src/routes/secrets.ts": "826503815b9b4117b53b6eae3e1c0570eb84f6488c84156408fe7f436cc1c288"
+    },
+    "execution": "a1bfc50a-2407-40dc-a580-b564b4f17ad0"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions",
+    "advantage": "Rust sends Cache-Control: private, no-store on the owner's list, a limited page with more sessions and another account's empty list. The extracted TypeScript handler omitted Cache-Control on full and limited lists for both accounts.",
+    "test": "sessions_and_projects_are_owned_through_the_binary",
+    "files": {
+      "packages/gateway-rust/src/routes/sessions.rs": "6139f9c1cf1b597227f4d9bebd5e93b1d88be136b528282e297c8108f68d50c0",
+      "packages/gateway-rust/tests/binary_sessions_projects.rs": "aadf8975ef3a3a480c97271d58e395b168464e7ddcbc63074f9d7fd099d1282c",
+      "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
+      "packages/gateway-rust/src/services/sessions.rs": "b749f84a073a654a3a172211ee89266366c98e1885a17e1e8d16abb12ba71fe8",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b"
+    },
+    "execution": "4a0d25d2-2e97-48f6-be54-0e7517e8cb74"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/assistants/profiles/:id",
+    "advantage": "Rust sends Cache-Control: private, no-store on an owner's persisted assistant profile and identical 404 responses for foreign and deleted profiles. The offline TypeScript handler omitted the directive in all three cases.",
+    "test": "assistant_profiles_are_persistent_and_owner_scoped",
+    "execution": "5eb8e331-63da-413f-9580-98b2f117618c",
+    "files": {
+      "packages/gateway-rust/src/routes/assistant_profiles.rs": "e0d0302375b099bb34846f5a2895bbc3aab2c6e24c5551c4f5e85f0a1502eb2c",
+      "packages/gateway-rust/tests/binary_assistant_profiles.rs": "6efae787db62257bce1a3d1242eaae52229f9509a6347f11aea24e449ec3efde",
+      "packages/gateway/src/routes/assistant-profiles.ts": "7bb8c719525ec5d28ebd75046b4995f9ce67acff0a9dbddf033cdb5d96164ff6",
+      "packages/gateway-rust/src/services/assistant_profiles.rs": "0e36f7da849dccf89d9ee6fd7c0a029076a6e72e2ab07385a7ac8194bbfc9d08",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/assistants/profiles",
+    "advantage": "Rust sends Cache-Control: private, no-store on a saved assistant list containing the owner's system prompt and another account's empty list. The extracted TypeScript list handler omitted the directive in both cases.",
+    "test": "assistant_profiles_are_persistent_and_owner_scoped",
+    "execution": "5eb8e331-63da-413f-9580-98b2f117618c",
+    "files": {
+      "packages/gateway-rust/src/routes/assistant_profiles.rs": "e0d0302375b099bb34846f5a2895bbc3aab2c6e24c5551c4f5e85f0a1502eb2c",
+      "packages/gateway-rust/tests/binary_assistant_profiles.rs": "6efae787db62257bce1a3d1242eaae52229f9509a6347f11aea24e449ec3efde",
+      "packages/gateway/src/routes/assistant-profiles.ts": "7bb8c719525ec5d28ebd75046b4995f9ce67acff0a9dbddf033cdb5d96164ff6",
+      "packages/gateway-rust/src/services/assistant_profiles.rs": "0e36f7da849dccf89d9ee6fd7c0a029076a6e72e2ab07385a7ac8194bbfc9d08",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/messages/:messageIndex/context-flow",
+    "advantage": "Rust sends Cache-Control: private, no-store for populated and null message context snapshots. The extracted TypeScript handler omitted Cache-Control on both persisted reads.",
+    "test": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_chat_session_routes.rs": "9f3bcb29332cd1af3cde9650ad573dbbd610ed5b427516d269a33ac0eae1b402",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/sub-agents/:subAgentId",
+    "advantage": "Rust sends Cache-Control: private, no-store with the persisted sub-agent body. The extracted TypeScript handler returned stored output without Cache-Control.",
+    "test": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows",
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_chat_session_routes.rs": "9f3bcb29332cd1af3cde9650ad573dbbd610ed5b427516d269a33ac0eae1b402",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/shared-stream",
+    "test": "project_membership_is_owner_managed_and_revocable",
+    "advantage": "Rust forbids storing shared snapshots with private, no-store while preserving no-cache and no-transform. The offline TypeScript header writer sent only no-cache and no-transform.",
+    "files": {
+      "packages/gateway-rust/src/routes/chat_events.rs": "491d1c777d1a882071b6047052ae6e17e5ebac266b1244a7a4587387c931aeec",
+      "packages/gateway-rust/tests/binary_project_membership.rs": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004",
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7"
+    },
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/plan",
+    "test": "session_loop_checks_plan_and_retry_tool_work_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful pending plan reads. The offline TypeScript handler returned action arguments without Cache-Control. This comparison covers cache policy only.",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7"
+    },
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/runtime",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "advantage": "Rust sends private, no-store on stored runtime snapshots. The offline TypeScript handler returned idle and queued states without Cache-Control. This comparison covers cache policy only.",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7"
+    },
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/loop",
+    "test": "session_sub_routes_are_owned_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful session loop reads. The offline TypeScript handler returned empty and populated loop histories without Cache-Control. This comparison covers cache policy only.",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_session_routes.rs": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7"
+    },
+    "execution": "f2b61a5d-62ab-4875-9c4c-6983b264deba"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/sessions/:sessionId/changes/:changeId",
+    "test": "job_single_run_and_session_change_routes_work_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful recorded session change reads. The offline TypeScript handler returned the owner\u2019s recorded change without Cache-Control. This comparison covers cache policy only.",
+    "files": {
+      "packages/gateway-rust/src/routes/chat.rs": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4",
+      "packages/gateway-rust/tests/binary_coverage_90.rs": "bfb915c1c683608932d0d1d029cc28c1ed480125b34278c325d0b6005468d790",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/chat.ts": "dd1b301edfd89f5a9c3f55479aeb1baf595ecfa51da188839f9f254bd1c29cf7"
+    },
+    "execution": "a25b53b8-f168-425c-b042-d5ce610e2db2"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/jobs/:id/runs/:runId",
+    "test": "job_single_run_and_session_change_routes_work_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful individual job-run reads. The offline TypeScript handler returned job output without Cache-Control. This comparison covers cache policy only.",
+    "files": {
+      "packages/gateway-rust/src/routes/jobs.rs": "6787d4ddd0de8f2e1bd8730541a1a77dc52909556e02763ec929c300aa03aae4",
+      "packages/gateway-rust/tests/binary_coverage_90.rs": "bfb915c1c683608932d0d1d029cc28c1ed480125b34278c325d0b6005468d790",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/jobs.ts": "b94f841f3c6b9de97e433c13ac60cb1cc9e87e985a75da2848baec51077e10e9"
+    },
+    "execution": "6977d7c0-ba04-4933-8341-0eb7e3c917be"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/jobs/:id/runs",
+    "test": "jobs_routes_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful job history pages, including empty pages after restart. The offline TypeScript handler returned both populated and empty pages without Cache-Control. This comparison covers caching only.",
+    "files": {
+      "packages/gateway-rust/src/routes/jobs.rs": "6787d4ddd0de8f2e1bd8730541a1a77dc52909556e02763ec929c300aa03aae4",
+      "packages/gateway-rust/tests/binary_jobs_routes.rs": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/jobs.ts": "b94f841f3c6b9de97e433c13ac60cb1cc9e87e985a75da2848baec51077e10e9"
+    },
+    "execution": "6977d7c0-ba04-4933-8341-0eb7e3c917be"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/jobs/:id",
+    "test": "jobs_routes_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful job detail reads. The offline TypeScript handler returned a prompt and execution review without Cache-Control. This comparison covers caching only.",
+    "files": {
+      "packages/gateway-rust/src/routes/jobs.rs": "6787d4ddd0de8f2e1bd8730541a1a77dc52909556e02763ec929c300aa03aae4",
+      "packages/gateway-rust/tests/binary_jobs_routes.rs": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/jobs.ts": "b94f841f3c6b9de97e433c13ac60cb1cc9e87e985a75da2848baec51077e10e9"
+    },
+    "execution": "6977d7c0-ba04-4933-8341-0eb7e3c917be"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/jobs",
+    "test": "jobs_routes_through_the_binary",
+    "advantage": "Rust sends private, no-store on populated and empty job lists. The offline TypeScript handler returned a prompt and execution review on a populated page and omitted Cache-Control on populated and empty lists. This comparison covers caching only.",
+    "files": {
+      "packages/gateway-rust/src/routes/jobs.rs": "6787d4ddd0de8f2e1bd8730541a1a77dc52909556e02763ec929c300aa03aae4",
+      "packages/gateway-rust/tests/binary_jobs_routes.rs": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/jobs.ts": "b94f841f3c6b9de97e433c13ac60cb1cc9e87e985a75da2848baec51077e10e9"
+    },
+    "execution": "6977d7c0-ba04-4933-8341-0eb7e3c917be"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/jobs/providers/available",
+    "test": "jobs_routes_through_the_binary",
+    "advantage": "Rust sends private, no-store on successful job provider reads. The offline TypeScript handler returned an account-specific model without Cache-Control. This comparison covers caching only.",
+    "files": {
+      "packages/gateway-rust/src/routes/jobs.rs": "6787d4ddd0de8f2e1bd8730541a1a77dc52909556e02763ec929c300aa03aae4",
+      "packages/gateway-rust/tests/binary_jobs_routes.rs": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225",
+      "packages/gateway-rust/src/routes/auth.rs": "5f659ba1d1c20c307fbdfb074a281fbd9a96cb5611250e10a9f9179295f6113b",
+      "packages/gateway/src/routes/jobs.ts": "b94f841f3c6b9de97e433c13ac60cb1cc9e87e985a75da2848baec51077e10e9"
+    },
+    "execution": "6977d7c0-ba04-4933-8341-0eb7e3c917be"
   }
 ]

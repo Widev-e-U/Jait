@@ -219,12 +219,22 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
+            let loop_read = method == reqwest::Method::GET && path.ends_with("/loop");
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
+            if path == "/api/sessions/last-active"
+                || path == "/api/sessions/streaming"
+                || (status == 200 && (path.ends_with("/runtime") || loop_read))
+            {
+                assert_eq!(
+                    response.headers()[reqwest::header::CACHE_CONTROL],
+                    "private, no-store"
+                );
+            }
             let text = response.text().await.unwrap();
             (
                 status,
@@ -252,8 +262,9 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         (200, Some(id.as_str())),
         "{b}"
     );
-    let (_, b) = call(M::GET, "/api/sessions/last-active".into(), x.clone(), None).await;
-    assert!(b["session"].is_null(), "{b}");
+    let (st, b) = call(M::GET, "/api/sessions/last-active".into(), x.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b, json!({"session":null}));
     let (st, b) = call(M::GET, "/api/sessions/streaming".into(), o.clone(), None).await;
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["sessionIds"], json!([]));
@@ -269,6 +280,39 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     let (st, _) = call(M::GET, "/api/tools/sessions.status".into(), o.clone(), None).await;
     assert_eq!(st, 400);
 
+    let unread = "/api/sessions/unread-count";
+    assert_eq!(client.get(url(unread)).send().await.unwrap().status(), 401);
+    let check_count = |token: String, expected: u64| {
+        let request = client.get(url(unread)).bearer_auth(token);
+        async move {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(
+                response.headers()[reqwest::header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"count":expected})
+            );
+        }
+    };
+    check_count(o.clone(), 0).await;
+    // Make the last view older than the existing activity without advancing the clock.
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE sessions SET viewed_at='2000-01-01T00:00:00.000Z' WHERE id=?1",
+                [&id],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    check_count(o.clone(), 1).await;
+    check_count(x.clone(), 0).await;
+
     // Viewed and title generation.
     let (st, b) = call(
         M::POST,
@@ -278,6 +322,7 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     )
     .await;
     assert!(st == 200 && b["ok"] == true, "{b}");
+    check_count(o.clone(), 0).await;
     let (st, _) = call(
         M::POST,
         format!("/api/sessions/{id}/viewed"),
@@ -327,6 +372,7 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     assert_eq!(st, 404, "{b}");
     let (st, b) = call(M::GET, format!("/api/sessions/{id}/loop"), o.clone(), None).await;
     assert!(st == 200 && b["loop"].is_null(), "{b}");
+    assert_eq!(b["history"], json!([]));
     let (st, _) = call(
         M::POST,
         format!("/api/sessions/{id}/loop"),
@@ -642,6 +688,24 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         gateway.directory.to_str()
     );
 
+    // A cached denial must never mask a later authorized snapshot.
+    for (session, token, status) in [
+        (id.as_str(), None, 401),
+        (id.as_str(), Some(&other), 404),
+        ("missing-session", Some(&owner), 404),
+    ] {
+        let mut request = client.get(url(&format!("/api/sessions/{session}/stream")));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let denied = request.send().await.unwrap();
+        assert_eq!(denied.status(), status);
+        assert_eq!(denied.headers()["cache-control"], "no-store");
+        let body = denied.json::<Value>().await.unwrap();
+        assert!(body.get("messages").is_none());
+        assert!(body.get("snapshot").is_none());
+    }
+
     // Event streams are SSE for the owner; read only the response head.
     for tail in ["stream", "events", "trajectory"] {
         let r = client
@@ -653,6 +717,91 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         assert_eq!(r.status(), 200, "{tail}");
         let kind = r.headers()["content-type"].to_str().unwrap().to_owned();
         assert!(kind.starts_with("text/event-stream"), "{tail} {kind}");
+    }
+
+    // A corrupt approval ends replay at the last safe cursor.
+    for (browser, field, replacement) in [
+        (false, "requestId"),
+        (false, "tool"),
+        (true, "request_id"),
+        (true, "call_id"),
+        (true, "tool"),
+    ]
+    .into_iter()
+    .flat_map(|(browser, field)| {
+        [None, Some(json!(7)), Some(json!(" \t"))]
+            .into_iter()
+            .map(move |value| (browser, field, value))
+    })
+    .chain([(false, "args", None), (true, "args", None)])
+    {
+        let (status, session) = call(
+            M::POST,
+            "/api/sessions".into(),
+            owner.clone(),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, 201);
+        let replay_id = session["id"].as_str().unwrap();
+        let call_id = if browser { "original" } else { "approval-ok" };
+        let valid = if browser {
+            json!({"type":"approval_required","call_id":call_id,"request_id":"ok",
+                "tool":"fixture","args":null})
+        } else {
+            json!({"type":"tool.approval-required","sessionId":replay_id,
+                "tool":"fixture","args":null,"requestId":"ok"})
+        };
+        let mut invalid = valid.clone();
+        invalid["marker"] = json!("private-marker");
+        invalid["args"] = json!("private-marker");
+        if let Some(value) = replacement {
+            invalid[field] = value;
+        } else {
+            invalid.as_object_mut().unwrap().remove(field);
+        }
+        let later = json!({"type":"token","content":"later"});
+        for (index, payload) in [valid, invalid, later].iter().enumerate() {
+            db.execute(
+                "INSERT INTO session_events(session_id, log_id, type, payload, created_at)
+                 VALUES(?1, ?2, 'rust.chat.stream', ?3, 1700000000000)",
+                rusqlite::params![replay_id, (index + 1) as i64, payload.to_string()],
+            )
+            .unwrap();
+        }
+        for route in ["events", "trajectory"] {
+            let replay = |token: &str| {
+                client
+                    .get(url(&format!("/api/sessions/{replay_id}/{route}")))
+                    .bearer_auth(token)
+                    .header("last-event-id", "0")
+                    .send()
+            };
+            let denied = replay(&other).await.unwrap();
+            assert_eq!(denied.status(), 404);
+            let body = denied.text().await.unwrap();
+            assert!(!body.contains("fixture") && !body.contains("private-marker"));
+            let response = replay(&owner).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let body = response.text().await.unwrap();
+            let (first, rest) = body.split_once("\n\n").unwrap();
+            let data = first.strip_prefix("id: 1\ndata: ").unwrap();
+            let frame: Value = serde_json::from_str(data).unwrap();
+            let mut expected = json!({"type":"approval_required","call_id":call_id,"request_id":"ok",
+                "tool":"fixture","args":null});
+            if route == "trajectory" {
+                assert!(frame["ts"].is_u64());
+                assert_eq!(
+                    frame,
+                    json!({"type":"trajectory_event","log_id":1,"ts":frame["ts"],
+                "replay":true,"payload":expected})
+                );
+            } else {
+                expected["replay"] = json!(true);
+                assert_eq!(frame, expected);
+            }
+            assert_eq!(rest, "data: {\"type\":\"replay_required\"}\n\n");
+        }
     }
 
     let (status, foreign) = call(
@@ -719,6 +868,1015 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     .unwrap();
     let (status, listed) = call(M::GET, agent_chats.into(), owner, None).await;
     assert_eq!((status, listed), (200, json!({"sessions":[]})));
+}
+
+#[tokio::test]
+async fn fresh_chat_context_is_saved_and_enforced_through_the_binary() {
+    let (prompts, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
+            let prompts = prompts.clone();
+            async move {
+                prompts.send(request).unwrap();
+                (
+                    [("content-type", "text/event-stream")],
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Teal verdict\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n",
+                    ),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let sessions = format!("{}/api/sessions", gateway.base);
+    let registration: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let settings = client.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"test-model"}))
+        .send().await.unwrap();
+    assert_eq!(settings.status(), 200);
+    let create = |body: Value| client.post(&sessions).bearer_auth(token).json(&body).send();
+    let denied = client
+        .post(&sessions)
+        .json(&json!({"contextMode":"fresh"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 401);
+    let unsupported = create(json!({"contextMode":"unsupported","name":"Invalid chat"}))
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), 400);
+    let duplicate = client
+        .post(&sessions)
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .body(r#"{"contextMode":"fresh","contextMode":"normal","name":"Invalid chat"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), 400);
+
+    let ordinary: Value = create(json!({"name":"Earlier chat"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let fresh: Value = create(json!({"contextMode":"fresh","name":"Fresh review"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let marked: String = db
+        .query_row("SELECT session_id FROM fresh_chat_contexts", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(fresh["id"], marked);
+    let invalid_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE name='Invalid chat'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(invalid_count, 0);
+    db.execute(
+        "INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('earlier-message',?1,'user','Saffron decision','2026-01-01')",
+        [ordinary["id"].as_str().unwrap()],
+    )
+    .unwrap();
+
+    db.execute(
+        "INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+         VALUES('earlier-memory','contact','Cinnabar preference','agent',?1,'chat','2026-01-01','2026-01-01')",
+        [ordinary["id"].as_str().unwrap()],
+    ).unwrap();
+
+    let search = |chat: &Value, auth: &str, query: &str| {
+        client
+            .post(format!("{}/api/tools/execute", gateway.base))
+            .bearer_auth(auth)
+            .json(&json!({"tool":"session.search","sessionId":chat["id"],"input":{"query":query}}))
+            .send()
+    };
+    let normal: Value = search(&ordinary, token, "Saffron")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let limited: Value = search(&fresh, token, "Saffron")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(normal["data"]["results"][0]["id"], "earlier-message");
+    assert_eq!(limited["ok"], true, "{limited}");
+    assert_eq!(limited["data"]["results"], json!([]));
+
+    let held = "Earlier chat queued detail";
+    client
+        .patch(format!(
+            "{sessions}/{}/state",
+            ordinary["id"].as_str().unwrap()
+        ))
+        .bearer_auth(token)
+        .json(&json!({"queued_messages":[{"id":"earlier-queued","content":held,"held":true}]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let status = || {
+        client
+            .post(format!("{}/api/tools/execute", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({
+                "tool":"chat.control",
+                "sessionId":fresh["id"],
+                "input":{"action":"status","sessionId":ordinary["id"]},
+                "consentTimeoutMs":10000
+            }))
+    };
+    let blocked: Value = status()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(blocked["ok"], false, "{blocked}");
+    assert_eq!(
+        blocked["message"],
+        "A fresh chat can inspect other chats after its first completed answer."
+    );
+    assert!(blocked["data"].is_null());
+
+    let response = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"sessionId":fresh["id"],"content":"Review the new notes."}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(response.contains("\"type\":\"done\""), "{response}");
+    let sent = requests.try_recv().unwrap()["messages"].to_string();
+    assert!(sent.contains("Review the new notes."));
+    assert!(!sent.contains("Saffron decision"));
+    assert!(!sent.contains("Cinnabar preference"));
+    model_task.abort();
+
+    let saved: Value = search(&ordinary, token, "Teal")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["data"]["results"][0]["sessionId"], fresh["id"]);
+
+    let call = tokio::spawn(status().send());
+    let approval = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let pending: Value = client
+                .get(format!("{}/api/consent/pending", gateway.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            assert!(!call.is_finished(), "status finished before review");
+            tokio::time::sleep(Duration::from_millis(32)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(approval["toolName"], "chat.control");
+    assert_eq!(approval["sessionId"], fresh["id"]);
+    assert_eq!(approval["individualApproval"], true);
+    client
+        .post(format!(
+            "{}/api/consent/{}/approve",
+            gateway.base,
+            approval["id"].as_str().unwrap()
+        ))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let reviewed: Value = call
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reviewed["ok"], true, "{reviewed}");
+    assert_eq!(reviewed["data"]["queued"][0]["content"], held);
+
+    let register = format!("{}/api/auth/register", gateway.base);
+    let mut account = json!({"username":"other","password":"other-pass-123"});
+    let uninvited = client.post(&register).json(&account).send().await.unwrap();
+    assert_eq!(uninvited.status(), 403);
+    let invite: Value = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    account["invitation"] = invite["invitation"].clone();
+    let other: Value = client
+        .post(&register)
+        .json(&account)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_token = other["access_token"].as_str().unwrap();
+    let foreign = search(&fresh, other_token, "Teal").await.unwrap();
+    assert_eq!(foreign.status(), 404);
+}
+
+#[tokio::test]
+async fn isolated_chat_context_stays_private_through_the_binary() {
+    let (writer, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
+            let writer = writer.clone();
+            async move {
+                writer.send(request).unwrap();
+                (
+                    [("content-type", "text/event-stream")],
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Malachite result\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n",
+                    ),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let owner: Value = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    client.patch(url("auth/settings")).bearer_auth(token)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"fixture-first"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let post =
+        |path: &str, body: Value| client.post(url(path)).bearer_auth(token).json(&body).send();
+    let ordinary: Value = post(
+        "sessions",
+        json!({"name":"Earlier chat","projectPath":gateway.directory}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let project = ordinary["projectId"].as_str().unwrap();
+    let ordinary_id = ordinary["id"].as_str().unwrap();
+    let isolated: Value = post(
+        "sessions",
+        json!({"contextMode":"isolated","projectId":project}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let id = isolated["id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert!(
+        db.query_row(
+            "SELECT isolated_context FROM sessions WHERE id=?1",
+            [id],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
+    db.execute(
+        "INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('earlier-isolation-test',?1,'user','Saffron decision','2026-01-01')",
+        [ordinary_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+         VALUES('earlier-isolation-memory','contact','Cinnabar preference','agent',?1,'chat','2026-01-01','2026-01-01')",
+        [ordinary_id],
+    ).unwrap();
+
+    for (model, prompt, reopened) in [
+        ("fixture-first", "Keep this private note.", false),
+        ("fixture-reopen", "Review the same conversation.", true),
+    ] {
+        let response = post(
+            "chat",
+            json!({"sessionId":id,"content":prompt,"provider":"jait","model":model}),
+        )
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+        assert!(response.contains("\"type\":\"done\""), "{response}");
+        let sent = requests.try_recv().unwrap();
+        let messages = sent["messages"].to_string();
+        assert_eq!(sent["model"], model);
+        assert!(messages.contains(prompt));
+        assert_eq!(messages.contains("Malachite result"), reopened);
+        assert!(!messages.contains("Saffron decision"));
+        assert!(!messages.contains("Cinnabar preference"));
+    }
+    model_task.abort();
+
+    let inspect = |source: &str, tool: &str, input: Value| {
+        post(
+            "tools/execute",
+            json!({
+                "tool":tool,"sessionId":source,"input":input,"consentTimeoutMs":2000
+            }),
+        )
+    };
+    let search: Value = inspect(
+        ordinary_id,
+        "session.search",
+        json!({"query":"Malachite","sessionId":id}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(search["data"]["results"], json!([]));
+    let trace: Value = inspect(ordinary_id, "chat.traces", json!({"chatId":id}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(trace["ok"], false, "{trace}");
+    assert_eq!(trace["data"]["found"], false);
+    let status: Value = inspect(
+        ordinary_id,
+        "chat.control",
+        json!({"action":"status","sessionId":id}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(status["ok"], false, "{status}");
+    assert!(status["data"].is_null());
+
+    let session_url = url(&format!("sessions/{id}"));
+    let owner_history = client
+        .get(format!("{session_url}/messages"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(owner_history.contains("Malachite result"));
+    let denied_share = client
+        .patch(format!("{session_url}/share"))
+        .bearer_auth(token)
+        .json(&json!({"sharedWithProject":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied_share.status(), 404);
+    let denied_fork = post(&format!("sessions/{id}/fork?kind=manual"), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(denied_fork.status(), 404);
+
+    let invite: Value = post("auth/invitations", json!({}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let member: Value = client.post(url("auth/register"))
+        .json(&json!({"username":"member","password":"member-pass-123","invitation":invite["invitation"]}))
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let member_token = member["access_token"].as_str().unwrap();
+    post(
+        &format!("projects/{project}/members"),
+        json!({"username":"member"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    let ordinary_share = client
+        .patch(url(&format!("sessions/{ordinary_id}/share")))
+        .bearer_auth(token)
+        .json(&json!({"sharedWithProject":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ordinary_share.status(), 200);
+    let shared = client
+        .get(url(&format!("sessions/{ordinary_id}/messages")))
+        .bearer_auth(member_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(shared.contains("Saffron decision"));
+    let denied = client
+        .get(format!("{session_url}/messages"))
+        .bearer_auth(member_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+}
+
+#[tokio::test]
+async fn temporary_chat_routes_keep_live_context_private_through_restart() {
+    const SECRET: &str = "temporary-violet-record";
+    const ANSWER: &str = "temporary-azure-reply";
+    const PREFERENCE: &str = "For violet rail travel, I prefer a window seat.";
+    const LANGUAGE: &str = "I prefer German for replies.";
+    const MIXED: &str = "Language preference: French. My trip is in June.";
+    const WRITE: &str = "temporary-forbidden-memory";
+
+    let (writer, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
+            let writer = writer.clone();
+            async move {
+                let messages = request["messages"].as_array().unwrap();
+                let first = messages.last().is_some_and(|message| {
+                    message["role"] == "user"
+                        && message["content"].as_str().is_some_and(|prompt| prompt.contains(SECRET))
+                });
+                writer.send(request).unwrap();
+                let choice = if first {
+                    json!({"delta":{"tool_calls":[
+                        {"index":0,"id":"temporary-read","type":"function",
+                         "function":{"name":"memory_search","arguments":r#"{"query":"violet rail travel"}"#}},
+                        {"index":1,"id":"temporary-write","type":"function",
+                         "function":{"name":"memory_save","arguments":json!({"content":WRITE}).to_string()}}
+                    ]},"finish_reason":"tool_calls"})
+                } else {
+                    json!({"delta":{"content":ANSWER},"finish_reason":"stop"})
+                };
+                ([("content-type", "text/event-stream")],
+                 format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[choice]})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let registration: Value = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let get = |path: &str| client.get(url(path)).bearer_auth(token);
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(token).json(&body);
+    let settings = || client.patch(url("auth/settings")).bearer_auth(token);
+    settings()
+        .json(&json!({
+            "api_keys":{
+                "OPENAI_BASE_URL":model_base, "OPENAI_API_KEY":"test-key",
+                "XAI_BASE_URL":model_base, "XAI_API_KEY":"test-key", "JAIT_CHAT_PROVIDER":"acp"
+            },
+            "selected_model":"fixture-first"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let ordinary: Value = post(
+        "sessions",
+        json!({"name":"Earlier chat","projectPath":gateway.directory}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let source = ordinary["id"].as_str().unwrap();
+    let project = ordinary["projectId"].as_str().unwrap();
+    let db_path = gateway.directory.join("gateway.sqlite");
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    for (id, content) in [
+        ("travel", PREFERENCE),
+        ("language", LANGUAGE),
+        ("mixed", MIXED),
+    ] {
+        db.execute(
+            "INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+             VALUES(?1,'contact',?2,'agent',?3,'chat','2026-01-01','2026-01-01')",
+            rusqlite::params![id, content, source],
+        ).unwrap();
+    }
+
+    let create = || {
+        post(
+            "sessions",
+            json!({"contextMode":"temporary","projectId":project}),
+        )
+    };
+    let created = create().send().await.unwrap();
+    assert_eq!(created.status(), 201);
+    assert_eq!(created.headers()["cache-control"], "private, no-store");
+    let chat: Value = created.json().await.unwrap();
+    let id = chat["id"].as_str().unwrap();
+    assert_eq!(chat["retention"]["memory"], "read-only");
+    assert!(
+        chat["retention"]["gateway"]
+            .as_str()
+            .unwrap()
+            .contains("restarts")
+    );
+    assert!(
+        chat["retention"]["provider"]
+            .as_str()
+            .unwrap()
+            .contains("separately")
+    );
+    let session = format!("sessions/{id}");
+
+    let invite: Value = post("auth/invitations", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign: Value = client
+        .post(url("auth/register"))
+        .json(&json!({
+            "username":"other","password":"other-pass-123","invitation":invite["invitation"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap();
+    for path in [
+        &session,
+        &format!("{session}/messages"),
+        &format!("{session}/events"),
+    ] {
+        assert_eq!(
+            client
+                .get(url(path))
+                .bearer_auth(foreign_token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+    }
+    assert_eq!(
+        client
+            .post(url("chat"))
+            .bearer_auth(foreign_token)
+            .json(&json!({"sessionId":id,"content":"foreign send"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        client
+            .delete(url(&session))
+            .bearer_auth(foreign_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        post(
+            "sessions",
+            json!({"contextMode":"temporary","projectId":project,"nodeId":"paired"})
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        400
+    );
+
+    let refusal = post(
+        "chat",
+        json!({"sessionId":id,"content":"Use the default CLI."}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(refusal.status(), 400);
+    assert_eq!(
+        refusal.json::<Value>().await.unwrap()["error"],
+        "TEMPORARY_CHAT_PROVIDER_UNSUPPORTED"
+    );
+    assert!(requests.try_recv().is_err());
+
+    let send = |content: &str| {
+        post(
+            "chat",
+            json!({"sessionId":id,"content":content,"provider":"jait"}),
+        )
+    };
+    let prompt = format!("Use my usual travel preferences for violet rail travel. {SECRET}");
+    let response = send(&prompt)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        response.contains(ANSWER) && response.contains("\"type\":\"done\""),
+        "{response}"
+    );
+    let first = requests.try_recv().unwrap();
+    assert!(first["messages"].to_string().contains(PREFERENCE));
+    let tools = first["tools"].to_string();
+    assert!(tools.contains("memory_search"));
+    assert!(!tools.contains("memory_save") && !tools.contains("chat_traces"));
+    assert!(first.get("prompt_cache_key").is_none());
+    let continuation = requests.try_recv().unwrap();
+    let results = continuation["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(results.contains(PREFERENCE), "{results}");
+    assert!(results.contains("Tool is not advertised"), "{results}");
+
+    let snapshot = get(&format!("{session}/stream"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        snapshot.contains("\"type\":\"snapshot\"") && snapshot.contains(ANSWER),
+        "{snapshot}"
+    );
+    let mut replay = get(&format!("{session}/events"))
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut replayed = Vec::new();
+    while !String::from_utf8_lossy(&replayed).contains(ANSWER) {
+        replayed.extend_from_slice(&replay.chunk().await.unwrap().expect("live replay frame"));
+    }
+    assert!(String::from_utf8_lossy(&replayed).contains("id: "));
+    drop(replay);
+
+    let restricted = post("chat", json!({
+        "sessionId":id,"content":"Give me a second opinion using only this document.","provider":"jait",
+        "attachments":[{"name":"only.txt","mimeType":"text/plain","data":"c3VwcGxpZWQtY29iYWx0"}]
+    })).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+    assert!(restricted.contains("\"type\":\"done\""), "{restricted}");
+    let provided = requests.try_recv().unwrap();
+    let provided_messages = provided["messages"].to_string();
+    assert!(provided_messages.contains("supplied-cobalt"));
+    for excluded in [SECRET, PREFERENCE, LANGUAGE, MIXED] {
+        assert!(!provided_messages.contains(excluded), "{excluded}");
+    }
+    assert!(!provided["tools"].to_string().contains("memory_search"));
+
+    settings()
+        .json(&json!({"jait_backend":"grok","selected_model":"grok-fixture"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let language_response = send("Use only my language preference to answer.")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        language_response.contains("\"type\":\"done\""),
+        "{language_response}"
+    );
+    let language = requests.try_recv().unwrap();
+    assert_eq!(language["model"], "grok-fixture");
+    let language_messages = language["messages"].to_string();
+    assert!(language_messages.contains(LANGUAGE), "{language_messages}");
+    for excluded in [SECRET, PREFERENCE, MIXED, "supplied-cobalt"] {
+        assert!(!language_messages.contains(excluded), "{excluded}");
+    }
+
+    for (tool, input) in [
+        ("session.search", json!({"query":SECRET,"sessionId":id})),
+        ("chat.traces", json!({"chatId":id})),
+    ] {
+        let response: Value = post(
+            "tools/execute",
+            json!({
+                "tool":tool,"sessionId":source,"input":input,"consentTimeoutMs":2000
+            }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        if tool == "session.search" {
+            assert_eq!(response["data"]["results"], json!([]), "{response}");
+        } else {
+            assert_eq!(response["ok"], false, "{response}");
+            assert_eq!(response["data"]["found"], false, "{response}");
+        }
+    }
+    assert_eq!(
+        get(&format!("{session}/trajectory"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        post(&format!("{session}/fork?kind=manual"), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(
+        !get("sessions")
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+            .contains(id)
+    );
+
+    let verify_storage = |temporary: &str| {
+        for (table, column) in [
+            ("sessions", "id"),
+            ("messages", "session_id"),
+            ("session_events", "session_id"),
+            ("session_state", "session_id"),
+            ("rust_chat_turns", "session_id"),
+            ("rust_chat_recovery", "session_id"),
+            ("memories", "source_id"),
+        ] {
+            let count: i64 = db
+                .query_row(
+                    &format!("SELECT count(*) FROM {table} WHERE {column}=?1"),
+                    [temporary],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
+        for file in [
+            db_path.clone(),
+            gateway.directory.join("gateway.sqlite-wal"),
+        ] {
+            if file.exists() {
+                let bytes = std::fs::read(file).unwrap();
+                for marker in [SECRET, ANSWER, WRITE, "supplied-cobalt"] {
+                    assert!(
+                        !bytes
+                            .windows(marker.len())
+                            .any(|part| part == marker.as_bytes())
+                    );
+                }
+            }
+        }
+    };
+    verify_storage(id);
+    assert_eq!(
+        post(&format!("{session}/archive"), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        get(&format!("{session}/messages"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    verify_storage(id);
+
+    let unclosed: Value = create()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let unclosed_id = unclosed["id"].as_str().unwrap();
+    let second = post(
+        "chat",
+        json!({"sessionId":unclosed_id,"content":"Leave this chat open.","provider":"jait"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .text()
+    .await
+    .unwrap();
+    assert!(second.contains(ANSWER), "{second}");
+    assert!(requests.try_recv().is_ok());
+    verify_storage(unclosed_id);
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let restarted = Gateway::start_in(gateway.directory.clone(), &[]);
+    for session in [id, unclosed_id] {
+        for suffix in ["", "/messages", "/events", "/trajectory"] {
+            let result = client
+                .get(format!("{}/api/sessions/{session}{suffix}", restarted.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(result.status(), 404, "{suffix}");
+        }
+        verify_storage(session);
+    }
+    assert!(
+        requests.try_recv().is_err(),
+        "temporary turns must not be resumed"
+    );
+    model_task.abort();
 }
 
 #[tokio::test]
@@ -3553,17 +4711,26 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
     }
 
     // GET /api/sessions/:sessionId/plan
-    let got_plan: Value = client
-        .get(format!("{}/api/sessions/{sid}/plan", gateway.base))
+    let plan_url = format!("{}/api/sessions/{sid}/plan", gateway.base);
+    let denied = client
+        .get(&plan_url)
+        .bearer_auth(stranger_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+    assert!(!denied.text().await.unwrap().contains("plan-pending-1"));
+    let pending = client
+        .get(&plan_url)
         .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
         .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(pending.status(), 200);
+    assert_eq!(pending.headers()["cache-control"], "private, no-store");
+    let got_plan: Value = pending.json().await.unwrap();
     assert_eq!(got_plan["plan"]["id"], "plan-pending-1", "{got_plan}");
 
     // POST /api/sessions/:sessionId/plan/reject

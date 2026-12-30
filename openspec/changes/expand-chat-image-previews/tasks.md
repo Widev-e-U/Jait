@@ -1,0 +1,3 @@
+- [x] 1. Connect the missing image previews to the existing dialog.
+- [x] 2. Add regression coverage for opening images, consent, links, and unavailable data.
+- [x] 3. Verify keyboard, wheel, touch, and narrow layouts in the rendered UI.

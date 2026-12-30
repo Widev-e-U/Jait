@@ -1,0 +1,1 @@
+Record whether the request reads saved approvals before moving the method into the worker. Use the existing private, no-store response header for successful reads. Keep pending lists and counts protected. Exercise the existing owner and second account fixture with empty and populated results.

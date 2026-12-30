@@ -8,7 +8,7 @@ const recoverySource = readFileSync(new URL('../tests/chat/recovery.rs', import.
 const recovery = [...recoverySource.matchAll(/(#\[cfg\(unix\)\]\s+)?#\[tokio::test\]\s+async fn (\w+)\(/g)]
   .filter(match => !match[1] || process.platform !== 'win32')
   .map(match => 'recovery::' + match[2]);
-const steering = 'thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary';
+const steering = 'thread_steer_replaces_an_in_progress_turn_through_the_binary';
 
 function pass(onLine, names) {
   for (const name of names) onLine(`test ${name} ... ok`);

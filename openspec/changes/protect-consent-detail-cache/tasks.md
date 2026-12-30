@@ -1,0 +1,3 @@
+- [x] Compare the offline handler and validate the spec.
+- [x] Protect individual reads and verify the owner, anonymous, foreign and resolved cases.
+- [x] Run inventory and separate gates, review evidence, update the log and audit the regenerated matrix.

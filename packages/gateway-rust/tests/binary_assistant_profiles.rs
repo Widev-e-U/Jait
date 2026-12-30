@@ -136,7 +136,7 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
         .unwrap();
     assert_eq!(invalid.status(), 400);
     let created = client.post(&collection).bearer_auth(owner).json(&json!({
-        "name":"  First  ", "description":"Original", "enabledSkills":["alpha", 7], "isDefault":false
+        "name":"  First  ", "description":"Original", "systemPrompt":"private fixture", "enabledSkills":["alpha", 7], "isDefault":false
     })).send().await.unwrap();
     assert_eq!(created.status(), 201);
     let created = created.json::<Value>().await.unwrap();
@@ -160,27 +160,27 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
                 .status(),
             401
         );
-        assert_eq!(
-            client
-                .request(method, &item)
-                .bearer_auth(other)
-                .json(&json!({"name":"stolen"}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            404
-        );
+        let foreign = client
+            .request(method.clone(), &item)
+            .bearer_auth(other)
+            .json(&json!({"name":"stolen"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign.status(), 404);
+        if method == reqwest::Method::GET {
+            assert_missing_profile(foreign).await;
+        }
     }
     let other_list = client
         .get(&collection)
         .bearer_auth(other)
         .send()
         .await
-        .unwrap()
-        .json::<Value>()
-        .await
         .unwrap();
+    assert_eq!(other_list.status(), 200);
+    assert_eq!(other_list.headers()["cache-control"], "private, no-store");
+    let other_list = other_list.json::<Value>().await.unwrap();
     assert_eq!(other_list["profiles"], json!([]));
     let updated = client
         .patch(&item)
@@ -261,6 +261,7 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
     let item = format!("{collection}/{id}");
     let fetched = client.get(&item).bearer_auth(owner).send().await.unwrap();
     assert_eq!(fetched.status(), 200);
+    assert_eq!(fetched.headers()["cache-control"], "private, no-store");
     let fetched = fetched.json::<Value>().await.unwrap();
     assert_eq!(fetched["profile"]["description"], "Updated");
     let listed = client
@@ -268,11 +269,12 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
         .bearer_auth(owner)
         .send()
         .await
-        .unwrap()
-        .json::<Value>()
-        .await
         .unwrap();
+    assert_eq!(listed.status(), 200);
+    assert_eq!(listed.headers()["cache-control"], "private, no-store");
+    let listed = listed.json::<Value>().await.unwrap();
     assert_eq!(listed["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["profiles"][0]["systemPrompt"], "private fixture");
     assert_eq!(
         client
             .delete(&item)
@@ -283,15 +285,16 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
             .status(),
         204
     );
+    let deleted = client.get(&item).bearer_auth(owner).send().await.unwrap();
+    assert_missing_profile(deleted).await;
+}
+
+async fn assert_missing_profile(response: reqwest::Response) {
+    assert_eq!(response.status(), 404);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
     assert_eq!(
-        client
-            .get(&item)
-            .bearer_auth(owner)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        404
+        response.json::<Value>().await.unwrap(),
+        json!({"error":"NOT_FOUND","details":"Assistant profile not found"})
     );
 }
 

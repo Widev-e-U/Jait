@@ -703,6 +703,23 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
     let (status, backup) = call(M::GET, q("backup", "&path=hello.txt"), owner.clone(), None).await;
     assert_eq!(status, 200, "{backup}");
     assert_eq!(backup["originalContent"], "hello needle");
+    for (route, request) in [
+        ("undo", json!({"projectId": pid, "path":"hello.txt"})),
+        ("undo-all", json!({"projectId": pid, "paths":["hello.txt"]})),
+    ] {
+        let (status, body) = call(
+            M::POST,
+            format!("/api/project/{route}"),
+            other.clone(),
+            Some(request),
+        )
+        .await;
+        assert_eq!(status, 404, "{body}");
+        assert_eq!(
+            std::fs::read_to_string(work.join("hello.txt")).unwrap(),
+            "changed"
+        );
+    }
     let (status, body) = call(
         M::POST,
         "/api/project/undo".into(),
@@ -1067,6 +1084,102 @@ async fn project_panel_undo_all_restores_old_files_and_removes_new_drafts() {
     assert_eq!(
         std::fs::read_to_string(workspace.root.join("agenda.md")).unwrap(),
         "Unchanged agenda"
+    );
+}
+
+#[tokio::test]
+async fn project_panel_recovery_preserves_files_changed_after_the_gateway_edit() {
+    let workspace = OpenWorkspace::start().await;
+    for path in ["changed.md", "deleted.md", "safe.md"] {
+        std::fs::write(workspace.root.join(path), "Original").unwrap();
+    }
+    for path in [
+        "changed.md",
+        "deleted.md",
+        "safe.md",
+        "draft.md",
+        "removed-draft.md",
+    ] {
+        expect_json(
+            workspace.post("write", json!({"path": path, "content": "Gateway edit"})),
+            200,
+        )
+        .await;
+    }
+    std::fs::write(workspace.root.join("changed.md"), "Another edit").unwrap();
+    std::fs::write(
+        workspace.root.join("draft.md"),
+        "Gateway edit with a later addition",
+    )
+    .unwrap();
+    std::fs::remove_file(workspace.root.join("deleted.md")).unwrap();
+    std::fs::remove_file(workspace.root.join("removed-draft.md")).unwrap();
+
+    let current = expect_json(
+        workspace.post(
+            "write",
+            json!({"path": "changed.md", "content": "Second edit"}),
+        ),
+        409,
+    )
+    .await;
+    assert_eq!(current["error"], "FILE_CHANGED");
+    for path in ["changed.md", "deleted.md", "draft.md"] {
+        let conflict = expect_json(workspace.post("undo", json!({"path": path})), 409).await;
+        assert_eq!(conflict["error"], "FILE_CHANGED");
+    }
+
+    let result = expect_json(
+        workspace.post(
+            "undo-all",
+            json!({"paths": ["changed.md", "deleted.md", "safe.md", "draft.md", "removed-draft.md"]}),
+        ),
+        200,
+    )
+    .await;
+    let results = result["results"].as_array().unwrap();
+    assert_eq!(results.len(), 5);
+    for position in [0, 1, 3] {
+        assert_eq!(results[position]["restored"], false);
+        assert_eq!(results[position]["error"], "FILE_CHANGED");
+    }
+    for position in [2, 4] {
+        assert_eq!(results[position]["restored"], true);
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join("changed.md")).unwrap(),
+        "Another edit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join("draft.md")).unwrap(),
+        "Gateway edit with a later addition"
+    );
+    assert!(!workspace.root.join("deleted.md").exists());
+    assert!(!workspace.root.join("removed-draft.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join("safe.md")).unwrap(),
+        "Original"
+    );
+    let retained = expect_json(workspace.get("backup", &[("path", "changed.md")]), 200).await;
+    assert_eq!(retained["originalContent"], "Original");
+    assert_eq!(retained["currentContent"], "Another edit");
+    assert_eq!(
+        expect_json(
+            workspace.get("backup", &[("path", "removed-draft.md")]),
+            404
+        )
+        .await["error"],
+        "NO_BACKUP"
+    );
+
+    let changed = workspace.root.join("changed.md");
+    std::fs::write(&changed, b"\xff").unwrap();
+    let conflict = expect_json(workspace.post("undo", json!({"path": "changed.md"})), 409).await;
+    assert_eq!(conflict["error"], "FILE_CHANGED");
+    assert_eq!(std::fs::read(&changed).unwrap(), b"\xff");
+    assert_eq!(
+        expect_json(workspace.get("backup", &[("path", "changed.md")]), 200).await["originalContent"],
+        "Original"
     );
 }
 

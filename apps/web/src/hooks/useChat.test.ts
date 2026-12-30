@@ -42,6 +42,12 @@ describe('mapSnapshotMessages', () => {
 })
 
 describe('formatChatHttpError', () => {
+  it('explains provider refusals without echoing unknown server text', () => {
+    expect(formatChatHttpError(400, { code: 'CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER' })).toContain('native Jait model')
+    expect(formatChatHttpError(400, { code: 'MODEL_NOT_CONFIGURED' })).toContain('model is unavailable')
+    expect(formatChatHttpError(400, { code: 'private detail' })).toBe('HTTP 400')
+  })
+
   it('explains Codex image uploads that hit the gateway body limit', () => {
     expect(formatChatHttpError(413, {
       provider: 'codex',

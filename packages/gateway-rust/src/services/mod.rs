@@ -94,7 +94,7 @@ pub mod network_resources;
 
 pub mod jait_models;
 
-pub mod messenger_history;
+pub use jait_gateway_messenger::messenger_history;
 
 pub mod sub_agent_history;
 
@@ -179,7 +179,7 @@ pub mod git_forge_http;
 
 pub mod github_pull_requests;
 
-pub mod messenger_matrix_runtime;
+pub use jait_gateway_messenger::messenger_matrix_runtime;
 
 pub mod team_chat;
 

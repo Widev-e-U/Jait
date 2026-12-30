@@ -105,6 +105,22 @@ fn replay(
             complete = false;
             break;
         }
+        // A malformed approval must not advance the cursor. Explicit null args are valid.
+        let required: &[&str] = match event["type"].as_str() {
+            Some("tool.approval-required") => &["requestId", "tool"],
+            Some("approval_required") => &["request_id", "call_id", "tool"],
+            _ => &[],
+        };
+        if !required.is_empty()
+            && (required.iter().any(|&key| {
+                event[key]
+                    .as_str()
+                    .is_none_or(|value| value.trim().is_empty())
+            }) || event.get("args").is_none())
+        {
+            complete = false;
+            break;
+        }
         let mut event = client_stream_frame(&event).unwrap_or(event);
         // The UI avoids repeating turn-end effects for historical frames.
         if let Some(object) = event.as_object_mut() {
@@ -484,7 +500,10 @@ pub async fn shared_stream(
     (
         [
             (header::CONTENT_TYPE, "text/event-stream"),
-            (header::CACHE_CONTROL, "no-cache, no-transform"),
+            (
+                header::CACHE_CONTROL,
+                "private, no-store, no-cache, no-transform",
+            ),
             (header::CONTENT_ENCODING, "identity"),
             (header::HeaderName::from_static("x-accel-buffering"), "no"),
         ],
@@ -528,12 +547,40 @@ pub async fn owner_stream(
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let mut response = owner_stream_response(state, session, headers, uri).await;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
+}
+
+async fn owner_stream_response(
+    state: ChatRoutes,
+    session: String,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     let query = Query::parse(uri.query().unwrap_or_default());
     let limit = parse_ui_limit(query.get("limit"));
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(error) => return *error,
     };
+    if crate::runtime::temporary_chat::is_temporary(&session) {
+        use super::chat::temporary;
+        let chat = match temporary::lookup(&state.temporary, &user.id, &session).await {
+            Ok(chat) => chat,
+            Err(error) => return *error,
+        };
+        let Some(mut snapshot) = chat.snapshot(limit, None) else {
+            return temporary::missing();
+        };
+        let offset = snapshot["seq"].as_u64().unwrap_or_default() as usize;
+        snapshot["type"] = json!("snapshot");
+        return temporary::stream(chat, offset, Some(snapshot), true);
+    }
     match owned_session(&state, &user.id, &session).await {
         Ok(_) => {}
         Err(error) => return *error,
@@ -738,6 +785,25 @@ async fn serve(
         Ok(user) => user,
         Err(error) => return *error,
     };
+    if crate::runtime::temporary_chat::is_temporary(&session_id) {
+        use super::chat::temporary;
+        if trajectory {
+            return temporary::missing();
+        }
+        let chat = match temporary::lookup(&state.temporary, &user.id, &session_id).await {
+            Ok(chat) => chat,
+            Err(error) => return *error,
+        };
+        let Some(snapshot) = chat.snapshot(0, None) else {
+            return temporary::missing();
+        };
+        let current = snapshot["seq"].as_u64().unwrap_or_default() as usize;
+        let offset = resume
+            .and_then(|seq| usize::try_from(seq).ok())
+            .filter(|&seq| seq <= current)
+            .unwrap_or(current);
+        return temporary::stream(chat, offset, None, false);
+    }
     match owned_session(&state, &user.id, &session_id).await {
         Ok(_) => {}
         Err(error) => return *error,

@@ -64,8 +64,12 @@ fn active_revision(goal: &Value) -> Option<u64> {
     }
 }
 
-/// A queued review cannot continue an obsolete goal, including after a restart.
-pub(super) fn goal_is_current(room: &TeamRoom, message: &TeamRoomMessage) -> bool {
+/// A queued review cannot continue obsolete milestone work, including after a restart.
+pub(super) fn goal_is_current(
+    room: &TeamRoom,
+    message: &TeamRoomMessage,
+    admission: Option<(&[PersonaAgentProfile], &str)>,
+) -> bool {
     let Some(event) = message
         .coordination_event
         .as_ref()
@@ -73,15 +77,100 @@ pub(super) fn goal_is_current(room: &TeamRoom, message: &TeamRoomMessage) -> boo
     else {
         return true;
     };
-    room.goal
-        .as_ref()
-        .and_then(active_revision)
-        .is_some_and(|revision| {
-            event["revision"].as_u64() == Some(revision)
-                && message.sender.kind == "agent"
-                && message.sender.id == room.root_agent_id
-                && message.recipient_ids.as_slice() == std::slice::from_ref(&room.root_agent_id)
+    let Some(goal) = room.goal.as_ref() else {
+        return false;
+    };
+    let Some(revision) = active_revision(goal) else {
+        return false;
+    };
+    if event["revision"].as_u64() != Some(revision)
+        || message.sender.kind != "agent"
+        || message.sender.id != room.root_agent_id
+        || message.recipient_ids.as_slice() != std::slice::from_ref(&room.root_agent_id)
+    {
+        return false;
+    }
+    admission.is_none_or(|(members, client_key)| {
+        let milestones = team_goal_milestones(goal, &room.root_agent_id);
+        let pending = open_worker_milestones(&milestones, &room.root_agent_id, members);
+        !pending.is_empty()
+            && goal_follow_up_key(revision, &milestones) == client_key
+            && goal_follow_up_content(&pending) == message.content
+    })
+}
+
+fn open_worker_milestones<'a>(
+    milestones: &'a [Value],
+    coordinator: &str,
+    members: &[PersonaAgentProfile],
+) -> Vec<&'a Value> {
+    milestones
+        .iter()
+        .filter(|milestone| {
+            let status = milestone
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let owner_id = milestone.get("ownerId").and_then(Value::as_str);
+            matches!(status, "pending" | "active")
+                && owner_id != Some(coordinator)
+                && owner_id.is_some_and(|id| {
+                    members
+                        .iter()
+                        .any(|member| member.id == id && !member.paused)
+                })
         })
+        .collect()
+}
+
+fn goal_follow_up_key(revision: u64, milestones: &[Value]) -> String {
+    let progress_rows: Vec<Value> = milestones
+        .iter()
+        .map(|milestone| {
+            json!([
+                milestone.get("status").cloned().unwrap_or(Value::Null),
+                milestone.get("ownerId").cloned().unwrap_or(Value::Null),
+            ])
+        })
+        .collect();
+    let progress = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(
+            serde_json::to_string(&progress_rows)
+                .unwrap_or_default()
+                .as_bytes(),
+        ))
+    };
+    format!("goal:{revision}:follow-up:{progress}")
+}
+
+fn goal_follow_up_content(unstaffed: &[&Value]) -> String {
+    format!(
+        "Assigned milestones are still open and have no work running. {}.",
+        unstaffed
+            .iter()
+            .map(|milestone| {
+                let criterion = milestone
+                    .get("criterion")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    + 1;
+                let title = milestone.get("title").and_then(Value::as_str).unwrap_or("");
+                let mut units = 0usize;
+                let mut end = title.len();
+                for (index, ch) in title.char_indices() {
+                    if units + ch.len_utf16() > 160 {
+                        end = index;
+                        break;
+                    }
+                    units += ch.len_utf16();
+                }
+                let title = &title[..end];
+                format!("#{criterion} {title}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 /// Ask the coordinator to continue open milestones that nobody is working on.
@@ -108,23 +197,7 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
         return Ok(());
     };
     let milestones = team_goal_milestones(goal, &room.root_agent_id);
-    let unstaffed: Vec<&Value> = milestones
-        .iter()
-        .filter(|milestone| {
-            let status = milestone
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let owner_id = milestone.get("ownerId").and_then(Value::as_str);
-            matches!(status, "pending" | "active")
-                && owner_id != Some(coordinator.id.as_str())
-                && owner_id.is_some_and(|id| {
-                    members
-                        .iter()
-                        .any(|member| member.id == id && !member.paused)
-                })
-        })
-        .collect();
+    let unstaffed = open_worker_milestones(&milestones, &coordinator.id, &members);
     if unstaffed.is_empty() {
         return Ok(());
     }
@@ -224,24 +297,7 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
     {
         return Ok(());
     }
-    let progress_rows: Vec<Value> = milestones
-        .iter()
-        .map(|milestone| {
-            json!([
-                milestone.get("status").cloned().unwrap_or(Value::Null),
-                milestone.get("ownerId").cloned().unwrap_or(Value::Null),
-            ])
-        })
-        .collect();
-    let progress = {
-        use sha2::{Digest, Sha256};
-        hex::encode(Sha256::digest(
-            serde_json::to_string(&progress_rows)
-                .unwrap_or_default()
-                .as_bytes(),
-        ))
-    };
-    let client_key = format!("goal:{revision}:follow-up:{progress}");
+    let client_key = goal_follow_up_key(revision, &milestones);
     // persist_message also returns already saved messages on a retry. Do not
     // change their grants, even if the coordinator's profile has changed.
     let existing: bool = db.query_row(
@@ -249,32 +305,7 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
         params![room_id, client_key],
         |row| row.get(0),
     )?;
-    let content = format!(
-        "Assigned milestones are still open and have no work running. {}.",
-        unstaffed
-            .iter()
-            .map(|milestone| {
-                let criterion = milestone
-                    .get("criterion")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    + 1;
-                let title = milestone.get("title").and_then(Value::as_str).unwrap_or("");
-                let mut units = 0usize;
-                let mut end = title.len();
-                for (index, ch) in title.char_indices() {
-                    if units + ch.len_utf16() > 160 {
-                        end = index;
-                        break;
-                    }
-                    units += ch.len_utf16();
-                }
-                let title = &title[..end];
-                format!("#{criterion} {title}")
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    let content = goal_follow_up_content(&unstaffed);
     let sender = TeamSender {
         kind: "agent".into(),
         id: coordinator.id.clone(),
@@ -990,5 +1021,64 @@ mod tests {
                 "{change}"
             );
         }
+    }
+
+    #[test]
+    fn queued_follow_up_refuses_changed_milestones_with_the_same_goal_revision() {
+        for change in [
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].status','met')",
+            "INSERT INTO persona_agents VALUES ('other','owner','{\"name\":\"Other\",\"providerId\":\"jait\",\"allowedTools\":[]}','now');
+             UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].ownerId','other','$.memberIds[#]','other')",
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='worker'",
+            "UPDATE team_rooms SET data=json_set(data,'$.memberIds',json_array('lead'))",
+        ] {
+            let db = follow_up_fixture();
+            queue_goal_follow_up(&db, "owner", "room").unwrap();
+            db.execute_batch(change).unwrap();
+            assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Rejected), "{change}");
+        }
+    }
+
+    #[test]
+    fn claimed_follow_up_rechecks_worker_pause_before_preparation() {
+        let db = follow_up_fixture();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected a current queued follow-up");
+        };
+        assert!(claim.is_current(&db).unwrap());
+        db.execute(
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='worker'",
+            [],
+        )
+        .unwrap();
+        assert!(!claim.is_current(&db).unwrap());
+    }
+
+    #[test]
+    fn outdated_follow_up_does_not_consume_an_unrelated_assignment() {
+        let db = follow_up_fixture();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        db.execute_batch(
+            r#"UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].status','met');
+            INSERT INTO team_room_messages VALUES ('unrelated','room','independent-key',
+                '{"id":"unrelated","roomId":"room","sender":{"kind":"user","id":"owner","name":"Owner"},"kind":"assignment","content":"Record the independent result.","recipientIds":["worker"],"depth":0,"createdAt":"now"}');
+            INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,working_directory,status,runtime_mode,kind,created_at,updated_at)
+                VALUES ('independent-thread','owner','worker','Independent work','jait','/repo','idle','supervised','delivery','now','now');
+            INSERT INTO team_room_deliveries VALUES ('independent','room','unrelated','worker','independent-thread','queued',NULL);"#,
+        )
+        .unwrap();
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Rejected));
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected unrelated authorized work");
+        };
+        assert_eq!(claim.id, "independent");
+        let retained: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM team_room_messages
+             WHERE room_id='room' AND json_extract(data,'$.coordinationEvent.kind')='goal-follow-up')",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(retained);
     }
 }

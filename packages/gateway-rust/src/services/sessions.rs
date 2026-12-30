@@ -442,6 +442,25 @@ impl<'a> SessionService<'a> {
                 .optional(),
         }
     }
+    pub(crate) fn isolated_context(&self, id: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND isolated_context=1)",
+            [id],
+            |row| row.get(0),
+        )
+    }
+
+    pub(crate) fn mark_context_isolated(&self, id: &str, owner: &str) -> rusqlite::Result<()> {
+        let changed = self.db.execute(
+            "UPDATE sessions SET isolated_context=1 WHERE id=?1 AND user_id=?2",
+            params![id, owner],
+        )?;
+        if changed != 1 || !self.isolated_context(id)? {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
+    }
+
     pub fn count(&self, status: Option<&str>) -> rusqlite::Result<u64> {
         match nonempty(status) {
             Some(status) => self
@@ -915,6 +934,9 @@ impl<'a> SessionService<'a> {
         let Some(source) = self.get(source_id, Some(user))? else {
             return Ok(None);
         };
+        if self.isolated_context(source_id)? {
+            return Ok(None);
+        }
         let id = crate::db::identifiers::uuidv7().to_string();
         let now = self.now()?;
         let mut metadata = self

@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import type { PromptSkill } from '@/components/chat'
 import { agentsApi, type AgentThread } from '@/lib/agents-api'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { jobsApi } from '@/lib/jobs-api'
 import { agentTaskPrompt, normalizePersonaAvatar, type PersonaAgentDraft } from '@/lib/persona-agents'
 import {
   AgentDetailsPanel,
-  agentSkillIds,
   type AgentDetailTab,
   type AgentRepositoryChoice,
 } from './agent-details-panel'
@@ -28,15 +26,12 @@ export interface ChatAgentSidePanelProps {
   running?: boolean
   isMobile: boolean
   repositories: AgentRepositoryChoice[]
-  availableSkills: PromptSkill[]
   threads: AgentThread[]
   onClose: () => void
   onOpenThread: (threadId: string) => void
   onRefreshThreads: () => void
-  onOpenSettings: (tab: 'skills' | 'tools') => void
-  onRefreshSkills: () => void
   onFocusChat?: () => void
-  onPrepareBuilderChat?: (kind: 'skill' | 'task', agentName: string) => void
+  onPrepareBuilderChat?: (kind: 'task', agentName: string) => void
   onAgentDeleted?: (agentId: string) => void
   /** Preloaded agents for isolated tests/fixtures without a gateway backend. */
   initialAgents?: PersonaAgentDraft[]
@@ -54,11 +49,8 @@ function buildFallbackDraft(fallback: ChatAgentSidePanelProps['fallbackAgent']):
     model: fallback.model ?? null,
     chatSessionId: fallback.chatSessionId,
     tasks: [],
-    skillIds: [],
-    usesAllSkills: true,
     repositoryIds: [],
     schedule: { kind: 'adaptive', rules: '' },
-    allowedTools: [],
     notificationChannels: [],
     notificationEvents: ['task_done', 'blocked', 'question'],
     paused: false,
@@ -79,13 +71,10 @@ export function ChatAgentSidePanel({
   running = false,
   isMobile,
   repositories,
-  availableSkills,
   threads,
   onClose,
   onOpenThread,
   onRefreshThreads,
-  onOpenSettings,
-  onRefreshSkills,
   onFocusChat,
   onPrepareBuilderChat,
   onAgentDeleted,
@@ -139,13 +128,10 @@ export function ChatAgentSidePanel({
 
   const onRefreshThreadsRef = useRef(onRefreshThreads)
   onRefreshThreadsRef.current = onRefreshThreads
-  const onRefreshSkillsRef = useRef(onRefreshSkills)
-  onRefreshSkillsRef.current = onRefreshSkills
 
   useEffect(() => {
     if (token && !initialAgents) {
       onRefreshThreadsRef.current()
-      onRefreshSkillsRef.current()
     }
   }, [token, agentId, initialAgents])
 
@@ -195,7 +181,7 @@ export function ChatAgentSidePanel({
             prompt: `Task: ${task.name}\n\n${agentTaskPrompt(agent, task.prompt, agentsRef.current)}`,
             provider: agent.providerId,
             model: agent.model ?? null,
-            payload: { personaAgentId: agent.id, skillIds: agentSkillIds(agent, availableSkills) },
+            payload: { personaAgentId: agent.id },
           })
         }
       })
@@ -208,7 +194,6 @@ export function ChatAgentSidePanel({
     if (
       patch.providerId !== undefined
       || patch.model !== undefined
-      || patch.skillIds !== undefined
       || patch.role !== undefined
       || patch.reportsToId !== undefined
     ) {
@@ -244,7 +229,6 @@ export function ChatAgentSidePanel({
       agents={agents.length ? agents : [selected]}
       threads={agentThreads}
       repositories={repositories}
-      availableSkills={availableSkills}
       tab={tab}
       onTabChange={setTab}
       running={running}
@@ -263,8 +247,6 @@ export function ChatAgentSidePanel({
       onDeleteAgent={onAgentDeleted ? remove : undefined}
       onOpenThread={onOpenThread}
       onRefreshThreads={onRefreshThreads}
-      onOpenSettings={onOpenSettings}
-      onRefreshSkills={onRefreshSkills}
       className={panelClassName}
     />
   )

@@ -11,4 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Check unpolled handlers, cancellation before dispatch and denied or failed writes.
-- [ ] 3.2 Run isolated reconnect and mobile controls, inspect callback scope and update the compliance map.
+- [x] 3.2 Run isolated reconnect and mobile controls, inspect callback scope and update the compliance map.
+- [x] 3.3 Use an interactive Chat for the consent attention fixture and preserve the independent Thread question checks.

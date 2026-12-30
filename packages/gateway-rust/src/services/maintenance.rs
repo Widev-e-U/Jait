@@ -467,7 +467,28 @@ impl MaintenanceService {
     ) -> Result<Vec<MaintenanceRunRecord>, String> {
         let limit = limit.clamp(1, 200);
         let job_id = job_id.filter(|id| !id.is_empty());
-        let records=self.0.db.run(move|db|{let mut stmt=db.prepare("SELECT id,job_id,status,triggered_by,output,error,plan_id,started_at,completed_at FROM scheduled_job_runs WHERE (?1 IS NULL OR job_id=?1) ORDER BY started_at DESC,id LIMIT ?2")?;Ok(stmt.query_map(params![job_id,limit as i64],run_record)?.collect::<Result<Vec<_>,_>>()?)}).await.map_err(|e|e.to_string())?;
+        let records = self
+            .0
+            .db
+            .run(move |db| {
+                let filter = if job_id.is_some() {
+                    " WHERE job_id = ?2"
+                } else {
+                    ""
+                };
+                let mut stmt = db.prepare(&format!(
+                    "SELECT id, job_id, status, triggered_by, output, error, plan_id, \
+                     started_at, completed_at FROM scheduled_job_runs{filter} \
+                     ORDER BY started_at DESC, id LIMIT ?1"
+                ))?;
+                let rows = match job_id {
+                    Some(job_id) => stmt.query_map(params![limit as i64, job_id], run_record)?,
+                    None => stmt.query_map([limit as i64], run_record)?,
+                };
+                rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
         for record in &records {
             self.0.authority.read_run(record)?;
         }

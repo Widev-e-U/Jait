@@ -20,7 +20,8 @@ Jait is a local-first, general-purpose agent harness. It connects the user's cho
 
 ## Source layout
 
-- `packages/gateway` owns the production TypeScript gateway. `packages/gateway-rust` contains the Rust replacement under development.
+- `packages/gateway-rust` is the only actively developed gateway. Make all gateway changes and add regression tests there. The TypeScript gateway in `packages/gateway` is retired from active development.
+- Never run TypeScript gateway tests, directly or through a broader test command. Use the Rust gateway checks below for all gateway verification.
 - Put domain logic under `packages/*/src`, shared schemas and types in `packages/shared`, typed client calls in `packages/api-client`, and UI concerns in `apps/web/src`.
 - Put Playwright specs in `tests/e2e`. Shared test shims live in `tests/shims`.
 

@@ -6,11 +6,13 @@
  * status, configuration, and activity log in SQLite via Drizzle.
  */
 
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { reconcileTaskSchedules } from "./persona-task-schedules.js";
 import { AgentControlService } from "./agent-control.js";
 import { isManagedWorktreePath } from "./git.js";
-import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority, teamProfileToolScope } from "./team-handoff-authority.js";
+import { PERSONA_SELF_CHECK_SCOPE, THREAD_CREATOR_AUTHORITY, readThreadCreatorAuthority,
+  sessionTeamHandoffAuthority, teamProfileToolScope, type ThreadCreatorAuthority } from "./team-handoff-authority.js";
 import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
@@ -249,6 +251,31 @@ export class ThreadService {
     return this.getById(id)!;
   }
 
+  createFromAgent(params: CreateThreadParams, authority: ThreadCreatorAuthority): ThreadRow {
+    return this.db.transaction(tx => {
+      const thread = this.create(params);
+      tx.insert(sessionState).values({ sessionId: thread.id, key: THREAD_CREATOR_AUTHORITY,
+        value: JSON.stringify(authority), updatedAt: thread.createdAt }).run();
+      return thread;
+    });
+  }
+
+  creatorAuthority(userId: string, id: string): ThreadCreatorAuthority | undefined {
+    return readThreadCreatorAuthority(this.db, userId, id);
+  }
+
+  setManagedWorktree(thread: ThreadRow, workingDirectory: string, branch: string, prBaseBranch: string): ThreadRow {
+    return this.db.transaction(tx => {
+      const authority = thread.userId ? this.creatorAuthority(thread.userId, thread.id) : undefined;
+      const path = authority ? realpathSync(workingDirectory) : workingDirectory;
+      const updated = this.update(thread.id, { workingDirectory: path, branch, prBaseBranch });
+      if (updated && authority) tx.update(sessionState)
+        .set({ value: JSON.stringify({ ...authority, projectRoot: path }), updatedAt: updated.updatedAt })
+        .where(and(eq(sessionState.sessionId, thread.id), eq(sessionState.key, THREAD_CREATOR_AUTHORITY))).run();
+      return updated ?? thread;
+    });
+  }
+
   createSelfCheck(params: CreateThreadParams & { general?: boolean; allowedTools?: string[]; recoveryKey?: string }): ThreadRow {
     return this.db.transaction(tx => {
       const thread = this.create(params);
@@ -470,7 +497,7 @@ export class ThreadService {
       .where(eq(agentThreadActivities.threadId, id))
       .run();
     this.db.delete(sessionState).where(and(eq(sessionState.sessionId, id),
-      inArray(sessionState.key, [PERSONA_SELF_CHECK_SCOPE, PERSONA_SELF_CHECK_RECOVERY, "thread.generalWork"]))).run();
+      inArray(sessionState.key, [PERSONA_SELF_CHECK_SCOPE, PERSONA_SELF_CHECK_RECOVERY, THREAD_CREATOR_AUTHORITY, "thread.generalWork"]))).run();
     this.db.delete(agentThreads).where(eq(agentThreads.id, id)).run();
   }
 
@@ -591,11 +618,10 @@ export class ThreadService {
       .where(and(eq(agentThreadActivities.id, activityId), eq(agentThreadActivities.threadId, threadId))).run();
   }
 
-  getRuntime(thread: ThreadRow, hasPendingConsent = false): AgentRuntime {
+  getRuntime(thread: ThreadRow): AgentRuntime {
     if (thread.status === "running") {
       const startedAt = this.getRunStartedAt(thread.id);
-      const waiting = hasPendingConsent || this.hasUnansweredRunApproval(thread.id, startedAt);
-      return { running: true, startedAt, state: waiting ? "waiting" : "running" };
+      return { running: true, startedAt, state: "running" };
     }
     const queued = this.getRecovery(thread.id)?.pending || this.db.select({ id: teamDeliveries.id })
       .from(teamDeliveries).where(and(eq(teamDeliveries.sessionId, thread.id), eq(teamDeliveries.status, "queued"))).get();
@@ -607,21 +633,6 @@ export class ThreadService {
       : status === "completed" || status === "blocked" || status === "interrupted" ? status
       : "idle";
     return { running: false, startedAt: null, state };
-  }
-
-  private hasUnansweredRunApproval(threadId: string, startedAt: string | null): boolean {
-    if (!startedAt) return false;
-    const activities = this.getActivities(threadId, 100);
-    return activities.some(approval => {
-      if (approval.kind !== "tool.approval" || approval.createdAt < startedAt) return false;
-      const { requestId, tool } = (approval.payload ?? {}) as { requestId?: string; tool?: string };
-      return !activities.some(event => {
-        if (event.createdAt < approval.createdAt) return false;
-        const result = (event.payload ?? {}) as { requestId?: string; tool?: string };
-        return (event.kind === "tool.approval-response" && !!requestId && result.requestId === requestId)
-          || ((event.kind === "tool.result" || event.kind === "tool.error") && !!tool && result.tool === tool);
-      });
-    });
   }
 
   getRunStartedAt(threadId: string): string | null {
@@ -811,12 +822,7 @@ export class ThreadService {
         // The frontend can reconstruct final output from tool.result.
         return undefined;
       case "tool.approval-required":
-        return this.addActivity(
-          threadId,
-          "tool.approval",
-          `Approval required: ${event.tool}`,
-          { tool: event.tool, args: event.args, requestId: event.requestId },
-        );
+        return undefined;
       case "message":
         // User messages are already persisted by the route handler (/start, /send).
         // Only persist assistant messages from provider events to avoid duplicates.

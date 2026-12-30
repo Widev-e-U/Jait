@@ -223,17 +223,17 @@ async fn job_single_run_and_session_change_routes_work_through_the_binary() {
         json!({"detail": "Job run not found"})
     );
 
-    let single_run: Value = http
+    let run_response = http
         .get(format!("{}/api/jobs/{job_id}/runs/{run_id}", gw.base))
         .bearer_auth(&owner_token)
         .send()
         .await
         .unwrap()
         .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(run_response.status(), 200);
+    assert_eq!(run_response.headers()["cache-control"], "private, no-store");
+    let single_run: Value = run_response.json().await.unwrap();
     assert_eq!(single_run["id"], run_id);
     assert_eq!(single_run["job_id"], job_id);
 
@@ -324,7 +324,7 @@ async fn job_single_run_and_session_change_routes_work_through_the_binary() {
         .status(),
         404
     );
-    let change: Value = http
+    let response = http
         .get(format!(
             "{}/api/sessions/{session_id}/changes/chg-valid",
             gw.base
@@ -334,10 +334,10 @@ async fn job_single_run_and_session_change_routes_work_through_the_binary() {
         .await
         .unwrap()
         .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let change: Value = response.json().await.unwrap();
     assert_eq!(change["change"]["tool"], "settings.update");
     assert_eq!(
         change["change"]["fields"],

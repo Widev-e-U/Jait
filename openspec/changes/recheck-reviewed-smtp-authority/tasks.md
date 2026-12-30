@@ -11,5 +11,5 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Check changed and unchanged authority through personal tool execution, including fresh review and denied sends.
+- [x] 3.1 Check changed and unchanged authority through personal tool execution, including fresh review and denied sends.
 - [x] 3.2 Verify protocol timing and inspect cancellation, network and journal behavior. Record evidence and remaining limits.

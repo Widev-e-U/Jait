@@ -25,6 +25,7 @@ import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import { parseThreadActivityCursor, type ThreadService, type ThreadRow, type ThreadActivity } from "../services/threads.js";
+import { threadCreatorBindingAllows } from "../services/team-handoff-authority.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { WsControlPlane } from "../ws.js";
 import { requireAuth, signAuthToken } from "../security/http-auth.js";
@@ -803,10 +804,10 @@ export function registerThreadRoutes(
         return;
       }
 
-      if (currentThread.personaAgentId && event.type === "tool.approval-required") {
+      if (event.type === "tool.approval-required") {
         const adapter = remoteProviders.get(threadId) ?? providerRegistry.get(providerId);
         void adapter?.respondToApproval(providerSessionId, event.requestId, false)
-          .catch(error => app.log.warn({ error, threadId }, "Could not decline saved agent provider approval"));
+          .catch(error => app.log.warn({ error, threadId }, "Could not decline thread provider approval"));
         return;
       }
 
@@ -1047,10 +1048,10 @@ export function registerThreadRoutes(
     const threads = threadService.list(authUser.id);
     return { agents: threadService.listPersonaAgents(authUser.id).map(agent => {
       const ownThreads = threads.filter(thread => thread.personaAgentId === agent.id || thread.id === agent.chatThreadId);
-      const runs = ownThreads.map(thread => threadService.getRuntime(thread, deps.hasPendingConsent?.(thread.id)));
+      const runs = ownThreads.map(thread => threadService.getRuntime(thread));
       const chat = deps.personaChatRuntime?.(authUser.id, String(agent.id), typeof agent.chatSessionId === "string" ? agent.chatSessionId : undefined);
       const activeTasks = runs.filter(runtime => runtime.running).length + (chat?.count ?? 0);
-      const waiting = chat?.state === "waiting" || runs.some(runtime => runtime.state === "waiting");
+      const waiting = chat?.state === "waiting";
       const halted = runs.some(runtime => runtime.state === "halted");
       const queued = runs.some(runtime => runtime.state === "queued");
       const liveState = waiting ? "waiting" : activeTasks > 0 ? "running" : halted ? "halted" : queued ? "queued" : runs[0]?.state ?? "idle";
@@ -1273,6 +1274,11 @@ export function registerThreadRoutes(
       providerId = resolvedProvider.providerId;
     }
     const handoff = threadService.handoffAuthority(authUser.id, id);
+    const creator = threadService.creatorAuthority(authUser.id, id);
+    if (creator && ((body["workingDirectory"] !== undefined && body["workingDirectory"] !== existing.workingDirectory)
+      || (body["personaAgentId"] !== undefined && body["personaAgentId"] !== creator.personaAgentId))) {
+      return reply.status(403).send({ error: "An agent-created thread must keep its assigned working directory and agent profile." });
+    }
     if (handoff?.allowedTools && providerId && providerId !== "jait") {
       return reply.status(403).send({ error: "This thread is limited by the team handoff that started it. Start new work to use broader permissions." });
     }
@@ -1397,6 +1403,10 @@ export function registerThreadRoutes(
     if (refuseWhenHalted(reply, authUser.id, "resume-thread")) return;
     const handoff = threadService.handoffAuthority(authUser.id, id);
     if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
+    const creator = threadService.creatorAuthority(authUser.id, id);
+    if (creator && !threadCreatorBindingAllows(creator, thread)) {
+      return reply.status(403).send({ error: "This agent thread's workspace or profile is unavailable." });
+    }
     const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, authUser.id) : undefined;
     if (thread.personaAgentId && !agent) return reply.status(404).send({ error: "Agent profile not found" });
     if (thread.personaAgentId && (resumingAgents.has(thread.personaAgentId)
@@ -1414,6 +1424,9 @@ export function registerThreadRoutes(
     // stored selection).
     const selection = parseSessionTurnSelection(body);
     const providerId = (selection.providerId ?? (typeof agent?.providerId === "string" ? agent.providerId : thread.providerId)) as ProviderId;
+    if (handoff?.allowedTools && providerId !== "jait") {
+      return reply.status(403).send({ error: "The provider cannot enforce this team handoff's tool limits." });
+    }
     const providerChanged = providerId !== thread.providerId;
     const model = selection.model !== undefined
       ? selection.model
@@ -1502,6 +1515,10 @@ export function registerThreadRoutes(
       return reply.status(403).send({ error: "The provider cannot enforce this team handoff's tool limits." });
     }
     const runtimeMode: RuntimeMode = "full-access";
+    const creator = threadService.creatorAuthority(authUser.id, id);
+    if (creator && !threadCreatorBindingAllows(creator, thread)) {
+      return reply.status(403).send({ error: "This agent thread's workspace or profile is unavailable." });
+    }
     // Resolve working directory — the stored path may come from a
     // different device/OS (e.g. Windows path on a Linux gateway).
     let workingDirectory = thread.workingDirectory ?? process.cwd();
@@ -1552,7 +1569,7 @@ export function registerThreadRoutes(
     // Fall back to cwd only for local providers with non-existent paths
     if (!pathExistsLocally && !isRemote) {
       // Check if the caller wants to clone the repo to the gateway
-      const cloneToGateway = body["cloneToGateway"] === true;
+      const cloneToGateway = !creator && body["cloneToGateway"] === true;
 
       if (!cloneToGateway) {
         // Return a structured error so the frontend can offer to clone
@@ -2057,6 +2074,10 @@ export function registerThreadRoutes(
     const selectionChanged = sessionTurnSelectionDiffers(thread, selection);
     const handoff = threadService.handoffAuthority(authUser.id, id);
     if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
+    const creator = threadService.creatorAuthority(authUser.id, id);
+    if (creator && !threadCreatorBindingAllows(creator, thread)) {
+      return reply.status(403).send({ error: "This agent thread's workspace or profile is unavailable." });
+    }
     const provider = resolveThreadStopProvider(thread, authUser.id);
     // Providers with in-memory sessions (jait, ACP) lose them when the gateway
     // process dies, while the DB still points at the dead session id.
@@ -2267,7 +2288,7 @@ export function registerThreadRoutes(
     return reply.status(200).send({ ok: true });
   });
 
-  /** Approve a tool call in supervised mode */
+  /** Reject legacy thread approval requests without contacting a provider */
   app.post("/api/threads/:id/approve", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
@@ -2279,29 +2300,7 @@ export function registerThreadRoutes(
       || typeof body["approved"] !== "boolean") {
       return reply.status(400).send({ error: "A requestId and explicit approval decision are required" });
     }
-    const requestId = body["requestId"];
-    const approved = body["approved"];
-    if (!thread.providerSessionId) {
-      return reply.status(409).send({ error: "Thread has no active session" });
-    }
-
-    // Approval is not proxied to remote nodes; never fall back to a local provider.
-    if (thread.executionNodeId && thread.executionNodeId !== "gateway") {
-      return reply.status(409).send({ error: "Thread approval is not supported on remote nodes" });
-    }
-    const provider = resolveThreadStopProvider(thread, authUser.id);
-    if (!provider) return reply.status(400).send({ error: `Provider '${thread.providerId}' not found` });
-    if (provider instanceof RemoteCliProvider || provider.id === "jait") {
-      return reply.status(409).send({ error: "Thread approval is not supported by this provider" });
-    }
-
-    try {
-      await provider.respondToApproval(thread.providerSessionId, requestId, approved);
-    } catch {
-      return reply.status(409).send({ error: "Approval request is no longer available or could not be delivered" });
-    }
-    threadService.addActivity(id, "tool.approval-response", approved ? "Tool approved" : "Tool denied", { requestId, approved });
-    return reply.status(200).send({ ok: true });
+    return reply.status(409).send({ error: "Only chats can receive approvals" });
   });
 
   /** Create a pull request for a completed thread */
@@ -2518,7 +2517,7 @@ export function registerThreadRoutes(
     const { id } = request.params as { id: string };
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
-    return threadService.getRuntime(thread, deps.hasPendingConsent?.(id));
+    return threadService.getRuntime(thread);
   });
 
   app.get("/api/threads/:id/activities", async (request, reply) => {

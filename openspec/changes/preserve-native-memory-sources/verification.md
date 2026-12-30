@@ -27,3 +27,13 @@ Inspections `d2a8145d-49c9-4183-83c2-2f884bc44f70`, `936ad1e3-68c8-4bc2-8997-708
 ## Frozen compiler check
 
 Execution `603f9816-6e3b-4039-86fd-a114781eba8e` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` finished [compiling test targets](../../../.jait/artifacts/bible-sources-01a2bd25/compile1-compile.log) with warnings after 500 seconds in the build queue. The [live comparison](../../../.jait/artifacts/bible-sources-01a2bd25/compile1.log) then failed because the provider catalog in `channels_mount.rs` changed. No tests ran. Inspection `01ac45f6-6509-4243-98db-7d3f05ff5ac6` confirmed both outcomes. The next snapshot retains the [provider control changes](../../../.jait/artifacts/bible-member-01a2bd25/channels.diff) and the concurrent [Plan Run fixture](../../../.jait/artifacts/bible-member-01a2bd25/plans.sha256). The library selection now includes the project chat catalog test.
+
+## Mounted source and ranking controls
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+The mounted scoped memory fixtures preserved separate storage sources and audiences, avoided reuse of a private entry for a shared save and grouped only equivalent preferences in search. The executing-session registry and foreign-ID denials passed in the same run. The Rust memory contracts have separate evidence.
+
+## Memory contracts
+
+The [Rust memory suite](../../../.jait/artifacts/bible-acp-edit-01a2bd25/owner-profile-history-contracts.log) passed all ten cases, and the [memory tool suite](../../../.jait/artifacts/contract-parallel/run-ybfHhu/0-gateway_rust_memory_tools.log) passed all 11. The mounted cases covered the distinct-source and exact grouping scenarios directly. Other suites in the storage batch had separate failures.

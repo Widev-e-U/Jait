@@ -778,6 +778,14 @@ mod tests {
         super::super::profile_chat_in_transaction(db, "owner", "solo", Some(&source))
             .unwrap()
             .unwrap();
+        let tools: String = db
+            .query_row(
+                "SELECT json_extract(data, '$.allowedTools') FROM persona_agents WHERE id='solo'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tools, "[]");
         input
     }
 
@@ -821,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn solo_recipient_reuses_a_private_chat_and_inherits_the_narrower_grant() {
+    fn solo_recipient_reuses_a_private_chat_and_inherits_the_source_grant() {
         let (db, ctx) = fixture();
         let input = solo_with_chat(&db, &ctx);
         let scope = Scope {
@@ -845,7 +853,10 @@ mod tests {
             let grant = relay.grant.as_ref().unwrap();
             assert!(grant.requires_supervision());
             assert_eq!(grant.consent_session_id, ctx.session_id);
-            assert_eq!(grant.allowed_tools.as_deref().unwrap(), ["file.read"]);
+            assert_eq!(
+                grant.allowed_tools.as_deref().unwrap(),
+                ["file.read", "team.chat"]
+            );
             ids.push(relay.session);
         }
         assert_eq!(ids[0], ids[1]);
@@ -937,7 +948,10 @@ mod tests {
         let grant = relay.grant.as_ref().unwrap();
         assert!(grant.requires_supervision());
         assert_eq!(grant.consent_session_id, consent.id);
-        assert_eq!(grant.allowed_tools.as_deref().unwrap(), ["file.read"]);
+        assert_eq!(
+            grant.allowed_tools.as_deref().unwrap(),
+            ["file.read", "team.chat"]
+        );
     }
 
     #[test]
@@ -1095,6 +1109,115 @@ mod tests {
                 .get::<_, i64>(0))
                 .unwrap(),
             0
+        );
+    }
+
+    #[test]
+    fn readback_rejects_rewritten_team_goal_and_milestone() {
+        let (db, ctx) = fixture();
+        let project_id = SessionService::new(&db)
+            .get(&ctx.session_id, Some("owner"))
+            .unwrap()
+            .unwrap()
+            .project_id
+            .unwrap();
+        db.execute(
+            "UPDATE team_rooms SET data=json_set(data,'$.projectId',?1,'$.projectPath','/repo')
+             WHERE id='room'",
+            [&project_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agent_threads
+             (id, user_id, session_id, title, provider_id, persona_agent_id, created_at, updated_at)
+             VALUES ('coordinator', 'owner', ?1, 'Review', 'jait', 'worker', 'now', 'now')",
+            [&ctx.session_id],
+        )
+        .unwrap();
+        db.execute_batch(
+            r#"INSERT INTO persona_agents VALUES
+                ('reviewer','owner','{"name":"Reviewer","providerId":"jait","reportsToId":"worker"}','now');"#,
+        )
+        .unwrap();
+
+        let call = |input: &Value| execute(&db, input, &ctx, Scope::default()).unwrap();
+        let goal = |room| json!({"action":"goal","roomId":room,"content":"Review","criteria":["Check the result"]});
+        let read_room = || {
+            db.query_row("SELECT data FROM team_rooms WHERE id = 'room'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        let review_count = || {
+            db.query_row(
+                "SELECT COUNT(*) FROM agent_project_reviews WHERE user_id = 'owner' AND room_id = 'room'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(call(&goal("private"))["ok"], false);
+        let started = call(&goal("room"));
+        assert_eq!(started["ok"], true, "{started}");
+        let revision = started["data"]["room"]["goal"]["revision"]
+            .as_u64()
+            .unwrap();
+        let previous = read_room();
+        assert_eq!(review_count(), 1);
+        let milestone = |revision| {
+            json!({"action":"milestone","roomId":"room","criterionIndex":0,"status":"blocked",
+                   "revision":revision,"blockedReason":"Awaiting evidence"})
+        };
+        assert_eq!(call(&milestone(revision + 1))["ok"], false);
+        assert_eq!(read_room(), previous);
+
+        let complete = json!({"action":"complete","roomId":"room","evidence":["Reviewed"]});
+        assert_eq!(call(&complete)["ok"], false);
+        let verification = json!({
+            "id":"verification","roomId":"room","kind":"verification","content":"Checked the result.",
+            "sender":{"id":"reviewer","kind":"agent","name":"Reviewer"},
+            "recipientIds":[],"depth":0,"createdAt":"now"
+        });
+        db.execute(
+            "INSERT INTO team_room_messages (id, room_id, client_key, data)
+             VALUES ('verification', 'room', 'verification', ?1)",
+            [verification.to_string()],
+        )
+        .unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER retain_team_goal AFTER UPDATE OF data ON team_rooms
+             WHEN NEW.id = 'room' AND (
+                json_extract(NEW.data, '$.goal.status') = 'completed' OR
+                json_extract(NEW.data, '$.goal.milestones[0].status') = 'blocked'
+             )
+             BEGIN UPDATE team_rooms SET data=OLD.data WHERE id=NEW.id; END;",
+        )
+        .unwrap();
+        for input in [milestone(revision), complete.clone()] {
+            let failed = call(&input);
+            assert_eq!(
+                failed,
+                json!({"ok":false,"message":"Could not save team goal."})
+            );
+            assert_eq!(read_room(), previous);
+            assert_eq!(review_count(), 1);
+        }
+        db.execute_batch("DROP TRIGGER retain_team_goal").unwrap();
+
+        let blocked = call(&milestone(revision));
+        assert_eq!(blocked["ok"], true, "{blocked}");
+        assert_eq!(
+            blocked["data"]["room"]["goal"]["milestones"][0]["status"],
+            "blocked"
+        );
+        assert_eq!(review_count(), 0);
+        let completed = call(&complete);
+        assert_eq!(completed["ok"], true, "{completed}");
+        let persisted = serde_json::from_str::<Value>(&read_room()).unwrap();
+        assert_eq!(persisted["goal"]["status"], "completed");
+        assert_eq!(
+            persisted["goal"]["milestones"][0]["evidence"],
+            json!(["Reviewed"])
         );
     }
 

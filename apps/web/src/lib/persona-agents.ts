@@ -34,11 +34,11 @@ export interface PersonaAgentDraft {
   chatSessionId?: string
   legacyChatThreadIds?: string[]
   tasks?: PersonaTask[]
-  skillIds: string[]
+  skillIds?: string[]
   usesAllSkills?: boolean
   repositoryIds: string[]
   schedule: PersonaSchedule
-  allowedTools: string[]
+  allowedTools?: string[]
   notificationChannels: string[]
   notificationEvents: Array<'task_done' | 'blocked' | 'question'>
   paused: boolean
@@ -55,8 +55,7 @@ export function agentTaskPrompt(agent: PersonaAgentDraft, request: string, colle
     `You are ${agent.name}${agent.role?.trim() ? `, ${agent.role.trim()}` : ''}. ${agent.persona}`.trim(),
     manager ? `You report to ${manager.name}${manager.role?.trim() ? ` (${manager.role.trim()})` : ''}.` : '',
     directReports.length ? `Your direct reports: ${directReports.map((report) => `${report.name}${report.role?.trim() ? ` (${report.role.trim()})` : ''}`).join(', ')}.` : '',
-    responsibilities ? `Your assigned tasks and skills:\n${responsibilities}` : '',
-    agent.allowedTools.length ? `Prefer these tools: ${agent.allowedTools.join(', ')}.` : '',
+    responsibilities ? `Your assigned tasks:\n${responsibilities}` : '',
     `Current request:\n${request.trim()}`,
   ].filter(Boolean).join('\n\n')
 }
@@ -85,8 +84,6 @@ export function readPersonaAgentDrafts(): PersonaAgentDraft[] {
       && Array.isArray(agent.repositoryIds)
       && agent.repositoryIds.every((id: unknown) => typeof id === 'string')
       && (agent.schedule?.kind === 'cron' && typeof agent.schedule.cron === 'string' || agent.schedule?.kind === 'adaptive' && typeof agent.schedule.rules === 'string')
-      && Array.isArray(agent.allowedTools)
-      && agent.allowedTools.every((tool: unknown) => typeof tool === 'string')
       && Array.isArray(agent.notificationChannels)
       && agent.notificationChannels.every((channel: unknown) => typeof channel === 'string')
       && Array.isArray(agent.notificationEvents)
@@ -97,7 +94,6 @@ export function readPersonaAgentDrafts(): PersonaAgentDraft[] {
       role: typeof agent.role === 'string' ? agent.role : '',
       reportsToId: typeof agent.reportsToId === 'string' ? agent.reportsToId : null,
       providerId: typeof agent.providerId === 'string' ? agent.providerId : 'jait',
-      skillIds: Array.isArray(agent.skillIds) ? agent.skillIds.filter((id): id is string => typeof id === 'string') : [],
     }))
   } catch {
     return []
@@ -119,10 +115,8 @@ export function newPersonaAgentDraft(): PersonaAgentDraft {
     providerId: 'jait',
     model: null,
     tasks: [],
-    skillIds: [],
     repositoryIds: [],
     schedule: { kind: 'adaptive', rules: '' },
-    allowedTools: [],
     notificationChannels: [],
     notificationEvents: ['task_done', 'blocked', 'question'],
     paused: false,

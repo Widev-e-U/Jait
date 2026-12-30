@@ -1,0 +1,3 @@
+- [x] Compare setup responses offline with the TypeScript route.
+- [x] Protect successful setup and verify denials and the callback in isolated binary tests.
+- [x] Review shared evidence, record both migration checks and audit the regenerated matrix.

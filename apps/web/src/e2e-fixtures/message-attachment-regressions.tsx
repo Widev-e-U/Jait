@@ -59,7 +59,9 @@ function Harness() {
           <Message role="assistant" messageId="regression-steered" content=""
             segments={normalizeMessageSegments([{
               type: 'steering', content: 'Use Planning chat and notes.md',
+              attachments: [image, { ...second, data: '' }],
               displaySegments: [
+                { type: 'image', ...image },
                 { type: 'text', text: 'Use ' },
                 { type: 'chat', sessionId: 'planning-chat', name: 'Planning chat' },
                 { type: 'text', text: ' and ' },

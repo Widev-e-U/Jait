@@ -81,3 +81,7 @@ Read clearing, reconnect ownership and the general mobile case passed. The separ
 - [mobile_routes_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/011-binary_mobile_routes.log)
 
 See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.
+
+## Supervised Chat attention
+
+Execution `31067fc2-8034-4179-a06a-6b08d4d4409c` on terminal `term-01a2c51a-2fdf-74b1-9325-476779d9ee30` passed the [interactive attention, session waits, chat read and Thread reconnect cases](../../../.jait/artifacts/bible-acp-edit-01a2bd25/inherited-settings-attention-matrix.log). The owner saw the same approval key on both apps, with Desktop receiving native priority. Answering delivered one receipt before the clear frame and allowed the write to finish. Reconnect returned one saved receipt. Both apps cleared the independent Thread question after the answer. The other user saw no attention or receipt. The batch also reported a rejected skills fixture and a concurrent matrix review change.

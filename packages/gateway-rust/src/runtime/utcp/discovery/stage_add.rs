@@ -256,6 +256,10 @@ fn snapshot(scope: &ScopedFileRoot, id: &str, owner: &str) -> Option<Value> {
             if !target.is_null() || row["ownerId"] != owner {
                 return None;
             }
+            // Replacement consent cannot authorize reactivating a saved manual.
+            if row.get("enabled").is_some_and(|flag| flag != true) {
+                return None;
+            }
             target = row.clone();
         }
     }
@@ -879,8 +883,45 @@ mod owner_consent {
         edited["name"] = json!("Edited while waiting");
         let transferred = proposed_row(&other, "target", URL).unwrap();
 
+        let mut enabled = original.clone();
+        enabled["enabled"] = json!(true);
+        let mut disabled = original.clone();
+        disabled["enabled"] = json!(false);
+        for flag in [json!(false), Value::Null, json!("true"), json!(1)] {
+            let mut blocked = original.clone();
+            blocked["enabled"] = flag;
+            let saved = save_fixture(&dir, vec![blocked, unrelated.clone()]);
+            assert!(begin_add(&db, &manager, &dir, &caller, "target", URL).is_none());
+            assert_eq!(manager.pending_count(), 0);
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
+
+        let mut missing = original.clone();
+        missing.as_object_mut().unwrap().remove("ownerId");
+        let mut null = original.clone();
+        null["ownerId"] = Value::Null;
+        let mut blank = original.clone();
+        blank["ownerId"] = json!(" \t");
+        let mut numeric = original.clone();
+        numeric["ownerId"] = json!(7);
+
         for (initial, current, active_chat, eligible) in [
+            // Approval binds create versus update even when the owner and proposal match.
+            (None, vec![], true, true),
+            (None, vec![&original], true, false),
+            (Some(&original), vec![], true, false),
+            (Some(&original), vec![&original, &original], true, false),
+            (None, vec![&missing], true, false),
+            (None, vec![&null], true, false),
+            (None, vec![&blank], true, false),
+            (None, vec![&numeric], true, false),
+            (Some(&original), vec![&missing], true, false),
+            (Some(&original), vec![&null], true, false),
+            (Some(&original), vec![&blank], true, false),
+            (Some(&original), vec![&numeric], true, false),
             (Some(&original), vec![&transferred], true, false),
+            (Some(&enabled), vec![&disabled], true, false),
+            (Some(&enabled), vec![&enabled], true, true),
             (Some(&original), vec![&edited], true, false),
             (None, vec![&transferred], true, false),
             (Some(&original), vec![&original, &transferred], true, false),
@@ -946,6 +987,259 @@ mod owner_consent {
     }
 
     #[tokio::test]
+    async fn utcp_add_rejects_gateway_owner_change_after_lock_wait() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![row]);
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+
+        let document = pending.document.clone();
+        let held = document.lock.clone().lock_owned().await;
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+            _ = std::future::ready(()) => {}
+        }
+
+        // Change only which user the gateway recognizes as its owner.
+        db.execute(
+            "UPDATE users SET created_at=?1 WHERE id=?2",
+            ["2025-12-31T00:00:00Z", &other],
+        )
+        .unwrap();
+        assert!(UserService::new(&db).is_owner(&other).unwrap());
+        drop(held);
+
+        let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(locked.validate(&db).is_none());
+        assert!(document.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_archived_chat_after_lock_wait() {
+        let dir = fixture();
+        let db = database();
+        let (caller, _other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![row]);
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+
+        let document = pending.document.clone();
+        let held = document.lock.clone().lock_owned().await;
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+            _ = std::future::ready(()) => {}
+        }
+
+        // Keep the gateway owner, chat owner and approved manual unchanged.
+        let changed = db
+            .execute(
+                "UPDATE sessions SET status='archived' WHERE id=?1 AND user_id=?2 AND status='active'",
+                [&caller.session_id, &caller.user_id],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        assert!(UserService::new(&db).is_owner(&caller.user_id).unwrap());
+        drop(held);
+
+        let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(locked.validate(&db).is_none());
+        assert!(document.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rechecks_node_after_lock_wait() {
+        for (metadata, local) in [
+            (
+                json!({"nodeId":"gateway","chat":{"nodeId":"gateway"}}),
+                true,
+            ),
+            (
+                json!({"nodeId":"remote","chat":{"nodeId":"gateway"}}),
+                false,
+            ),
+            (
+                json!({"nodeId":"gateway","chat":{"nodeId":"remote"}}),
+                false,
+            ),
+        ] {
+            let dir = fixture();
+            let db = database();
+            let (caller, _) = owner_chat(&db, &dir);
+            let manager = ConsentManager::default();
+            let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+            let saved = save_fixture(&dir, vec![row]);
+            let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+            assert!(decide(
+                &db,
+                &manager,
+                &caller.user_id,
+                &pending.consent.id,
+                true,
+                Some(ApprovalScope::Once)
+            ));
+
+            let document = pending.document.clone();
+            let held = document.lock.clone().lock_owned().await;
+            let mut waiting = std::pin::pin!(pending.lock_for_commit());
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+                _ = std::future::ready(()) => {}
+            }
+            let changed = db
+                .execute(
+                    "UPDATE sessions SET metadata=?3 WHERE id=?1 AND user_id=?2 AND status='active'",
+                    [&caller.session_id, &caller.user_id, &metadata.to_string()],
+                )
+                .unwrap();
+            assert_eq!(changed, 1);
+            drop(held);
+
+            let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(locked.validate(&db).is_some(), local, "{metadata}");
+            assert!(document.lock.try_lock().is_ok());
+            assert_eq!(manager.pending_count(), 0);
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_transferred_chat_after_lock_wait() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![row]);
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+
+        let document = pending.document.clone();
+        let held = document.lock.clone().lock_owned().await;
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+            _ = std::future::ready(()) => {}
+        }
+
+        // Transfer only the chat after the original owner approved this request.
+        let changed = db
+            .execute(
+                "UPDATE sessions SET user_id=?3 WHERE id=?1 AND user_id=?2 AND status='active'",
+                [&caller.session_id, &caller.user_id, &other],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        assert!(UserService::new(&db).is_owner(&caller.user_id).unwrap());
+        let chat = SessionService::new(&db)
+            .get(&caller.session_id, Some(&other))
+            .unwrap()
+            .unwrap();
+        assert_eq!(chat.status.as_deref(), Some("active"));
+        assert_eq!(manager.pending_count(), 0);
+        drop(held);
+
+        let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(locked.validate(&db).is_none());
+        assert!(document.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_replaced_state_directory_after_lock_wait() {
+        let root = fixture();
+        let dir = root.join("state");
+        let retired = root.join("retired");
+        std::fs::create_dir(&dir).unwrap();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![row.clone()]);
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+
+        let document = pending.document.clone();
+        let held = document.lock.clone().lock_owned().await;
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+            _ = std::future::ready(()) => {}
+        }
+        std::fs::rename(&dir, &retired).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(save_fixture(&dir, vec![row]), saved);
+        drop(held);
+
+        let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(locked.validate(&db).is_none());
+        assert!(document.lock.try_lock().is_ok());
+        for path in [&dir, &retired] {
+            assert_eq!(
+                std::fs::read(path.join("utcp-manuals.json")).unwrap(),
+                saved
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn utcp_add_cancels_during_lock_wait_and_checks_again_after_admission() {
         let dir = fixture();
         let db = database();
@@ -955,6 +1249,7 @@ mod owner_consent {
         let lock = CommitDocument::open(&dir).unwrap();
         let held = lock.lock.clone().lock_owned().await;
         let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        let cancelled_id = pending.consent.id.clone();
         assert!(decide(
             &db,
             &manager,
@@ -984,6 +1279,17 @@ mod owner_consent {
             ..caller.clone()
         };
         let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert_ne!(pending.consent.id, cancelled_id);
+        assert!(!decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &cancelled_id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+        assert!(pending.consent.outcome().is_none());
+        assert_eq!(manager.pending_count(), 1);
         assert!(decide(
             &db,
             &manager,

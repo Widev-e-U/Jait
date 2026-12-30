@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "latest": 103,
+  "latest": 104,
   "migrations": [
     {
       "id": 1,
@@ -413,16 +413,20 @@
     {
       "id": 103,
       "name": "agent_check_history"
+    },
+    {
+      "id": 104,
+      "name": "inherit_agent_settings"
     }
   ],
   "sourceSha256": {
-    "packages/gateway/src/db/migrations.ts": "17cfff876e0cd28a563f7e24b8321fdea084943e707e2a3afc528107586714dc",
+    "packages/gateway/src/db/migrations.ts": "f7a0b7e37d3bd1b3b014a526b5dbe6dc50a7b2a5c8a8eb7123e8ebfdd4304d2c",
     "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
     "packages/gateway/src/db/sqlite-shim.ts": "910cc9a8d0448693e9a5e147f3af3e0fb61f65db1e0f175709147320cad44ba3"
   },
   "prefixCoverage": {
     "first": 0,
-    "last": 103,
+    "last": 104,
     "classification": "synthetic current-definition prefixes, not archived released databases",
     "skippedPrefixes": []
   },

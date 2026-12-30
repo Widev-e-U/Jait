@@ -110,6 +110,20 @@ impl<B: MemoryBackend> MemoryEngine<B> {
         scope: Option<&MemoryScope>,
     ) -> Result<Vec<MemoryEntry>, B::Error> {
         let entries = self.list(scope)?;
+        Ok(self.rank(query, limit, entries))
+    }
+
+    /// The caller's backend filters expired entries without modifying storage.
+    pub(crate) fn search_read_only(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: Option<&MemoryScope>,
+    ) -> Result<Vec<MemoryEntry>, B::Error> {
+        Ok(self.rank(query, Some(limit as f64), self.backend.list(scope)?))
+    }
+
+    fn rank(&self, query: &str, limit: Option<f64>, entries: Vec<MemoryEntry>) -> Vec<MemoryEntry> {
         let docs = entries
             .into_iter()
             .map(|entry| Bm25Document {
@@ -120,7 +134,7 @@ impl<B: MemoryBackend> MemoryEngine<B> {
         let ranked = bm25_rank(query, &docs);
         let best = ranked.iter().map(|r| r.score).fold(0.0_f64, f64::max);
         if best <= 0.0 {
-            return Ok(vec![]);
+            return Vec::new();
         }
         let now = (self.clock)().millis;
         let freshness_weight = best * 0.1;
@@ -144,11 +158,11 @@ impl<B: MemoryBackend> MemoryEngine<B> {
         } else {
             limit as usize
         };
-        Ok(matches
+        matches
             .into_iter()
             .take(end)
             .map(|(entry, _)| entry.clone())
-            .collect())
+            .collect()
     }
     pub fn forget(&self, id: &str) -> Result<bool, B::Error> {
         self.backend.forget(id)

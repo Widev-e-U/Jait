@@ -18,3 +18,24 @@ An unmounted Rust UTCP commit candidate SHALL retain the authenticated one-time 
 
 - **WHEN** the original owner stays eligible, the one-time decision matches the proposal and the stored target matches the approved snapshot
 - **THEN** the gateway returns the guarded candidate and preserves unrelated rows
+
+#### Scenario: An identical document appears in a replacement directory
+
+- **WHEN** the approved manual's state directory is replaced while the caller waits for serialization, even with identical document bytes
+- **THEN** the gateway rejects the candidate and preserves both documents
+
+
+#### Scenario: The authenticated caller loses gateway ownership while queued
+
+- **WHEN** the original owner approves a staged manual once and another user becomes the gateway owner before the commit lock is acquired
+- **THEN** the gateway rejects the candidate under the lock and preserves the document, even though the original chat and approved target still match
+
+#### Scenario: An approved chat is archived while queued
+
+- **WHEN** the owner approves once and the chat is archived while waiting for the manual lock
+- **THEN** validation rejects the candidate, releases the lock and leaves the document intact even though both owners still match
+
+#### Scenario: An active chat changes owners while queued
+
+- **WHEN** the owner approves once and the active chat moves to another account before lock admission
+- **THEN** the gateway rejects the candidate under the lock, releases the lock and preserves the manual bytes even if gateway ownership is unchanged

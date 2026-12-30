@@ -10,10 +10,15 @@ const privateEvents = new Map([
 ]);
 
 test('every public interface has native evidence and both private candidates remain excluded', () => {
+  // The original 164 candidates include one internal ACP callback.
+  assert.deepEqual(inventory.providerCallbacks, [{
+    type: 'tool.approval-required', source: 'providers/acp-provider.ts', emitter: 'this.provider.emitEvent',
+  }]);
+  assert.ok(!inventory.ws.some(row => row.type === 'tool.approval-required'));
   const seen = new Set();
   for (const [surface, minimum, key] of [
     ['http', 551, row => row.method + ' ' + row.path],
-    ['ws', 164, row => row.direction + ' ' + row.type],
+    ['ws', 164 - inventory.providerCallbacks.length, row => row.direction + ' ' + row.type],
     ['services', 41, row => row.name],
   ]) {
     const rows = inventory[surface];

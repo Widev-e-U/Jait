@@ -29,7 +29,7 @@ pub(crate) fn definition() -> Value {
     "description":format!("{} This interrupts the user on their devices and posts in your direct chat. Assume they know nothing about your current work. If they cannot tell what happened and why it matters without opening the thread, rewrite before sending. Reply normally in direct chat. Use user.ask when you need an answer.", crate::services::team_chat::thread_notification_rule()),
     "parameters":{"type":"object","required":["message"],"additionalProperties":false,"properties":{
         "title":{"type":"string","maxLength":100,"description":"Optional fallback title when the agent has no display name."},
-        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Use 1–3 short sentences in everyday language, safe for a lock screen. Address the user directly (by name if known, e.g. 'Hey <name>, I'm sorry, ...' when reporting a problem). Name the task, explain what changed for the user or what you cannot access, say whether a workaround exists and what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Hey Alex, I'm sorry, your backup stopped because the disk is full and I cannot continue on my own. Free up space so the next backup can run.'"},
+        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Write one short, lock-screen-safe sentence about the result or blocker. Add a second only if the user needs to act. Skip greetings and apologies. Keep IDs, paths and logs in the thread."},
         "completion":{"type":"boolean","description":"Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat instead of duplicating it."}
     }}})
 }

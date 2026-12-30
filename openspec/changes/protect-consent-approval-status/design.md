@@ -1,0 +1,1 @@
+Extend the consent response header condition to the pending session approve-all read. Apply it only on successful reads. Verify the status through the binary before approval, after enabling it and after clearing it. Preserve the existing foreign account denial and the pending list behavior.

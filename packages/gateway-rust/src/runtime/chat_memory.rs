@@ -148,6 +148,9 @@ fn execute(
     op: &str,
     args: &Value,
 ) -> Result<Value, Error> {
+    let isolated = crate::services::sessions::SessionService::new(tx)
+        .isolated_context(&session.id)
+        .map_err(|_| "Memory unavailable")?;
     let store = ChatStore {
         db: tx,
         owner,
@@ -156,10 +159,17 @@ fn execute(
         path: session.project_path.as_deref(),
         // A paired repository without a registered project may have no session path.
         session_only: paired && session.project_id.is_none(),
+        own_context: isolated
+            || super::chat_store::fresh_context_pending(tx, owner, &session.id)
+                .map_err(|_| "Memory unavailable")?,
         searching: op == "memory.search",
+        language_only: false,
     };
     if !authorized(tx, owner, store.project)? {
         return Err("Memory unavailable".into());
+    }
+    if isolated && op != "memory.search" {
+        return Err("Keep this isolated chat's context in its transcript.".into());
     }
     let engine = MemoryEngine::new(store, None);
     let scope = match args.get("scope") {
@@ -195,6 +205,60 @@ fn execute(
     }
 }
 
+/// Use the normal native source predicates with no cleanup or recorded retrieval.
+pub(crate) fn search_temporary(
+    db: &Connection,
+    owner: &str,
+    session: &SessionRecord,
+    query: &str,
+    limit: usize,
+    scope: Option<&MemoryScope>,
+    language_only: bool,
+) -> Result<Vec<MemoryEntry>, Error> {
+    let store = ChatStore {
+        db,
+        owner,
+        session: &session.id,
+        project: session.project_id.as_deref(),
+        path: session.project_path.as_deref(),
+        session_only: false,
+        own_context: false,
+        searching: true,
+        language_only,
+    };
+    if !authorized(db, owner, store.project)? {
+        return Err("Memory unavailable".into());
+    }
+    let engine = MemoryEngine::new(store, None);
+    if language_only {
+        if scope == Some(&MemoryScope::Project) {
+            return Ok(Vec::new());
+        }
+        return Ok(engine.search_read_only(
+            "language preference prefer prefers replies responses",
+            limit,
+            Some(&MemoryScope::Contact),
+        )?);
+    }
+    Ok(engine.search_read_only(query, limit, scope)?)
+}
+
+// The memory table stores free text. Only standalone preference statements
+// qualify. A mention of a language in a larger note confers no read access.
+fn standalone_language_preference(content: &str) -> bool {
+    static PREFERENCE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)\A(?:language preference:\s*|(?:i |the user )?prefers? (?:to (?:use|speak) )?)",
+            r"(?:arabic|bengali|chinese|czech|danish|dutch|english|finnish|french|german|",
+            r"greek|hebrew|hindi|hungarian|indonesian|italian|japanese|korean|mandarin|",
+            r"norwegian|polish|portuguese|romanian|russian|spanish|swedish|thai|turkish|",
+            r"ukrainian|urdu|vietnamese)(?: for (?:answers|replies|responses|conversation))?\.?\z",
+        ))
+        .expect("language preference grammar")
+    });
+    PREFERENCE.is_match(content.trim())
+}
+
 struct ChatStore<'a> {
     db: &'a Connection,
     owner: &'a str,
@@ -202,7 +266,9 @@ struct ChatStore<'a> {
     project: Option<&'a str>,
     path: Option<&'a str>,
     session_only: bool,
+    own_context: bool,
     searching: bool,
+    language_only: bool,
 }
 
 // Bind the same predicate to every operation. Only a search may admit a
@@ -211,7 +277,8 @@ const VISIBLE: &str = "
     source_surface='chat' AND source_type IN ('agent','pre_compaction')
     AND EXISTS (
         SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
-        WHERE s.id=memories.source_id AND s.id<>'' AND (
+        WHERE s.id=memories.source_id AND s.id<>'' AND s.isolated_context=0
+          AND (?6 IS NULL OR s.id=?6) AND (
           (scope='contact' AND s.user_id=?1)
           OR (scope='project' AND s.project_id IS ?2
               AND (?2 IS NOT NULL OR s.project_path IS ?3)
@@ -251,9 +318,9 @@ impl ChatStore<'_> {
         let persisted: bool = self.db.query_row(
             &format!(
                 "SELECT changes()=1 AND EXISTS(
-                SELECT 1 FROM memories WHERE id=?6 AND {VISIBLE}
-                AND scope=?7 AND content=?8 AND source_type=?9 AND source_id=?10
-                AND source_surface=?11 AND created_at=?12 AND updated_at=?13 AND expires_at IS ?14
+                SELECT 1 FROM memories WHERE id=?7 AND {VISIBLE}
+                AND scope=?8 AND content=?9 AND source_type=?10 AND source_id=?11
+                AND source_surface=?12 AND created_at=?13 AND updated_at=?14 AND expires_at IS ?15
             )"
             ),
             params![
@@ -262,6 +329,7 @@ impl ChatStore<'_> {
                 self.path,
                 self.session_filter(),
                 false,
+                self.own_context.then_some(self.session),
                 value.id,
                 value.scope.as_str(),
                 value.content,
@@ -282,13 +350,14 @@ impl ChatStore<'_> {
 
     fn writable(&self, id: &str) -> rusqlite::Result<bool> {
         self.db.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM memories WHERE id=?6 AND {VISIBLE})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM memories WHERE id=?7 AND {VISIBLE})"),
             params![
                 self.owner,
                 self.project,
                 self.path,
                 self.session_filter(),
                 false,
+                self.own_context.then_some(self.session),
                 id
             ],
             |r| r.get(0),
@@ -317,8 +386,8 @@ impl MemoryBackend for ChatStore<'_> {
         // Never let a similarity match take over another chat's source or a summary.
         let replacement_source = (!self.searching).then_some(self.session);
         let sql = format!("SELECT id,scope,content,source_type,source_id,source_surface,created_at,updated_at,expires_at
-            FROM memories WHERE {VISIBLE} AND (?6 IS NULL OR scope=?6)
-            AND (?7 IS NULL OR (source_type='agent' AND source_id=?7))
+            FROM memories WHERE {VISIBLE} AND (?7 IS NULL OR scope=?7)
+            AND (?8 IS NULL OR (source_type='agent' AND source_id=?8))
             AND (expires_at IS NULL OR expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) ORDER BY created_at");
         let mut stmt = self.db.prepare(&sql)?;
         let rows = stmt.query_map(
@@ -328,6 +397,7 @@ impl MemoryBackend for ChatStore<'_> {
                 self.path,
                 self.session_filter(),
                 self.searching,
+                self.own_context.then_some(self.session),
                 scope.map(MemoryScope::as_str),
                 replacement_source,
             ],
@@ -343,6 +413,9 @@ impl MemoryBackend for ChatStore<'_> {
         let mut results: Vec<MemoryEntry> = Vec::new();
         for row in rows {
             let item = row?;
+            if self.language_only && !standalone_language_preference(&item.content) {
+                continue;
+            }
             if item.scope == MemoryScope::Contact {
                 let key = (item.content.clone(), item.expires_at.clone());
                 let index = *preferences.entry(key).or_insert(results.len());
@@ -362,13 +435,14 @@ impl MemoryBackend for ChatStore<'_> {
 
     fn forget(&self, id: &str) -> rusqlite::Result<bool> {
         let removed = self.db.execute(
-            &format!("DELETE FROM memories WHERE id=?6 AND {VISIBLE}"),
+            &format!("DELETE FROM memories WHERE id=?7 AND {VISIBLE}"),
             params![
                 self.owner,
                 self.project,
                 self.path,
                 self.session_filter(),
                 false,
+                self.own_context.then_some(self.session),
                 id
             ],
         )?;
@@ -376,8 +450,8 @@ impl MemoryBackend for ChatStore<'_> {
     }
 
     fn forget_expired(&self, now: Option<&str>) -> rusqlite::Result<usize> {
-        self.db.execute(&format!("DELETE FROM memories WHERE expires_at<=COALESCE(?6,strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND {VISIBLE}"),
-            params![self.owner,self.project,self.path,self.session_filter(),false,now])
+        self.db.execute(&format!("DELETE FROM memories WHERE expires_at<=COALESCE(?7,strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND {VISIBLE}"),
+            params![self.owner,self.project,self.path,self.session_filter(),false,self.own_context.then_some(self.session),now])
     }
 }
 

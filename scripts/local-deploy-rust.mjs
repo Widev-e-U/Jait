@@ -24,7 +24,7 @@ import {
 import { availableParallelism, freemem, homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
+import { validatePackageFiles, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
 import {
   latestPublishedRustId,
   RUST_PUBLICATIONS,
@@ -40,12 +40,14 @@ import {
   systemdQuote,
   prepareDeploymentRoot,
   snapshotSource,
+  sourceFiles,
   digestFiles,
   treeDigest,
   runLogged,
   userSystemdConfigDir,
 } from './local-deploy.mjs';
 import { readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-identity.mjs';
+import { coordinateDeployment, deploymentKey, waitForActivation } from './rust-deploy-queue.mjs';
 import { ownerCheckout, rustBuildCommand, rustcQueueEnv } from '../packages/gateway-rust/tooling/rust-build-queue.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -62,13 +64,6 @@ const FRONTEND_WATCH_PATHS = Object.freeze([
   'packages/ui-shared/src',
   'packages/ui-shared/assets',
 ]);
-const PURE_NODE_LIB_PACKAGES = Object.freeze([
-  'packages/shared',
-  'packages/api-client',
-  'packages/ui-shared',
-  'packages/screen-share',
-]);
-
 function contained(root, targetPath) {
   const sub = relative(root, targetPath);
   if (!sub || sub.startsWith(`..${sep}`) || sub === '..' || resolve(targetPath) === resolve(root)) {
@@ -84,7 +79,7 @@ export function rustVerificationSteps(skipTests = true, root = ROOT) {
     [
       'rust-deploy-tests',
       'node',
-      ['--test', 'packages/gateway/bin/gateway-switch-supervisor.test.mjs', 'scripts/local-deploy-rust.test.mjs'],
+      ['--test', 'packages/gateway/bin/gateway-switch-supervisor.test.mjs', 'scripts/local-deploy-rust.test.mjs', 'scripts/rust-deploy-queue.test.mjs'],
     ],
   ];
   if (skipTests) return baseSteps;
@@ -396,21 +391,33 @@ async function stageRuntimeAssetsWithoutBun(baseRuntime, workspace) {
   }
 }
 
-async function rebuildWebWithNode(workspace, runDir, runStep) {
+export async function compileWebLibraries(workspace, runStep, jobs = rustDeployJobs()) {
   const tscBin = join(workspace, 'node_modules/typescript/bin/tsc');
   if (!existsSync(tscBin)) {
     throw new Error(`TypeScript compiler not found at ${tscBin}`);
   }
-  for (const pkgRel of PURE_NODE_LIB_PACKAGES) {
-    const tsconfig = join(workspace, pkgRel, 'tsconfig.json');
+  const compile = async (pkg) => {
+    const tsconfig = join(workspace, 'packages', pkg, 'tsconfig.json');
     if (existsSync(tsconfig)) {
-      await runStep(
-        `tsc-${basename(pkgRel)}`,
-        process.execPath,
-        [tscBin, '-p', tsconfig],
-      );
+      await runStep(`tsc-${pkg}`, process.execPath, [tscBin, '-p', tsconfig]);
     }
+  };
+  if (jobs < 2) {
+    for (const pkg of ['shared', 'api-client', 'ui-shared', 'screen-share']) {
+      await compile(pkg);
+    }
+    return;
   }
+  // Both clients import shared. Drain sibling writes before failure cleanup.
+  for (const group of [['shared', 'ui-shared'], ['api-client', 'screen-share']]) {
+    const results = await Promise.allSettled(group.map(compile));
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+}
+
+async function rebuildWebWithNode(workspace, runDir, runStep) {
+  await compileWebLibraries(workspace, runStep);
   const viteBin = join(workspace, 'apps/web/node_modules/vite/bin/vite.js');
   if (!existsSync(viteBin)) {
     throw new Error(`Vite CLI not found at ${viteBin}`);
@@ -681,73 +688,6 @@ async function canaryRust(runtime, rustBinary, runDir, version) {
         }
       } catch (error) {
         if (abort.signal.aborted) throw error;
-      }
-      await delay(250, undefined, { signal: abort.signal });
-    }
-  } finally {
-    try { process.kill(-child.pid, 'SIGTERM'); } catch {}
-    const timer = setTimeout(() => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
-    }, 5000);
-    await closed;
-    clearTimeout(timer);
-    await new Promise((done) => log.end(done));
-  }
-}
-
-async function canaryTs(runtime, runDir, version) {
-  const port = await freePort();
-  const state = join(runDir, 'canary-ts-state');
-  await fs.mkdir(state, { recursive: true, mode: 0o700 });
-  const envPath = join(runDir, 'canary-ts.env');
-  await fs.writeFile(
-    envPath,
-    `HOST=127.0.0.1\nPORT=${port}\nJAIT_STATE_DIR=${state}\nAUTH_SECRET=${randomUUID()}\n`,
-    { mode: 0o600 },
-  );
-  const log = createWriteStream(join(runDir, 'canary-ts.log'), { mode: 0o600 });
-  const child = spawn(
-    process.execPath,
-    [join(runtime, 'packages/gateway/bin/jait.mjs'), '--env', envPath, '--host', '127.0.0.1', '--port', String(port)],
-    {
-      cwd: runtime,
-      env: { PATH: process.env.PATH, HOME: homedir(), JAIT_STATE_DIR: state },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
-    },
-  );
-  child.stdout.pipe(log, { end: false });
-  child.stderr.pipe(log, { end: false });
-  const abort = new AbortController();
-  let listening = false;
-  let tail = '';
-  child.stdout.on('data', (chunk) => {
-    tail = (tail + chunk.toString()).slice(-8000);
-    if (tail.includes(`Jait Gateway listening on http://127.0.0.1:${port}`)) listening = true;
-  });
-  const closed = new Promise((done) => {
-    const ended = () => {
-      abort.abort(new Error('TypeScript fallback canary exited before becoming healthy'));
-      done();
-    };
-    child.once('error', ended);
-    child.once('close', ended);
-  });
-  try {
-    const deadline = Date.now() + 60_000;
-    for (;;) {
-      if (abort.signal.aborted) throw abort.signal.reason;
-      if (Date.now() >= deadline) throw new Error('TypeScript fallback canary did not become healthy within 60 seconds');
-      if (listening) {
-        try {
-          const response = await fetch(`http://127.0.0.1:${port}/health`, {
-            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]),
-          });
-          const health = await response.json();
-          if (response.ok && health.healthy !== false && health.version === version) break;
-        } catch (error) {
-          if (abort.signal.aborted) throw error;
-        }
       }
       await delay(250, undefined, { signal: abort.signal });
     }
@@ -1076,6 +1016,7 @@ export async function main(argv = process.argv.slice(2)) {
           rebuildWeb: rebuildWebFlag,
           verificationReuse: false,
           preparation: [
+            'join compatible Rust deployments or wait for build admission',
             'frozen source snapshot (node + git)',
             'stage JS/web runtime assets without Bun (optional pure-Node Vite web rebuild)',
             'rust jait-gateway binary build (cargo)',
@@ -1083,7 +1024,7 @@ export async function main(argv = process.argv.slice(2)) {
           checks: rustVerificationSteps(skipTests).map(([id, command, args]) => ({ id, command, args })),
           activation: stageRust
             ? 'publish verified Rust build for the next switch, without a service restart'
-            : 'validated staged runtime, isolated Rust + TS fallback canaries, systemd handoff with identity verification and TypeScript recovery',
+            : 'validated staged runtime, isolated Rust health check, systemd handoff with identity verification and TypeScript recovery',
           artifacts: DEPLOY_DIR,
         },
         null,
@@ -1097,15 +1038,24 @@ export async function main(argv = process.argv.slice(2)) {
     throw new Error('Local deployment currently supports the Linux systemd gateway');
   }
   const BASE = await prepareDeploymentRoot(DEPLOY_DIR);
+  const options = { skipTests, keepActive, stageRust, restartRust, rebuildWebFlag, prepare: argv.includes('--prepare') };
+  return coordinateDeployment(BASE, deploymentKey(options),
+    () => digestFiles(ROOT, sourceFiles(ROOT)),
+    (runDir, freeze) => deployRust(BASE, runDir, freeze, options));
+}
+
+async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRust, restartRust, rebuildWebFlag, prepare }) {
+  // Leave the checkout open to edits while earlier Rust builds drain.
+  // Cargo still takes its own lock after staging so web work never holds it.
+  const env = { ...process.env, JAIT_RUST_BUILD_QUEUE_ROOT: ROOT };
+  const admission = rustBuildCommand(ROOT, 'true', [], env);
+  await new Promise((resolve, reject) => {
+    const child = spawn(admission.program, admission.args, { env, stdio: 'inherit' });
+    child.once('error', reject);
+    child.once('close', code => code === 0 ? resolve() : reject(new Error('Rust queue admission failed: ' + code)));
+  });
   await fs.mkdir(join(BASE, 'lock'));
-  await fs.writeFile(
-    join(BASE, 'lock', 'owner.json'),
-    JSON.stringify({ pid: process.pid, runtimeTarget: 'rust', startedAt: new Date().toISOString() }),
-    { mode: 0o600 },
-  );
   let handedOff = false;
-  const runDir = join(BASE, 'runs', `${Date.now()}-${randomUUID().slice(0, 8)}`);
-  await fs.mkdir(runDir, { recursive: true, mode: 0o700 });
   const workspace = join(BASE, 'workspace');
   const stepEnvironment = (extraEnv = {}) => ({
     ...process.env,
@@ -1129,6 +1079,11 @@ export async function main(argv = process.argv.slice(2)) {
 
   let inputs;
   try {
+    await fs.writeFile(
+      join(BASE, 'lock', 'owner.json'),
+      JSON.stringify({ pid: process.pid, runtimeTarget: 'rust', startedAt: new Date().toISOString() }),
+      { mode: 0o600 },
+    );
     const unit = 'jait-gateway.service';
     const service = await serviceInfo(unit);
     const releasesRoot = join(BASE, 'releases');
@@ -1150,7 +1105,7 @@ export async function main(argv = process.argv.slice(2)) {
     await fs.rm(workspace, { recursive: true, force: true });
     const cache = join(BASE, 'verification-cache');
     inputs = await lockRustDeployInputs(ROOT);
-    const provenance = await snapshotSource(ROOT, workspace, { cacheManifest: inputs.cacheManifest });
+    const provenance = await freeze(() => snapshotSource(ROOT, workspace, { cacheManifest: inputs.cacheManifest }));
     try {
       await fs.rename(cache, join(workspace, '.jait'));
     } catch (e) {
@@ -1205,7 +1160,7 @@ export async function main(argv = process.argv.slice(2)) {
         await fs.symlink(relative(dirname(dest), source), dest, 'dir');
       }
     }
-    await validatePackage(gateway);
+    await validatePackageFiles(gateway);
 
     const rustBinary = join(runtime, RUST_BIN_REL);
     await fs.mkdir(dirname(rustBinary), { recursive: true });
@@ -1219,8 +1174,6 @@ export async function main(argv = process.argv.slice(2)) {
       console.log('[local-deploy-rust] Running isolated Rust gateway canary…');
       await canaryRust(runtime, rustBinary, runDir, pkg.version);
     }
-    console.log('[local-deploy-rust] Running isolated TypeScript fallback canary…');
-    await canaryTs(runtime, runDir, pkg.version);
 
     if (stageRust) {
       if ((await serviceInfo(unit)).rustReleasesRoot !== releasesRoot) {
@@ -1232,7 +1185,7 @@ export async function main(argv = process.argv.slice(2)) {
       await fs.rm(runtime, { recursive: true, force: true });
       await publishStagedRustRelease(releasesRoot, { buildId, version: pkg.version, rustBinarySha256 });
       console.log(`[local-deploy-rust] Rust build ${buildId} ready for the next switch; evidence: ${runDir}`);
-      return;
+      return buildId;
     }
 
     const override = join(userSystemdConfigDir(), `${unit}.d`, '90-jait-local.conf');
@@ -1269,8 +1222,8 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const planPath = join(runDir, 'plan.json');
     await fs.writeFile(planPath, JSON.stringify(plan, null, 2), { mode: 0o600 });
-    console.log(`[local-deploy-rust] ${restartRust ? 'Rust canary pending in activation.' : 'All gates and canaries passed.'} Local Rust build ${buildId}; evidence: ${runDir}`);
-    if (argv.includes('--prepare')) return;
+    console.log(`[local-deploy-rust] ${restartRust ? 'Rust canary pending in activation.' : 'Rust verification passed.'} Local Rust build ${buildId}; evidence: ${runDir}`);
+    if (prepare) return buildId;
 
     await fs.mkdir(dirname(override), { recursive: true });
     await fs.writeFile(join(BASE, 'lock', 'activation'), planPath, { flag: 'wx', mode: 0o600 });
@@ -1290,6 +1243,9 @@ export async function main(argv = process.argv.slice(2)) {
     );
     handedOff = true;
     console.log(`[local-deploy-rust] Activation handed to systemd; result: ${join(runDir, 'activation.json')}`);
+    await waitForActivation(BASE, runDir, buildId);
+    console.log('[local-deploy-rust] Verified activation of ' + buildId);
+    return buildId;
   } catch (error) {
     await fs.writeFile(
       join(runDir, 'failure.json'),

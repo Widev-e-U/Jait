@@ -102,9 +102,19 @@ done"#;
         })
         .unwrap();
     let tx = db.unchecked_transaction().unwrap();
-    tx.execute("INSERT INTO persona_agents VALUES('worker',?1,?2,'v1')",rusqlite::params![uid,json!({
-        "name":"Worker","providerId":"fake-acp","allowedTools":[],"paused":false,"schedule":{"kind":"adaptive","rules":"Verify only the existing assignment."}
-    }).to_string()]).unwrap();
+    tx.execute(
+        "INSERT INTO persona_agents VALUES('worker',?1,?2,'v1')",
+        rusqlite::params![
+            uid,
+            json!({
+                "name":"Worker","providerId":"fake-acp","allowedTools":[],"paused":false,
+                "usesAllSkills":false,"skillIds":["calendar"],
+                "schedule":{"kind":"adaptive","rules":"Verify only the existing assignment."}
+            })
+            .to_string()
+        ],
+    )
+    .unwrap();
     tx.execute("INSERT INTO team_rooms VALUES('room',?1,'worker',?2)",rusqlite::params![uid,json!({
         "id":"room","name":"Work","rootAgentId":"worker","projectPath":root,"projectId":project["id"],
         "goal":{"status":"active","revision":1,"criteria":["Inspect the release notes"],
@@ -135,6 +145,14 @@ done"#;
         .unwrap();
     assert!(result.is_ok(), "Project check did not finish: {rows:?}");
     assert_eq!(rows.len(), 2);
+    let pins: Option<String> = db
+        .query_row(
+            "SELECT skill_ids FROM agent_threads WHERE persona_agent_id='worker' AND status='completed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(pins.is_none(), "scheduled work inherited legacy skill pins");
     let prompts = std::fs::read_to_string(gateway.directory.join("check-prompts")).unwrap();
     assert_eq!(prompts.lines().count(), 1);
     assert!(prompts.contains("Inspect the release notes"));

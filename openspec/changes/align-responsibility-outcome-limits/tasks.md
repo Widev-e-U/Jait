@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the changed outcomes against the reference and inspect the transaction.
-- [ ] 3.2 Run gateway controls and update the decision map.
+- [x] 3.2 Run gateway controls and update the decision map.

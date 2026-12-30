@@ -1665,3 +1665,2090 @@ The earlier batch b30b2087-2f74-49f5-a2cd-d3e42287534d expired before admission 
 Native preflight 72336a13-b39c-476f-b4b4-1a5178c0fdd9 and contract inventory d6654b2b-e156-4b71-9089-71b8cf250771 passed independently. Strict coverage 3872674a-bdea-404c-85d5-30f957ea072d blocks migration with 3,759 requirements pending. The prompt contract and authenticated binary remain separate checks.
 
 Inventory check 3db79e38-7844-4887-91cc-676014d02c15 detected a changed keyword hint for the responsibility runner. Isolated regeneration 1c3dddd4-610a-4482-9b49-1a70edef0a01 narrowed the difference to that hint. After updating the generated files, the live check passed in dc24bc4b-631e-4350-bd2c-534ba5da46a2. Verification f0c281bf-61c0-445b-8dfe-5ee90b5aefda retained every link. A subsequent change strengthened the subscription fixture. Selection 770d50ae-5fe8-4ca0-9909-5b3b24fc3dfa matched all 910 links to the revised tests, including 754 public mappings and both private exclusions. Selection alone does not establish a pass.
+
+### Matrix review recovery · 2026-12-29
+
+The frozen Rust batch passed 22 exact cases in abc685a5-a80e-472c-940f-cc2a92371b80.
+The nine separate binary cases passed on the same manifest and image in
+2a6ca9fc-8b69-4b8d-b668-b64a7db6fb83. Verification matched 1,269 live inputs
+and all 24 stale review input sets. The TypeScript reference batch passed 92 tests
+in f127c7e8-4720-4f9c-bc76-1afea6e153d5. The isolated inventory check retained
+754 public mappings and both private exclusions in db97adac-bb8d-45c8-936f-9778b5009204.
+
+The reviewed update restored 18 entries, from 8 to 26 green out of 1,298, in
+22d83a00-15e0-469f-82e1-811318c61278. Both private events retain their independent
+exclusion tests. Six comparisons still need current TypeScript evidence: thread
+stop, UTCP configured connections, meeting answers, the responsibility runner
+and webhook, and team room messages. Existing review records were retained.
+
+Native preflight aeb549bb-cb8a-4a8c-9fe5-d85f0918dbae flags the changed
+persona tool reference. Separate contract coverage
+021c3ade-a1c8-401f-8407-262fd76c1743 flags 12 changed sources and two outdated
+case identifiers, with 3,759 pending requirements. Migration stays blocked.
+Manual writes remain disabled.
+
+### Live inventory and meeting reference · 2026-12-29
+
+The API inventory check passed after refreshing client call-site and timer metadata in
+586a9c1d-4ebc-430e-8c95-c0fc6356d74d. All 754 public mappings and both private
+exclusion mappings match the prior inventory exactly.
+
+The socket-denied TypeScript fixture 1b33c4a1-7a84-4c1b-849d-51cf20b7cb22 applied
+migration 103 and still returned provider-filtered meeting text with HTTP 200.
+The previous exact Rust binary case rejected the filtered answer with HTTP 502.
+The current checkout differs from the frozen build inputs, so the meeting square
+still needs fresh Rust evidence. A subsequent TypeScript route change also
+made the stored chat.shutdown review stale. The review and its separate binary
+exclusion mapping are retained. The gateway remains active, with manual writes disabled.
+
+### Restore shutdown and meeting answer comparisons · 2026-12-29
+
+The refreshed frozen batch 7ff481a9-d4eb-483d-880d-fb1d2f770782 passed all four
+offline Rust binary cases with unchanged inputs. The socket-denied TypeScript
+reference 55d67e84-0c8b-4f2a-863f-5fd7c26f3954 excluded both shutdown markers
+during replay and selected both at startup. Rust queues only the marker for
+the matching turn and passes the separate socket exclusion test.
+
+The authenticated TypeScript reference b24d3c4c-b690-488b-b360-8cb877c13ca5
+applied migration 104 and returned provider-filtered meeting text with HTTP
+200. The Rust binary test returns HTTP 502 for the same provider outcome.
+The recorded inputs of both comparisons match the live checkout. These
+reviews restore two green squares. Both private events remain excluded
+from broadcast credit.
+
+Native preflight 0e4bfdf8-aff0-4324-a8ab-0050779caa21 flags changed worker
+skills and persona tool references. Separate contract coverage
+7e69d98f-a98e-4678-9296-178d105f7343 flags stale inventory and two missing
+persona case identifiers. Migration stays blocked and manual writes stay disabled.
+
+### Restore the thread Stop comparison · 2026-12-29
+
+The in-memory TypeScript control 787d5fd0-6249-4b4c-9e63-743f5d693ff3 ran with
+network sockets denied. A delayed Stop reply returned HTTP 200 and cleared a
+newer recovery record. The isolated Rust binary case
+b9174f31-c3e4-4b95-92b2-55c3f7f2165f returned HTTP 409, preserved that record,
+and verified that a second Stop succeeded. The TypeScript control fingerprints
+and all 7,605 frozen source fingerprints matched the live checkout before the
+review was refreshed.
+
+The worker-skills library runner stopped at Cargo artifact selection in
+a01945e4-bff5-4af9-b921-8377c3f0a1cc, before any worker-skills test ran. Native
+preflight and separate contract coverage remain migration blockers. Manual writes
+remain disabled.
+
+### Reverify the private shutdown checkpoint · 2026-12-29
+
+The isolated Rust binary run e55a30eb-0354-439c-bf99-158b9b39a931 passed both
+shutdown tests. Rust queues recovery once for the matching interrupted turn
+and leaves the stale marker without a queued recovery. The in-memory
+TypeScript control 55d67e84-0c8b-4f2a-863f-5fd7c26f3954 selects both markers.
+All six shutdown review inputs match the frozen source, and the TypeScript
+fixture fingerprints still match. Reviewed nine changes outside those inputs
+in 0f53e233-f5e0-46ee-9d3e-26d057a6c3bf. They cover memory permissions, device
+consent, paired terminal sizing, and test formatting. The binary replay and
+socket checks still exclude the private marker. The review credits recovery
+behavior while leaving broadcast coverage uncredited.
+
+The isolated worker-skills retry 5dbb926f-7ae0-499d-8983-3d1ff335d576 passed all
+four cases. Rust intersects thread skill pins with the persona allow-list.
+The TypeScript control applies the thread pins after checking the persona.
+Native preflight 587370ff-7c27-4827-8da3-900f5ef53678 still flags the worker-skills
+and persona-tool references. Separate contract coverage
+7ca947e2-2d03-4076-87f0-1ca57d9cdd1f flags stale inventory and two invalid persona
+case IDs. Migration remains blocked and UTCP manual writes stay disabled.
+
+### Reverify the local worker-change notification · 2026-12-29
+
+Both offline Rust cases passed in 40d38d4f-5960-4619-aba6-c8b07946b12a.
+The replacement desktop stayed out of the worker list until it registered for
+file access. The owner still needed fresh list consent. Ordinary desktop
+discovery worked, terminal access remained denied, and the worker-change
+notification stayed off the gateway socket. The isolated TypeScript control
+a3d06511-f250-40a3-927b-5f7020a840ad listed the replacement using the previous
+connection’s registration. All six control inputs still match. The ten prior
+review inputs and the desktop emitter and web listener match the frozen build.
+The later device consent change only affects explicitly targeted requests.
+Neither list request supplies a device target. This review credits worker-list
+behavior while leaving broadcast coverage uncredited.
+
+### Reverify the question ownership snapshot · 2026-12-29
+
+The isolated Rust test c252b751-2a8a-4874-9f24-ef226efc2144 verified that a
+signed-in user reconnecting to an accessible session receives their own
+pending question. The internal question stays out of that snapshot and
+remains cancellable by the service. The offline TypeScript control
+ba22f183-8182-44a8-89cb-c3b813725fb8 included both questions and kept the
+internal question cancellable. The Rust build and the 95 reference inputs
+match the checkout. All seven review inputs were verified. The change to
+application wiring concerns device discovery. The question snapshot wiring
+continues to use the signed-in user's identity.
+
+### Reverify the project activity audience · 2026-12-29
+
+The isolated Rust binary execution 8785a97f-24d2-4f1e-ae7f-98c5e6ca49c3 sent
+one activity event to the owner with a stored membership and one to the
+current member. The outsider and revoked member received no activity. The
+offline TypeScript control 77f2e351-59a7-4765-839f-2f029cf8329b sent two events
+to the owner and one to the current member. It also excluded the outsider
+and stopped sending to the revoked member. The saved source manifests and
+all seven review inputs match the checkout. The application diff affects
+device query wiring. The project activity sink still uses the same gateway
+socket hub. Refreshed the activity comparison, the public event row, and
+the Project Service source row from this one test pair.
+
+### Reverify conflicting UTCP startup owners · 2026-12-29
+
+The duplicate-owner test now sets the saved fixture to owner-only permissions
+before boot. A permissive umask could previously make the gateway reject the
+file before parsing and produce the same diagnostic. Offline Rust execution
+92e68686-511d-4ea1-8745-5674c40ebca7 rejected the conflicting keys before
+discovery and left the saved file unchanged. The TypeScript control
+31676232-a337-4488-aa18-01058bd57413 loaded the last owner and left storage
+untouched in five management denial cases. Both strict OpenSpec checks passed.
+
+Rust execution 7fae8d9a-df18-48cc-9140-e675826172c7 also restored reviewed
+tools for the valid saved owner and verified that one-time owner consent
+leaves manual writes unavailable. The two Rust manifests differ only in the
+duplicate-owner test. All nine review inputs match the verified run or the
+unchanged TypeScript reference. The managed gateway was active.
+
+### Reverify responsibility webhook event storage · 2026-12-29
+
+The isolated Rust test now checks the event table immediately after rejected
+deliveries and again after two valid deliveries. Execution
+833666a0-cca4-45c9-b3b1-67db3870d424 verified HTTP 400 with zero stored events
+for malformed identifiers and one stored event for two valid deliveries.
+The offline TypeScript control f6b3db37-5a42-4fd6-ae13-0d3305f35e68 applied
+migration 104 in memory. It still stored both malformed identifiers, and
+SQLite's text length omitted their suffixes. All ten review inputs matched
+the runs. Only the Rust test changed between the baseline and final Rust
+builds. Strict OpenSpec validation passed in
+caece913-0f15-4263-be97-fa9151d676d8. The managed gateway was active.
+
+Native preflight eae8d408-abab-4c49-bfe6-3f35c3bcbbce flagged four changed
+references. Separate strict contract coverage
+09f69949-7363-4e33-ad15-ee36315acb71 reported stale inventory and two invalid
+persona case IDs. Migration remains blocked.
+
+Matrix execution f038b944-d40f-44f2-b9b6-84896c9e7001 passed at 29 of 1,298
+green, with all 754 public mappings and both private exclusions. The shared
+binary test file changed, so the subscription review now needs fresh evidence.
+The responsibility runner and team-room reviews also remain stale.
+
+### Reverify the subscription cache policy · 2026-12-29
+
+Isolated Rust execution 51d90d60-4dbf-47d6-b2f7-b862ab591acc verified that
+authenticated malformed and oversized subscription bodies both receive
+HTTP 400 with `Cache-Control: no-store` and leave the subscription list
+empty. Offline TypeScript execution bfd1b4b9-e5a2-4d9b-9ad0-8e371fbadc8a
+returned 400 and 413 without that header and also left the list empty.
+Both gateways set the header on a successful GET.
+
+Execution 1875cb6a-40a7-488a-abcb-626d30f6ef9c matched all 7,613 frozen
+inputs and all 11 TypeScript fixture inputs to the checkout. All eight
+comparison inputs matched. Execution f493145d-44c1-416a-8d13-72de3c681990
+regenerated and checked the matrix at 30 of 1,298 green, passed nine
+matrix policy tests, and retained 754 public mappings and both private
+exclusions. The separate fingerprint audit 492deb18-c632-4f86-88cc-dc61fbc602b6
+still flags the responsibility runner and team-room comparisons as stale.
+
+Native preflight still flags four changed references. Separate strict
+contract coverage 6a5b75cd-92a8-4879-bf02-54c0a1f26ad6 failed on stale
+inventory and two invalid persona parity claims. Migration remains blocked.
+
+### Reverify the private responsibility runner · 2026-12-29
+
+Isolated Rust execution 833666a0-cca4-45c9-b3b1-67db3870d424 verified that
+the runner preserves the prior result, checkpoint and revision and queues
+a retry for a provider refusal or an embedded NUL in a result, checkpoint
+or peer question. Direct SQLite reads confirmed that none of those
+responses created child work. A valid Unicode reply advanced the revision
+and created one authorized peer question.
+
+Offline TypeScript execution 95d6f276-d9b4-4bbd-ad09-7c73aa06ec2b applied
+migration 104 in memory. The runner replaced its result and checkpoint on
+refusal. The outcome storage accepted the malformed result, checkpoint and
+peer question. SQLite text projection omitted the suffix for the malformed
+result and checkpoint, and a byte check confirmed the stored peer question.
+
+Execution daf7e2f0-6731-44cb-ab64-bc623b193f33 matched all 13 review inputs
+and 12 reference inputs. Only the matrix reports and review log changed
+relative to the frozen build. Matrix regeneration, inventory and nine
+policy checks passed at 31 of 1,298 green. All 754 public mappings and both
+private exclusions were retained. Audit 14f11210-8044-40b6-83b4-25fbe53e9382
+leaves the team-room comparison as the only stale review.
+
+Native preflight fbe61bd3-b185-4227-87df-24d31d171fb4 still flags four changed
+references. The separate strict contract coverage result
+6a5b75cd-92a8-4879-bf02-54c0a1f26ad6 remains blocked by stale inventory and
+two invalid persona parity claims.
+
+### Team-room delivery comparison refresh
+
+The isolated Rust binary case (6a99877c-605e-48fa-890a-72966045ec86)
+confirmed that a projectless reply containing an embedded NUL leaves no
+assistant activity or room result. It also checked that changing the
+stored persona closes a stalled provider response and that a valid
+Unicode reply completes normally. The two offline TypeScript controls
+(e9b9bfe0-8520-4a16-a197-394923b21121) completed delivery and stored the
+malformed reply and the reply generated for the previous persona,
+respectively. Both used in-memory databases and stubbed provider replies.
+
+All 7,613 frozen inputs matched the checkout before the refresh. All 17
+review inputs matched the passing evidence, including the six changed
+fingerprints. Matrix and inventory verification, all nine policy tests,
+and the review audit passed (3c61b3c4-9beb-41ea-8ece-d80cb5e211e9).
+The matrix has 32 of 1,298 green squares, 754 public mappings, and both
+private-event exclusions. No comparison reviews remain stale.
+
+Native preflight and strict contract coverage remain separate migration
+blockers. The reporting-line and Ask-mode parity declarations still
+point to old persona test lines. Existing staged and unstaged contract
+work was preserved.
+
+### Memory-search source review refresh
+
+The current TypeScript factories and profiles now declare memory search
+as low risk with no default approval. The existing Rust declarations
+match. All 11 memory-tool and 9 tool-profile contracts passed against
+the actual TypeScript factories and complete ordered profile data in
+offline execution 067cc4cd-a421-4407-9f06-b4c0590a1983. All 12 recorded
+inputs matched. The first isolated run aborted in Bun because its
+sandbox lacked a usable random device. The retry used a sandbox-local
+device mount and kept networking disabled.
+
+Refreshed only the two corresponding native reference fingerprints.
+The matching policy earns no additional matrix credit.
+
+Matrix regeneration, inventory, all nine policy tests and the review
+audit passed (29501ea9-87ef-40c4-99b0-955d6b3ce7c0). The matrix records
+32 of 1,298 green, 754 public mappings and both private-event exclusions.
+
+Native preflight (ce0b99a0-d2ad-429e-80a2-8474f83214a1) still flags
+worker skills and persona-agent tools. The separate strict coverage
+audit (5c66219f-94f2-4376-bc1a-465d6bae1491) reports stale inventory,
+two obsolete persona case IDs and 3,759 pending requirements. Both
+persona cases depend on a shared creation helper whose inputs changed.
+Review the changed helper before moving those declarations.
+
+### Staged UTCP consent after directory replacement
+
+A deterministic regression now holds the UTCP commit lock while an approved
+owner waits, replaces the state directory, and puts an identical document at
+the original path. Rust rejects the candidate under the lock and preserves
+both documents. The warm runner passed all seven staged UTCP cases, including
+the ownership, one-time consent and cancellation checks
+(f79779cd-95a6-4ab9-b6f8-6502984d6c59).
+
+The offline TypeScript control wrote to the replacement directory and
+reached stub discovery. The two TypeScript sources and the retained
+fixture matched their recorded fingerprints
+(785d5272-bb6e-4416-87b7-322291a15e89). The isolated Rust binary batch
+(cfc21a22-823b-4deb-ad26-51fa9da30892) confirmed that one-time consent
+leaves the public UTCP writer unavailable and both private events stay
+off the socket. The comparison covers the private staged path. It adds
+zero public matrix credit.
+
+Native preflight (5d02fcf0-572f-411c-befe-069e29e94765) still flags worker
+skills and persona-agent tools. The separate strict contract coverage
+audit (5da21583-0e50-4f0d-af3b-7de60a2bcb73) found stale inventory,
+two obsolete persona test references and 3,759 pending requirements.
+
+### Worker skill selection respects the saved persona scope
+
+Added a Rust selector regression for a persona allowed calendar and
+debugging but denied email. It verifies that empty pins load nothing,
+explicit pins cannot widen the saved list, automatic selection excludes
+email, and calendar remains available. The same email prompt selects
+email when the persona allows all skills. All five worker skill tests
+passed in the warm runner (ce397b0d-c5bb-4d54-9c3b-2d9ef8bfaba1).
+
+The retained offline TypeScript control
+(`.jait/artifacts/gateway-rust/worker-skill-auto-dddVUOMK/`) loaded email
+outside the persona list through both explicit pins and automatic
+selection. Empty pins and in-scope calendar selection behaved as
+expected. All eleven recorded inputs matched the checkout.
+
+The comparison covers the selector. The existing thread send binary
+covers consent and concurrent turn admission. A binary comparison of
+the saved skill scope is still needed for matrix credit. The worker
+skill source remains flagged by native preflight, alongside persona-agent
+tools (ab7ba283-b0ea-4055-8b4a-86cb32ed18e1). Separate strict contract
+coverage (f7916e8a-0708-4de0-ae90-8a750a226636) reports stale inventory,
+two obsolete persona case IDs and 3,759 pending requirements.
+
+The isolated binary run (aaacc8bc-c762-430a-8929-6749b49bb39a)
+passed both private-event exclusion tests. The thread-send consent
+fixture reached the file tool start and timed out waiting for the
+owner's consent event. The run also detected review inputs changing
+during the build. The inventory refresh and matrix check
+(af9bd942-dceb-46f5-95dd-6116a834c988) retained all 754 exact public
+mappings and both private exclusions. All eleven matrix policy tests
+passed. Five stale reviews lowered the verified total to 27 of 1,298
+green squares. The selector comparison earned no matrix credit.
+
+### Refresh the question reconnect snapshot comparison
+
+The isolated Rust binary test (7f93e476-a23f-4f73-88dd-94304a11445d)
+returned the signed-in user's pending question and omitted the internal
+request from the reconnect snapshot. The internal request remained
+cancelable. The offline TypeScript control returned both requests. Both
+input manifests matched the checkout before the question service review
+was refreshed. Evidence is in
+`.jait/artifacts/gateway-rust/question-snapshot-current-94nS6GTK/`.
+
+The inventory and regenerated matrix checks
+(69329b79-7ffb-4d26-9b71-f18a5866bfa1) passed at 28 of 1,298 green
+squares. All 754 public mappings and both private exclusions kept their
+exact binary-test references. The review audit
+(3c6e4e9f-280e-4de0-b3af-43337eead35e) flagged four other comparisons
+with changed inputs. Those reviews earned no credit.
+
+Native preflight (4be6423f-4161-4664-bb94-a4913368aa98) flagged team
+handoff authority, worker skills, and persona-agent tools. The separate
+strict contract audit (9fc4b570-7b35-4112-b1cf-481e7fac7afe) flagged
+stale inventory, two obsolete persona case IDs, and 3,759 pending
+requirements. Migration remains blocked.
+
+### Refresh the paired-thread Stop comparison
+
+The isolated Rust binary case (00da20b3-51ca-43af-970c-975fd75ca336)
+returned HTTP 409 for a delayed Stop reply and preserved the replacement
+recovery record. A subsequent Stop for that replacement returned HTTP
+200. The offline TypeScript fixture (6de4ec56-a983-413b-9a1e-1d6cecaaea12)
+returned HTTP 200 for the earlier reply and cleared the replacement.
+The fixture ran with networking disabled and the required resolver
+library mounted read-only. Evidence is in
+`.jait/artifacts/gateway-rust/matrix-batch-m7xg4ll4/` and
+`.jait/artifacts/gateway-rust/thread-stop-current-JanvWlFZ/`.
+
+The five Stop review fingerprints matched the frozen Rust inputs and
+the corresponding TypeScript inputs. Review refresh, matrix generation,
+matrix and inventory checks, and whitespace validation passed
+(68e7d167-0ed9-425b-b097-10a3c1a476c9). The matrix increased to 29 of
+1,298 green. All 754 public mappings and both private-event exclusions
+were retained. Migration remains blocked by the separately reported
+native preflight and strict contract coverage failures.
+
+### Refresh the persona subscription comparison
+
+The isolated Rust binary case (5eb52f2d-be49-46de-b41a-a0c3925373a5)
+returned HTTP 400 with `Cache-Control: no-store` for both malformed
+and oversized authenticated subscription requests. The retained offline
+TypeScript control omitted the header in both cases. The frozen manifest
+matches the binary report in
+`.jait/artifacts/gateway-rust/matrix-batch-kt9pw6oo/`. All eight
+reviewed fingerprints matched the checkout and their respective evidence.
+The reference log and input manifest are in
+`.jait/artifacts/gateway-rust/subscription-refresh-UVmqUhAx/`.
+
+Matrix generation, the matrix and inventory checks, and whitespace
+validation passed (30c4ae40-276d-45f7-8407-c7cd638c0844). The matrix
+rose to 30 of 1,298 green. All 754 public mappings and both private-event
+exclusions were retained. Native preflight and strict contract coverage
+remain separate migration blockers as recorded above.
+
+### Evidence refresh for the responsibility webhook
+
+The isolated Rust binary rejected webhook identifiers containing an embedded
+NUL before storing an event. It also deduplicated repeated valid Unicode
+deliveries. The retained offline TypeScript control stored both malformed
+identifiers, and SQLite length omitted their suffixes. All ten reviewed
+inputs matched the checkout and their respective evidence. The Rust execution
+was 6741386b-d72c-4453-8a97-d64777841880, with the frozen batch report in
+`.jait/artifacts/gateway-rust/matrix-batch-ngapv8ha/`. The TypeScript reference
+log and input manifest are in
+`.jait/artifacts/gateway-rust/responsibility-webhook-refresh-DmO2rItY/`.
+
+Matrix generation, the matrix and inventory checks, and whitespace validation
+passed in execution c1c3ed13-e918-4bc1-a5da-d132802ef0f7. The matrix rose to 31
+of 1,298 green. The inventory retained all 754 public mappings and both private
+exclusions.
+
+### Evidence refresh for team-room messages
+
+The isolated Rust binary case (9e5d9d12-d284-4a8a-a370-72d395ee99bd)
+rejected replies containing an embedded NUL before storing assistant
+activity or posting a room result, accepted valid Unicode, and canceled
+the pending reply when the saved persona changed. In the corresponding
+offline fixtures, TypeScript stored the reply containing an embedded NUL
+and the reply produced for the previous persona
+(ab3ea4f4-c95d-4eb2-8fd9-e1f17431d42f). The first TypeScript run stopped
+at a missing local import. The successful replay mounted the tracked
+module read-only, verified its hash, and kept networking disabled.
+
+The frozen Rust report is in
+`.jait/artifacts/gateway-rust/matrix-batch-kbwdtc60/`. The TypeScript logs
+and input manifests are in
+`.jait/artifacts/gateway-rust/team-room-refresh-YlNc9Psc/`. All 17 reviewed
+inputs matched the checkout and their respective evidence.
+
+Matrix generation, the matrix and inventory checks, the review audit,
+and whitespace validation passed (35b32612-346e-4d9a-afa0-a5e4fed62a64).
+The matrix reached 32 of 1,298 green. The inventory retained all 754
+public mappings and both private-event exclusions.
+
+### Legacy handoff regression on the creator-binding checkout
+
+The isolated Rust binary case
+`stored_team_handoff_authority_fences_thread_settings_and_turn_admission`
+passed with unchanged inputs (8c6110bc-2e7e-4d7a-80c0-d99148434229).
+It verifies the legacy supervised thread's saved settings and turn
+admission. The agent-created thread comparison remains open. TypeScript
+stores the assigned directory, while Rust stores the project root and
+accepts canonical directories within it. The existing Rust saved-agent
+test covers nested creation and an update outside the project. It has
+no assertion for changing the assigned directory within the project.
+The creator-binding changes are being handled in a separate chat.
+
+The matrix consistency check reported stale generated HTML
+(ab0d96d4-6248-4ee5-802c-8f6bc521690c). Regeneration uses the live source,
+existing fingerprints, and existing inventory. This test adds no
+comparative credit. Native preflight and strict contract coverage
+remain separate migration blockers.
+
+Regeneration and the matrix, inventory, and review checks passed
+(2e88f66c-58b3-4393-8eb7-bc6685984897). The matrix remains at 32 of
+1,298 green. The live inventory retains 756 rows, with 753 public
+mappings and both private exclusions. The open public candidate is
+`tool.approval-required`. The chat-only thread consent change removed
+its old thread binary assertion. The current chat binary fixture
+observes a streamed `approval_required` event and a WebSocket
+`consent.required` event. Neither assertion establishes the old
+candidate's WebSocket contract.
+
+### Chat-only consent binary checkpoint
+
+The isolated interactive chat case
+`web_acp_chat_correlates_streamed_approval_with_owner_consent` passed.
+The thread case
+`acp_thread_permission_ignores_live_chat_mode_and_never_prompts`
+failed its post-Stop transcript assertion
+(6cb803ec-b2cf-4524-86f4-e1139c18588f). The fake provider emits
+`ACP approved.` before entering its held state. The assertion expects
+the transcript to omit that text in the held case. A fixture that holds
+before emitting the text is needed to test late delivery after Stop.
+
+The same run detected ten changed review fingerprints in
+`runtime/application.rs` and `routes/threads.rs`. The current review
+audit confirms the drift. Those reviews need fresh evidence. The
+`tool.approval-required` socket candidate remains open. Interactive chat
+evidence covers its stream event and the separate `consent.required`
+socket event. This checkpoint grants no new green credit.
+
+### Reverify comparisons after the chat-only consent change · 2026-12-29
+
+All eight isolated binary cases passed against unchanged frozen inputs
+(49f072a1-fb3e-4b8c-bcd1-1fb7c06def14). They included both private socket
+exclusions. The separate Rust question snapshot passed against the same
+source manifest (6f2fe7a3-667d-4d69-86f7-dc6c7faa63f6).
+
+The network-disabled TypeScript replay sent two project activity events to
+the owner and included the internal question in the reconnect snapshot
+(29b776cb-370f-42f3-8d71-7defd156430b). Rust sent a single event and showed
+the signed-in user only their own question. Both reference manifests match
+the checkout. The retained Stop, shutdown, subscription, webhook, and
+responsibility runner controls also match their saved manifests. Nine
+comparative reviews were refreshed. The configured UTCP connections review
+remains pending its matching TypeScript startup reference. The raw approval
+event remains an open WebSocket candidate. Private exclusions carry no
+broadcast credit.
+
+The offline UTCP startup reference reproduced the last-owner selection
+and all five management denials without creating a config file
+(d0d86058-c49c-4221-bb68-ed48e4d6f243). The Rust binary rejected the repeated
+owner before discovery and preserved the original file. The source and
+fixture fingerprints match both runs. The tenth review is current.
+
+Native preflight (b3768b14-62f0-4a63-8cd6-9bbdf52cc6e7) still flags three
+changed references. Separate strict contract coverage
+(7c067386-a9b5-4a7c-a8c1-5379e3a030b9) reports stale inventory and two
+obsolete persona case IDs. The interface completeness checks still fail on
+the raw approval-event candidate. Public manual writes remain disabled.
+
+### Paired provider approval envelope checkpoint · 2026-12-29
+
+The isolated Rust binary accepted a fixture approval inside an authenticated
+paired node's `provider.event` after the owner granted agent access. The
+owner's browser received the same payload nested in `session.event`. The
+other signed-in account acknowledged a subsequent socket subscription
+without receiving the approval. The owner saw no top-level
+`tool.approval-required` frame (99e8afbe-3d1b-49d3-ba2c-272116f31efa).
+The binary hash matched the prior frozen batch and the reviewed transport
+sources matched the checkout.
+
+The existing top-level candidate stays open. The nested envelope test
+provides no broadcast credit. The interactive chat stream and its separate
+consent notification remain covered by the existing binary fixture.
+
+The network-disabled TypeScript chat reference passed its approval response
+and `approval_required` stream assertions
+(0b665e35-af03-4c4b-bbd1-058359e0fa50). It exercises interactive chat, while
+the Rust envelope replay exercises paired-node relay. The two results do
+not establish a top-level socket contract. Matrix regeneration, freshness,
+inventory and review checks passed at 32 of 1,298 green
+(ed75c45c-6b16-49a2-b55f-c8ca0d734079).
+
+### Legacy worker skill scope at provider dispatch
+
+The public persona save route normalized the submitted skill fields to an
+unrestricted profile. That initial setup sent both skill instructions to
+the fake provider. It did not exercise a stored restriction.
+
+The corrected offline fixture used a private database to represent an
+owner-bound legacy profile restricted to calendar and debugging. It
+verified the stored profile through the authenticated list route before
+dispatch. The frozen Rust binary sent calendar instructions on thread
+start and send and withheld email instructions even though the thread
+pinned email. Both instructions reached the fake provider on start and
+send for the unrestricted control
+(0684d49a-2066-4925-8f20-48a0c911e9fd).
+
+The retained offline TypeScript selector replay loaded email alongside
+calendar under the restricted profile. All eleven replay inputs matched
+the checkout. Both TypeScript dispatch routes use that selector to build
+the provider message. This checkpoint has a Rust binary capture and a
+TypeScript selector replay. The named matrix test still covers thread
+admission and consent. The supplemental fixture earns no new green credit.
+
+### Thread timer inventory refresh · 2026-12-29
+
+The API inventory preview found one shifted source location. The existing
+thread completion loop moved from line 508 to 540. Its cancellation
+condition and reviewed classification match the prior inventory. The
+preview changed only that location in the JSON and Markdown inventory
+(b37a8be3-ba11-43b3-955e-f403ed7ad605).
+
+Matrix regeneration, matrix freshness, live API inventory and the review
+audit passed (931bba41-6c5e-4c84-93af-484a6a0dda9a). The matrix has 32 of
+1,298 green squares. The inventory retains 753 public mappings, both
+private-event exclusions and one open interface.
+
+The focused memory-search contract passed with the warm runner
+(96d4c052-5fa9-44f6-b454-37bf59cc7223). Native preflight still flags
+three changed references (c07f96d3-c167-4f5e-aeb7-0adbb79e7990). The
+separate strict contract audit reports stale source inventory, two
+obsolete persona parity IDs and 3,759 pending requirements
+(f86b29dd-0039-4bc4-902e-8efcade9daed).
+
+### Saved-agent assigned directory reference
+
+The offline TypeScript fixture exercised the current creator-binding
+function in a network namespace with a read-only filesystem. It allowed
+the assigned canonical directory and denied a canonical sibling in the
+same project and a different agent identity. The reference source,
+database schema, and fixture fingerprints matched before and after the
+run (6db91161-9362-44fe-b0d3-0863f00f4287).
+
+The existing Rust saved-agent control covers creation in a nested
+directory and rejects paths outside the project. Its assertion does
+not cover changing an existing thread's assigned directory within the
+project. Rust and TypeScript creator-binding edits are already in
+progress in a separate chat. This reference result adds no green credit.
+
+### Owner instruction integration verification
+
+The offline TypeScript replay passed all nine cases with matching inputs
+(45c90a1a-17b2-4730-a971-d41a12cc295e). Its loader reads the whole file
+before trimming and truncating. For a 4 MiB ASCII input it returned the
+same 12,013 UTF-16 units asserted by the Rust binary test.
+
+Seven Rust prompt library tests and the prompt asset check passed
+(10a7e90a-83ca-4f1a-972a-8fce4403994a). The first isolated run reused
+an old prompt artifact and failed the retained-capacity assertion
+(5d3659ad-5805-439f-adc2-1cc9d03ad107). Rebuilding the dependency with
+identical source bytes passed both isolated cases
+(2fc87fb7-da60-4a7f-a932-49ed3af6e063). The file reader kept capacity
+within twice the prompt length, reloaded the selected path, and respected
+its removal. The gateway refreshed owner and project instructions on
+start and did not repeat them on follow-up turns.
+
+All 12 network-disabled Rust and TypeScript prompt contract tests passed,
+including instruction file selection, read errors, invalid UTF-8 and a
+split UTF-16 surrogate (591316db-3d20-4ede-ada7-ef7ec035501b).
+The pinned source and fixture hashes matched after verification.
+The prompt registry source square records the memory advantage: Rust
+scans fixed-size chunks and bounds the retained prefix, while TypeScript
+reads the whole file before returning the same prefix. No interface
+mapping or private-event exclusion changed.
+
+### Stream matrix review source fingerprints
+
+The two private-event binary checks passed in isolated containers
+(d408410e-011c-4555-9c2b-1d2c92924281). The saved manifest hashes for
+both integration suites and the shutdown fixture match the checkout.
+The inventory retains both exclusions without public broadcast credit.
+
+The review audit now hashes source inputs in 64 KiB reads through the
+existing descriptor-based opener. A local 4 MiB fixture produced the
+same clean and stale reports before and after the change, including
+detection of a change to the last byte. Peak traced allocation fell
+from 4,206,007 to 144,293 bytes (4c0ea9a3-635a-4b55-9fc5-0ac7c9276a46
+and 2588df3c-a807-44d5-9e48-9382ab8bf0d4). All 32 Python tooling tests
+passed. The two audit implementations produced identical reports and
+fingerprints for all 129 current review inputs
+(3b420401-834f-4f03-a013-7b95cf77c284).
+
+Matrix regeneration, freshness, inventory and review checks passed
+(9df6cb04-1564-4306-ad0b-d4b865176d8f). The audit improvement adds no
+Rust-versus-TypeScript credit. The matrix remains at 33 of 1,298 green,
+with 753 public mappings, both private exclusions and one open approval
+event candidate.
+
+Native preflight still flags three changed references
+(f1c68abb-212d-4401-891b-209ab1b3fb84). The separate strict contract
+coverage audit still flags stale records, two obsolete persona test IDs
+and 3,759 pending requirements (18e35d03-ab34-4b82-ac53-c9f49d6be0a8).
+
+### Seek maintenance history by job ID
+
+The Rust maintenance list now uses a bound equality predicate for nonempty
+job IDs, letting SQLite use the existing job index. The unfiltered list,
+timestamp/ID ordering, limit and per-row authority checks retain their
+existing behavior. Strict OpenSpec validation passed before the source edit
+(a01db218-d6b6-49f1-901a-69b7dd0d575e).
+
+The offline query fixture matched all 20 old and new results, including
+timestamp ties. On a synthetic 50,001-row history with a sparse job filter,
+the five-row query fell from 250,168 to 263 SQLite virtual-machine steps
+(dab84b20-ac8c-41fa-a9b7-a543ac01302b). The TypeScript maintenance service
+passed seven list and detail checks with sockets disabled and unchanged
+inputs (3f7b3667-9dee-40dd-8dd6-30412a2e2c3e). TypeScript already uses a direct
+job predicate, so this improvement earns no comparative green credit.
+
+Native preflight separately reports three changed references
+(b25bf64e-2880-43ab-943d-479a5bd34b36). Strict coverage reports stale
+records, two obsolete persona test IDs, and 3,759 pending requirements
+(c2e0b836-e0e5-43de-a6a3-d4ce2aecfb81).
+
+Matrix regeneration, freshness, inventory and the review audit passed
+(637d9665-befc-40fb-87ab-d1d440092d53). The matrix keeps 33 of 1,298
+green squares, 753 public mappings, both private-event exclusions and one
+open WebSocket candidate.
+
+The fresh offline Rust run passed both maintenance binary cases, including
+authentication and persisted list/detail reads with filtering and limits.
+The runner confirmed unchanged inputs
+(aaa18ea6-1ea2-4b5e-a7dd-dcfef4558f84).
+
+Current matrix regeneration, freshness and inventory checks passed
+(e0b42cbf-631f-42bb-81fa-3c141abaa1f7). The separate review audit in that
+execution flags a changed Rust session-title input. The regenerated matrix
+withholds that square pending a fresh review and reports 32 of 1,298 green,
+753 public mappings, both private-event exclusions and one open WebSocket
+candidate.
+
+Native preflight still flags three changed reference sources
+(1176f4c1-213d-4f31-82ca-2a0d1cb23085). The separate contract coverage
+audit still flags stale records, two obsolete persona test IDs and
+3,759 pending requirements (dde6d44b-c749-4bbb-8df9-4ed6245d56c3).
+
+### Session title review refresh
+
+The warm snapshot preparation first stopped because source changed during
+copying (f3abc83b-be17-43fa-8b5f-40fbd86bdae9). A separate preparation passed
+all eight isolation checks and froze 7,633 source files
+(d665eb3e-9870-4f81-b108-85f7287784e1). Both isolated session-title cases passed
+with unchanged inputs (79783b73-2438-43e7-8661-d4048e6ba10c,
+`.jait/artifacts/gateway-rust/matrix-batch-y8k8vk8c/report.json`). The paired
+case still skips the prompt and closes the temporary session when the owner
+renames the chat during startup. The local case verifies the owner's provider
+selection. All eight reviewed files and the local-route test matched the
+tested snapshot. The four TypeScript files still match the offline comparison
+that observed the extra prompt (180522a5-af67-4c1f-95c8-fce5c1328730).
+
+The title square regained its existing credit. Matrix regeneration, freshness
+and API inventory checks passed (60f83400-8c44-4761-8401-17c811fc9c67).
+The same execution's review audit flags a separate changed reference for
+the update-apply comparison, so the matrix total remains 32 of 1,298 green.
+The inventory retains 753 public mappings, both private-event exclusions
+and one open WebSocket candidate.
+
+The two obsolete persona coverage identifiers still refer to the reporting-line
+and Ask-mode tests. The translated cases are at lines 72 and 86, while the
+current TypeScript declarations have moved to lines 84 and 98
+(a4f72c3a-6f69-4523-97d4-df0bad4e1983, d5a22a28-7e42-4615-b022-e0f616d86ea8).
+The staged inventory and in-progress fixtures need to agree before refreshing
+those claims. Native preflight and strict contract coverage remain separate
+migration blockers.
+
+### Staged UTCP consent after gateway ownership changes
+
+The private staging regression holds the commit lock while the authenticated
+owner waits after granting one-time consent. The fixture changes only the
+gateway owner. Under the lock, validation rejects the former owner, releases
+the lock and leaves the saved manual unchanged. The warm Cargo run passed all
+four selected unit tests covering gateway ownership, the stored manual,
+cancellation and individual consent (31eb1a2d-1f51-4b04-9ec0-b4a05f9f1e5e).
+The isolated library launcher had stopped during executable selection
+(eafb8fda-6a6a-421f-ae53-02d7658cb634), so the retry used the documented Cargo
+runtime mode.
+
+The offline TypeScript control rejected a former owner at tool entry and
+preserved the fixture manual. That control covers entry authorization. The
+Rust regression exercises revocation after consent under the private commit
+lock. Public manual writes remain disabled and this test earns no matrix credit.
+
+### Refresh update staging and owner instruction comparisons
+
+Both isolated binary tests and the snapshot audit passed in
+d8907cb2-cf5b-431e-affc-624465bc1b3f. The eight update inputs and three
+prompt inputs matched the verified snapshot. The earlier batch passed
+the update test but rejected review drift after a separate prompt
+notification test was added (96aa33b7-9b4d-4607-b499-383dc8bea141).
+
+The source-matched JavaScript control accepted the linked staged runtime
+entry (f63ed12c-a4bc-4881-8382-723d5b492304). The authenticated Rust
+binary rejected it and cleaned up before activation. The unchanged
+TypeScript prompt loader reads the whole source before returning its
+prefix (45c90a1a-17b2-4730-a971-d41a12cc295e). The Rust binary retained
+a bounded prefix and reloaded the selected path. The refreshed reviews
+passed the audit, and matrix and inventory checks passed with 33 of
+1,298 green, 753 public mappings, two private exclusions and one open
+WebSocket candidate (fae6b57b-ba10-4b66-82f1-731e4446baeb).
+
+
+### Verify reporting-line parity and approval delivery
+
+The unchanged Rust-driven reporting-line contract passed against the
+current shared persona schema (620e7118-f482-4faa-ba2d-da3e6d0d27a1).
+The initial run resolved an older build of the shared package and
+failed before checking reporting lines. The isolated Bun path override
+loaded the checkout's schema without rebuilding shared package output.
+The separate Ask-mode contract passed in the original run.
+
+Both offline Rust binary cases passed from the same frozen inputs
+(59f446e4-9c71-4833-b877-4880bd12f171). One verified reporting-line
+validation and cleanup. The other verified authenticated owner consent
+on WebSocket and the chat stream's approval event. The raw
+`tool.approval-required` socket candidate still lacks a directional mapping.
+The inventory retains both private exclusions. These checks add no
+comparative matrix credit.
+
+Native preflight still flags three changed references
+(a68af29f-1ad9-4165-8936-69efeb239401). The independent strict contract
+coverage audit still flags stale records, two obsolete persona test IDs
+and 3,759 pending requirements (f4b68bda-99c5-426f-9947-c436fafb7e81).
+
+### Verify the persona factory against the current shared package
+
+The first Rust-owned factory comparison passed nine tests and failed
+three when the TypeScript reference loaded an older build of the shared
+package (2509477b-8b54-4d96-b82b-3f1e92373953). Rebuilding the current
+shared package in a disposable copy and using the harness's Bun 1.4.0
+launcher made all 12 tests pass (0d48ded1-9166-4413-ac42-ccc3bbebb1c5).
+The copied gateway source and both reference drivers matched the working
+files. The installed shared package and tracked fixtures were untouched.
+
+An isolated SQLite check ran both definitions of migration 104. Each
+normalized legacy selections and preserved owners, tasks, reporting links
+and timestamps. Invalid JSON and non-object data were skipped, and running
+the statement twice produced the same rows (1378ec93-c523-4a8f-bf0f-adcea412a8c4).
+This checks the migration statements directly. Recording the new source
+declaration still requires an end-to-end migration and ownership check.
+The factory parity and SQL checks add no comparative green credit.
+
+### Verify persona profile ownership after a database upgrade
+
+The offline Rust binary upgraded a disposable schema 103 database, recorded
+migration 104, and preserved both profiles' owners, tasks and timestamps.
+Each owner signed in and could list only their own profile. The existing
+reporting-line case also passed in the same frozen run
+(bf42522d-e22a-4544-a2c6-e93255c09dbd).
+
+The new regression uses the profiles-and-services startup harness. The
+review audit found no stale fingerprints after moving it out of the
+boot-services suite (f1d52823-b5d7-4fa4-983c-181949109221). Strict OpenSpec
+validation passed (1f8c3e74-6558-4e72-922f-9510753597bb). The earlier offline
+TypeScript and Rust SQL comparison showed the same normalization and
+preservation, so this regression adds migration evidence without green
+credit.
+
+Matrix generation, the matrix check, the inventory check and the review
+audit passed (1dfab01d-4f29-4c9b-a888-4ba2611ee1e2). The matrix has 33 of
+1,298 green squares. The inventory retains 753 public mappings, two private
+exclusions and one open WebSocket candidate.
+
+### Verify browser-profile cache headers on rejected requests
+
+The offline Rust binary returned 400 with `Cache-Control: no-store` for
+malformed JSON and a body above its 64 KiB limit. The saved browser profile
+state stayed the same. The persona upgrade regression passed in the same
+frozen run (29c40dda-dde4-418b-8aec-ec7ded91f753). The oversized request
+fixture used HTTP 100-continue to capture the early response reliably.
+
+The offline TypeScript route used the gateway's configured 25 MiB body
+limit. Fastify returned 400 for malformed JSON and 413 above that limit.
+Both responses omitted the cache header, and the fixture state stayed the
+same (f64ef206-c59a-4f11-8e4c-c01b4c97e9c7). The route body matched the
+checkout and the review inputs matched the frozen Rust run.
+
+The review grants credit to POST /api/browser-profiles. Matrix regeneration,
+the matrix check, the interface inventory and the review audit passed
+(610c226a-23f5-4e66-b917-dfbbb8d5a143). The matrix has 34 of 1,298 green
+squares. The inventory retains 753 public mappings, two private exclusions
+and one open WebSocket candidate.
+
+Native preflight found three changed references (0afac1b4-bb33-4be9-a2f9-577b82240b51).
+The separate strict contract coverage check found stale records, two
+obsolete persona test IDs and 3,759 pending requirements
+(d08a9e3d-35c7-4b23-8003-b5123aa8c734).
+
+### Preserve creator bindings during thread updates
+
+The isolated Rust binary saved a title edit and returned 403 when a combined
+edit cleared the agent or selected a sibling directory with the same name
+prefix. Database reads after each request confirmed the title, agent and
+directory. The existing handoff admission case also passed
+(ca35cbf2-6888-4687-b96c-f0a1f88b9d30).
+
+The offline TypeScript binding helper accepted the original root and
+rejected a cleared persona, the sibling and a nested directory
+(36dab006-f066-4b22-b0ec-779984c746fb). Rust's binding predicate permits
+canonical directories beneath the root. This comparison covers the helper
+only. Leave the reference review open and award no new credit.
+
+Matrix generation, the matrix check, inventory and review checks passed
+(6b5f3334-1e86-4fce-9cbb-c9a6ca923491). There are 753 public mappings,
+two private exclusions and one open interface. Native preflight still
+flags three changed references (7d9b84b1-5975-47ff-a86c-e1f4ff025ba4).
+Strict contract coverage separately reports 3,759 pending requirements
+(38523d87-bdd1-43dd-a242-e5fa22d4d5fa).
+
+### Revalidate a saved creator directory before a start
+
+The offline TypeScript helpers accepted a nested selection and an intact
+binding, then rejected a missing root and a root redirected to a sibling
+(d79fc91e-22e2-477f-aeae-54c85eb2f390). The two source hashes matched
+the checkout. TypeScript records the selected directory as the child root
+in thread-tools.ts. Rust passes the original creator grant alongside the
+selected directory in thread_tools.rs. The nested binding difference
+remains open.
+
+Native preflight still found three changed references
+(b227dad9-638d-4ae0-bb8f-5df856099964). The separate strict coverage
+check found 1,023 verified declarations and 3,759 pending requirements
+(de89303a-2bc6-4756-b432-244677c4f720).
+
+Both offline binary cases passed with unchanged inputs
+(5c1d73ae-60bc-4ae7-b7ee-854f75d16ccc). The intact project reached
+the supervised handoff denial. Redirecting it to a sibling blocked edits
+with 403 and hid the thread on start with 404. Restoring the directory
+returned 403 on start. Title, directory and status stayed unchanged.
+Matrix generation, the matrix check, inventory and review checks passed
+(98a614bb-1ba0-46d8-baaf-781c3d93b795). The 753 public mappings, two
+private exclusions and one open interface remain. Both implementations
+reject redirection, so the count stays at 34 of 1,298 green.
+
+### Archive a chat while an approved manual waits for the lock
+
+The offline TypeScript managementError helper accepted the same owner
+and session identifiers with either status value. It rejected a different
+owner and a missing session for both values
+(56554da3-fa16-401d-aaf6-c4dc6a03fbf1). The source hash matched the
+checkout. This checks only tool entry and cannot establish how the full
+gateway treats an archived chat. No comparative credit is claimed.
+
+The Rust fixture archives exactly one active session after one-time
+consent while holding the document lock. It keeps both owners and the
+manual unchanged. The frozen staging source matched the checkout.
+Native preflight still flags three changed files
+(dff8fa24-98d8-44af-944b-a4e8a7abede2).
+
+All nine warm owner-consent tests passed
+(83d2e3b1-4e66-47be-9e84-02bd8142704d). The archived session failed
+validation under the lock. The lock was released and the manual file
+remained byte-for-byte unchanged. Matrix regeneration, inventory and
+review checks passed (a40eb67c-50b9-4728-a943-6b828c22f548). The count
+remains 34 of 1,298 green. The 753 public mappings and both private
+exclusions remain intact. The open candidate is `tool.approval-required`.
+Strict contract coverage separately failed on stale inventory
+(d991ac0f-0b6e-4c25-b3ab-3828ad607d63).
+
+Both offline binary cases passed with unchanged inputs
+(27e6119b-2096-43af-ab81-d1fa719fd3dd). After the owner approved once,
+the gateway still returned `Unknown tool: utcp.add_manual`. The pending
+queue emptied, the file stayed unchanged and the discovery listener
+received no connection. The second case rejected a repeated owner
+before discovery.
+
+### Check pinned worker skills in the outgoing model request
+
+The current TypeScript selector loaded email despite a saved persona
+list limited to calendar and debugging. It loaded both email and calendar
+for explicit pins and matched email automatically for an inbox request.
+The offline selector control passed with all eleven inputs unchanged
+(45a8608a-9bb3-4e29-a87c-ecedc90fcf06).
+
+The Rust binary fixture uses synthetic instructions for both bundled IDs
+and a loopback model. An unrestricted worker provides a positive control
+for both instructions. This compares explicit pins only. Native preflight
+still flags worker skills, team handoff authority and persona agent tools
+(a5bdd3e7-a492-4f63-a0df-4fc8a07dbaaf). The changed selector behavior
+precludes a simple update of the stored reference hash.
+
+The matched control used the same two synthetic skill files, saved agent
+lists, pins and follow-up text as the Rust test. Both TypeScript blocks
+contained calendar and email (0bbdb619-579b-4917-a99e-d0bd2562c571).
+The start route passes that block to the provider through workerTurn.
+This measured the selector and inspected the route in source. It did
+not run a TypeScript provider.
+
+In worker_pins_preserve_saved_persona_scope the restricted model request
+contained only the calendar marker. The unrestricted request contained
+both. The saved model and display metadata regression also passed
+(d511e188-7368-4258-bbf1-18cd8760ddfa). The frozen route, skill selector
+and test matched the checkout. Strict OpenSpec validation passed
+(532b5222-aafb-4c23-bec8-86136b4162f1).
+
+Matrix generation, freshness, inventory and review checks passed
+(329d734b-9ad8-43fb-b0f6-c86284d32ce9). The count remains 34 of 1,298
+with 753 public mappings, two private exclusions and one open candidate.
+No new route credit was applied. Strict contract coverage separately
+reported stale inventory, two invalid persona case references and
+3,759 pending requirements (ec44618a-74ea-4f76-a046-aacaadb4452e).
+
+### Stored agent diagnostics on profile reads
+
+The offline TypeScript service returned the stored task count of 99,
+stale live state and embedded history in its list. Its separate history
+lookup respected ownership and returned the newest ten checks
+(a1bcdc96-cd64-4f6e-8b26-c3c59ae26f8e). Rust now removes all three
+runtime fields from stored profiles on service reads without rewriting
+the saved JSON. The HTTP handler has its own decoder, so this comparison
+earns no HTTP credit.
+
+The first run included a real startup outcome in the ten newest checks.
+Seeding after both startup outcomes kept the exact ordering assertion.
+Both offline tests passed, including authenticated histories for two
+owners and the migration regression (d8cd9140-d25d-45ec-b9e4-c95681cd613d).
+The frozen service, route and fixture matched the checkout
+(422099c8-5172-4c80-8057-417054ad3bc1).
+
+Native preflight flagged changed team handoff authority, worker skills
+and persona tool references (0f244b26-7bd2-45a4-8aed-f99701f1b70f).
+Strict contract coverage separately failed on stale inventory
+(6f83dc3b-a064-459e-9736-6677df4a4e84). Migration remains blocked.
+
+A separate authenticated Fastify replay returned the stored history
+marker 99 for both accounts (f3014028-f57f-477a-a6bf-eee0489cbee2).
+The Rust HTTP fixture returned checks 11 through 2 for each account.
+The history test is outside the GET /api/persona-agents evidence mapping,
+so this comparison receives no new credit. Strict OpenSpec validation
+passed separately (5d04cad6-192e-4a75-b396-64616acde986).
+
+The matrix refresh and check retained 753 public mappings, both private
+exclusions and one open candidate (45542d6b-373a-4cf2-805e-6c94e8ce45e9).
+The review audit failed on seven changed application.rs fingerprints.
+The regenerated matrix counts 27 of 1,298 squares as green.
+
+### Recheck seven comparisons after runtime wiring changed
+
+Six isolated Rust cases passed on the same frozen inputs
+(e43679db-5361-4e86-8d50-44c4a9612117). The cases include both private
+event exclusions. Neither exclusion gives broadcast credit.
+
+Five changed files invalidated the earlier activity control manifest.
+The new network-disabled runs used fresh manifests under
+`.jait/artifacts/gateway-rust/runtime-recheck-OboXzXum/`.
+
+- TypeScript sent two activity events to the owner and one to the member.
+  The outsider and revoked member received none. The reconnect snapshot
+  included the internal question (0b2d72b0-5f60-48ce-bc40-4e6a27b53a95).
+  Rust sent one event per eligible client.
+- TypeScript selected both shutdown markers for recovery and excluded both
+  from replay. Rust recovered only the matching turn. TypeScript loaded
+  the last saved owner, while Rust rejected the conflicting ownership
+  before discovery (b2ec8d53-81a7-4052-90ff-9ca0fbc2df25).
+- TypeScript accepted a refusal as a replacement result and checkpoint,
+  and stored embedded NULs in results, checkpoints and peer questions
+  (acacd877-86d7-4bb4-879f-137ac557e76b). Rust preserved the previous
+  result and checkpoint and scheduled a retry.
+
+The isolated Rust reconnect test kept the internal question out of the
+owner's snapshot (bb891f3a-75cf-4124-9c1a-40e87762f359). Its source
+manifest matched the six-case batch. All seven comparisons matched the
+checkout and the offline controls (645d04ef-fe5a-42d5-b525-a8084b5a457d).
+Only the runtime fingerprints and Rust execution references changed.
+
+Matrix regeneration, the consistency check and the review audit passed
+(653d0aa2-cf31-4050-b0aa-fd8a16e1daef). This restores 34 of 1,298 green
+squares with 753 public mappings, two private exclusions and one open
+candidate. Native preflight still flags three changed references
+(9c6a9373-42e1-4cf8-aa36-c5e6a1511ea1). Contract coverage separately
+reports 3,759 pending requirements (c4e52597-47dc-472e-ae14-83911d393573).
+Migration remains blocked.
+
+### Live check history on the authenticated agent list
+
+The mapped GET /api/persona-agents regression now seeds twelve owner checks,
+a newer check from another account and stale profile history. Rust returned
+checks 11 through 2 in order. The other account saw no profile
+(77fbbd00-f3fe-43b4-a5fd-ce403e6176f3). The offline TypeScript route returned
+the saved entry 99 even though its history query returned checks 11 through 2
+(c774b0f4-f78b-4056-92ad-ed5e958dc494). Both routes hid the profile from
+the other account. Only the history difference earns credit.
+
+The six reviewed files matched the frozen manifest and the checkout.
+Generation and consistency passed, but the audit flagged a changed team
+message service (9ff2d086-da58-4205-b855-0470b57d26f1). The agent list
+gained one square and team delivery lost one, leaving 34 of 1,298 green.
+
+The inventory check still fails on tool.approval-required
+(f7aef492-560b-499f-9a0e-8256e1aabfab). There are 753 public mappings
+and two private exclusions. Native preflight flagged three changed references
+(bf56c990-e81d-48b7-b90b-477f03bc9900). Separate contract coverage failed
+with stale inventory, unsupported parity claims and 3,759 pending requirements
+(0feffb1a-3567-4ff4-b991-2b0969bcfaed). Migration remains blocked.
+
+### Recheck of private team replies
+
+The offline Rust binary rejected the embedded NUL and cancelled the response
+after the saved persona changed (9cc71839-6698-45d1-9547-a6d93f79c0cf).
+The offline TypeScript controls saved both replies. The matching matrix-local
+report, case log and all 17 reviewed files passed verification
+(11b00cda-96e3-404d-89cd-9642439c009f). Only the team service fingerprint
+and the supporting execution changed in the review. Public manual writes
+remain disabled.
+
+Generation, consistency and the review audit passed with 35 of 1,298 green
+(1e5346d3-5a10-44f5-9ab1-72c295e9acac). The 753 public mappings and two
+private exclusions are unchanged. The raw approval event remains open.
+
+### Staged UTCP approval during an active chat transfer
+
+Four offline binary cases passed against unchanged inputs
+(cc270890-2197-46b3-bb5c-bd4948b0ad3a). One-time consent did not expose
+the public manual writer. Duplicate ownership stopped discovery. The
+shutdown and worker-change checks kept both private events off the socket.
+The TypeScript entry check alone cannot establish behavior at commit time
+(99eb9a9f-1a45-4449-a1d8-13b101d3e52c). No new comparison earns credit.
+
+The live scan counted 464 client calls against 466 recorded. All inventory
+rows matched (48abd4ae-dc61-41ea-803f-f84035adf415). The protected mapping
+check still fails at 755 of 756 because tool.approval-required lacks a
+standalone mapping (c0c0b974-d7dc-4220-897c-ffb7f9acf778). Native preflight
+flagged three changed references (e7186654-cd30-4218-b037-0a36f5125f7e).
+Contract coverage failed separately with 3,759 requirements pending
+(c19e8e8a-1faa-4bbe-b520-33d72f682127). Migration remains blocked.
+
+The batch could not identify its executable. The direct warm runner passed
+all ten staged consent tests (b298e4fb-3978-424f-9413-6af6c058205e).
+After the active chat moved to another user, validation rejected the
+approved candidate under the lock even though gateway ownership was
+unchanged. The lock was released and the saved bytes matched. Matrix
+generation, consistency and review checks passed at 35 of 1,298 green
+(64223755-5c65-4645-aaed-04bda63f1c89).
+
+### Prevent caching of GitHub App connection lists
+
+The offline TypeScript replay (0fbd4579-33b2-453b-8a42-479c0591056b)
+rejected anonymous access and omitted Cache-Control on both successful
+owner lists. Rust sent no-store before and after registration, preserving
+the configured count and agent identity. Both isolated binary cases passed
+(a02a0e70-1dac-452e-925e-94a53eef4089). All five reviewed files matched
+the frozen snapshot, including both TypeScript replay inputs.
+
+Native preflight flagged three changed references
+(a2d313a2-3a3f-4be9-8dd6-3a3b580ed21a). Strict contract coverage separately
+rejected stale inventory and unsupported parity claims
+(5aaebf1b-2208-460a-bf86-0fd4aff683cf). Migration remains blocked.
+
+The separate agent-history rerun passed (19ddc11d-310a-43d1-9c3d-e8cd31ccbffb).
+All six files matched the snapshot. Only the test file had changed since
+the earlier comparison. Matrix generation, consistency and review checks
+passed at 36 of 1,298 green (06ed46b1-d53e-4aea-b9e6-1506ef4e4dfc).
+Both private exclusions remain in place. The standalone approval event
+still lacks a mapping.
+
+### Prevent caching of GitHub App intake reads
+
+The offline TypeScript replay (6488a91b-e3d3-41e6-9df4-31967e54d617)
+denied anonymous and cross-owner reads but omitted Cache-Control on
+both empty and populated owner responses. Rust sent no-store in both
+states, preserved the rules and delivery decision, and returned 404
+to a different owner. Both offline GitHub cases passed in
+47ec57f1-acbf-4fa0-98b1-a65a7f5ef8fa. All five reviewed files matched
+the frozen run, including the unchanged TypeScript replay inputs.
+The same run reverified the connection list after the shared edits.
+
+Native preflight flagged team handoff authority and persona agent tools
+(50fbf870-b076-457c-95dc-8f1c0812c652). Strict contract coverage separately
+rejected stale inventory and unsupported claims
+(04352073-c595-4f15-8e10-4413b8f6b275). Migration remains blocked.
+
+Matrix generation, consistency and review checks passed at 37 of 1,298
+green (524daf07-ef54-4481-bd52-bc2e7802bec2). Both private exclusions
+remain intact. The standalone approval event remains unmapped.
+
+### Prevent caching of GitHub App ownership denials
+
+Rust now sends no-store when another owner requests GitHub App details
+or intake. Both routes preserve the 404 and exact agent_not_found body.
+The detail tests also verify no-store and the webhook secret availability
+flag before and after configuration. The offline TypeScript detail replay
+(a280ac96-8909-4144-b998-3c33dd4194c8) omitted Cache-Control in both
+owner states and on the cross-owner 404.
+
+Both isolated cases passed (cf94a7dc-71ad-4608-ae6e-246b01d0d5c9).
+All five files matched the frozen run. The same cases reverified list
+and intake against unchanged TypeScript inputs.
+
+Native preflight flagged team handoff authority and persona agent tools
+(db191dc2-81b9-41ad-8331-e1c49a875fe8). Strict coverage separately failed
+on stale inventory and unsupported claims (369171f4-b58c-458d-9853-1ec658690ddd).
+Migration remains blocked. Public manual writes remain disabled.
+
+Matrix generation, consistency and review checks passed at 38 of 1,298
+green (676b6e62-fe88-42c2-b07e-065772809544). Both private exclusions
+remain intact. The standalone approval event remains unmapped.
+
+### Protect GitHub App setup state from caching
+
+Rust sends no-store on successful setup. The owner used the returned
+state in the mock callback and received the expected redirect. Anonymous,
+cross-owner and blank-name requests returned 401, 404 and 400 respectively
+without a manifest or state. The offline TypeScript replay returned state
+without a cache directive and rejected the same three requests before
+calling setup (11ddf8bf-5c0e-4eb7-8e37-106e0a63c219).
+
+Both isolated cases passed (7fcc3a00-51a4-45ba-ba1c-f0a23ec6b0f0).
+All five reviewed files matched the frozen run. The list, intake and
+detail assertions passed again against unchanged TypeScript inputs.
+
+Native preflight matched all 540 entries (2e0dfc06-01fb-46b5-b580-310302bc6c2a).
+Strict contract coverage separately failed on stale inventory and unsupported
+parity claims (b4045a57-61f0-4388-9c1c-73aed0f6888b). Migration remains
+blocked and public manual writes remain disabled.
+
+Generation, consistency and review checks passed at 39 of 1,298 green
+(370130a7-bda8-49f1-8d7a-76da5d04753b). The matrix retains 753 public
+mappings and both private exclusions. One interface remains open.
+
+### Stop session replay before malformed provider approvals
+
+The offline TypeScript replay loop emitted raw payloads for missing,
+numeric and whitespace-only request IDs (4e4c98dc-1baf-4ceb-8383-6d75afd253f5).
+The Rust HTTP stream delivered the preceding valid approval at cursor 1,
+then only replay_required. A different owner received 404 without fixture
+data. The isolated session test passed (e576a253-5f85-43e1-909e-e75ab8ed7fbb).
+All four reviewed files matched the frozen run. This comparison covers
+GET /api/sessions/:sessionId/events only. The standalone socket event
+remains open.
+
+Native preflight matched all 540 entries (eb17935a-2bf4-4381-9e77-df8fae7dc0de).
+Contract coverage separately failed on stale inventory and unsupported
+claims (40d1f7bf-f154-4be7-a54d-2c10635deefd). Migration remains blocked.
+Public manual writes remain disabled.
+
+After restoring the frozen documentation to its manifest, the checkout
+matrix and review audit passed (e5cea620-9d35-4653-81cb-7c326a1b169a).
+The matrix has 40 of 1,298 green squares, 753 public mappings and both
+private exclusions. Only the HTTP session stream gained credit.
+
+### Recheck the execution node after manual consent
+
+The isolated public binary denied utcp.add_manual after one-time owner
+approval, preserved the saved bytes and made no discovery connection
+(4905b5d4-88e6-4395-9a8b-50fcf5a2b907). The offline TypeScript entry
+guard checks the caller before queuing the write (e8d686ba-3339-4c49-b741-e492fc61056c).
+That inspection alone cannot establish comparative behavior during a
+node change. Public writes stay disabled.
+
+The batch failed to identify a unique library executable
+(bf3116b0-d5e1-4193-bbf9-b7f711eeb4ef). The warm runner then stopped
+at a SQLite count decoding error in the skill review fixture
+(a258f9b0-2bde-4eda-a76d-0e53b3a48897). Neither attempt ran staged tests.
+
+Native preflight matched 540 entries (41999fcc-98fc-41d9-aa4e-60f9557507f3).
+Contract coverage failed separately on stale inventory and unsupported
+claims (47b3708a-458e-4bad-b6ad-e89ca89c5243). Migration remains blocked.
+Inventory passed (25ab8bfc-59ba-4f56-9ceb-fccba43c625b). Regeneration,
+consistency and review checks passed (13178c97-e642-4c13-bf75-227dbd31b312)
+with 753 public mappings, both private exclusions and one open interface.
+The matrix remains at 40 of 1,298 green.
+
+The skill review fixture now reads SQLite’s count as `i64` and still
+requires zero proposals. The offline warm run (32c09242-92e8-4058-ae0c-075fb3621c89)
+passed the skill review and all eleven staged manual tests. Both remote
+node settings blocked admission after the lock wait. The local control
+passed. Public writes remain disabled and no square gained credit.
+
+### Protect GitHub App callback redirects from caching
+
+Rust now sends `Cache-Control: no-store` on all three tested redirects.
+The offline TypeScript replay (9cb2e7e9-2c62-43a6-9593-1c8087c71a97)
+returned the same 302 destinations without a cache directive. Both skipped
+the exchange for invalid state and missing code and exchanged once for
+a valid manifest. Invalid state disclosed no agent identifier.
+
+Strict OpenSpec validation passed (bbe2196e-e005-4f06-a316-392c07099c2e).
+The three isolated cases passed (ef7a0639-4133-4e19-9368-05ec6208f9b3).
+The five GitHub files and 17 team files matched the frozen batch
+`matrix-batch-txaedlyq`. Four GitHub reviews retained their evidence.
+The team test again rejected embedded NULs and cancelled replies after
+a persona change. The unchanged TypeScript controls saved both replies.
+
+Generation, consistency and review checks passed
+(756d0e8e-6c13-4e8d-b16e-44917cf85d2f). The restored team review and new
+callback comparison bring the matrix to 41 of 1,298 green. There are 753
+public mappings and two private exclusions. The standalone socket event
+`tool.approval-required` remains unverified.
+
+Native preflight matched 540 entries (757e2afe-ceba-4ae0-9d04-3d000e7f636d).
+Contract coverage failed separately on stale inventory and unsupported claims
+(38178568-2204-4246-b324-f6ad8e6312d2). Migration remains blocked.
+Public manual writes remain disabled.
+
+### Require fresh consent after cancelling a manual addition
+
+The staged Rust test now retries the same manual after cancellation
+during a lock wait. It checks that the new request has a different ID,
+rejects the old approval and stays pending until the owner decides again.
+All 11 staged tests passed (35551645-4103-459c-b73a-6ab44e09236f).
+The offline TypeScript control also required a fresh decision
+(03ea1068-ef08-4156-93d1-dc002887e878). This earns no advantage credit.
+
+Native preflight passed (241d28d4-b0c4-4235-9b5c-78d05f093c25).
+Inventory still reports one socket event without a directional reference
+(d69684a3-a68f-4998-8b89-bc221624c96d). Contract coverage failed separately
+on stale source records and invalid parity claims
+(d7c4b3e1-d81a-4964-8ac8-81fef1b011eb). Migration remains blocked.
+
+The isolated binary denied public writes even after one-time owner
+approval (69f4a597-d1df-4570-99a6-1ba811e2d1d3). Generation, consistency
+and review checks passed (4aa8aa30-9b9c-4803-8afd-bb308e627624).
+All 1,298 squares remain, with 41 green and no stale reviews. The 753
+public mappings and two private exclusions remain separate.
+
+### Stop incomplete approvals in both replay streams
+
+Rust now requires a nonblank tool name and an arguments field alongside
+the request ID. Explicit null arguments remain valid. The isolated binary
+delivered the valid first row, requested replay without advancing past it
+and withheld both the malformed approval and the later token. A different
+owner received 404 on both routes (d7cdc0ff-143e-4d6d-bcb6-0982ae7d7e26).
+
+All six review files matched the frozen inputs. The offline TypeScript
+projections emitted all three rows for each of seven malformed approvals
+on both routes (062614b8-473c-49f5-8b8b-2ea033abcfca). This renews the
+events review and adds a trajectory stream advantage.
+
+Native preflight passed (4ac95eda-968c-46b6-9140-cae9ab2997e2).
+Inventory passed with one socket mapping open
+(da09fd86-51e7-48df-9548-3423284bd062). Separate contract coverage failed
+on stale source records and unsupported parity claims
+(fca1428e-02ee-4fbc-965f-b4d7426718e8). Migration remains blocked.
+Public manual writes remain disabled.
+
+### Reject malformed manual ownership after waiting for the commit lock
+
+The staged Rust check rejected missing, null, blank and numeric owner IDs
+for both additions and replacements after one-time approval. The unchanged
+owner control remained eligible. The file stayed byte-for-byte unchanged
+in every case. All 11 owner consent tests passed
+(601100e3-6dba-483a-a696-c93d8b0533f0).
+
+With discovery stubbed offline, the TypeScript handler replaced the target
+in all eight cases and retained the unrelated row
+(296db1a4-d3c6-4568-916b-5d18559061e2). This comparison covers staged
+validation only. Public writes remain disabled and earn no green credit.
+
+Native preflight passed (8d005790-75a0-4ef4-aec2-427ada6e13b4).
+Inventory passed with one missing socket mapping
+(467f2ce4-63c4-4c39-a7a0-990b5df9921d). Separate contract coverage failed
+on stale source records and unsupported parity claims
+(33aa6bc4-28c8-41ed-a1f8-34419cc85dc8). Migration remains blocked.
+
+The isolated binary denied public addition after owner approval, with
+no discovery connection or file change (61c91851-2cba-4ceb-9a15-3026ffc4a10a).
+Matrix regeneration, consistency and review checks passed at 42 of 1,298
+green with 753 public mappings and both private exclusions intact
+(e6264878-5791-4412-81df-34a498ff5c7c).
+
+### Check browser approval fields before advancing either replay cursor
+
+The isolated binary preserved the original call ID and explicit null
+arguments. Both HTTP streams stopped after the valid row and requested
+replay for ten malformed browser approvals and seven provider variants.
+Neither the invalid row nor the later token escaped. Another owner received
+404 on both routes (c7c3a4ee-4c15-4861-ae17-2be7cd1758ca).
+
+The offline TypeScript projections forwarded the malformed browser rows
+(11296473-09eb-4423-b362-c43f1b76d484). Both existing reviews matched the
+tested snapshot. This extends their evidence without adding credit or
+enabling public manual writes.
+
+Native preflight passed (da9fa26b-2ab2-4bc5-ab97-70dcfdbe0c53).
+Inventory passed with one missing socket mapping
+(6d2c836d-d9b9-481a-b606-3d60fb28b3fb). Separate contract coverage failed
+on stale source records and unsupported parity claims
+(25fd9126-95b0-4714-8b1e-dd91ce7f4054). Migration remains blocked.
+
+The same frozen source passed all four cases affected by the thread route
+change (afd3e460-50c6-45ec-a810-9b87a450b4f4). These cover a late Stop reply,
+subscription error headers, webhook identifiers and owner check history.
+The retained TypeScript controls matched their manifests
+(245fd62f-8c6a-446b-9b3f-08dc09db4bdb). The separate responsibility runner
+review kept its original evidence.
+
+Matrix generation, consistency, review and whitespace checks passed
+(17cc4057-a057-4f99-b79e-63545787b112). All 42 of 1,298 green squares
+remain current. The matrix retains 753 public mappings and both private
+exclusions. One socket candidate remains open.
+
+### Prevent caching of owner stream errors
+
+Rust now sends `Cache-Control: no-store` on stream errors. The isolated binary
+returned 401 without authentication and 404 for foreign and missing sessions.
+The owner's successful stream kept its cache policy and delivered a snapshot
+followed by `done` (b7bb35bc-428e-4d60-88cc-666ce565e40e, matrix-batch-mtq1k59v).
+The offline Fastify comparison used the TypeScript route prefix with stubbed
+authentication and an empty owner lookup. Both 404 responses omitted the
+header (040a43dc-ad9d-4354-be65-b31871b0e105,
+`.jait/artifacts/gateway-rust/owner-stream-cache-KhtStnym/`).
+
+Strict OpenSpec validation and native preflight passed. Inventory passed
+(5510ea21-3f96-48a3-8db5-e87fad0f09fb). Separate contract coverage failed
+on stale source records and unsupported parity claims
+(aa743384-92b5-4d52-ab62-17589bfc76ff). Both replay reviews matched the
+new batch. Matrix generation, consistency and review checks passed
+(498d939e-27d1-4077-b461-9ed4090d202b). The stream review raised the count
+to 43 of 1,298 green. The 753 public mappings and both private exclusions
+remain intact. One socket candidate remains open. Manual writes stay disabled.
+
+### Prevent storage of the last active session
+
+The isolated Rust gateway returned 200 and `Cache-Control: private, no-store`
+for both the owner's session and a second account's null result. The offline
+TypeScript handler returned the same bodies without a cache directive
+(907f2ec6-847b-4322-9703-529e593628cb, last-active-cache-zFbHxSHv).
+
+All 11 isolated binary cases passed with stable inputs
+(0c2732fc-6679-43cc-848a-7e0068f2d819, matrix-batch-16ia0qhx). The tested
+files matched the 13 affected reviews after checking the route and fixture
+changes. Both offline team-room controls reproduced delivery with an embedded
+NUL or a previous persona after a startup dependency changed. Neither made a
+background fetch (6418f832-23e5-4c20-a782-0cd6ce221d93, team-room-cache-zF6T60Eu).
+
+Strict OpenSpec validation, formatting, native preflight
+(c4dd10af-355e-419c-a409-4ee6866eccd8) and inventory
+(270790f2-c62b-4d13-9330-09022f5bac68) passed. Separate contract coverage
+failed on stale sources and unsupported parity claims
+(33ef2109-0ac3-4c26-989b-f42d127f0b27). Manual writes remain disabled.
+
+Generation, consistency and review checks passed with 44 of 1,298 green
+(7a853f93-9fe1-44d8-8189-0fcf0cf83b7a). The HTML marks GET /api/sessions/last-active
+green. Both private events remain excluded and one socket mapping is open.
+
+### Prevent storage of active session lists
+
+GET /api/sessions/streaming now sends Cache-Control private, no-store after
+filtering active sessions by owner. The offline TypeScript handler returned
+the expected populated and empty lists without a cache directive. Both
+reference hashes matched (streaming-cache-1JSmzG8q,
+32da93a5-6a6c-4b8d-844c-656ee1a679fd).
+
+The mapped empty-list test and the two-account active-to-idle test passed.
+Six of seven cases passed in 5d323cb5-56e3-4ea4-a805-5bde4e433f02. The
+fresh-chat fixture stopped at registration because its second account lacked
+an invitation. A separate cancellation regression still timed out after eight
+seconds with an empty queue and a failed session
+(35cc38f4-0c94-4450-bb68-6e702e3d8224). Neither failure earns credit.
+
+Native preflight passed (ac416b8f-1bbf-4e61-aed3-baf2740b86e6). Inventory
+passed with one socket mapping open (ffa433d2-3a35-4ea1-803c-d79fee81b880).
+Separate contract coverage failed on stale sources and unsupported claims
+(6c80c5a1-ab17-4fbf-bd06-f7d358e655e9). Manual writes remain disabled.
+
+The corrected fixture first verifies that uninvited registration fails,
+then accepts an invitation and confirms the other account gets 404 when
+searching the fresh chat. All seven offline cases passed
+(105f7646-56ef-4fc9-94f6-1dec1bec99d9). After the consent assertions
+changed, all three affected cases passed again with unchanged inputs
+(1671b8ef-2f12-480b-b5b6-04347bf9a371). This includes the mapped session
+test and streaming_lists_are_private_during_and_after_a_turn. Four existing
+reviews and the new streaming comparison matched their frozen files.
+The review check found no stale inputs (54cf49b9-638b-4447-a642-153478317716).
+The separate queued delivery failure remains unresolved.
+
+Matrix generation and check passed (907fa568-c0b3-4cc5-9d0f-e093030731fc).
+Streaming privacy brings the total to 45 of 1,298 green. The 753 public
+mappings and two private exclusions leave tool.approval-required open.
+
+The timeout diagnostic kept the eight-second deadline and reported only
+the failure category. After cancellation the queue emptied, the turn
+failed in storage and the provider received no request
+(3c5fc9f5-4831-4338-8a3f-4457af6217a1). The category alone cannot
+distinguish authority, capacity and append failures.
+
+The independent offline streaming and ownership cases passed with
+unchanged inputs (c90eeadf-8ff8-44a0-9e72-fba75a2737a0). All five
+review files matched the run. The offline TypeScript control still
+showed no Cache-Control for either account. Review, inventory, matrix
+generation and check passed (66b7f01f-448f-4ef7-9e41-48dfb862ab8f).
+The count stays at 45 of 1,298 with both private exclusions intact.
+Native preflight matched all 540 paths. Queue delivery remains open.
+
+### Prevent storage of unread session counts
+
+The Rust handler now sends `Cache-Control: private, no-store` on successful
+unread-count responses. The isolated binary returned zero, then one after
+new activity, zero for the other account and zero after the owner viewed
+the session. The offline Fastify control using the TypeScript handler
+returned the expected counts without Cache-Control for either account
+(`unread-cache-hNJDUsyT`). The original composed test remains mapped.
+
+All eight offline cases passed with unchanged inputs
+(42f7bf7c-7644-4a50-acc4-56c5196c9b19). Nine existing reviews matched
+the tested files. The search tie-break regression passed separately for
+both indexes (d854d604-46ca-4491-b6fd-7ad4fc82fd1b). Strict OpenSpec
+validation passed. Native preflight matched all 540 paths
+(ecd5f188-ad9c-42c7-9ac7-b608e0467a50). Separate contract coverage failed
+on stale TypeScript inventory (52914194-4a66-44be-b7eb-1801c690134c).
+Queued delivery after cancellation and one socket mapping remain open.
+Public manual writes remain disabled.
+
+Review fingerprints, regenerated inventory and matrix checks passed
+(046057e2-ee16-459a-876a-7b31c176869a). Unread-count privacy brings the
+matrix to 46 of 1,298 green. The 755 mapped interfaces include 753 public
+mappings and two private exclusions, `chat.shutdown` and
+`resource.worker-changed`. Neither receives broadcast credit.
+
+### Diagnose queued requests that fail during storage
+
+The first append of a queued request now classifies local failures with fixed
+labels. The public persistence error and transaction guards are unchanged.
+Strict OpenSpec validation and the installed formatter passed. Nightly
+rustfmt was unavailable.
+
+An offline probe of the dispatch block in TypeScript routes/chat.ts used
+a stubbed request and queue store. A throw, 409 and 500 restored the item
+in order and cleared the consumed marker. A 200 kept the marker. This
+does not establish that a successful response means a durable first event.
+See .jait/artifacts/gateway-rust/queued-append-eBGXD6Aw/reference.cjs
+and execution f6770370-66ef-4124-a6f5-8435d6776329. No advantage claimed.
+
+Native preflight passed all 540 entries (5115d5de-e1b9-470a-89df-ab1b4975920f).
+Separate contract coverage failed on stale TypeScript inventory
+(d6c13d4d-c58f-4af2-a60c-42dee2832c6b). Public manual writes stay disabled.
+
+The isolated queue regression failed at its unchanged eight-second deadline
+with zero queued items and category unknown. Streaming privacy passed in
+the same execution (50debce5-8b25-4c18-88ae-67e97ff725d0). The review
+and matrix audit passed at 46/1,298 with 753 public mappings, two private
+exclusions and one open interface (36002a42-7072-419d-be43-2b09fade6b6f).
+The database worker wraps operation errors. A successful stream response
+can precede the request commit, so the status check alone cannot establish
+durable delivery. Recovery behavior is unchanged.
+
+With wrapped error handling, the isolated cancellation test still timed out
+with category unknown. Streaming privacy passed in the same run
+(6bfd0e03-b805-4488-9fa3-749b2d5cf9b3). The isolated library helper rejected
+the executable layout before testing (f281e287-a1b6-4d0c-85de-4b9472c19606).
+The matrix audit retained 46 of 1,298 green and both private exclusions
+(12e50402-ed0f-467a-9273-6c3c350bced1). Native preflight passed all 540
+entries (56aa0a9b-ae6d-40dd-8f15-50f70e42c661). Separate contract coverage
+still failed on stale inventory (00e49828-a588-4f9d-bc8e-12c0e72d3e28).
+The offline TypeScript dispatch control reproduced the four recorded outcomes.
+No comparative credit or migration readiness follows from these checks.
+
+### Keep undelivered steering receipts out of transcripts
+
+Both transcript readers now skip a steering.undelivered receipt only when
+its sole additional field is a nonblank string queuedMessageId. The owner
+can replay the receipt. Extra fields and invalid identifiers still stop
+projection. The next queued request reached the provider after cancellation
+within the original eight-second deadline. Streaming privacy also passed
+in the isolated binary (b0c98607-021a-48ad-a620-dfb21549d7df).
+All 1,050 frozen Rust source and test inputs matched the checkout (5cc3144f).
+Five library tests passed, including owner replay, malformed receipts and
+fixed diagnostics for wrapped errors (c79df885-e050-4ab9-b121-7d05b18be2f0).
+
+The offline TypeScript controller retained an unacknowledged item after
+deregistration and cleared a consumed item. The control checks controller
+state only (queued-append-eBGXD6Aw/steering-reference.log, hashes 5cc3144f).
+It cannot establish end-to-end delivery or loss. No new credit.
+
+Review and inventory checks passed (55e1df8a). Regeneration and audit
+(f945a8a0) retained 46 of 1,298 green, 753 public mappings and two private
+exclusions. The approval socket candidate remains open. Native preflight
+passed 540 entries. Separate contract coverage failed on stale TypeScript
+inventory (992462c3). Manual writes remain disabled.
+
+### Isolate supervised approvals
+
+The owner received a correlated chat approval and consent event. The
+foreign socket stayed isolated. The approval and session regressions
+passed (acb1665a-f211-4187-ae67-f9a6b7e65f56). All 1,050 Rust inputs
+matched the checkout (c8a1d487). The isolated TypeScript control translated
+the request for chat and declined it for a saved agent. Neither establishes
+a standalone approval broadcast. Leave that mapping open.
+
+Strict validation passed (fbf88016). The reference hashes, refreshed
+stream review and regenerated matrix passed verification (12cd74e7).
+46 of 1,298 remain green with 753 public mappings and two private
+exclusions. Native preflight passed 540 entries (6ffb1b9b). Separate
+contract coverage failed on stale inventory and invalid claims (7a148469).
+Manual writes remain disabled.
+
+### Protect pending consent lists from caching
+
+Rust sends `Cache-Control: private, no-store` on successful pending lists.
+Only the owner saw the pending ID and both accounts saw empty lists after
+approval. The extracted TypeScript handler with fixture authorization
+returned the expected lists without this header (2b9f2cee).
+
+Strict validation passed (80424953). Four isolated binary cases passed
+(4a11a27e-552e-43cc-bb0b-ae75f1a6266d). The reference and 1,050 Rust
+inputs matched (9cec0a6d). Focused formatting passed (01e6c9fa). Whole-file
+formatting flagged an unrelated existing difference in binary_thread_turns.rs.
+The review, inventory and matrix checks passed (f5f771f1). Pending lists
+bring the total to 47 of 1,298 green. The 753 public mappings and two
+private exclusions leave one socket candidate open.
+
+Native preflight passed all 540 entries (0d7c3db4). Separate contract
+coverage failed on stale inventory and invalid parity claims (fe76d834).
+Manual writes remain disabled.
+
+### Preserve the approved manual operation during a lock wait
+
+The staged Rust regression now checks that an identical insertion,
+deletion or duplicate under the same owner invalidates one-time approval.
+Unchanged creates and updates stay eligible. The stored bytes stay intact.
+The offline TypeScript handler accepted all four cache and disk fixtures
+and saved a single target (167ab8f7). This comparison covers the handler
+with a stub manager, not a live concurrent write.
+
+Strict OpenSpec validation passed (1862394f), as did 13 warm library
+tests (2491eace). The first binary run timed out on the build lock
+(465c083b). The isolated retry passed (9485e9a6) with writes still
+disabled after owner consent. All 1,050 frozen source and test files
+matched (6fdd3121). The checkout also contained an unrelated Obscura
+JavaScript file absent from the snapshot.
+
+Native preflight passed all 540 entries (ec6d0cb6). Separate contract
+coverage failed on stale inventory and invalid claims (9a914771).
+The review, inventory and matrix audit (bd13e6a1) retained 753 public
+mappings and two private exclusions with one socket mapping open.
+Staged validation earns no public credit. 47 of 1,298 remain green.
+
+### Protect consent counts from caching
+
+Rust sends `private, no-store` on successful count responses. The owner
+saw one request and the second account saw none. Both saw zero after
+resolution. The offline TypeScript count handler returned the same counts
+without a cache directive (count-cache-fNBxSUOB/reference.log).
+
+Strict OpenSpec validation passed (e5beb144). Five isolated binary cases
+passed in 554e41bd. The batch failed because the unqualified shutdown
+selector ran zero tests. The qualified shutdown test passed in c9b96e08
+with matching manifest, image, gateway and test binary hashes. Inventory
+verification (136589c4) retained the existing mappings and added the
+two-account count test.
+
+Native preflight passed all 540 entries. Separate contract coverage
+failed on stale inventory and invalid claims (6355a1db). The review and
+regenerated matrix checks passed (97be1e30) with 48 of 1,298 green,
+753 public mappings and two private exclusions. The standalone
+`tool.approval-required` socket mapping remains open. Manual writes
+remain disabled.
+
+### Keep saved tool approval lists out of caches
+
+Rust sends `private, no-store` on successful GETs of saved tool approvals.
+The second account saw no approvals and could not clear the owner's two.
+The offline TypeScript handler returned two and zero with no cache header
+using a stub approval store (b1bdfe46, approval-list-y06lm5SL). Strict
+OpenSpec validation passed in the same execution.
+
+Five isolated cases passed (a3bdc061), including pending list and count
+privacy, both private-event exclusions and disabled manual writes after
+one-time consent. All 1,050 frozen source and test files matched
+(3d1ef768). Inventory passed (839d90da). Native preflight passed all
+540 entries (fcc7fd57). Separate contract coverage failed on stale
+inventory and invalid claims (a09fe2d3).
+
+The review and regenerated matrix checks passed (52767ef1). There are
+49 of 1,298 green squares, 753 public mappings and two private exclusions.
+The standalone tool.approval-required socket mapping remains open.
+
+### Keep the active consent policy out of caches
+
+GET /api/consent/policy now sends Cache-Control: private, no-store on
+success. The offline TypeScript handler returned both permission sets
+without the header (46a66176, stub authentication, strict OpenSpec passed).
+The Rust binary rejected anonymous reads without policy fields. Both
+accounts saw the same policy with matching counts and mandatory consent
+for unknown tools.
+
+All five offline cases passed (005cd4b2), including both private-event
+exclusions and disabled manual writes after one-time consent. All 1,050
+frozen source and test files matched. Git ignores the additional local
+preview script obscura_click_guard.js. Inventory passed (399bef07) and
+native preflight passed all 540 entries (fc3bb908). Separate contract
+coverage still failed on stale inventory or invalid claims (59a97cf9).
+
+Rechecked pending lists, counts and saved approvals against the same
+build. Reviews and the regenerated matrix passed at 50 of 1,298 green,
+753 public mappings and two private exclusions. The standalone
+tool.approval-required socket mapping remains open.
+
+### Keep individual consent requests out of caches
+
+GET /api/consent/:id now sends Cache-Control: private, no-store on
+successful owner reads. The offline TypeScript handler returned the
+pending request without that header (50fd6c1b). The comparison used
+stub authentication and session ownership with the reference pending
+status check. Strict OpenSpec validation passed.
+
+The owner saw the correct request and session before approval. The Rust
+binary rejected anonymous access and hid the request from another user
+and from the owner after approval. All five offline cases passed
+(44a7679d), including both private exclusions and disabled manual writes
+after one-time consent. All 1,050 frozen source and test files matched.
+The initial inventory passed (cf514e77). Native preflight passed all
+540 entries. Separate contract coverage failed on stale inventory or
+invalid claims (97fd87d9).
+
+Inventory recheck cb9b605d added only the individual request test.
+The shared fixture also passed three stream cases (ba190bce). Rust
+kept foreign and missing stream responses out of caches. The unchanged
+TypeScript reference omitted Cache-Control on both denials.
+
+### Keep session approval status out of caches
+
+Rust sends Cache-Control: private, no-store on successful owner reads
+of GET /api/consent/pending/:sessionId/approve-all. The offline TypeScript
+handler with stubbed credentials and session storage omitted the header
+before approval, while enabled and after revocation (25379d8a). Rust
+returned the correct session and flag each time. Anonymous and foreign
+requests received 401 and 404 respectively without the flag.
+
+Strict OpenSpec validation passed (e9953c93). Five offline tests passed
+(8ba36948), including both private exclusions and disabled manual writes
+after one-time approval. All 1,050 frozen source and test files matched.
+Inventory passed (6f107d18) and native preflight passed all 540 entries.
+Stale inventory or invalid claims still block contract coverage (7e1ef554).
+The reviewed matrix passed at 52 of 1,298 green with 753 public mappings
+and two private exclusions. One socket mapping remains open.
+
+### Keep session pending requests out of caches
+
+Rust sends Cache-Control: private, no-store on successful owner reads
+of GET /api/consent/pending/:sessionId. The binary returned the pending
+request before approval and an empty list afterward. Anonymous and
+foreign callers received 401 and 404 without the request. The offline
+TypeScript handler omitted Cache-Control on both owner responses with
+worker mirroring disabled (e5a2162b).
+
+Strict OpenSpec validation passed (9ed4b2bf). All eight offline cases
+passed (e096af95), including three stream regressions, both private
+exclusions and disabled manual writes after one-time consent. All
+1,050 frozen source and test files matched. The checkout also contained
+a preview script outside that snapshot. Inventory retained the original
+session test and accepted the additional mapping (03c55452). Native
+preflight passed all 540 entries (14ea19ff). Stale inventory or invalid
+claims still block contract coverage (310df599). The review audit found
+no stale records (4af795b3).
+
+
+### Keep trust lists out of caches
+
+Rust sets Cache-Control: private, no-store on successful authenticated
+GET /api/trust/levels responses. The offline TypeScript route returned
+empty and populated lists without setting Cache-Control. The Rust fixture
+checks both authenticated accounts after a reset and rejects anonymous
+reads without disclosing the fixture.
+
+Both OpenSpec changes passed strict validation. The temporary chat
+build fixes retained the search arguments and decoded SQLite counts as
+signed integers. The restart test passed (e27d6dca). Native preflight
+passed all 540 entries (c31f8ac0). Stale inventory or invalid claims
+still block contract coverage (8ceaef9b). A new question-fork test
+changed the shared fixture during verification (66db4405). That run
+received no credit.
+
+Inventory passed (2ca4a1cf). Strict mapping reached 755 of 756
+(33e966e4). The standalone tool.approval-required socket event still
+lacks evidence. Both private exclusions rejected all six invalid
+claims (daffd432). The interrupted run d566d8c3 supplied no evidence.
+
+The next batch passed 14 cases but returned 503 on an explicit
+question fork (35344b51). The fixture cleared TMPDIR in a read-only
+container. The child now uses the existing disposable root outside
+the simulated project. Strict OpenSpec validation passed for this
+fixture change. All prior assertions and isolation settings remain.
+
+All 15 offline cases passed (4aef9f6d), including the explicit fork
+and the check that owner approval leaves manual writes disabled.
+All 18 affected reviews matched the tested Rust files. The checkout
+also had an extra preview script with no Rust reference found.
+Inventory retained every prior entry and both private exclusions
+(b72b99e5). POST /api/email/draft adds a second open mapping.
+
+### Verify draft review isolation
+
+The offline email binary rejected anonymous draft review without
+returning mailbox details. A foreign account and a missing account
+returned identical 404 errors. An owner request without a draft ID
+returned 400 before provider access (ab806789). Strict OpenSpec
+validation passed (dcd22c81). Inventory changed only the draft
+mapping (ab16159c). The web client references POST /api/email/draft
+but the TypeScript gateway has no matching handler in the inventory.
+This regression earns no comparative credit.
+
+Native preflight passed all 540 entries (e88788fd). Contract coverage
+failed on 27 changed references and two missing persona agent test
+identifiers (1493c593). The standalone tool.approval-required socket
+mapping remains open. Both private events remain excluded.
+
+### Keep individual trust levels out of caches
+
+Rust now returns Cache-Control: private, no-store on successful
+GET /api/trust/levels/:actionType responses. The offline TypeScript
+handler returned states with zero and three approvals without setting
+a cache header (0221e86f). The Rust binary checked the header before
+and after a reset with two authenticated accounts. An anonymous read
+returned 401 without action data or counts.
+
+Strict OpenSpec validation passed (f7ce82f2). All five isolated cases
+passed (8d65931d), including both private exclusions and disabled
+manual writes after one-time consent. The frozen Rust inputs matched
+all three affected reviews. Direct inventory verification passed
+(da236aa9) after an inconclusive wrapper result. Native preflight
+passed all 540 entries (2d457e4b). Contract coverage remains blocked
+by 27 changed references and two missing persona agent case IDs
+(3ac25b91). The standalone approval socket mapping remains open.
+
+### Keep secret metadata out of caches
+
+Rust now sends Cache-Control: private, no-store on successful GET /api/secrets
+responses. The offline TypeScript handler omitted it for empty, populated,
+type-filtered and other-account lists (32506c11). The Rust binary checked
+all four cases, rejected anonymous access and kept secret values out of
+the responses. Both private events stayed off the socket and one-time
+owner approval still left manual writes disabled (fc32b77f).
+
+Direct inventory verification passed (8e6b0466) after the first wrapper
+failed without a diagnostic. Native preflight passed all 540 entries
+(4e222aa0). Contract coverage failed on 27 changed references and two
+missing persona agent case IDs (9871d52a). The standalone approval
+socket mapping remains open.
+
+### Keep pending secret requests out of caches
+
+Rust sends Cache-Control: private, no-store on successful GET /api/secrets/requests
+responses. A terminal password prompt appeared in the owner's session-filtered
+list and another account saw an empty list. The offline TypeScript handler
+omitted Cache-Control in both cases (ed8e0722). All seven offline cases passed,
+including both private event exclusions and the manual write block after
+one-time approval (a1bfc50a).
+
+Inventory verification passed (91a130d2). The standalone approval socket
+mapping remains open. Native preflight passed all 540 entries (a4c3df63).
+Contract coverage still failed on 27 changed references and two missing
+persona agent case IDs (af18ad1f).
+
+### Preserve disabled UTCP manuals during replacement
+
+Rust rejects disabled or malformed enabled flags before requesting consent
+and checks the stored target again under the commit lock. Explicit true
+and omitted flags remain eligible for private staging. The offline TypeScript
+handler with in-memory storage and stubbed discovery re-enabled both a
+disabled manual and one disabled at lock acquisition (f3bd51e5).
+
+The isolated unit helper expected debug/deps but nightly Cargo used
+debug/build (ead0239a, f66565f8). All 13 staging tests passed in the
+documented exclusive Cargo mode (458a408a). Three isolated offline binary
+cases passed (6be03e2c), preserving both private exclusions and denying
+manual writes even after one-time approval. No public credit was added.
+
+Inventory passed (c4793bcb). Native preflight passed all 540 entries
+(0c6ae47a). Contract coverage failed on 27 changed references and two
+missing persona agent case IDs (73811b09). Matrix regeneration and
+verification preserved 57 of 1,299 green squares and 756 of 757 mappings
+(acfbfd17). The standalone tool.approval-required mapping remains open.
+
+### Keep authenticated session lists out of caches
+
+Rust sends `Cache-Control: private, no-store` on successful session lists.
+The isolated binary verified the owner's list, a one-item page with more
+results and a second account's empty list. The extracted TypeScript handler
+omitted the header for both accounts with and without a limit (f3a004cb).
+
+All nine offline cases passed against unchanged inputs (4a0d25d2), including
+both private event exclusions and the manual write block after consent.
+The run also refreshed the tests behind nine existing reviews.
+
+Inventory passed (363d9bce). Native preflight passed all 540 entries
+(4c9df967). Contract coverage failed on 27 changed references and two
+missing persona agent case IDs (10f9906e). The standalone approval socket
+mapping remains open.
+
+### Keep assistant profile details and misses out of caches
+
+Rust sends `Cache-Control: private, no-store` when the owner reads a saved
+assistant profile after restart. A foreign read and an owner read after
+deletion return the same protected 404 response. The extracted TypeScript
+handler omitted the directive in all three offline cases (36aec2f7).
+
+Four isolated binary cases passed (e9074f7f), including both private event
+exclusions and the manual write block after consent. Inventory passed
+(baec1be1) with the standalone approval socket mapping still open. Native
+preflight passed all 540 entries (02ec83d3). Contract coverage failed on
+27 changed references and two missing persona case IDs (a04971d2).
+
+### Keep assistant profile lists out of caches
+
+Rust sends `Cache-Control: private, no-store` on successful assistant profile
+lists. The regression checks an owner's saved system prompt after restart
+and another account's empty list. The extracted TypeScript handler omitted
+the header in both offline cases (68559b57).
+
+Six isolated binary cases passed (5eb8e331), including both private event
+exclusions, the manual write block after consent and the two service cases
+affected by a shared helper change. Inventory passed (bbc197c1) after adding
+the download fixture reference. The approval socket mapping remains open.
+Native preflight passed all 540 entries (7d472ec1). Contract coverage failed
+on 27 changed references and two missing persona case IDs (d683e65a).
+
+### Reject unsupported agent profile actions before storage
+
+The Rust management handler now accepts only the five documented actions.
+An invalid action could previously enter the update path with a saved ID and
+valid profile fields. In direct offline calls, the extracted TypeScript
+handler reached the mock save method for all six invalid inputs and the
+valid update control. Unauthenticated calls never touched storage (1e7fd1be).
+This comparison covers direct calls only. It does not establish that the
+registry accepts invalid actions or justify new public interface credit.
+
+Both Rust tests passed. Invalid actions made no storage calls and supported
+actions retained owner scope. Four isolated binary cases passed with unchanged
+inputs (7618426b), covering profile validation and cleanup, both private event
+exclusions and the disabled manual write path after consent. Inventory passed
+(b2787d65). The standalone approval socket mapping remains open.
+Native preflight passed all 540 entries (cf17ceea). Contract coverage failed
+on 27 changed references and two missing persona test IDs (90bacd00).
+
+### Keep message context snapshots out of caches
+
+Rust now applies the private history response helper to successful context
+reads, including null snapshots. The offline TypeScript handler with stubbed
+database rows omitted Cache-Control in both cases and returned 404 for another
+account (7c98d2b7). The transcript page itself already had cache protection.
+Inventory passed (4fb8e481). Native preflight passed all 540 entries (f8a576c9).
+Contract coverage failed on 27 changed references and two missing persona
+test IDs (bab5d54d). The standalone approval socket mapping remains open.
+
+Six isolated binary cases passed with unchanged inputs (8a6374ad). They
+covered message context, transcripts, session ownership, both private event
+exclusions and the disabled manual write path after consent. The session
+ownership case also refreshed the four reviews sharing the changed route.
+
+### Keep stored sub-agent output out of caches
+
+Rust now returns Cache-Control: private, no-store with a successful sub-agent
+read. The extracted TypeScript handler returned stored output without that
+header in an offline comparison with stubbed storage. A missing row and a
+different account both received 404 (486b2e47). The Rust change leaves the
+session owner check and the two database lookup keys intact.
+
+Inventory passed (e4524a68). The standalone approval socket mapping remains
+open. Native preflight passed all 540 entries (506b7367). Contract coverage
+failed on 27 changed references and two missing persona test IDs (1a57f38b).
+
+Six isolated binary cases passed with unchanged inputs (dc065efb). They
+verified the stored body and cache header, session ownership, transcript
+and context reads, both private event exclusions and the disabled manual
+write path after consent. Five existing reviews shared the tested files.
+
+### Keep shared session streams out of caches
+
+Rust adds private and no-store to the existing no-cache and no-transform
+directives for successful shared streams. The offline TypeScript header
+writer returned only no-cache and no-transform for an authorized member.
+The denied request returned 404 before opening the stream (1e41dfb4).
+
+Inventory passed with 754 mappings (2fc27210). One socket mapping remains
+open. Native preflight passed all 540 entries (3cfeb291). Contract coverage
+failed on 27 stale references and two missing persona test IDs (e23fbb20).
+
+Six isolated binary cases passed with unchanged inputs (36d64a05). They
+verified the filtered snapshot, cache directives, revocation and reconnect
+denial, owner access, both private event exclusions and the disabled manual
+write path after consent. Six existing reviews shared the tested files.
+
+### Keep pending session plans out of caches
+
+Rust sends private, no-store on successful plan reads. The offline
+TypeScript handler returned action arguments without Cache-Control.
+It denied another account before reading the plan and returned 404
+for an absent plan (f1ead294). The comparison covers caching only.
+
+Inventory passed with 754 public mappings (d551f137). One socket mapping
+remains open. Native preflight passed all 540 entries (18e46659). Contract
+coverage failed on 27 stale references and two missing persona test IDs
+(af195e9b).
+
+Eight isolated binary cases passed with unchanged inputs (262a54f7).
+They covered the owner response and cache policy, denial for another
+account, plan actions, both private event exclusions and the disabled
+manual write path after consent. Nine prior reviews shared tested files.
+
+### Keep stored runtime snapshots out of caches
+
+Rust sends private, no-store after the stored session owner check.
+The offline TypeScript handler returned idle and queued states without
+Cache-Control. It denied another account before reading the snapshot
+(d54b9ca9). The comparison covers caching only.
+
+Inventory passed with 754 public mappings (222c4ba6). One socket mapping
+remains open. Native preflight passed all 540 entries (eeda5f80). Contract
+coverage failed on 27 stale references and two missing persona test IDs
+(d24de9e7).
+
+Two runs rejected changes in the shared plan fixture. Nine isolated
+cases then passed with unchanged inputs (23372888), including the
+meeting filter, both private exclusions and disabled manual writes after
+consent. Eleven existing reviews shared the tested files. The interface
+tests still fail at 756 of 757 (027a53ed). The chat stream converts
+tool.approval-required to approval_required. This does not establish
+delivery of a standalone socket event.
+
+### Keep session goals and history out of caches
+
+Rust sends private, no-store on successful owner reads of the session loop.
+The offline TypeScript handler returned empty and populated histories
+without Cache-Control. It denied another account before reading either
+record (ac0b254d). The comparison covers caching only.
+
+Inventory passed with 754 public mappings (c8a6a75a). The interface
+check remains blocked by one open socket mapping (027a53ed).
+Native preflight passed all 540 entries (cbfeb028). Contract coverage
+failed on 27 stale source references and two invalid persona test
+claims (e248e586).
+
+Twelve isolated cases passed with unchanged inputs (caa0aab9).
+They covered session ownership, loop reads and actions, both private
+event exclusions and disabled manual writes after consent. Fifteen
+existing reviews shared the tested files and retained their claims.
+
+### Keep recorded session changes out of caches
+
+Rust sends private, no-store when an owner reads a recorded change.
+The offline TypeScript handler returned the change without Cache-Control.
+It denied another account before accessing the audit record and returned
+404 for a missing change (49e003dc). The comparison covers caching only.
+
+Native preflight passed all 540 entries (838d7735).
+Inventory passed with 754 public mappings (a5a683f2). The standalone
+tool.approval-required socket event remains open. Contract coverage
+failed on 27 stale source references and two missing persona test IDs
+(063af612).
+
+The first run rejected a concurrent browser-profile fixture change
+(e4f310b6). Ten isolated cases then passed with unchanged inputs
+(f2b61a5d), including browser-profile isolation and parser errors. They
+verified the owner response, missing authentication, other-account
+denial, malformed records, both private event exclusions and disabled
+manual writes after consent. Ten existing reviews shared the route file.
+The browser-profile review also matched the new snapshot.
+
+### Keep individual job runs out of caches
+
+Rust sends private, no-store when an owner reads an individual job run.
+The offline TypeScript handler returned job output without Cache-Control.
+It denied another account before reading the run and returned 404 for
+missing jobs and runs (da30b285). The comparison covers caching only.
+
+Native preflight passed all 540 entries (54b8cf74). Inventory passed
+with 754 public mappings (1eab3957). The standalone tool.approval-required
+socket event remains open. Contract coverage failed on 27 stale source
+references and two missing persona test IDs (91508ff6).
+
+Four isolated binary cases passed with unchanged inputs (a25b53b8).
+They checked the owner response, missing authentication, other accounts,
+missing records, both private event exclusions and disabled manual writes
+after consent. The recorded session change review used the same test and
+matched the tested snapshot.
+
+### Keep job history pages out of caches
+
+Rust now sends `Cache-Control: private, no-store` on successful
+`GET /api/jobs/:id/runs` responses. The offline TypeScript handler
+returned two populated pages and an empty third page without that header.
+It denied another account with a 404 before reading any runs (89fead99).
+The comparison covers cache policy only.
+
+Native preflight passed all 540 entries (adb146a7). Inventory passed with
+754 public mappings and one open socket mapping (17365ab5). Contract
+coverage remains blocked by 27 stale references and two missing persona
+test IDs (06aca20b).
+
+Six isolated cases passed with unchanged inputs (4adee357). They checked
+owner access, other-account denial, distinct runs across pages after
+restart, the empty page, individual run details, both private event
+exclusions and disabled manual writes after consent. The individual
+run review matched the new shared response helper.
+
+### Keep scheduled job details out of caches
+
+Rust sends `Cache-Control: private, no-store` on successful reads of
+`GET /api/jobs/:id`. The offline TypeScript handler returned the owner's
+prompt and execution review without a cache directive. It returned 404
+for another account before reading the review (ef47b83f). The advantage
+covers caching only.
+
+Native preflight passed all 540 entries (575c25f2). Inventory passed with
+754 public mappings (b519a813). The approval event still lacks a socket
+mapping. Contract coverage failed on 27 stale references and two missing
+persona test IDs (4ca88b61).
+
+Six isolated cases passed with unchanged inputs (47b81dfc). The job
+fixture checked the owner response header, ID and name and denied another
+account. Both run reviews matched the tested files. The private events
+stayed off the socket and manual writes remained disabled after consent.
+
+### Keep scheduled job lists out of caches
+
+Rust sends `Cache-Control: private, no-store` on successful `GET /api/jobs`
+pages. The offline TypeScript handler returned a prompt and execution
+review on the owner's page. It omitted Cache-Control on that page, the
+filtered empty page and the other account's empty page (10d197c8).
+The comparison covers caching only.
+
+Native preflight passed all 540 entries (a2125aba). Inventory passed with
+754 public mappings and one open socket mapping (5af20be1). Contract
+coverage failed on 27 stale source references and two missing persona
+case IDs (b69d16d2, 5512e7f8).
+
+Six isolated cases passed with unchanged inputs (eaf7743a). The list
+test checked the header, status, totals and items on all three pages,
+including the job ID on the owner's page. The three related reviews
+matched the tested files. Both private events stayed off the socket and
+manual writes remained disabled after consent.
+
+### Keep job provider models out of caches
+
+Rust sends `Cache-Control: private, no-store` on successful reads of
+`GET /api/jobs/providers/available`. The offline TypeScript handler
+returned the owner's model and an empty provider map for another
+account, both without a cache directive (ac3fe7b5). The comparison
+covers caching only.
+
+Native preflight passed all 540 entries (6ad440ec). Inventory passed
+with 754 public mappings (d09891c2). One socket mapping remains open.
+Contract coverage failed on 27 stale references and two missing persona
+test IDs (b5817253).
+
+Six isolated cases passed with unchanged inputs (6977d7c0). The provider
+test checked the cache directive and missing credentials while retaining
+the local model and timeout checks. Four related reviews matched the
+tested files. Both private events stayed off the socket and manual
+writes remained disabled after consent.
+
+A separate tool mount change required a fresh Floorplan check. With
+a blank project root, TypeScript returned "A project is required"
+(f134580c). The Rust status request matched the authorized session
+folder response (98e6b78a). The existing comparison retains its scope.

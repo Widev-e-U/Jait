@@ -31,3 +31,4 @@ The authenticated Rust reminder API SHALL require current ownership of each none
 
 - **WHEN** an injected project or session service is responsible for a supplied target
 - **THEN** use the authenticated owner's lookup, preserve project-before-session order and stop before the write on denial or failure
+- **AND** pass the authenticated account to the injected lookup even when the request body supplies an owner

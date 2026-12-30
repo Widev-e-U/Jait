@@ -1,0 +1,1 @@
+Apply the existing private, no-store response header to successful GET requests with three decoded path components under /api/consent. This covers individual requests and preserves the existing static reads. Exercise a real pending request before and after the owner decides, including a foreign account and missing credentials.

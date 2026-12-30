@@ -1,0 +1,3 @@
+- [x] Compare offline detail reads with the TypeScript route.
+- [x] Protect authenticated GET misses and verify both isolated GitHub cases.
+- [x] Review evidence, log the separate gates and audit the regenerated matrix.

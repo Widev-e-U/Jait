@@ -1,0 +1,1 @@
+Set the header on the successful response inside the last-active branch. Leave the common response helper and all other routes unchanged. Verify two owners against one isolated binary and compare with the TypeScript handler offline.

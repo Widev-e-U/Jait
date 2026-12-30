@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and new queries and inspect authorization, projection and storage behavior.
-- [ ] 3.2 Run mounted and contract controls and record remaining limits in the compliance map.
+- [x] 3.2 Run mounted and contract controls and record remaining limits in the compliance map.

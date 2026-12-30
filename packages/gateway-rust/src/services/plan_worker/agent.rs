@@ -508,6 +508,7 @@ impl PlanWorker {
             self.consent.clone(),
             chat_tools::ProjectToolOptions {
                 disabled_tools: settings.disabled_tools.into_iter().collect(),
+                account_tool_db: Some(self.database.clone()),
                 allowed_tools: Some(&access.tools),
                 query_tools: Some(self.query_tools.workflow(attempt.repo_path.clone())),
                 ..Default::default()

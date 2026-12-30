@@ -20,8 +20,13 @@ order breaking same-millisecond timestamp ties. Recovery routing classifies the
 saved task instead of generic gateway restart instructions. Explicit user resumes
 start a new budget after the underlying blocker has been handled.
 
-Saved-team agents assign new work through addressed `team.chat` messages.
-`thread.control` cannot create extra relay/helper Threads from saved-team execution.
+Saved-team agents assign work to teammates through addressed `team.chat` messages.
+They can use `thread.control` to create their own delivery or helper threads when
+their execution context permits it. The new thread carries forward the saved
+profile, project scope and tool restrictions. A scheduled project check can
+start a thread when it has full-access authority and may use `thread.control`.
+Rust project checks use the built-in Jait provider for the new thread so its
+project tool limits can be enforced.
 File tools resolve relative paths and `/project` aliases to the active Thread
 worktree. Worktree command sandboxes expose registered Git metadata read-only;
 commits use the existing host Git service and consent path.
@@ -38,7 +43,7 @@ scripted SSE/HTTP fixtures. It replaces fetch and rejects requests to every URL
 except the intercepted `.invalid` fixture endpoint; no model or external service
 is contacted. Scenarios assert one addressed delivery, attributed passive results,
 no quota retries or false completion, bounded environment retries, no-progress
-stopping, relay/helper rejection, and recovery with task and budget preservation.
+stopping, saved-agent thread creation, and recovery with task and budget preservation.
 It validates harness execution, not a model's reasoning or a vendor's CLI behavior.
 
 ## Run the Docker fail-then-pass check

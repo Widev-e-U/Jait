@@ -8,6 +8,7 @@ use crate::{
     tools::{
         browser_tools,
         code_graph::{self, CodeGraphTools, GraphToolContext},
+        computer_tools::{self, COMPUTER_TARGETS},
         core_io::{HostError, HostPort},
         registry::{RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
@@ -16,11 +17,13 @@ use crate::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
+type DesktopHub = std::sync::Weak<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>;
+
 #[derive(Clone)]
 pub(crate) struct QueryTools {
     graph: CodeGraphRoutes,
     repository: Option<PathBuf>,
-    resource_workers: Option<Arc<super::node_ws::ComposedNodes>>,
+    devices: Option<(Arc<super::node_ws::ComposedNodes>, DesktopHub)>,
 }
 
 pub(super) const RESOURCE_WORKER: &str = "resource.worker";
@@ -49,6 +52,11 @@ pub(super) fn definitions() -> Vec<Value> {
         }
         list.push(def);
     }
+    let mut targets = computer_tools::definition(COMPUTER_TARGETS).clone();
+    targets["description"] = json!(
+        "List your connected desktop nodes and nodeId for remote terminal commands. terminalGranted reports terminal permission. available describes keyboard and mouse support only."
+    );
+    list.push(targets);
     list.push(json!({
         "name": RESOURCE_WORKER,
         "displayName": "PC Resource Worker",
@@ -76,22 +84,23 @@ impl QueryTools {
         Self {
             graph,
             repository: None,
-            resource_workers: None,
+            devices: None,
         }
     }
 
-    pub(crate) fn with_resource_workers(
+    pub(crate) fn with_devices(
         mut self,
         nodes: Arc<super::node_ws::ComposedNodes>,
+        hub: DesktopHub,
     ) -> Self {
-        self.resource_workers = Some(nodes);
+        self.devices = Some((nodes, hub));
         self
     }
     pub(crate) fn workflow(&self, repository: Option<PathBuf>) -> Self {
         Self {
             graph: self.graph.clone(),
             repository,
-            resource_workers: None,
+            devices: None,
         }
     }
 
@@ -101,7 +110,9 @@ impl QueryTools {
 
     pub(super) fn register(self, registry: &mut ToolRegistry<RegistryAuthority>) {
         for definition in definitions() {
-            if definition["name"] == RESOURCE_WORKER && self.resource_workers.is_none() {
+            if (definition["name"] == RESOURCE_WORKER || definition["name"] == COMPUTER_TARGETS)
+                && self.devices.is_none()
+            {
                 continue;
             }
             let service = self.clone();
@@ -143,11 +154,33 @@ impl QueryTools {
         {
             return fail("An authenticated project or workflow is required.");
         }
+        if name == COMPUTER_TARGETS {
+            let Some((_, hub)) = &self.devices else {
+                return fail("Desktop discovery is unavailable.");
+            };
+            if ctx.origin == ExecutionOrigin::Workflow {
+                return fail("Desktop discovery requires an interactive session.");
+            }
+            let Some(hub) = hub.upgrade().and_then(|slot| slot.lock().ok()?.clone()) else {
+                return fail("Desktop discovery is unavailable.");
+            };
+            let Some(targets) = hub.desktop_targets(&ctx.user_id).await else {
+                return fail("Could not check connected desktops.");
+            };
+            let message = if targets.is_empty() {
+                "No paired desktops are connected."
+            } else {
+                "Connected desktops. Terminal commands still require the usual access checks."
+            };
+            return super::chat_tools::rendered_result(json!({
+                "ok": true, "message": message, "data": {"targets": targets},
+            }));
+        }
         if name == RESOURCE_WORKER {
             if ctx.origin == ExecutionOrigin::Workflow || input["action"] != "list" {
                 return fail("Only interactive resource worker discovery is available.");
             }
-            let Some(directory) = &self.resource_workers else {
+            let Some((directory, _)) = &self.devices else {
                 return fail("Resource worker discovery is unavailable.");
             };
             let Ok(nodes) = directory.resource_workers(ctx.user_id.clone()).await else {

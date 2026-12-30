@@ -1,0 +1,3 @@
+- [x] Handle canonical receipts in both readers and reject malformed variants.
+- [x] Verify owner replay, transcript reconstruction and offline queue delivery.
+- [x] Record the reference, matrix audit and separate gates.

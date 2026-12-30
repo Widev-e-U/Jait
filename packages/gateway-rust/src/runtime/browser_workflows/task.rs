@@ -164,7 +164,10 @@ impl Workflows {
         caller: &ToolExecutionContext,
     ) -> Checked<ToolResult> {
         owner(ctx)?;
-        if let Some(reason) = executor.tool_policy_denial("decision.evaluate") {
+        if let Some(reason) = executor
+            .tool_policy_denial("decision.evaluate", &Value::Null)
+            .await
+        {
             return Err(reason);
         }
         let lease = self.acquire(&ctx.action_id, &ctx.session_id)?;

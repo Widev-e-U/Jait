@@ -38,6 +38,14 @@ impl MailTools {
                 files::Review::prepare(name, self, ctx, preview).await?
             },
         };
+        if name == "email_draft_update"
+            && let Some(patch) = preview.get_mut("patch")
+            && patch["includeSignature"] == true
+        {
+            *patch =
+                crate::services::email::EmailService::draft_patch_with_signature(account, patch)
+                    .map_err(invalid)?;
+        }
         if name == "email_draft_send" {
             let id = preview
                 .get("id")

@@ -1,0 +1,1 @@
+Share a local response helper with profile detail reads. Apply it only after the owner-scoped query succeeds. Preserve protected detail misses and test the saved prompt after restart alongside a second account with no profiles.

@@ -1,19 +1,23 @@
 import { routeAuto, type AutoUsageSources } from "../services/auto-provider.js";
 import { agentHaltedBody } from "../services/agent-control.js";
 import { sleep } from "../lib/small-utils.js";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { WsEventType } from "@jait/shared";
 import type { AppConfig } from "../config.js";
 import type { ProviderId, ProviderEvent } from "../providers/contracts.js";
 import { extractTodoResultItems } from "../providers/todo-result.js";
 import type { ProviderRegistry } from "../providers/registry.js";
-import { GitService, cleanupWorktreeRemoteAware, type GitStackedAction, type GitStepResult } from "../services/git.js";
+import { GitService, cleanupWorktreeRemoteAware, gitExecArgs, isManagedWorktreePath, type GitStackedAction, type GitStepResult } from "../services/git.js";
 import type { SessionStateService } from "../services/session-state.js";
+import type { SessionService } from "../services/sessions.js";
+import type { ProjectService } from "../services/projects.js";
 import { normalizeReasoningEffort, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers, type SessionTurnSelection } from "../services/thread-defaults.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
 import { loadWorkerSkills } from "../services/worker-skills.js";
 import { nameThreadSession } from "../services/session-title.js";
-import type { ThreadRow, ThreadService } from "../services/threads.js";
+import type { CreateThreadParams, ThreadRow, ThreadService } from "../services/threads.js";
+import { intersectTeamTools, teamProfileToolScope, threadCreatorBindingAllows, type ThreadCreatorAuthority } from "../services/team-handoff-authority.js";
 import type { UserService } from "../services/users.js";
 import type { WsControlPlane } from "../ws.js";
 import type { NestedAgentEvent, ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
@@ -88,7 +92,6 @@ interface ThreadControlInput {
     | "send"
     | "stop"
     | "interrupt"
-    | "approve"
     | "activities"
     | "create_pr";
   threadId?: string;
@@ -110,8 +113,6 @@ interface ThreadControlInput {
   autoStopAfterTurn?: boolean;
   timeoutMinutes?: number;
   threads?: ThreadCreateSpec[];
-  requestId?: string;
-  approved?: boolean;
   limit?: number;
   prUrl?: string | null;
   prNumber?: number | null;
@@ -169,12 +170,58 @@ export interface ThreadControlToolDeps extends AutoUsageSources {
   providerRegistry: ProviderRegistry;
   userService?: UserService;
   sessionState?: SessionStateService;
+  sessionService?: SessionService;
+  projectService?: ProjectService;
   skillRegistry?: SkillRegistry;
   ws?: WsControlPlane;
   mcpConfig?: { host: string; port: number; jwtSecret?: string };
   config?: AppConfig;
   gitService?: ThreadControlGit;
   agentGithubAppService?: Pick<import("../services/agent-github-apps.js").AgentGithubAppService, "mintInstallationToken">;
+}
+
+function resolveAgentThreadDirectory(projectRoot: string | null | undefined, requested?: string): string {
+  if (!projectRoot) throw new Error("New agent work requires a project-bound session.");
+  const root = realpathSync(projectRoot);
+  const target = requested ? realpathSync(resolve(root, requested)) : root;
+  if (!statSync(target).isDirectory()) throw new Error("New agent work requires a working directory.");
+  const fromRoot = relative(root, target);
+  if (isAbsolute(fromRoot) || fromRoot === ".." || fromRoot.startsWith(".." + sep)) {
+    throw new Error("New agent work must stay in the current project.");
+  }
+  return target;
+}
+
+function hasActiveThreadWorkspace(projectRoot: string, workingDirectory: string | null): boolean {
+  if (!isAbsolute(projectRoot) || !workingDirectory) return false;
+  try {
+    return resolveAgentThreadDirectory(projectRoot) === resolveAgentThreadDirectory(workingDirectory);
+  } catch {
+    return false;
+  }
+}
+
+async function isInCurrentThreadWorkspace(source: ThreadRow, target: ThreadRow): Promise<boolean> {
+  if (!source.workingDirectory || !target.workingDirectory) return false;
+  try {
+    resolveAgentThreadDirectory(source.workingDirectory, target.workingDirectory);
+    return true;
+  } catch {
+    // Managed delivery worktrees may be siblings of the current checkout.
+  }
+
+  const managedBranch = `jait/${target.id.slice(-8)}`;
+  if (target.branch !== managedBranch || !isManagedWorktreePath(target.workingDirectory)) return false;
+  try {
+    const sourcePath = realpathSync(source.workingDirectory);
+    const registered = await gitExecArgs(sourcePath, ["worktree", "list", "--porcelain", "-z"], 5_000);
+    const worktrees = registered.split("\0\0").map(entry => entry.split("\0"));
+    return worktrees.some(entry => entry[0] === `worktree ${sourcePath}`)
+      && worktrees.some(entry => entry[0] === `worktree ${target.workingDirectory}`
+        && entry.includes(`branch refs/heads/${managedBranch}`));
+  } catch {
+    return false;
+  }
 }
 
 interface StartThreadResult {
@@ -336,9 +383,10 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     context: ToolContext,
     requestedProviderId?: unknown,
     sessionIdOverride?: string,
+    agentOwnerId?: string,
   ): ProviderResolution => {
     const resolveRegisteredProvider = (providerId: ProviderId, label: string): ProviderResolution =>
-      deps.providerRegistry.get(providerId)
+      (agentOwnerId ? deps.providerRegistry.getForUser(providerId, agentOwnerId) : deps.providerRegistry.get(providerId))
         ? { providerId }
         : { error: `${label} '${providerId}' is not registered on this gateway.` };
     const requestedProvider = normalizeThreadProviderId(requestedProviderId);
@@ -450,7 +498,12 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     if (!sessionTurnSelectionDiffers(thread, selection)) return { thread, changed: false };
 
     const providerId = (selection.providerId ?? thread.providerId) as ProviderId;
-    const provider = deps.providerRegistry.get(providerId);
+    const owner = thread.userId && deps.threadService.creatorAuthority(thread.userId, thread.id) ? thread.userId : undefined;
+    const authority = owner ? deps.threadService.handoffAuthority(owner, thread.id) : undefined;
+    if ((authority?.allowedTools || authority?.runtimeMode === "supervised") && providerId !== "jait") {
+      return { error: "This provider cannot enforce the agent thread's tool limits." };
+    }
+    const provider = owner ? deps.providerRegistry.getForUser(providerId, owner) : deps.providerRegistry.get(providerId);
     if (!provider) {
       return { error: `Provider '${providerId}' not found. The thread keeps its previous provider (${thread.providerId}).` };
     }
@@ -531,6 +584,31 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     };
   };
 
+  const scopedThreadMayManage = async (context: ToolContext, target: ThreadRow): Promise<boolean> => {
+    if (!context.threadId || !context.userId) return true;
+    const source = deps.threadService.getById(context.threadId);
+    if (source?.userId !== context.userId || !hasActiveThreadWorkspace(context.projectRoot, source.workingDirectory)) return false;
+    const authority = deps.threadService.handoffAuthority(context.userId, source.id);
+    const inherited = context.consentSessionId && context.consentSessionId !== source.id
+      ? deps.threadService.handoffAuthority(context.userId, context.consentSessionId) : undefined;
+    const profile = source.personaAgentId ? deps.threadService.getPersonaAgent(source.personaAgentId, context.userId) : undefined;
+    const allowedTools = intersectTeamTools(teamProfileToolScope(profile?.allowedTools),
+      intersectTeamTools(authority?.allowedTools ?? null, inherited?.allowedTools ?? null));
+    const supervised = context.runtimeMode === "supervised" || authority?.runtimeMode === "supervised"
+      || inherited?.runtimeMode === "supervised";
+    const creator = deps.threadService.creatorAuthority(context.userId, target.id);
+    const ownChild = creator && target.sessionId === source.id && source.personaAgentId === target.personaAgentId;
+    if (!supervised && !allowedTools && !ownChild) return true;
+    if (!ownChild || !threadCreatorBindingAllows(creator, target)) return false;
+
+    const targetAuthority = deps.threadService.handoffAuthority(context.userId, target.id);
+    const targetTools = intersectTeamTools(targetAuthority?.allowedTools ?? null, teamProfileToolScope(profile?.allowedTools));
+    if (supervised && targetAuthority?.runtimeMode !== "supervised") return false;
+    if (allowedTools && (!targetTools || targetTools.some(tool => !allowedTools.includes(tool)))) return false;
+    return await isInCurrentThreadWorkspace(source, target)
+      && deps.threadService.getById(source.id)?.workingDirectory === source.workingDirectory;
+  };
+
   const startThread = async (
     context: ToolContext,
     thread: ThreadRow,
@@ -550,10 +628,29 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     }
     const effectiveProviderId = resolvedProvider.providerId;
     const authority = thread.userId ? deps.threadService.handoffAuthority(thread.userId, thread.id) : undefined;
-    if (thread.personaAgentId && (authority || context.supervisedTeamHandoff)) {
+    const creator = thread.userId ? deps.threadService.creatorAuthority(thread.userId, thread.id) : undefined;
+    const parent = context.threadId ? deps.threadService.getById(context.threadId) : undefined;
+    const admittedChild = Boolean(parent && parent.userId === context.userId && creator && thread.sessionId === parent.id);
+    if (admittedChild && !await scopedThreadMayManage(context, thread)) {
+      return { ok: false, message: "This Thread can only manage child Threads within its granted scope." };
+    }
+    if (thread.personaAgentId && !admittedChild && (context.supervisedTeamHandoff || (creator ? authority?.runtimeMode === "supervised" : authority))) {
       return { ok: false, message: "Use an addressed team.chat assignment so the handoff's permissions are enforced." };
     }
-    if (thread.personaAgentId && context.runtimeMode !== "full-access" && !context.threadLaunchApproved && context.requestedBy !== "scheduler") {
+    if (creator) {
+      if ((authority?.allowedTools || authority?.runtimeMode === "supervised") && effectiveProviderId !== "jait") {
+        return { ok: false, message: "This provider cannot enforce the agent thread's tool limits." };
+      }
+      if (!thread.userId || !threadCreatorBindingAllows(creator, thread)) {
+        return { ok: false, message: "This agent thread's workspace or profile is unavailable." };
+      }
+      const profile = deps.threadService.getPersonaAgent(creator.personaAgentId, thread.userId);
+      if (!profile || profile.paused === true) {
+        return { ok: false, message: "This agent profile is unavailable or paused." };
+      }
+    }
+    if (thread.personaAgentId && !admittedChild && context.runtimeMode !== "full-access"
+      && !context.threadLaunchApproved && context.requestedBy !== "scheduler") {
       return { ok: false, message: "Use an addressed team.chat assignment to start saved-agent work from a supervised conversation." };
     }
     const effectiveThread = thread;
@@ -574,7 +671,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     const detach = options.detach === true || context.requestedBy === "scheduler";
     const timeoutMs = normalizeTimeoutMs(options.timeoutMinutes, context.requestedBy === "scheduler" ? 240 : undefined);
 
-    const provider = deps.providerRegistry.get(effectiveProviderId);
+    const provider = creator && thread.userId
+      ? deps.providerRegistry.getForUser(effectiveProviderId, thread.userId)
+      : deps.providerRegistry.get(effectiveProviderId);
     if (!provider) {
       return { ok: false, message: `Provider '${effectiveProviderId}' not found` };
     }
@@ -694,9 +793,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
           return;
         }
 
-        if (effectiveThread.personaAgentId && event.type === "tool.approval-required") {
+        if (event.type === "tool.approval-required") {
           void provider.respondToApproval(session.id, event.requestId, false).catch((error: unknown) => {
-            deps.threadService.addActivity(effectiveThread.id, "error", "Could not decline saved agent provider approval", {
+            deps.threadService.addActivity(effectiveThread.id, "error", "Could not decline thread provider approval", {
               error: error instanceof Error ? error.message : String(error),
             });
           });
@@ -858,7 +957,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         action: {
           type: "string",
           description:
-            "Action: list, get, create, create_many, update, delete, start, send, stop, interrupt, approve, activities, create_pr.",
+            "Action: list, get, create, create_many, update, delete, start, send, stop, interrupt, activities, create_pr.",
           enum: [
             "list",
             "get",
@@ -870,7 +969,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             "send",
             "stop",
             "interrupt",
-            "approve",
             "activities",
             "create_pr",
           ],
@@ -943,8 +1041,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             required: ["title"],
           },
         },
-        requestId: { type: "string", description: "Approval request ID for approve action." },
-        approved: { type: "boolean", description: "Approval decision (default true)." },
         limit: { type: "number", description: "Max activities to return (default 100, max 500)." },
         prUrl: { type: "string", description: "PR URL metadata for update." },
         prNumber: { type: "number", description: "PR number metadata for update." },
@@ -969,11 +1065,57 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       }
       const callerId = context.threadId ?? context.sessionId;
       const caller = callerId ? deps.threadService.getById(callerId) : undefined;
-      if (caller?.personaAgentId && caller.userId === userId && ["create", "create_many"].includes(input.action)) {
-        return { ok: false, message: "Saved-team agents coordinate new work through addressed team.chat assignments. Post results directly; do not create relay/helper threads." };
-      }
+      const ownedCaller = caller?.userId === userId ? caller : undefined;
+      const creatorPersonaId = ownedCaller?.personaAgentId ?? context.personaAgentId;
 
       try {
+        const createsThread = input.action === "create" || input.action === "create_many";
+        if (createsThread && ownedCaller && !hasActiveThreadWorkspace(context.projectRoot, ownedCaller.workingDirectory)) {
+          return { ok: false, message: "This Thread's active workspace no longer matches its recorded workspace." };
+        }
+        let creator: ThreadCreatorAuthority | undefined;
+        if (creatorPersonaId && createsThread) {
+          const profile = deps.threadService.getPersonaAgent(creatorPersonaId, userId);
+          if (!profile || profile.paused === true) {
+            return { ok: false, message: "This agent profile is unavailable or paused." };
+          }
+          if (input.personaAgentId && input.personaAgentId !== creatorPersonaId) {
+            return { ok: false, message: "Use an addressed team.chat assignment to start work for another agent." };
+          }
+          const sourceId = ownedCaller?.id ?? context.sessionId;
+          const sourceSession = ownedCaller ? undefined : deps.sessionService?.getById(sourceId, userId);
+          const sourceProject = sourceSession?.projectId
+            ? deps.projectService?.getAccessibleById(sourceSession.projectId, userId) : undefined;
+          if (sourceSession?.status === "deleted" || (sourceSession?.projectId && sourceProject?.status !== "active")
+            || (sourceProject?.nodeId && sourceProject.nodeId !== "gateway")
+            || (context.executionNodeId && context.executionNodeId !== "gateway")) {
+            return { ok: false, message: "The agent's project is unavailable on this gateway." };
+          }
+          const source = deps.threadService.handoffAuthority(userId, sourceId);
+          const inherited = context.consentSessionId && context.consentSessionId !== sourceId
+            ? deps.threadService.handoffAuthority(userId, context.consentSessionId) : undefined;
+          creator = {
+            runtimeMode: source?.runtimeMode === "supervised" || inherited?.runtimeMode === "supervised"
+              || context.supervisedTeamHandoff || (context.runtimeMode === "supervised" && !context.threadLaunchApproved)
+              ? "supervised" : "full-access",
+            allowedTools: intersectTeamTools(teamProfileToolScope(profile.allowedTools),
+              intersectTeamTools(source?.allowedTools ?? null, inherited?.allowedTools ?? null)),
+            consentSessionId: source?.consentSessionId ?? inherited?.consentSessionId ?? context.consentSessionId ?? sourceId,
+            personaAgentId: creatorPersonaId,
+            projectRoot: resolveAgentThreadDirectory(ownedCaller
+              ? ownedCaller.workingDirectory : sourceProject?.rootPath ?? sourceSession?.projectPath),
+            ...(source?.selfCheck || inherited?.selfCheck ? { selfCheck: true } : {}),
+          };
+        }
+        const createThread = (params: CreateThreadParams) => {
+          if (ownedCaller && deps.threadService.getById(ownedCaller.id)?.workingDirectory !== ownedCaller.workingDirectory) {
+            throw new Error("This Thread's active workspace no longer matches its recorded workspace.");
+          }
+          return creator
+            ? deps.threadService.createFromAgent({ ...params, personaAgentId: creator.personaAgentId },
+                { ...creator, projectRoot: params.workingDirectory! })
+            : deps.threadService.create(params);
+        };
         switch (input.action) {
           case "list": {
             const threads = (input.sessionId
@@ -1004,13 +1146,23 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!prompt) {
               return { ok: false, message: "create requires non-empty `prompt`." };
             }
-            const targetSessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
+            const targetSessionId = creator ? ownedCaller?.id ?? context.sessionId
+              : typeof input.sessionId === "string" ? input.sessionId : undefined;
+            const workingDirectory = creator
+              ? resolveAgentThreadDirectory(creator.projectRoot, input.workingDirectory)
+              : input.workingDirectory;
             const automatic = await autoThread(context, prompt, input.providerId, input.model, targetSessionId);
-            const resolvedProvider = resolveProviderId(context, automatic?.providerId ?? input.providerId, targetSessionId);
+            const resolvedProvider = resolveProviderId(context, automatic?.providerId ?? input.providerId, targetSessionId, creator ? userId : undefined);
             if (!resolvedProvider.providerId) {
               return { ok: false, message: resolvedProvider.error ?? "Unable to resolve a provider for this thread." };
             }
             const selectedProviderId = resolvedProvider.providerId;
+            if ((creator?.allowedTools || creator?.runtimeMode === "supervised") && selectedProviderId !== "jait") {
+              return { ok: false, message: "This provider cannot enforce the agent thread's tool limits." };
+            }
+            if (input.start && creator?.runtimeMode === "supervised" && !ownedCaller) {
+              return { ok: false, message: "Use an addressed team.chat assignment so the handoff's permissions are enforced." };
+            }
             if (input.personaAgentId && !deps.threadService.getPersonaAgent(input.personaAgentId, userId)) {
               return { ok: false, message: "Agent profile not found." };
             }
@@ -1028,16 +1180,16 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               const preflight = await preflightScheduledProvider(selectedProviderId);
               if (!preflight.ok) return preflight;
             }
-            let thread = deps.threadService.create({
+            let thread = createThread({
               userId,
               personaAgentId: input.personaAgentId,
-              sessionId: input.sessionId,
+              sessionId: targetSessionId,
               title: input.title?.trim() || "New Thread",
               providerId: selectedProviderId,
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,
               kind: input.kind === "delivery" ? "delivery" : "delegation",
-              workingDirectory: input.workingDirectory,
+              workingDirectory,
               skillIds: input.skillIds,
               branch: input.branch,
             });
@@ -1104,10 +1256,20 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (missingPrompt) {
               return { ok: false, message: `create_many requires non-empty prompt for thread '${missingPrompt.title}'.` };
             }
-            const specs = await Promise.all(input.threads.map(async spec => {
+            const destinations = input.threads.map(spec => ({
+              ...spec,
+              sessionId: creator ? ownedCaller?.id ?? context.sessionId : spec.sessionId ?? input.sessionId,
+              workingDirectory: creator
+                ? resolveAgentThreadDirectory(creator.projectRoot, spec.workingDirectory ?? input.workingDirectory)
+                : spec.workingDirectory ?? input.workingDirectory ?? context.projectRoot,
+            }));
+            if (creator?.runtimeMode === "supervised" && !ownedCaller && (input.start || destinations.some(spec => spec.start))) {
+              return { ok: false, message: "Use an addressed team.chat assignment so the handoff's permissions are enforced." };
+            }
+            const specs = await Promise.all(destinations.map(async spec => {
               const task = (normalizePrompt(spec.message, spec.prompt) ?? normalizePrompt(input.message, input.prompt))!;
               const automatic = await autoThread(context, task, spec.providerId ?? input.providerId,
-                spec.model ?? input.model, spec.sessionId ?? input.sessionId);
+                spec.model ?? input.model, spec.sessionId);
               return automatic ? { ...spec, providerId: automatic.providerId, model: automatic.model } : spec;
             }));
             const missingModel = specs.find((spec) => {
@@ -1124,7 +1286,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
 
             const validatedSpecs = specs.map((spec) => ({
               spec,
-              resolvedProvider: resolveProviderId(context, spec.providerId ?? input.providerId, spec.sessionId ?? input.sessionId),
+              resolvedProvider: resolveProviderId(context, spec.providerId ?? input.providerId, spec.sessionId, creator ? userId : undefined),
             }));
             const firstResolutionError = validatedSpecs.find(({ resolvedProvider }) => !resolvedProvider.providerId);
             if (firstResolutionError) {
@@ -1132,6 +1294,10 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 ok: false,
                 message: firstResolutionError.resolvedProvider.error ?? `Unable to resolve a provider for thread '${firstResolutionError.spec.title}'.`,
               };
+            }
+            if ((creator?.allowedTools || creator?.runtimeMode === "supervised")
+              && validatedSpecs.some(({ resolvedProvider }) => resolvedProvider.providerId !== "jait")) {
+              return { ok: false, message: "This provider cannot enforce the agent thread's tool limits." };
             }
             if (context.requestedBy === "scheduler") {
               const preflight = await preflightScheduledProviders(
@@ -1144,15 +1310,15 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               const selectedProviderId = resolvedProvider.providerId!;
               const selectedDefaults = resolveSelectedThreadDefaults(context);
               const prompt = (normalizePrompt(spec.message, spec.prompt) ?? normalizePrompt(input.message, input.prompt))!;
-              let thread = deps.threadService.create({
+              let thread = createThread({
                 userId,
-                sessionId: spec.sessionId ?? input.sessionId,
+                sessionId: spec.sessionId,
                 title: spec.title?.trim() || "New Thread",
                 providerId: selectedProviderId,
                 model: spec.model ?? input.model,
                 reasoningEffort: selectedDefaults.reasoningEffort,
                 kind: spec.kind === "delivery" ? "delivery" : input.kind === "delivery" ? "delivery" : "delegation",
-                workingDirectory: spec.workingDirectory ?? input.workingDirectory ?? context.projectRoot,
+                workingDirectory: spec.workingDirectory,
                 branch: spec.branch ?? input.branch,
               });
               broadcastThreadEvent(thread.id, "created", { thread });
@@ -1280,6 +1446,13 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!input.threadId) return { ok: false, message: "update requires `threadId`." };
             const existing = getAccessibleThread(input.threadId, userId);
             if (!existing) return { ok: false, message: "Thread not found." };
+            if (!await scopedThreadMayManage(context, existing)) {
+              return { ok: false, message: "This Thread can only manage child Threads within its granted scope." };
+            }
+            if (input.workingDirectory !== undefined && input.workingDirectory !== existing.workingDirectory
+              && deps.threadService.creatorAuthority(userId, existing.id)) {
+              return { ok: false, message: "An agent-created thread must keep its assigned working directory." };
+            }
             const thread = deps.threadService.update(input.threadId, {
               title: input.title,
               model: input.model,
@@ -1334,6 +1507,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!prompt) return { ok: false, message: "start requires non-empty `prompt`." };
             const thread = getAccessibleThread(input.threadId, userId);
             if (!thread) return { ok: false, message: "Thread not found." };
+            if (!await scopedThreadMayManage(context, thread)) {
+              return { ok: false, message: "This Thread can only manage child Threads within its granted scope." };
+            }
             // A start may carry a new provider/model/effort pick (e.g. the
             // previous provider ran out of quota): apply it to this same
             // thread first, persona link preserved, then start on it.
@@ -1360,6 +1536,13 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!prompt) return { ok: false, message: "send requires non-empty `prompt`." };
             const currentThread = getAccessibleThread(input.threadId, userId);
             if (!currentThread) return { ok: false, message: "Thread not found." };
+            if (!await scopedThreadMayManage(context, currentThread)) {
+              return { ok: false, message: "This Thread can only manage child Threads within its granted scope." };
+            }
+            const creator = deps.threadService.creatorAuthority(userId, currentThread.id);
+            if (creator && !threadCreatorBindingAllows(creator, currentThread)) {
+              return { ok: false, message: "This agent thread's workspace or profile is unavailable." };
+            }
 
             // Like a chat follow-up, a send may pick a new provider/model/
             // effort (e.g. after the old provider ran out of quota):
@@ -1393,7 +1576,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 : { ok: false, message: restarted.message, data: { threadId: thread.id } };
             }
 
-            const provider = deps.providerRegistry.get(thread.providerId as ProviderId);
+            const provider = creator
+              ? deps.providerRegistry.getForUser(thread.providerId as ProviderId, userId)
+              : deps.providerRegistry.get(thread.providerId as ProviderId);
             if (!provider) return { ok: false, message: `Provider '${thread.providerId}' not found` };
 
             // A recorded session id is not proof the session still exists:
@@ -1480,20 +1665,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
 
             await provider.interruptTurn(thread.providerSessionId);
             return { ok: true, message: "Thread turn interrupted", data: { threadId: thread.id } };
-          }
-
-          case "approve": {
-            if (!input.threadId) return { ok: false, message: "approve requires `threadId`." };
-            if (!input.requestId?.trim()) return { ok: false, message: "approve requires `requestId`." };
-            const thread = getAccessibleThread(input.threadId, userId);
-            if (!thread) return { ok: false, message: "Thread not found." };
-            if (!thread.providerSessionId) return { ok: false, message: "Thread has no active session." };
-
-            const provider = deps.providerRegistry.get(thread.providerId as ProviderId);
-            if (!provider) return { ok: false, message: `Provider '${thread.providerId}' not found` };
-
-            await provider.respondToApproval(thread.providerSessionId, input.requestId, input.approved !== false);
-            return { ok: true, message: "Approval response sent", data: { threadId: thread.id } };
           }
 
           case "activities": {
@@ -1630,6 +1801,8 @@ export async function prepareDeliveryWorktree(thread: ThreadRow, threadService: 
     if (!cwd) return thread;
     if (!existsSync(cwd)) return thread;
     if (!gitService.isRepo || !gitService.createWorktree) return thread;
+  // A checkout for an agent scoped to a repository subdirectory would expose the whole repository.
+  if (thread.userId && threadService.creatorAuthority(thread.userId, thread.id) && !existsSync(resolve(cwd, ".git"))) return thread;
 
     const isRepo = await gitService.isRepo(cwd).catch(() => false);
     if (!isRepo) return thread;
@@ -1654,9 +1827,5 @@ export async function prepareDeliveryWorktree(thread: ThreadRow, threadService: 
       : "main";
     const branch = `jait/${thread.id.slice(-8)}`;
     const worktree = await gitService.createWorktree(repoRoot, defaultBranch, branch, undefined, { fastPath: true });
-    return threadService.update(thread.id, {
-      workingDirectory: worktree.path,
-      branch: worktree.branch,
-      prBaseBranch: defaultBranch,
-    }) ?? thread;
+    return threadService.setManagedWorktree(thread, worktree.path, worktree.branch, defaultBranch);
   }

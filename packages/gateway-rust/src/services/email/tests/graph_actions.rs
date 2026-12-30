@@ -101,6 +101,47 @@ async fn outlook_transfer_stops_at_first_unconfirmed_id_and_preserves_partial_re
     assert_eq!(body(&calls[0]), json!({"destinationId":"inbox"}));
 }
 #[tokio::test]
+async fn outlook_draft_update_applies_enabled_signature_inside_html_body() {
+    let patch = json!({
+        "html":true,
+        "body":"<html><body><p>Hello,</p><p>Here is the site plan.</p></body></html>",
+        "includeSignature":true
+    });
+    let mut account: super::contracts::EmailAccount = serde_json::from_value(json!({
+        "id":"a","provider":"outlook","email":"owner@example.com","displayName":"Owner",
+        "status":"connected","createdAt":"","updatedAt":"","signature":"<Team>\nExample"
+    }))
+    .unwrap();
+    let prepared =
+        super::service::EmailService::draft_patch_with_signature(&account, &patch).unwrap();
+    let (http, calls) = fixture(vec![json!({"isDraft":true}), json!({"id":"d"})]);
+    let result = OutlookClient::new(http)
+        .operation(
+            "token",
+            "email_draft_update",
+            &json!({"id":"d","patch":prepared}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["messageId"], "d");
+    assert_eq!(
+        body(&calls.lock().unwrap()[1]),
+        json!({"body":{
+            "contentType":"HTML",
+            "content":"<html><body><p>Hello,</p><p>Here is the site plan.</p><br><br>-- <br>&lt;Team&gt;<br>Example</body></html>"
+        }})
+    );
+    account.signature_enabled = Some(false);
+    assert!(
+        super::service::EmailService::draft_patch_with_signature(&account, &patch)
+            .unwrap_err()
+            .to_string()
+            .contains("no enabled Jait signature")
+    );
+}
+
+#[tokio::test]
 async fn outlook_state_and_conversation_drafts_keep_original_message_and_supplied_fields() {
     let draft = json!({"id":"d","conversationId":"thread"});
     let (http, calls) = fixture(vec![

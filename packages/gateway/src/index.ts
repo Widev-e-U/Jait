@@ -920,7 +920,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       if (handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
         context = { ...context, runtimeMode: "supervised" };
       } else if (profile && callerThread?.userId !== userId) {
-        context = { ...context, runtimeMode: "full-access" };
+        const supervisedThreadControl = toolName === "thread.control" && (sourceSupervised || selectedSupervised);
+        context = { ...context, runtimeMode: supervisedThreadControl ? "supervised" : "full-access" };
       }
       const allowedTools = intersectTeamTools(teamProfileToolScope(profile?.allowedTools),
         intersectTeamTools(handoff?.allowedTools ?? null, inheritedHandoff?.allowedTools ?? null));

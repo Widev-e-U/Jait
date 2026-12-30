@@ -1,0 +1,3 @@
+- [x] Replay the three TypeScript redirects offline with a mock exchange.
+- [x] Protect the callback redirects and verify their destinations and exchange behavior in the isolated binary.
+- [x] Compare frozen inputs, run the migration checks separately and audit matrix evidence.

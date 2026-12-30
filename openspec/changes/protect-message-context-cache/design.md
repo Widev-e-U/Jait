@@ -1,0 +1,1 @@
+Use private_history_response after the existing owner and visible index checks. Include null snapshots so cache policy does not depend on snapshot contents. Keep error paths unchanged. Compare the extracted reference handler with offline rows and exercise the real Rust response through the isolated binary.

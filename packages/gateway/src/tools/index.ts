@@ -649,6 +649,8 @@ export function createToolRegistry(
         providerRegistry: deps.providerRegistry,
         userService: deps.userService,
         sessionState: deps.sessionState,
+        sessionService: deps.sessionService,
+        projectService: deps.projectService,
         skillRegistry: deps.skillRegistry,
         ws: deps.ws,
         mcpConfig: deps.threadMcpConfig,

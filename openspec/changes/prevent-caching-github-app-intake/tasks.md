@@ -1,0 +1,3 @@
+- [x] Compare authenticated intake reads offline.
+- [x] Protect successful reads and check both states and cross-owner denial in the binary.
+- [x] Review evidence, record migration checks and audit the regenerated matrix.

@@ -255,6 +255,7 @@ impl SessionTitles {
         }
         let launch = source.launch;
         let agent = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             config: launch.config,
             env: launch.env,

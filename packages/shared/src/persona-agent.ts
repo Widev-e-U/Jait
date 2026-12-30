@@ -12,9 +12,10 @@ export const personaAgentProfileSchema = z.object({
   providerId: z.string().min(1).max(100),
   model: z.string().max(200).nullable().optional(),
   repositoryIds: ids,
-  skillIds: ids,
-  usesAllSkills: z.boolean().optional(),
-  allowedTools: ids,
+  // Compatibility fields for older clients. Profiles never select skills or tools.
+  skillIds: z.unknown().optional().transform((): string[] => []),
+  usesAllSkills: z.unknown().optional().transform(() => true),
+  allowedTools: z.unknown().optional().transform((): string[] => []),
   // Legacy clients may send this field. Saved agents always run autonomously.
   // Optional on input: create paths legitimately omit it (Zod 4 treats a
   // bare z.unknown() object field as required/nonoptional).

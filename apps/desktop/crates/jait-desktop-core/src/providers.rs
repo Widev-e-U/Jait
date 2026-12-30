@@ -287,6 +287,7 @@ pub fn to_runner_spec(
         provider: req.provider.clone(),
         working_directory: working_directory.to_string(),
         mode: mode.to_string(),
+        thread_execution: false,
         model: req.model.clone(),
         reasoning_effort: None,
         mcp_servers: Vec::new(),

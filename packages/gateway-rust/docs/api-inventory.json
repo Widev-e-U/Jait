@@ -1,31 +1,31 @@
 {
   "summary": {
-    "httpTotal": 551,
-    "native-tested": 551,
+    "httpTotal": 552,
+    "native-tested": 552,
     "nativeRouteReferencePct": 100,
     "nativeTested": 754,
     "nativeTestedDenominator": 756,
     "nativeTestedPct": 99.74,
-    "wsTotal": 164,
+    "wsTotal": 163,
     "wsUpgrades": 6,
     "wsInbound": 48,
-    "wsOutboundCandidates": 110,
+    "wsOutboundCandidates": 109,
     "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 301,
-    "clientOnlyRoutes": 14,
-    "rustOnlyRoutes": 65,
-    "clientRequestCalls": 463,
+    "clientOnlyRoutes": 15,
+    "rustOnlyRoutes": 66,
+    "clientRequestCalls": 460,
     "clientNonLiteralRequestCalls": 139,
     "clientReviewedRequestSites": 105,
     "backgroundServices": 41,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 551,
+      "native-tested": 552,
       "native-untested": 0,
       "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 162,
+      "native-tested": 161,
       "native-untested": 1,
       "missing": 1
     },
@@ -1330,6 +1330,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1347,6 +1351,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1364,6 +1372,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1381,6 +1393,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -3843,6 +3859,10 @@
         {
           "file": "tests/session_unread_count.rs",
           "name": "unread_count_is_owner_scoped_and_clears_when_viewed"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -4126,7 +4146,7 @@
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         },
         {
           "file": "tests/binary_thread_routes.rs",
@@ -9075,7 +9095,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -9143,7 +9163,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -9177,7 +9197,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary"
+          "name": "thread_steer_replaces_an_in_progress_turn_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -9719,6 +9739,25 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/draft",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "apps/web/src/lib/email-api.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/email.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_routes_enforce_auth_ownership_and_native_protocol_host_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10874,19 +10913,11 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10899,7 +10930,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -11803,7 +11834,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary"
+          "name": "thread_terminal_run_without_approval_announces_executions_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -11902,7 +11933,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write"
+          "name": "thread_stop_cancels_pending_provider_work_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -11933,19 +11964,6 @@
         {
           "file": "tests/binary_voice_assistant_ws.rs",
           "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "type": "tool.approval-required",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "acp_thread_saves_approval_before_consent_and_fences_stopped_requests"
         }
       ],
       "rustStatus": "native-tested"
@@ -11988,7 +12006,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -12001,7 +12019,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -12027,7 +12045,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -12226,13 +12244,20 @@
       "rustStatus": "native-tested"
     }
   ],
+  "providerCallbacks": [
+    {
+      "type": "tool.approval-required",
+      "source": "providers/acp-provider.ts",
+      "emitter": "this.provider.emitEvent"
+    }
+  ],
   "services": [
     {
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
         "index.ts:186 primaryLink.start",
-        "index.ts:1880 primaryLink.start"
+        "index.ts:1881 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -12284,7 +12309,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1109 scheduler.start",
+        "index.ts:1110 scheduler.start",
         "scheduler/service.ts:310 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12356,7 +12381,7 @@
       "kind": "service",
       "nodeSites": [
         "server.ts:560 personaSelfCheck?.start",
-        "services/persona-self-check.ts:145 setInterval"
+        "services/persona-self-check.ts:147 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12424,7 +12449,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1110 threadReviewSync.start",
+        "index.ts:1111 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12442,7 +12467,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1831 ws.start",
+        "index.ts:1832 ws.start",
         "ws.ts:328 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12460,7 +12485,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1852 scheduleDatabaseRetention",
+        "index.ts:1853 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12482,7 +12507,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1854 diskJanitor.start",
+        "index.ts:1855 diskJanitor.start",
         "services/disk-janitor.ts:343 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12500,7 +12525,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1858 jaitProvider.startSandboxMaintenance",
+        "index.ts:1859 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12518,7 +12543,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1868 channelManager.startEnabled"
+        "index.ts:1869 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12535,7 +12560,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1423 mcpManager.connectAll"
+        "index.ts:1424 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12552,7 +12577,7 @@
       "name": "utcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1453 utcpManager.connectAll"
+        "index.ts:1454 utcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12573,7 +12598,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1380 pluginManager.syncAndLoad"
+        "index.ts:1381 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12590,7 +12615,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1849 ensureGraphifyRuntime"
+        "index.ts:1850 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12641,7 +12666,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1885 setInterval"
+        "index.ts:1886 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12658,7 +12683,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1950 setInterval"
+        "index.ts:1951 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12881,7 +12906,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1859 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1860 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12932,7 +12957,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "routes/threads.ts:268 threadService.queueRestartRecovery"
+        "routes/threads.ts:269 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -13006,14 +13031,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5137 setInterval",
-        "routes/chat.ts:7513 setInterval",
-        "routes/chat.ts:7628 setInterval",
-        "routes/chat.ts:7636 setInterval",
-        "routes/chat.ts:7724 setInterval",
-        "routes/chat.ts:7758 setInterval",
-        "routes/chat.ts:7836 setInterval",
-        "routes/chat.ts:7852 setInterval"
+        "routes/chat.ts:5136 setInterval",
+        "routes/chat.ts:7512 setInterval",
+        "routes/chat.ts:7627 setInterval",
+        "routes/chat.ts:7635 setInterval",
+        "routes/chat.ts:7723 setInterval",
+        "routes/chat.ts:7757 setInterval",
+        "routes/chat.ts:7835 setInterval",
+        "routes/chat.ts:7851 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -13056,7 +13081,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:6020 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:6019 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -13071,7 +13096,7 @@
     {
       "key": "tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion",
       "sites": [
-        "tools/thread-tools.ts:487 while (!context.signal?.aborted)"
+        "tools/thread-tools.ts:540 while (!context.signal?.aborted)"
       ],
       "reason": "waits for one thread tool call, bounded by deadline and cancellation"
     },
@@ -13085,7 +13110,7 @@
     {
       "key": "routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages",
       "sites": [
-        "routes/threads.ts:547 while (true)"
+        "routes/threads.ts:548 while (true)"
       ],
       "reason": "drains one session queue until it is empty"
     },
@@ -13204,7 +13229,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1937 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1938 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -13502,7 +13527,6 @@
     {
       "path": "/api/auth/settings/tools",
       "files": [
-        "apps/web/src/components/manager/agent-details-panel.tsx",
         "apps/web/src/components/settings/ToolSettings.tsx"
       ],
       "serverPathReference": true,
@@ -13958,6 +13982,14 @@
       "serverRoutes": [
         "GET /api/email/discover"
       ]
+    },
+    {
+      "path": "/api/email/draft",
+      "files": [
+        "apps/web/src/lib/email-api.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
     },
     {
       "path": "/api/email/folders",
@@ -14901,6 +14933,7 @@
       "path": "/api/project/download",
       "files": [
         "apps/web/src/components/ui/file-download-link.tsx",
+        "apps/web/src/e2e-fixtures/browser-screenshot.tsx",
         "apps/web/src/e2e-fixtures/message-links.tsx"
       ],
       "serverPathReference": true,
@@ -16323,16 +16356,6 @@
       ]
     },
     {
-      "path": "/api/threads/{}/approve",
-      "files": [
-        "apps/web/src/lib/agents-api.ts"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "POST /api/threads/:id/approve"
-      ]
-    },
-    {
       "path": "/api/threads/{}/create-pr",
       "files": [
         "apps/web/src/lib/agents-api.ts"
@@ -17143,6 +17166,7 @@
     "POST /api/consent/pending/approve-all",
     "POST /api/consent/pending/reject",
     "POST /api/consent/reviewed-batch",
+    "POST /api/email/draft",
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
     "POST /api/me",

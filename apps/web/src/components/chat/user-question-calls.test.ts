@@ -33,6 +33,46 @@ describe('question wait presentation', () => {
     expect(coalesceQuestionCalls(visible)).toEqual(visible)
   })
 
+  it('applies a resolution to a matching wait only, including a running resume', () => {
+    const resolutions = new Map([[requestId, { sessionId: 'chat', status: 'submitted' as const, completedAt: 90_000 }]])
+    const running = { ...resume(1), status: 'running' as const, result: undefined }
+    for (const calls of [[initial], [initial, running], [running]]) {
+      const shown = coalesceQuestionCalls(calls, 'chat', resolutions)
+      expect(shown).toHaveLength(1)
+      expect(shown[0]).toMatchObject({
+        callId: calls[0].callId, args: calls[0].args, status: 'success', completedAt: 90_000,
+        result: { ok: true, data: { status: 'submitted', requestId } },
+      })
+      expect(coalesceQuestionCalls(calls, 'other', resolutions)[0].status).toBe('running')
+    }
+    const different = { ...running, args: { requestId: 'different' } }
+    const unknown = { ...running, args: initial.args }
+    const terminal = { ...running, tool: 'jait.terminal' }
+    for (const call of [different, unknown, terminal]) {
+      expect(coalesceQuestionCalls([call], 'chat', resolutions)).toEqual([call])
+    }
+    expect(initial.result?.message).toBe('Pending')
+  })
+
+  it('prefers the real final answer or failure to an interim confirmation', () => {
+    const resolutions = new Map([[requestId, { sessionId: 'chat', status: 'submitted' as const, completedAt: 80_000 }]])
+    const answer = { ...resume(1), result: { ok: true, message: 'Final', data: envelope({ answers: { publish: { selected: ['Final'] } } }) } }
+    const failure = { ...resume(2), status: 'error' as const, result: { ok: false, message: 'Failed' } }
+    for (const final of [answer, failure]) {
+      const shown = coalesceQuestionCalls([initial, final], 'chat', resolutions)
+      expect(shown).toHaveLength(1)
+      expect(shown[0]).toMatchObject({ status: final.status, result: final.result })
+      const latePoll = coalesceQuestionCalls([initial, final, resume(3)], 'chat', resolutions)
+      expect(latePoll[0]).toMatchObject({ status: final.status, result: final.result })
+    }
+  })
+
+  it.each(['cancelled', 'timeout'] as const)('ends %s waits without showing an answer', status => {
+    const resolutions = new Map([[requestId, { sessionId: 'chat', status, completedAt: 100_000 }]])
+    const [shown] = coalesceQuestionCalls([initial, resume(1)], 'chat', resolutions)
+    expect(shown).toMatchObject({ status: 'error', result: { ok: false, data: { status } } })
+  })
+
   it('keeps a live resume pending and displays cancellation without a false success', () => {
     expect(coalesceQuestionCalls([initial, { ...resume(1), status: 'running', result: undefined }])[0].status).toBe('running')
     const cancelled = { ...resume(2), result: { ok: true, message: 'Transport completed', data: { content: [{ type: 'text', text: JSON.stringify({ ok: false, message: 'Question cancelled' }) }] } } }

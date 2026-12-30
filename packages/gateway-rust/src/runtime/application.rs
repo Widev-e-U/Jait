@@ -863,7 +863,7 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
 
     fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
         match &self.chat {
-            Some(chat) => chat.device_change_lease(session),
+            Some(chat) => chat.reserve_idle_session(session),
             None => Some(Box::new(())),
         }
     }
@@ -1445,7 +1445,7 @@ impl Application {
         let graph_routes =
             composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?;
         let query_tools = super::query_tools::QueryTools::new(graph_routes.clone())
-            .with_resource_workers(nodes.clone());
+            .with_devices(nodes.clone(), Arc::downgrade(&ws_hub));
         let plan_worker = settings_chat.then(|| {
             crate::services::plan_worker::PlanWorker::new(
                 auth.worker(),
@@ -1460,7 +1460,6 @@ impl Application {
             let registry = provider_registry.clone();
             Arc::new(move |user: &str, provider: &str| registry.is_visible_to(provider, user))
         })
-        .with_consent(consent.clone())
         .with_paired_mcp(paired_mcp.clone())
         .with_plan_worker(plan_worker.clone())
         .with_persona_node_provider_check({

@@ -38,7 +38,6 @@ use serde_json::{Map, Value, json};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::routes::auth::{self, AuthState};
 use crate::security::consent_executor::{ExecutionOrigin, ToolExecutionContext};
-use crate::security::consent_manager::ConsentManager;
 use crate::services::history_tool_summary::summarize_tool_result;
 use crate::services::team_handoff_authority;
 use crate::services::thread_activity::ThreadText;
@@ -132,7 +131,6 @@ pub struct ThreadRoutes {
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
     persona_node_provider_check: Option<PersonaNodeProviderCheck>,
-    consent: Option<ConsentManager>,
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Arc<Mutex<Option<TurnCancel>>>,
@@ -180,7 +178,6 @@ impl ThreadRoutes {
             persona_node_provider_check: None,
             responsibility_sources: None,
             self_check: None,
-            consent: None,
             events: None,
             lifecycle: None,
             cancel_turn: Arc::new(Mutex::new(None)),
@@ -200,7 +197,6 @@ impl ThreadRoutes {
             persona_node_provider_check: None,
             responsibility_sources: None,
             self_check: None,
-            consent: None,
             events: None,
             lifecycle: None,
             cancel_turn: Arc::new(Mutex::new(None)),
@@ -231,11 +227,6 @@ impl ThreadRoutes {
 
     pub fn with_pr_runner(mut self, runner: ThreadPrRunner) -> Self {
         self.pr_runner = Some(runner);
-        self
-    }
-
-    pub(crate) fn with_consent(mut self, consent: ConsentManager) -> Self {
-        self.consent = Some(consent);
         self
     }
 
@@ -383,52 +374,6 @@ impl ThreadRoutes {
                 return Ok(thread);
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
-    }
-
-    /// Answers a pending consent request raised inside one of the owner's
-    /// thread turns. The request lives on the thread's chat session, so the
-    /// decision goes through the shared consent manager.
-    pub(crate) async fn respond_owned_thread_approval(
-        &self,
-        owner: &str,
-        thread_id: &str,
-        request_id: &str,
-        approve: bool,
-    ) -> Result<(), ApprovalRespondError> {
-        let (owner_lookup, id_lookup) = (owner.to_owned(), thread_id.to_owned());
-        let thread = self
-            .auth
-            .with_database(
-                move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
-                    Ok(select_owned_thread(db, &id_lookup, &owner_lookup)?)
-                },
-            )
-            .await
-            .map_err(|_| ApprovalRespondError::Failed)?
-            .ok_or(ApprovalRespondError::NotFound)?;
-        let session = thread["sessionId"].as_str().unwrap_or_default().trim();
-        if session.is_empty()
-            && thread["providerSessionId"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .is_empty()
-        {
-            return Err(ApprovalRespondError::NoSession);
-        }
-        let Some(consent) = self.consent.clone() else {
-            return Err(ApprovalRespondError::Failed);
-        };
-        let decided = if approve {
-            consent.approve(request_id, None, None)
-        } else {
-            consent.reject(request_id, None, None)
-        };
-        match decided {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(ApprovalRespondError::Failed),
-            Err(_) => Err(ApprovalRespondError::Failed),
         }
     }
 
@@ -927,23 +872,6 @@ fn add_activity(
     Ok(())
 }
 
-/// Failure modes of [`ThreadRoutes::respond_owned_thread_approval`].
-pub(crate) enum ApprovalRespondError {
-    NotFound,
-    NoSession,
-    Failed,
-}
-
-impl ApprovalRespondError {
-    pub(crate) fn message(&self) -> &str {
-        match self {
-            Self::NotFound => "Thread not found.",
-            Self::NoSession => "Thread has no active session.",
-            Self::Failed => "Approval response could not be delivered.",
-        }
-    }
-}
-
 /// The stored selection defaults for the mounted thread tool, in the
 /// camelCase shape `thread.control` reads (`providerId`/`model`/
 /// `reasoningEffort`).
@@ -1028,8 +956,26 @@ pub(crate) fn update_owned_thread(
     owner: &str,
     patch: &Value,
 ) -> rusqlite::Result<Option<Value>> {
-    if select_owned_thread(conn, id, owner)?.is_none() {
+    let Some(existing) = select_owned_thread(conn, id, owner)? else {
         return Ok(None);
+    };
+    if let Some(creator) = team_handoff_authority::creator_authority(conn, owner, id)? {
+        let persona = patch["personaAgentId"]
+            .as_str()
+            .or_else(|| existing["personaAgentId"].as_str());
+        let directory = patch["workingDirectory"]
+            .as_str()
+            .or_else(|| existing["workingDirectory"].as_str());
+        if !creator.allows_binding(persona, directory)
+            || (creator.handoff.allowed_tools.is_some()
+                && patch["providerId"]
+                    .as_str()
+                    .is_some_and(|provider| provider != "jait"))
+        {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "This update would exceed the saved agent's thread permissions.".into(),
+            ));
+        }
     }
     // The tool layer sends explicit nulls for absent optional fields, so
     // null means "leave unchanged" — except the session fields a send or
@@ -1298,71 +1244,16 @@ struct ThreadRuntime {
     state: &'static str,
 }
 
-fn has_unanswered_run_approval(
-    conn: &Connection,
-    id: &str,
-    started_at: &str,
-) -> rusqlite::Result<bool> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities WHERE thread_id = ?1 \
-         ORDER BY created_at DESC, rowid DESC LIMIT 100"
-    ))?;
-    let activities = statement
-        .query_map([id], activity_json)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(activities.iter().any(|approval| {
-        let created_at = approval["createdAt"].as_str().unwrap_or_default();
-        if approval["kind"] != "tool.approval" || created_at < started_at {
-            return false;
-        }
-        let payload = &approval["payload"];
-        !activities.iter().any(|event| {
-            if event["createdAt"].as_str().unwrap_or_default() < created_at {
-                return false;
-            }
-            let key = match event["kind"].as_str() {
-                Some("tool.approval-response") => "requestId",
-                Some("tool.result" | "tool.error") => "tool",
-                _ => return false,
-            };
-            payload[key]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .is_some_and(|value| event["payload"][key] == value)
-        })
-    }))
-}
-
 fn read_thread_runtime(
     conn: &Connection,
-    consent: Option<&ConsentManager>,
-    owner: &str,
     id: &str,
-    session_id: Option<&str>,
     status: &str,
 ) -> rusqlite::Result<ThreadRuntime> {
     if status == "running" {
-        let started_at = run_started_at(conn, id)?;
-        let pending_consent = match consent.zip(session_id.filter(|id| !id.is_empty())) {
-            // Native thread turns address the consent queue by chat session ID.
-            // Check that the session belongs to this thread's owner before using its queue.
-            Some((consent, session)) if !consent.list_pending(Some(session)).is_empty() => conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND user_id = ?2)",
-                    params![session, owner],
-                    |row| row.get::<_, bool>(0),
-                )?,
-            _ => false,
-        };
-        let waiting = pending_consent
-            || match &started_at {
-                Some(started_at) => has_unanswered_run_approval(conn, id, started_at)?,
-                None => false,
-            };
         return Ok(ThreadRuntime {
             running: true,
-            started_at,
-            state: if waiting { "waiting" } else { "running" },
+            started_at: run_started_at(conn, id)?,
+            state: "running",
         });
     }
 
@@ -1463,14 +1354,13 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
         Err(response) => return *response,
     };
     let user_id = user.id;
-    let consent = state.consent.clone();
     let agents = match run(&state, move |conn| {
         let mut profiles = conn.prepare(
             "SELECT id, user_id, data, updated_at FROM persona_agents WHERE user_id = ?1 \
              ORDER BY updated_at DESC",
         )?;
         let mut threads = conn.prepare(
-            "SELECT id, session_id, status FROM agent_threads \
+            "SELECT id, status FROM agent_threads \
              WHERE user_id = ?1 AND (persona_agent_id = ?2 OR id = ?3) \
              ORDER BY updated_at DESC",
         )?;
@@ -1485,21 +1375,15 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
             ])?;
             let mut active_tasks = 0;
             let mut newest = None;
-            let mut waiting = false;
             let mut queued = false;
             while let Some(thread) = associated.next()? {
-                let session_id = thread.get::<_, Option<String>>(1)?;
                 let runtime = read_thread_runtime(
                     conn,
-                    consent.as_ref(),
-                    &user_id,
                     &thread.get::<_, String>(0)?,
-                    session_id.as_deref(),
-                    &thread.get::<_, String>(2)?,
+                    &thread.get::<_, String>(1)?,
                 )?;
                 newest.get_or_insert(runtime.state);
                 active_tasks += usize::from(runtime.running);
-                waiting |= runtime.state == "waiting";
                 queued |= runtime.state == "queued";
             }
             agent["checkHistory"] = json!(crate::services::persona_self_check::history(
@@ -1508,10 +1392,9 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
                 agent["id"].as_str().unwrap_or_default()
             )?);
             agent["activeTasks"] = json!(active_tasks);
-            agent["liveState"] = json!(match (waiting, active_tasks, queued) {
-                (true, _, _) => "waiting",
-                (_, 1.., _) => "running",
-                (_, _, true) => "queued",
+            agent["liveState"] = json!(match (active_tasks, queued) {
+                (1.., _) => "running",
+                (_, true) => "queued",
                 _ => newest.unwrap_or("idle"),
             });
             agents.push(agent);
@@ -1527,6 +1410,8 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
     json_response(200, json!({ "agents": agents }))
 }
 
+const PROFILE_STORAGE_FULL: &str = "Insufficient storage to save the agent profile.";
+
 fn save_persona_profile(
     conn: &Connection,
     owner: &str,
@@ -1535,7 +1420,12 @@ fn save_persona_profile(
     worker: Option<&crate::services::plan_worker::PlanWorker>,
 ) -> rusqlite::Result<crate::services::persona_profiles::SaveOutcome> {
     use crate::services::persona_profiles::{SaveOutcome, save};
-    let saved = save(conn, owner, id, profile, now_iso())?;
+    let saved = match save(conn, owner, id, profile, now_iso()) {
+        Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => {
+            return Ok(SaveOutcome::StorageFull);
+        }
+        result => result?,
+    };
     if let (SaveOutcome::Saved { pause, .. }, Some(worker)) = (&saved, worker) {
         worker.profile_saved(owner, pause);
     }
@@ -1595,6 +1485,8 @@ async fn save_persona_agent(
         }
         Ok(SaveOutcome::NotFound) => error_response(404, "Agent profile not found"),
         Ok(SaveOutcome::InvalidReportingLine) => error_response(400, "Invalid reporting line"),
+        Ok(SaveOutcome::StorageFull) => error_response(507, PROFILE_STORAGE_FULL),
+        Ok(SaveOutcome::Unconfirmed) => error_response(500, "Internal Server Error"),
         Err(response) => *response,
     }
 }
@@ -1609,39 +1501,18 @@ async fn delete_persona_agent(
         Ok(user) => user,
         Err(response) => return *response,
     };
+    use crate::services::persona_profiles::{DeleteOutcome, delete};
     let user_id = user.id.clone();
-    let deleted = run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let changed = tx.execute(
-            "DELETE FROM persona_agents WHERE id = ?1 AND user_id = ?2",
-            params![id, user_id],
-        )?;
-        if changed == 0 {
-            return Ok(false);
-        }
-        let now = now_iso();
-        tx.execute(
-            "UPDATE persona_agents SET data = json_set(data, '$.reportsToId', NULL, '$.updatedAt', ?3), \
-             updated_at = ?3 WHERE user_id = ?2 \
-             AND CASE WHEN json_valid(data) THEN json_extract(data, '$.reportsToId') END = ?1",
-            params![id, user_id, now],
-        )?;
-        tx.execute(
-            "UPDATE agent_threads SET persona_agent_id = NULL WHERE persona_agent_id = ?1 AND user_id = ?2",
-            params![id, user_id],
-        )?;
-        tx.commit()?;
-        Ok(true)
-    })
-    .await;
+    let deleted = run(&state, move |conn| delete(conn, &user_id, &id, now_iso())).await;
     match deleted {
-        Ok(true) => {
+        Ok(DeleteOutcome::Deleted) => {
             if let Some(lifecycle) = &state.lifecycle {
                 lifecycle(&user.id, "agent.profile.changed", json!({}));
             }
             json_response(200, json!({ "ok": true }))
         }
-        Ok(false) => error_response(404, "Agent profile not found"),
+        Ok(DeleteOutcome::NotFound) => error_response(404, "Agent profile not found"),
+        Ok(DeleteOutcome::Unconfirmed) => error_response(500, "Internal Server Error"),
         Err(response) => *response,
     }
 }
@@ -2836,23 +2707,33 @@ impl ThreadRoutes {
                     .unwrap_or(Value::Null))
             }
             fn delete(&mut self, id: &str, user: &str) -> Result<(), HostError> {
-                crate::services::persona_profiles::delete(self.conn, user, id, now_iso())
-                    .map_err(|error| HostError::Error(error.to_string()))?;
-                Ok(())
+                use crate::services::persona_profiles::{DeleteOutcome, delete};
+                match delete(self.conn, user, id, now_iso()) {
+                    Ok(DeleteOutcome::Deleted) => Ok(()),
+                    Ok(DeleteOutcome::NotFound) => {
+                        Err(HostError::Error("Agent profile not found.".into()))
+                    }
+                    Ok(DeleteOutcome::Unconfirmed) | Err(_) => {
+                        Err(HostError::Error("Unable to remove agent profile.".into()))
+                    }
+                }
             }
             fn save(&mut self, user: &str, profile: Value) -> Result<Value, HostError> {
                 let id = profile["id"].as_str().unwrap_or_default().to_owned();
-                match save_persona_profile(self.conn, user, &id, profile, self.plan_worker)
-                    .map_err(|error| HostError::Error(error.to_string()))?
-                {
-                    crate::services::persona_profiles::SaveOutcome::Saved { profile, .. } => {
-                        Ok(profile)
-                    }
-                    crate::services::persona_profiles::SaveOutcome::NotFound => {
+                use crate::services::persona_profiles::SaveOutcome;
+                match save_persona_profile(self.conn, user, &id, profile, self.plan_worker) {
+                    Ok(SaveOutcome::Saved { profile, .. }) => Ok(profile),
+                    Ok(SaveOutcome::NotFound) => {
                         Err(HostError::Error("Agent profile not found.".into()))
                     }
-                    crate::services::persona_profiles::SaveOutcome::InvalidReportingLine => {
+                    Ok(SaveOutcome::InvalidReportingLine) => {
                         Err(HostError::Error("Invalid reporting line".into()))
+                    }
+                    Ok(SaveOutcome::StorageFull) => {
+                        Err(HostError::Error(PROFILE_STORAGE_FULL.into()))
+                    }
+                    Ok(SaveOutcome::Unconfirmed) | Err(_) => {
+                        Err(HostError::Error("Unable to save agent profile.".into()))
                     }
                 }
             }
@@ -3237,8 +3118,18 @@ async fn patch_thread(
     let updated = run(&state, move |conn| {
         let tx =
             rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-        if select_owned_thread(&tx, &id, &user_id)?.is_none() {
+        let Some(existing) = select_owned_thread(&tx, &id, &user_id)? else {
             return Ok(Ok(None));
+        };
+        let creator = team_handoff_authority::creator_authority(&tx, &user_id, &id)?;
+        if let Some(creator) = &creator {
+            let field = |key| match body.get(key) {
+                Some(value) => value.as_str(),
+                None => existing[key].as_str(),
+            };
+            if !creator.allows_binding(field("personaAgentId"), field("workingDirectory")) {
+                return Ok(Err("This update would exceed the saved agent's thread permissions."));
+            }
         }
         if let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)?
             && provider_switch && handoff.allowed_tools.is_some() {
@@ -3255,9 +3146,10 @@ async fn patch_thread(
                 None,
             )?;
             tx.execute(
-                "UPDATE agent_threads SET provider_session_id = NULL, working_directory = NULL, \
+                "UPDATE agent_threads SET provider_session_id = NULL,
+                 working_directory = CASE WHEN ?3 THEN working_directory ELSE NULL END,
                  updated_at = ?2 WHERE id = ?1",
-                params![id, now_iso()],
+                params![id, now_iso(), creator.is_some()],
             )?;
         }
         tx.commit()?;
@@ -3622,20 +3514,11 @@ async fn thread_runtime(
         Err(response) => return *response,
     };
     let user_id = user.id;
-    let consent = state.consent.clone();
     let result = run(&state, move |conn| {
         let Some(thread) = select_owned_thread(conn, &id, &user_id)? else {
             return Ok(None);
         };
-        read_thread_runtime(
-            conn,
-            consent.as_ref(),
-            &user_id,
-            &id,
-            thread["sessionId"].as_str(),
-            thread["status"].as_str().unwrap_or_default(),
-        )
-        .map(Some)
+        read_thread_runtime(conn, &id, thread["status"].as_str().unwrap_or_default()).map(Some)
     })
     .await;
 

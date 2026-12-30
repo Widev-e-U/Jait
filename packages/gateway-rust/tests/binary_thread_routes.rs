@@ -703,9 +703,39 @@ async fn thread_routes_through_the_binary() {
         st == 200 && b["name"] == "Helper" && b["id"] == "pa1",
         "{b}"
     );
-    let (_, b) = call(M::GET, "/api/persona-agents".into(), owner.clone(), None).await;
+    // A legacy profile can contain stale checks. The newest live row belongs to another user.
+    {
+        let mut db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        let tx = db.transaction().unwrap();
+        let updated = tx
+            .execute(
+                "UPDATE persona_agents SET data=json_patch(data,?1) WHERE id='pa1'",
+                [json!({"checkHistory":[{"at":99}]}).to_string()],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        for at in (0..12).chain([88]) {
+            let username = if at == 88 { "other" } else { "owner" };
+            let inserted = tx
+                .execute(
+                    "INSERT INTO agent_check_history(user_id,agent_id,outcome)
+                     SELECT id,'pa1',?1 FROM users WHERE username=?2",
+                    rusqlite::params![json!({"at":at}).to_string(), username],
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+        tx.commit().unwrap();
+    }
+    let (st, b) = call(M::GET, "/api/persona-agents".into(), owner.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
     assert_eq!(b["agents"].as_array().unwrap().len(), 1, "{b}");
-    let (_, b) = call(M::GET, "/api/persona-agents".into(), other.clone(), None).await;
+    assert_eq!(b["agents"][0]["id"], "pa1");
+    let expected = Value::Array((2..12).rev().map(|at| json!({"at":at})).collect());
+    assert_eq!(b["agents"][0]["checkHistory"], expected);
+    let (st, b) = call(M::GET, "/api/persona-agents".into(), other.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
     assert_eq!(b["agents"], json!([]), "{b}");
     let (st, b) = call(
         M::POST,
@@ -1700,6 +1730,17 @@ done"#,
     // Fail the last write, after the room message and thread were inserted.
     // The failed request must be retryable with the original client key.
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    // A migrated profile can still have legacy fields in a persisted import.
+    assert_eq!(
+        db.execute(
+            "UPDATE persona_agents
+             SET data=json_set(data,'$.usesAllSkills',json('false'),'$.skillIds',json(?1))
+             WHERE id='worker' AND user_id=(SELECT id FROM users WHERE username='owner')",
+            [json!(["calendar"]).to_string()],
+        )
+        .unwrap(),
+        1
+    );
     db.execute_batch("CREATE TRIGGER reject_delivery BEFORE INSERT ON team_room_deliveries BEGIN SELECT RAISE(FAIL,'fixture'); END;").unwrap();
     assert_eq!(send().await.unwrap().status(), 500);
     for table in [
@@ -1723,6 +1764,21 @@ done"#,
     let pending = room_state().await;
     assert_eq!(pending["deliveries"].as_array().unwrap().len(), 1);
     assert_eq!(pending["deliveries"][0]["status"], "queued");
+    let delivery_pins: Option<String> =
+        rusqlite::Connection::open(gateway.directory.join("gateway.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT t.skill_ids FROM agent_threads t
+                 JOIN team_room_deliveries d ON d.session_id=t.id
+                 WHERE d.room_id=?1 AND d.agent_id='worker'",
+                [room["room"]["id"].as_str().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert!(
+        delivery_pins.is_none(),
+        "team work inherited legacy skill pins"
+    );
     let prompts = gateway.directory.join("team-prompts");
     assert!(!prompts.exists());
     assert_eq!(
@@ -3259,4 +3315,151 @@ async fn native_chat_reduces_rejected_model_context_without_changing_history() {
     assert!(transcript.contains(&initial));
     assert!(transcript.contains(CURRENT));
     model.abort();
+}
+
+#[tokio::test]
+async fn creator_binding_rejects_partial_updates() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let created = client
+        .post(format!("{}/api/threads", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"Original", "providerId":"jait"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let base = gateway.directory.canonicalize().unwrap();
+    let root = base.join("project");
+    let sibling = base.join("project-other");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    let db = rusqlite::Connection::open(base.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute(
+        "INSERT INTO persona_agents SELECT 'agent',user_id,'{}','now' FROM agent_threads WHERE id=?1",
+        [id],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE agent_threads SET persona_agent_id='agent',working_directory=?2 WHERE id=?1",
+        rusqlite::params![id, root.to_str().unwrap()],
+    )
+    .unwrap();
+    let grant = json!({
+        "runtimeMode":"supervised", "allowedTools":["file.read"],
+        "consentSessionId":"source", "projectRoot":root, "personaAgentId":"agent"
+    });
+    db.execute(
+        "INSERT INTO session_state (session_id,key,value,updated_at)
+         VALUES (?1,'thread.creatorAuthority',?2,'now')",
+        rusqlite::params![id, grant.to_string()],
+    )
+    .unwrap();
+
+    let url = format!("{}/api/threads/{id}", gateway.base);
+    for (patch, expected) in [
+        (json!({"title":"Saved"}), 200),
+        (json!({"title":"Detached","personaAgentId":null}), 403),
+        (json!({"title":"Moved","workingDirectory":sibling}), 403),
+    ] {
+        let response = client
+            .patch(&url)
+            .bearer_auth(token)
+            .json(&patch)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{patch}");
+        let saved: (String, String, String) = db
+            .query_row(
+                "SELECT title,persona_agent_id,working_directory FROM agent_threads WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            saved,
+            (
+                "Saved".into(),
+                "agent".into(),
+                root.to_str().unwrap().into()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let saved = || {
+            db.query_row(
+                "SELECT title,working_directory,status FROM agent_threads WHERE id=?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let start = || {
+            client
+                .post(format!("{url}/start"))
+                .bearer_auth(token)
+                .json(&json!({"message":"Check the saved workspace."}))
+        };
+        let before = saved();
+        // An intact binding reaches the supervised handoff check.
+        let control = start().send().await.unwrap();
+        assert_eq!(control.status(), 403);
+        assert_eq!(
+            control.json::<Value>().await.unwrap()["error"],
+            "Start a new assignment to authorize this legacy chat handoff."
+        );
+        let original = base.join("original-project");
+        std::fs::rename(&root, &original).unwrap();
+        std::os::unix::fs::symlink(&sibling, &root).unwrap();
+        let edit = client
+            .patch(&url)
+            .bearer_auth(token)
+            .json(&json!({"title":"Redirected"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(edit.status(), 403);
+        assert_eq!(saved(), before);
+        let refused = start().send().await.unwrap();
+        assert_eq!(refused.status(), 404);
+        assert_eq!(
+            refused.json::<Value>().await.unwrap()["error"],
+            "Thread not found"
+        );
+        assert_eq!(saved(), before);
+        std::fs::remove_file(&root).unwrap();
+        std::fs::rename(&original, &root).unwrap();
+        assert_eq!(start().send().await.unwrap().status(), 403);
+        assert_eq!(saved(), before);
+    }
 }

@@ -21,6 +21,7 @@ async function fixture(page: Page) {
     const pathname = new URL(request.url()).pathname
     let json: unknown = {}
     if (pathname === '/api/persona-agents') json = { agents: [agent] }
+    else if (pathname.endsWith('/subscriptions')) json = { sources: ['manual'], subscriptions: [], work: [] }
     else if (pathname.startsWith('/api/persona-agents/') && request.method() === 'PUT') {
       const saved = request.postDataJSON()
       saves.push(saved)
@@ -96,10 +97,50 @@ for (const view of ['Graph', 'List'] as const) {
     await expect(current).toContainText('Agent chat')
     await expect(current).not.toContainText('Previous report')
     const currentBounds = (await current.boundingBox())!
-    const tasksBounds = (await sidebar.getByRole('heading', { name: 'Tasks & runs', exact: true }).boundingBox())!
+    const tasksBounds = (await sidebar.getByRole('button', { name: 'New task', exact: true }).boundingBox())!
     expect(currentBounds.y).toBeLessThan(tasksBounds.y)
     await page.screenshot({ path: path.join(shotsDir, `agent-runs-${view.toLowerCase()}.png`) })
     await sidebar.getByRole('button', { name: 'Chat', exact: true }).click()
     await expect(sidebar.getByTestId('chat-composer')).toBeVisible()
   })
 }
+
+test('agent creation and editing use shared Jait settings', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await fixture(page)
+  await page.getByRole('button', { name: 'New agent', exact: true }).click()
+  const details = page.getByRole('complementary', { name: 'Agent details' })
+  await expect(details.getByRole('heading', { name: 'Create agent' })).toBeVisible()
+  await expect(details.getByText(/skills selected|customize skills/i)).toHaveCount(0)
+  await details.getByRole('button', { name: 'All agents' }).click()
+  await page.getByRole('button', { name: 'Open Nova', exact: true }).click()
+  const sections = details.getByRole('navigation', { name: 'Agent sections' })
+  await expect(sections.getByRole('button')).toHaveText(['Tasks & runs', 'Chat', 'Profile'])
+  await sections.getByRole('button', { name: 'Profile' }).click()
+  await expect(details.getByRole('heading', { name: 'Profile' })).toBeVisible()
+  await details.screenshot({ path: path.join(shotsDir, 'agent-shared-settings.png') })
+})
+
+test('the lifetime agent template saves with scheduled tasks paused', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { saves } = await fixture(page)
+  await page.getByRole('button', { name: 'New agent', exact: true }).click()
+  const details = page.getByRole('complementary', { name: 'Agent details' })
+  await details.getByRole('combobox', { name: 'Agent template' }).click()
+  await page.getByRole('option', { name: 'Jait Lifetime Agent', exact: true }).click()
+  await expect(details.getByText('Scheduled tasks start paused.', { exact: false })).toBeVisible()
+  await details.getByRole('button', { name: 'Use template', exact: true }).click()
+  await details.getByRole('textbox', { name: 'Role', exact: true }).fill('Maintenance and coordination')
+  expect(saves).toEqual([])
+
+  await details.getByRole('button', { name: 'Create agent', exact: true }).click()
+  await expect(details.getByRole('heading', { name: 'Jait Lifetime Agent', exact: true })).toBeVisible()
+  expect(saves).toEqual([expect.objectContaining({
+    name: 'Jait Lifetime Agent', role: 'Maintenance and coordination', paused: true, tasks: [],
+  })])
+
+  await details.getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(details.getByRole('switch', { name: 'Enable scheduled tasks' })).not.toBeChecked()
+  await details.screenshot({ path: path.join(shotsDir, 'lifetime-agent-profile.png') })
+})

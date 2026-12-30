@@ -257,7 +257,7 @@ pub struct Target {
 }
 
 impl Target {
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         let mut map = json!({
             "nodeId": self.node_id,
             "name": self.name,

@@ -1,6 +1,6 @@
 # Rust migration readiness
 
-**Retirement is blocked.** The source coverage check failed and the current Rust migration run is unverified. Target review is 11 January 2027. See the [audit and acceptance checklist](migration-audit.md).
+**Retirement requires a verified Rust release candidate, a live trial and owner approval.** The latest working tree coverage checks are recorded below. Target review is 11 January 2027. See the [audit and acceptance checklist](migration-audit.md).
 
 ## Initial evidence — 28 December 2026
 
@@ -32,3 +32,13 @@ The repository defines [migration contracts](../../../.github/workflows/gateway-
 ## Native inventory preflight
 
 The updated native coverage preflight passed with 539 reference, recorded and live entries and zero issues in execution `8f9e81fb-eb9f-4e3d-85c8-4f4c77e9b487` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`. The candidate runtime and live release gates still require their own evidence.
+
+## Current working tree checks
+
+On 30 December 2026, execution `e300c3da-785a-4ff0-8b9f-c547276e9f69` passed native preflight with 540 recorded and live entries and passed the API inventory check. The matrix audit flagged the session-events review and generated counter. Execution `9405e232-1efd-4aec-985c-805366626c07` on terminal `term-01a2c53b-25cb-7295-acd9-2fa9cda3a695` passed the [approval replay scenarios](../guard-approval-replay-fields/specs/rust-gateway-progress/spec.md) on the current reviewed inputs. Both streams kept the cursor at the valid approval, withheld later frames and denied a foreign owner. The [binary run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/approval-replay-refreshed-binary.log) verified all six input digests before and after execution.
+
+Execution `89d83a23-6b41-40ba-b0fe-33a41fc69c8c` ran the authenticated session case on a frozen copy and matched all ten affected review inputs to the working tree. The case checked approval replay, session stream denial and the private last-active response. Execution `524dad33-a308-4b67-8c81-cf55df838110` refreshed the four affected review rows and passed the matrix, review fingerprint, API inventory and native coverage preflight checks. [Authenticated evidence](../../../.jait/artifacts/bible-acp-edit-01a2bd25/current-session-review-binary.log)
+
+Execution `fea1243d-ab82-4730-a158-e380f6131190` certified the fresh context and authenticated session route cases on a frozen copy. The affected runtime and review fingerprints matched before and after. The [fresh Chat verification](../enforce-native-fresh-chat-context/verification.md) records the first request, reviewed status, retention and account denial scenarios.
+
+The release candidate still needs migration and rollback rehearsal, representative live use, and the agreed performance and recovery checks. See the [working tree audit](runtime-compliance.md#specification-validation).

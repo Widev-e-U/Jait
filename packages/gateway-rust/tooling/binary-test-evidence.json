@@ -808,6 +808,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -848,6 +852,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -858,6 +866,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -868,6 +880,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -1068,6 +1084,16 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/draft",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_routes_enforce_auth_ownership_and_native_protocol_host_through_the_binary"
         }
       ]
     },
@@ -5138,6 +5164,10 @@
         {
           "file": "tests/session_unread_count.rs",
           "name": "unread_count_is_owner_scoped_and_clears_when_viewed"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
         }
       ]
     },
@@ -5487,7 +5517,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ]
     },
@@ -5531,7 +5561,7 @@
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         },
         {
           "file": "tests/binary_thread_routes.rs",
@@ -5545,7 +5575,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ]
     },
@@ -5565,7 +5595,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary"
+          "name": "thread_steer_replaces_an_in_progress_turn_through_the_binary"
         }
       ]
     },
@@ -6201,19 +6231,11 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -6223,7 +6245,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
         }
       ]
     },
@@ -6233,7 +6255,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write"
+          "name": "thread_stop_cancels_pending_provider_work_through_the_binary"
         }
       ]
     },
@@ -6393,21 +6415,11 @@
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "tool.approval-required",
-      "tests": [
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "acp_thread_saves_approval_before_consent_and_fences_stopped_requests"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
       "type": "tool.result",
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ]
     },
@@ -6417,7 +6429,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ]
     },
@@ -6427,7 +6439,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_turn_writes_without_approval_through_the_binary"
         }
       ]
     },
@@ -7031,7 +7043,7 @@
       "tests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary"
+          "name": "thread_terminal_run_without_approval_announces_executions_through_the_binary"
         }
       ]
     },

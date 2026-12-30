@@ -20,6 +20,12 @@ mod project_check;
 #[path = "profiles/teams.rs"]
 mod teams;
 
+#[path = "profiles/lifetime_agent.rs"]
+mod lifetime_agent;
+
+#[path = "profiles/persona_migration.rs"]
+mod persona_migration;
+
 struct Gateway {
     child: Child,
     directory: PathBuf,
@@ -28,19 +34,46 @@ struct Gateway {
 
 impl Gateway {
     fn start(extra_env: &[(&str, String)]) -> Self {
+        Self::start_with_database(extra_env, |_| ()).0
+    }
+
+    fn start_with_database<T>(
+        extra_env: &[(&str, String)],
+        initialize: impl FnOnce(&std::path::Path) -> T,
+    ) -> (Self, T) {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/disposable/binary-profiles-services-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
+        let database = directory.join("gateway.sqlite");
+        let initialized = initialize(&database);
+        let (child, base) = Self::spawn(&directory, extra_env);
+        (
+            Self {
+                child,
+                directory,
+                base,
+            },
+            initialized,
+        )
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::spawn(&self.directory, &[]);
+    }
+
+    fn spawn(directory: &std::path::Path, extra_env: &[(&str, String)]) -> (Child, String) {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
         cmd.env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("HOME", &directory)
-            .env("JAIT_STATE_DIR", &directory)
+            .env("HOME", directory)
+            .env("JAIT_STATE_DIR", directory)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-profiles-services-secret")
             .env("HOOK_SECRET", "isolated-hook-secret")
@@ -71,11 +104,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -176,7 +205,13 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
     let url = format!("{}/api/browser-profiles", gateway.base);
 
     // Unauthenticated rejected.
-    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+    let denied = client.get(&url).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()["cache-control"], "no-store");
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"detail":"login_required"})
+    );
     assert_eq!(
         client
             .post(&url)
@@ -197,6 +232,70 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
         init_body,
         json!({"profiles":[],"agents":null,"teams":null,"setup":null})
     );
+
+    let malformed = client
+        .post(&url)
+        .bearer_auth(&alice)
+        .header("content-type", "application/json")
+        .body("{")
+        .send()
+        .await
+        .unwrap();
+    let invalid_request = json!({"error": "Invalid browser profile request."});
+    assert_eq!(malformed.status(), 400);
+    assert_eq!(malformed.headers()["cache-control"], "no-store");
+    assert_eq!(malformed.json::<Value>().await.unwrap(), invalid_request);
+
+    // Keep reading the early response when the server stops accepting the upload.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let address = gateway.base.strip_prefix("http://").unwrap();
+    let oversized = json!({"padding": "x".repeat(1024 * 1024)}).to_string();
+    let (head, payload) = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let headers = format!(
+            "POST /api/browser-profiles HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {alice}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+            oversized.len()
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        let mut first = [0; 25];
+        stream.read_exact(&mut first).await.unwrap();
+        let mut response = Vec::new();
+        if &first == b"HTTP/1.1 100 Continue\r\n\r\n" {
+            // One byte over the Rust limit is sufficient to trigger the rejection.
+            stream
+                .write_all(&oversized.as_bytes()[..(64 * 1024 + 1)])
+                .await
+                .unwrap();
+        } else {
+            response.extend_from_slice(&first);
+        }
+        stream.read_to_end(&mut response).await.unwrap();
+        let response = String::from_utf8(response).unwrap();
+        let (head, payload) = response.split_once("\r\n\r\n").unwrap();
+        (head.to_owned(), serde_json::from_str::<Value>(payload).unwrap())
+    })
+    .await
+    .expect("server did not reject the oversized browser-profile upload");
+    assert!(head.starts_with("HTTP/1.1 400 "), "{head}");
+    assert!(
+        head.lines()
+            .any(|line| line.eq_ignore_ascii_case("cache-control: no-store")),
+        "{head}"
+    );
+    assert_eq!(payload, invalid_request);
+
+    let after_rejection: Value = client
+        .get(&url)
+        .bearer_auth(&alice)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(after_rejection, init_body);
 
     // Validation & create/rename/select + cross-user isolation.
     assert_eq!(

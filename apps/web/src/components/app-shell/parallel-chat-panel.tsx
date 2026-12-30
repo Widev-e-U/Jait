@@ -115,6 +115,7 @@ export interface ParallelChatPanelProps {
 export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, next: ParallelChatPanelProps): boolean {
   const sameSession = prev.session === next.session || (
     prev.session.id === next.session.id &&
+    prev.session.metadata === next.session.metadata &&
     prev.session.projectId === next.session.projectId &&
     prev.session.lastActiveAt === next.session.lastActiveAt
   )

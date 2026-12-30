@@ -6,7 +6,9 @@
 
 mod paired;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use axum::{
@@ -16,6 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     routes::auth::{self, AuthState, response},
@@ -235,9 +238,69 @@ fn session_open_lock(
     lock
 }
 
-type BackupEntries = std::collections::HashMap<(String, PathBuf), Option<String>>;
+type BackupEntries = HashMap<(String, PathBuf), FileBackup>;
 
-/// The first original contents for each owner and path until the edit is accepted or undone.
+struct FileBackup {
+    original: Option<String>,
+    last_written: FileVersion,
+}
+
+struct FileVersion {
+    len: u64,
+    digest: [u8; 32],
+}
+
+impl FileVersion {
+    fn new(content: &str) -> Self {
+        Self {
+            len: content.len() as u64,
+            digest: Sha256::digest(content.as_bytes()).into(),
+        }
+    }
+
+    fn verify(&self, file: File) -> io::Result<()> {
+        let mut digest = Sha256::new();
+        let len = io::copy(&mut file.take(self.len.saturating_add(1)), &mut digest)?;
+        if len != self.len || <[u8; 32]>::from(digest.finalize()) != self.digest {
+            return Err(io::Error::other(CheckpointConflict));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct CheckpointConflict;
+
+impl std::fmt::Display for CheckpointConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The file changed after the last gateway edit")
+    }
+}
+
+impl std::error::Error for CheckpointConflict {}
+
+fn checkpoint_conflict(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<CheckpointConflict>())
+}
+
+fn open_review_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(CheckpointConflict));
+    }
+    Ok(file)
+}
+
+/// Local project review checkpoints keyed by owner and resolved path.
 #[derive(Clone, Default)]
 pub(crate) struct Backups(std::sync::Arc<std::sync::Mutex<BackupEntries>>);
 
@@ -246,24 +309,40 @@ impl Backups {
         &self,
         owner: &str,
         path: &Path,
-        read: impl FnOnce() -> std::io::Result<String>,
-        write: impl FnOnce() -> std::io::Result<T>,
-    ) -> std::io::Result<T> {
+        content: &str,
+        read_original: impl FnOnce() -> io::Result<String>,
+        open_current: impl FnOnce() -> io::Result<File>,
+        write: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<T> {
         let mut entries = self.0.lock().unwrap();
-        let entry = entries.entry((owner.to_owned(), path.to_path_buf()));
-        if let std::collections::hash_map::Entry::Vacant(entry) = entry {
-            let original = match read() {
-                Ok(text) => Some(Some(text)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
-                Err(_) => None,
-            };
-            let result = write()?;
-            if let Some(original) = original {
-                entry.insert(original);
+        match entries.entry((owner.to_owned(), path.to_path_buf())) {
+            Entry::Vacant(entry) => {
+                let original = match read_original() {
+                    Ok(text) => Some(Some(text)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),
+                    Err(_) => None,
+                };
+                let result = write()?;
+                if let Some(original) = original {
+                    entry.insert(FileBackup {
+                        original,
+                        last_written: FileVersion::new(content),
+                    });
+                }
+                Ok(result)
             }
-            Ok(result)
-        } else {
-            write()
+            Entry::Occupied(mut entry) => {
+                let file = match open_current() {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        return Err(io::Error::other(CheckpointConflict));
+                    }
+                    result => result?,
+                };
+                entry.get().last_written.verify(file)?;
+                let result = write()?;
+                entry.get_mut().last_written = FileVersion::new(content);
+                Ok(result)
+            }
         }
     }
 }
@@ -764,13 +843,18 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             match state.auth.file_backups.write(
                 &uid,
                 &target,
+                &content,
                 || std::fs::read_to_string(&target),
+                || open_review_file(&target),
                 || std::fs::write(&target, content.as_bytes()),
             ) {
                 Ok(()) => response(
                     200,
                     json!({ "ok": true, "path": relative, "bytes": content.len() }),
                 ),
+                Err(error) if checkpoint_conflict(&error) => {
+                    fail(409, "FILE_CHANGED", &error.to_string())
+                }
                 Err(_) => fail(500, "WRITE_FAILED", "Failed to write file"),
             }
         }
@@ -908,7 +992,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 .lock()
                 .unwrap()
                 .get(&(uid.clone(), target.clone()))
-                .cloned();
+                .map(|entry| entry.original.clone());
             let Some(original) = backup else {
                 return fail(404, "NO_BACKUP", "No backup found for this file");
             };
@@ -937,6 +1021,9 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             match restore_backup(&state.auth.file_backups, &uid, &target) {
                 Ok(true) => response(200, json!({ "ok": true, "path": relative })),
                 Ok(false) => fail(404, "NO_BACKUP", "No backup found for this file"),
+                Err(error) if checkpoint_conflict(&error) => {
+                    fail(409, "FILE_CHANGED", &error.to_string())
+                }
                 Err(_) => fail(500, "UNDO_FAILED", "Failed to undo file change"),
             }
         }
@@ -959,10 +1046,16 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let results: Vec<Value> = paths
                 .iter()
                 .map(|p| {
-                    let restored = confine(&root, p)
-                        .and_then(|t| restore_backup(&state.auth.file_backups, &uid, &t).ok())
-                        .unwrap_or(false);
-                    json!({ "path": p, "restored": restored })
+                    match confine(&root, p)
+                        .map(|target| restore_backup(&state.auth.file_backups, &uid, &target))
+                    {
+                        Some(Ok(restored)) => json!({ "path": p, "restored": restored }),
+                        Some(Err(error)) if checkpoint_conflict(&error) => json!({
+                            "path": p, "restored": false,
+                            "error": "FILE_CHANGED", "message": error.to_string(),
+                        }),
+                        _ => json!({ "path": p, "restored": false }),
+                    }
                 })
                 .collect();
             response(200, json!({ "ok": true, "results": results }))
@@ -978,6 +1071,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let Some(target) = confine(&root, &relative) else {
                 return fail(400, "VALIDATION_ERROR", "Path is outside the project root");
             };
+            let mut backups = state.auth.file_backups.0.lock().unwrap();
             if let Some(content) = body.get("content").and_then(Value::as_str) {
                 if let Some(parent) = target.parent() {
                     let _ = std::fs::create_dir_all(parent);
@@ -986,13 +1080,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                     return fail(500, "APPLY_FAILED", "Failed to apply diff");
                 }
             }
-            state
-                .auth
-                .file_backups
-                .0
-                .lock()
-                .unwrap()
-                .remove(&(uid.clone(), target));
+            backups.remove(&(uid, target));
             response(200, json!({ "ok": true, "path": relative }))
         }
         (_, _) => fail(405, "METHOD_NOT_ALLOWED", "Method not allowed"),
@@ -1000,16 +1088,27 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
 }
 
 /// Restores `target` from its backup; Ok(false) when none exists.
-fn restore_backup(backups: &Backups, owner: &str, target: &Path) -> std::io::Result<bool> {
+fn restore_backup(backups: &Backups, owner: &str, target: &Path) -> io::Result<bool> {
     let mut entries = backups.0.lock().unwrap();
     let key = (owner.to_owned(), target.to_path_buf());
-    let Some(original) = entries.get(&key) else {
+    let Some(backup) = entries.get(&key) else {
         return Ok(false);
     };
-    match original {
+    match open_review_file(target) {
+        Ok(file) => backup.last_written.verify(file)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if backup.original.is_some() {
+                return Err(io::Error::other(CheckpointConflict));
+            }
+            entries.remove(&key);
+            return Ok(true);
+        }
+        Err(error) => return Err(error),
+    }
+    match &backup.original {
         Some(content) => std::fs::write(target, content)?,
         None => match std::fs::remove_file(target) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         },
     }

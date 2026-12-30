@@ -26,7 +26,7 @@ for (const choice of ['Done', "I'm not able to do it", 'Another reason']) {
       url: '/noVNC/vnc_lite.html?path=api/live-view/6080/websockify', sharedWithAgent: shared,
     })
     let deliver: (() => void) | undefined
-    await page.routeWebSocket('**', socket => {
+    await page.routeWebSocket('**/*token=fixture-token*', socket => {
       deliver = () => {
         shared = false
         socket.send(JSON.stringify({ type: 'user-question.requested', payload: request }))

@@ -403,6 +403,7 @@ mod tests {
     #[test]
     fn a_new_entry_keeps_the_client_id_and_the_choices_it_was_sent_with() {
         let selection = TurnSelection {
+            temporary_context: None,
             provider: None,
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
@@ -417,6 +418,7 @@ mod tests {
             persona: Default::default(),
             handoff: None,
             assigned_check: None,
+            thread_execution: false,
             runtime_mode: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);

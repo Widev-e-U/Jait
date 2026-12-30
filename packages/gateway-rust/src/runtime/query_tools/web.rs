@@ -1,5 +1,5 @@
-//! A web call gets an individual approval bound to the request and to the
-//! selected credentials. Fetch and search share one pinned HTTP transport.
+//! Bind each web call to its destination and credentials, even when the
+//! chat mode skips approval. Fetch and search share one pinned HTTP transport.
 mod transport;
 
 use crate::{

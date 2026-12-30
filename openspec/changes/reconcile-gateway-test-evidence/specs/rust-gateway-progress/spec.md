@@ -524,3 +524,18 @@ The gateway SHALL project only supported status, account and tenant fields from 
 - **WHEN** a checkout uses the native adapter for an explicit source package or its own sibling package
 - **THEN** the generated module and missing, current and stale check results SHALL match the Node generator
 - **AND** check mode SHALL leave both packages untouched and reject a relative override
+
+### Requirement: Preserve Unicode settings and exercise protected local fixtures
+The gateway SHALL enforce the reference meeting string limits and SHALL retain directory identity and certificate checks during local verification.
+
+#### Scenario: An owner saves supplementary characters
+- **WHEN** a label or vault contains 80 or 500 Unicode code points respectively, or exceeds its limit by one
+- **THEN** the gateway agrees with TypeScript at and beyond both limits, while the independent endpoint length check remains in effect
+
+#### Scenario: Deletion is cancelled during provider disposal
+- **WHEN** the owner retries a cancelled deletion in a private local account directory
+- **THEN** the operation completes without adopting a replacement directory or changing another user's settings
+
+#### Scenario: OpenSSL defaults to creating a certificate authority
+- **WHEN** the local HTTPS fixture generates its own server certificate
+- **THEN** a validating TLS client can use the certificate for the loopback server and observe the same response changes as the HTTP fixture

@@ -1,0 +1,1 @@
+The producer writes exactly type and queuedMessageId. Match both keys and require a nonblank string ID in the shared frame predicate. Extra fields could carry display effects and must still fail closed. Keep the durable frame for owner replay. No schema or transport changes.

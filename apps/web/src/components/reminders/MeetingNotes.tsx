@@ -3,6 +3,8 @@ import { FileText, Folder } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { MeetingNote, MeetingNoteEntry } from '@jait/shared'
+import { ExpandableImage } from '@/components/chat/image-viewer'
+import { remarkImageLinks } from '@/lib/remark-image-links'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Textarea } from '@/components/ui/textarea'
@@ -34,7 +36,7 @@ function MeetingAttachmentImage({ noteId, src, alt }: { noteId: string; src?: st
   }, [noteId, src])
   if (failed) return <span>{alt ?? 'Meeting attachment'}</span>
   if (!url) return <span role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground"><LoadingIndicator /> Loading screenshot…</span>
-  return <img src={url} alt={alt ?? ''} className="h-auto max-w-full rounded-md border" />
+  return <ExpandableImage src={url} alt={alt || 'Meeting attachment'} className="h-auto max-w-full rounded-md border" />
 }
 
 function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditing: (value: boolean) => void }) {
@@ -88,7 +90,7 @@ function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditi
     {status && <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{status}</p>}
     {error && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{error}</p>}
     {draft === undefined ? <article className="prose prose-sm max-w-none break-words p-4 dark:prose-invert [&_pre]:overflow-auto [&_table]:block [&_table]:overflow-auto sm:p-6">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: props => <MeetingAttachmentImage noteId={note.id} src={props.src} alt={props.alt} /> }}>{note.markdown}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkImageLinks]} skipHtml components={{ img: props => <MeetingAttachmentImage noteId={note.id} src={props.src} alt={props.alt} /> }}>{note.markdown}</ReactMarkdown>
     </article> : <div className="p-4">
       <Textarea aria-label="Meeting Markdown" value={draft} disabled={busy} onChange={event => setDraft(event.target.value)} className="min-h-96 font-mono" />
     </div>}

@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { and, eq, inArray, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
@@ -12,6 +13,33 @@ export interface TeamHandoffAuthority {
 }
 
 export const PERSONA_SELF_CHECK_SCOPE = "thread.personaSelfCheck";
+export const THREAD_CREATOR_AUTHORITY = "thread.creatorAuthority";
+
+export interface ThreadCreatorAuthority extends TeamHandoffAuthority {
+  projectRoot: string;
+  personaAgentId: string;
+}
+
+export function readThreadCreatorAuthority(db: JaitDB, userId: string, threadId: string): ThreadCreatorAuthority | undefined {
+  const row = db.select({ value: sessionState.value }).from(agentThreads)
+    .innerJoin(sessionState, eq(sessionState.sessionId, agentThreads.id)).where(and(
+      eq(agentThreads.id, threadId), eq(agentThreads.userId, userId), eq(sessionState.key, THREAD_CREATOR_AUTHORITY),
+    )).get();
+  return row?.value ? JSON.parse(row.value) as ThreadCreatorAuthority : undefined;
+}
+
+export function threadCreatorBindingAllows(
+  authority: ThreadCreatorAuthority,
+  thread: Pick<typeof agentThreads.$inferSelect, "workingDirectory" | "personaAgentId">,
+): boolean {
+  const { workingDirectory, personaAgentId } = thread;
+  if (!workingDirectory || workingDirectory !== authority.projectRoot || personaAgentId !== authority.personaAgentId) return false;
+  try {
+    return realpathSync(workingDirectory) === workingDirectory && statSync(workingDirectory).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 // Suppress routine prompts for background checks even after profile removal. Outgoing actions still require consent.
 export function suppressAgentApprovalPrompt(hasProfile: boolean, handoff?: TeamHandoffAuthority, inherited?: TeamHandoffAuthority): boolean {
@@ -63,9 +91,10 @@ export function sessionTeamHandoffAuthority(db: JaitDB, userId: string, sessionI
     )).get();
   // Older private checks stored true. Team checks also retain their original tool limits.
   const storedTools: unknown = background?.scope && JSON.parse(background.scope);
-  let authority: TeamHandoffAuthority | undefined = background
+  const backgroundAuthority: TeamHandoffAuthority | undefined = background
     ? { runtimeMode: "full-access", allowedTools: Array.isArray(storedTools) ? storedTools : null, consentSessionId: sessionId, selfCheck: true }
     : undefined;
+  let authority = readThreadCreatorAuthority(db, userId, sessionId) ?? backgroundAuthority;
   for (const delivery of deliveries) {
     const scope = readTeamHandoffAuthority(delivery.data, delivery.status === "running");
     if (!scope) continue;

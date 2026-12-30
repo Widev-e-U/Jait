@@ -71,12 +71,25 @@ async fn plan_check_only_reviews_follow_deterministic_checks_and_obey_their_read
     std::fs::write(root.join("sibling.txt"), "never quote the other file").unwrap();
     let repo = call("repos", json!({"name":"Owned","localPath":root})).await;
     let plans = format!("repos/{}/plans", repo["repo"]["id"].as_str().unwrap());
-    client.put(url("persona-agents/scoped")).bearer_auth(&owner).json(&json!({
-        "name":"File reader","role":"Inspect output","persona":"fixture-profile-marker","providerId":"jait",
-        "model":"task-fixture","avatar":"Nova","paused":false,"repositoryIds":[],"skillIds":[],
-        "allowedTools":["file.read"],"schedule":{"kind":"adaptive","rules":""},
-        "notificationChannels":[],"notificationEvents":[]
-    })).send().await.unwrap().error_for_status().unwrap();
+    let agent = client
+        .put(url("persona-agents/scoped"))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "name":"File reader","role":"Inspect output","persona":"fixture-profile-marker",
+            "providerId":"jait","model":"task-fixture","avatar":"Nova","paused":false,
+            "repositoryIds":[],"skillIds":[],"allowedTools":["file.read"],
+            "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],
+            "notificationEvents":[]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(agent["allowedTools"], json!([]));
     // A check-only task may still call a model. A blocked required review
     // must not consume an attempt, and an optional one cannot hold up local work.
     let usage = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
@@ -216,10 +229,25 @@ async fn plan_check_only_reviews_follow_deterministic_checks_and_obey_their_read
                         .contains("fixture-profile-marker")
                 );
                 assert_eq!(final_run["tasks"][0]["workerLabel"], "agent:File reader");
-                assert_eq!(final_run["tasks"][0]["tools"], json!(["file.read"]));
+                assert_eq!(
+                    final_run["tasks"][0]["tools"],
+                    json!(["file.read", "file.stat", "file.list"])
+                );
                 assert!(!final_run.to_string().contains("fixture-profile-marker"));
             }
-            assert_eq!(first["tools"].as_array().unwrap().len(), 1);
+            let mut worker_tools: Vec<_> = first["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap())
+                .collect();
+            worker_tools.sort_unstable();
+            let expected_tools: &[&str] = if saved {
+                &["file_list", "file_read", "file_stat"]
+            } else {
+                &["file_read"]
+            };
+            assert_eq!(worker_tools, expected_tools);
             let answer = rx.try_recv().unwrap();
             assert!(answer["messages"].to_string().contains("allowed evidence"));
         }

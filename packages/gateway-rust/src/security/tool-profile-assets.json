@@ -1,6 +1,12 @@
 {
   "minimal": [
     {
+      "toolName": "memory.search",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Search saved memories and agent reminders."
+    },
+    {
       "toolName": "todo",
       "consentLevel": "none",
       "risk": "low",
@@ -290,6 +296,12 @@
     }
   ],
   "coding": [
+    {
+      "toolName": "memory.search",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Search saved memories and agent reminders."
+    },
     {
       "toolName": "todo",
       "consentLevel": "none",
@@ -597,6 +609,12 @@
     }
   ],
   "full": [
+    {
+      "toolName": "memory.search",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Search saved memories and agent reminders."
+    },
     {
       "toolName": "todo",
       "consentLevel": "none",

@@ -2,6 +2,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -21,6 +22,64 @@ pub(crate) struct ThreadHandoff {
     /// predate the field so existing persisted JSON stays valid.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) self_check: bool,
+}
+
+const CREATOR_AUTHORITY: &str = "thread.creatorAuthority";
+
+/// Authority carried into work a saved agent opens itself.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreatorAuthority {
+    #[serde(flatten)]
+    pub(crate) handoff: ThreadHandoff,
+    pub(crate) project_root: String,
+    pub(crate) persona_agent_id: String,
+}
+
+impl CreatorAuthority {
+    pub(crate) fn directory(&self, requested: &str) -> Option<String> {
+        let root = Path::new(&self.project_root);
+        let path = root.join(requested).canonicalize().ok()?;
+        if !path.starts_with(root) || !path.is_dir() {
+            return None;
+        }
+        path.to_str().map(str::to_owned)
+    }
+
+    pub(crate) fn allows_binding(&self, persona: Option<&str>, directory: Option<&str>) -> bool {
+        persona == Some(self.persona_agent_id.as_str())
+            && directory.is_some_and(|path| self.directory(path).as_deref() == Some(path))
+    }
+
+    pub(crate) fn store(&self, db: &Connection, id: &str) -> rusqlite::Result<()> {
+        db.execute(
+            "INSERT INTO session_state (session_id, key, value, updated_at)
+             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            params![
+                id,
+                CREATOR_AUTHORITY,
+                serde_json::to_string(self).map_err(invalid_message)?
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+pub(crate) fn creator_authority(
+    db: &Connection,
+    owner: &str,
+    thread: &str,
+) -> rusqlite::Result<Option<CreatorAuthority>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT s.value FROM session_state s JOIN agent_threads t ON t.id=s.session_id
+             WHERE t.id=?1 AND t.user_id=?2 AND s.key=?3",
+            params![thread, owner, CREATOR_AUTHORITY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    raw.map(|value| serde_json::from_str(&value).map_err(invalid_message))
+        .transpose()
 }
 
 fn is_false(value: &bool) -> bool {
@@ -318,6 +377,13 @@ pub(crate) fn for_thread(
             Some(latest) => latest.restrict_with(scope),
             None => handoff = Some(scope),
         }
+    }
+    if let Some(creator) = creator_authority(db, owner, thread_id)? {
+        let mut grant = creator.handoff;
+        if let Some(later) = handoff {
+            grant.restrict_with(later);
+        }
+        handoff = Some(grant);
     }
     Ok(handoff)
 }

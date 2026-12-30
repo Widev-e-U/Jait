@@ -542,6 +542,20 @@ fn normalize_path(path: PathBuf) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[test]
+    fn notification_guidance_is_consistent_across_providers() {
+        let rule = shared("THREAD_NOTIFICATION_RULE").unwrap();
+        assert!(rule.contains("Skip greetings"));
+        let embedded = include_str!("assets.json");
+        for line in embedded
+            .lines()
+            .filter(|line| line.contains("For notifications from saved agent threads"))
+        {
+            assert!(line.contains(rule));
+        }
+        assert!(!embedded.contains("Hey <name>"));
+    }
+
     struct ShortReads<'a> {
         bytes: &'a [u8],
         size: usize,

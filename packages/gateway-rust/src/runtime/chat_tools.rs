@@ -222,10 +222,12 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                                 Some(backups) => backups.write(
                                     &owner,
                                     &root.canonicalize()?.join(&path),
+                                    &content,
                                     || {
                                         String::from_utf8(scoped.read(&path)?)
                                             .map_err(std::io::Error::other)
                                     },
+                                    || scoped.open_regular(&path),
                                     write,
                                 ),
                                 None => write(),
@@ -301,7 +303,14 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                         };
                         let result = match backups {
                             Some(backups) => root.canonicalize().and_then(|root| {
-                                backups.write(&owner, &root.join(&path), || Ok(text.clone()), write)
+                                backups.write(
+                                    &owner,
+                                    &root.join(&path),
+                                    &replacement,
+                                    || Ok(text.clone()),
+                                    || scoped.open_regular(&path),
+                                    write,
+                                )
                             }),
                             None => write(),
                         };
@@ -648,9 +657,143 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn mounted_thread_creator(
+    db: &rusqlite::Connection,
+    execution: &ToolExecutionContext,
+    scope: super::team_chat_mount::TeamScope,
+) -> rusqlite::Result<
+    Result<Option<crate::services::team_handoff_authority::CreatorAuthority>, &'static str>,
+> {
+    use crate::services::{
+        agent_control::AgentControlService, team_handoff_authority as authority,
+    };
+
+    let owner = &execution.user_id;
+    let session = &execution.session_id;
+    let mut statement = db.prepare(
+        "SELECT id, persona_agent_id FROM agent_threads WHERE user_id=?1 AND session_id=?2 LIMIT 2",
+    )?;
+    let sources = statement
+        .query_map(rusqlite::params![owner, session], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let source = match sources.as_slice() {
+        [] => None,
+        [source] => Some(source),
+        _ => return Ok(Err("Ambiguous source thread.")),
+    };
+    let source_id = source.map_or(session.as_str(), |(id, _)| id.as_str());
+    let persona = match source.and_then(|(_, persona)| persona.as_deref()) {
+        Some(id) => {
+            let Some(profile) = threads::select_persona_agent(db, id, owner)? else {
+                return Ok(Err("Agent profile not found."));
+            };
+            if profile["paused"] == true {
+                return Ok(Err("Agent is paused."));
+            }
+            id.to_owned()
+        }
+        None => {
+            let Some(profile) = super::team_chat_mount::with_service(db, |service| {
+                service.profile_for_session(owner, source_id)
+            })?
+            else {
+                return Ok(Ok(None));
+            };
+            if profile.paused {
+                return Ok(Err("Agent is paused."));
+            }
+            profile.id
+        }
+    };
+    if !crate::services::sessions::SessionService::new(db)
+        .get(session, Some(owner))?
+        .is_some_and(|session| session.status.as_deref() == Some("active"))
+    {
+        return Ok(Err("Source chat not found."));
+    }
+    if AgentControlService::new(db, &String::new).is_halted(owner)? {
+        return Ok(Err(
+            "Autonomous agents are halted. Resume agents to continue.",
+        ));
+    }
+    let project_root = match execution.project_root.canonicalize() {
+        Ok(root) if execution.project_root.is_absolute() && root.is_dir() => root,
+        _ => {
+            return Ok(Err(
+                "A saved agent needs a project to create a work thread.",
+            ));
+        }
+    };
+    let Some(project_root) = project_root.to_str() else {
+        return Ok(Err("Invalid project directory."));
+    };
+    let inherited = source
+        .map(|(id, _)| authority::for_thread(db, owner, id))
+        .transpose()?
+        .flatten();
+    let inherited = authority::restrict_profile(db, owner, &persona, session, inherited)?;
+    let handoff = authority::ThreadHandoff::relay(
+        !scope.supervised
+            && execution.runtime_mode == crate::security::consent_executor::RuntimeMode::FullAccess,
+        scope.allowed.map(|tools| {
+            let mut tools: Vec<_> = tools.into_iter().collect();
+            tools.sort_unstable();
+            tools
+        }),
+        scope.consent_session.as_deref().unwrap_or(session),
+        inherited,
+    );
+    if handoff
+        .allowed_tools
+        .as_ref()
+        .is_some_and(|tools| !tools.iter().any(|name| name == thread_tools::NAME))
+    {
+        return Ok(Err("Thread creation is outside this turn's permissions."));
+    }
+
+    Ok(Ok(Some(authority::CreatorAuthority {
+        handoff,
+        project_root: project_root.to_owned(),
+        persona_agent_id: persona,
+    })))
+}
+
+fn bind_saved_agent_thread(
+    spec: &mut Value,
+    authority: &crate::services::team_handoff_authority::CreatorAuthority,
+    default_directory: &str,
+) -> Result<(), &'static str> {
+    let Some(spec) = spec.as_object_mut() else {
+        return Ok(());
+    };
+    if spec
+        .get("personaAgentId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.trim() != authority.persona_agent_id)
+    {
+        return Err("Saved agents can only create threads for their own profile.");
+    }
+    if spec.get("sessionId").is_some_and(|id| !id.is_null()) {
+        return Err("Saved agents must create threads with a new execution session.");
+    }
+    let directory = spec
+        .get("workingDirectory")
+        .and_then(Value::as_str)
+        .unwrap_or(default_directory);
+    let Some(directory) = authority.directory(directory) else {
+        return Err("The thread working directory must be inside the current project.");
+    };
+    spec.insert("workingDirectory".into(), json!(directory));
+    Ok(())
+}
+
 fn thread_port(
     database: DatabaseWorker,
     control: Option<Arc<threads::ThreadRoutes>>,
+    scope: super::team_chat_mount::TeamScope,
+    create_only: bool,
 ) -> ExecutePort<RegistryAuthority> {
     // Provider port: resolution/visibility through the thread routes'
     // provider check, live-session sends and retirements through the chat
@@ -1016,7 +1159,26 @@ fn thread_port(
                             // mounted tool falls back to "New Thread".
                             "generateTitle" => Ok(None),
                             "create" => {
-                                let thread = threads::insert_owned_thread(db, &owner, arg)?;
+                                let tx = rusqlite::Transaction::new_unchecked(
+                                    db, rusqlite::TransactionBehavior::Immediate,
+                                )?;
+                                let creator: Option<crate::services::team_handoff_authority::CreatorAuthority> =
+                                    args.get(1).filter(|value| !value.is_null()).cloned()
+                                        .map(serde_json::from_value)
+                                        .transpose()?;
+                                if let Some(creator) = &creator {
+                                    if !creator.allows_binding(arg["personaAgentId"].as_str(), arg["workingDirectory"].as_str()) {
+                                        return Err("The saved agent or project binding has changed.".into());
+                                    }
+                                    if creator.handoff.allowed_tools.is_some() && arg["providerId"] != "jait" {
+                                        return Err("Use the jait provider to enforce this thread's tool permissions.".into());
+                                    }
+                                }
+                                let thread = threads::insert_owned_thread(&tx, &owner, arg)?;
+                                if let Some(creator) = creator {
+                                    creator.store(&tx, thread["id"].as_str().ok_or(InvalidQuery)?)?;
+                                }
+                                tx.commit()?;
                                 Ok(Some(thread))
                             }
                             "addActivity" => {
@@ -1073,10 +1235,11 @@ fn thread_port(
     });
     Rc::new(move |_, input, ctx| {
         let tools = tools.clone();
-        let input = input.value();
+        let mut input = input.value();
         let execution = ctx.capabilities.execution().clone();
         let control = control.clone();
         let database = send_database.clone();
+        let scope = scope.clone();
         Box::pin(async move {
             let owner = &execution.user_id;
             if owner.trim().is_empty() {
@@ -1085,28 +1248,53 @@ fn thread_port(
                 })));
             }
             let action = input["action"].as_str().unwrap_or_default();
-            if action == "approve"
-                && let Some(control) = control.as_ref()
+            if create_only && !matches!(action, "create" | "create_many") {
+                return Ok(rendered_result(
+                    json!({"ok":false,"message":"This turn can only create its own work threads."}),
+                ));
+            }
+            if matches!(action, "start" | "send")
+                && let Some(thread_id) = input["threadId"].as_str().map(str::trim)
+                && !thread_id.is_empty()
             {
-                let thread_id = input["threadId"].as_str().unwrap_or_default().trim();
-                let request_id = input["requestId"].as_str().unwrap_or_default().trim();
-                let result = if thread_id.is_empty() {
-                    json!({"ok":false,"message":"approve requires `threadId`."})
-                } else if request_id.is_empty() {
-                    json!({"ok":false,"message":"approve requires `requestId`."})
-                } else {
-                    let approve = input["approve"].as_bool().unwrap_or(false);
-                    match control
-                        .respond_owned_thread_approval(owner, thread_id, request_id, approve)
-                        .await
-                    {
-                        Ok(()) => {
-                            json!({"ok":true,"message":"Approval response sent","data":{"threadId":thread_id}})
+                let execution = execution.clone();
+                let scope = scope.clone();
+                let thread_id = thread_id.to_owned();
+                let permitted = database
+                    .run(move |db| {
+                        use crate::services::team_handoff_authority::creator_authority;
+
+                        let Some(target) = creator_authority(db, &execution.user_id, &thread_id)?
+                        else {
+                            return Ok(true);
+                        };
+                        if !target.handoff.requires_supervision()
+                            || !target.handoff.self_check
+                            || target.handoff.allowed_tools.is_none()
+                        {
+                            return Ok(true);
                         }
-                        Err(error) => json!({"ok":false,"message":error.message()}),
-                    }
-                };
-                return Ok(rendered_result(result));
+                        let from_thread = db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE user_id=?1 AND session_id=?2)",
+                            rusqlite::params![&execution.user_id, &execution.session_id],
+                            |row| row.get::<_, bool>(0),
+                        )?;
+                        if !from_thread {
+                            return Ok(true);
+                        }
+                        let source = mounted_thread_creator(db, &execution, scope)?;
+                        Ok(matches!(source, Ok(Some(source))
+                            if source.persona_agent_id == target.persona_agent_id
+                                && source.project_root == target.project_root
+                                && source.handoff == target.handoff))
+                    })
+                    .await
+                    .map_err(|error| HostError::Error(error.to_string()))?;
+                if !permitted {
+                    return Ok(rendered_result(
+                        json!({"ok":false,"message":"The thread is outside this turn's project or tool scope."}),
+                    ));
+                }
             }
             // A same-selection send goes straight through turn admission:
             // the tool's generic path marks the thread running before
@@ -1230,7 +1418,7 @@ fn thread_port(
                 }
             }
             if matches!(action, "stop" | "interrupt")
-                && let Some(control) = control
+                && let Some(control) = control.as_ref()
             {
                 let thread_id = input["threadId"].as_str().unwrap_or_default().trim();
                 let result = if thread_id.is_empty() {
@@ -1267,7 +1455,50 @@ fn thread_port(
                 };
                 return Ok(rendered_result(result));
             }
-            let context = json!({"userId":owner});
+            let mut context = json!({"userId":owner});
+            if matches!(action, "create" | "create_many") {
+                if control.is_none() {
+                    return Ok(rendered_result(
+                        json!({"ok":false,"message":"Thread creation is unavailable."}),
+                    ));
+                }
+                let execution = execution.clone();
+                let creator = database
+                    .run(move |db| Ok(mounted_thread_creator(db, &execution, scope)?))
+                    .await
+                    .map_err(|error| HostError::Error(error.to_string()))?;
+                match creator {
+                    Ok(Some(creator)) => {
+                        let validation =
+                            bind_saved_agent_thread(&mut input, &creator, &creator.project_root)
+                                .and_then(|()| {
+                                    let directory = input["workingDirectory"]
+                                        .as_str()
+                                        .unwrap_or(&creator.project_root)
+                                        .to_owned();
+                                    if let Some(items) = input["threads"].as_array_mut() {
+                                        for spec in items {
+                                            bind_saved_agent_thread(spec, &creator, &directory)?;
+                                        }
+                                    }
+                                    Ok(())
+                                });
+                        if let Err(message) = validation {
+                            return Ok(rendered_result(json!({"ok":false,"message":message})));
+                        }
+                        context["creatorAuthority"] = json!(creator);
+                    }
+                    Ok(None) if create_only => {
+                        return Ok(rendered_result(
+                            json!({"ok":false,"message":"Saved agent source thread not found."}),
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(message) => {
+                        return Ok(rendered_result(json!({"ok":false,"message":message})));
+                    }
+                }
+            }
             Ok(rendered_result(
                 tools.execute(&input, &context, owner).await,
             ))
@@ -1611,6 +1842,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
     pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
+    pub account_tool_db: Option<DatabaseWorker>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub file_backups: Option<crate::routes::project::Backups>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
@@ -1623,6 +1855,8 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub thread_read_db: Option<crate::db::worker::DatabaseWorker>,
     pub thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
+    pub thread_create_only: bool,
+    pub thread_execution: bool,
     pub memory_db: Option<(DatabaseWorker, super::chat_memory::Binding)>,
     pub conversation_db: Option<(DatabaseWorker, super::chat_memory::Binding)>,
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
@@ -1680,6 +1914,12 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         description: description.into(),
     };
     let mut permissions = vec![
+        permission(
+            "memory.search",
+            ConsentLevel::None,
+            Risk::Low,
+            "Search saved memories and agent reminders.",
+        ),
         permission(
             "user.notify",
             ConsentLevel::None,
@@ -2045,7 +2285,11 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         let read = matches!(name, "camera.inspect" | "camera.plan" | "camera.stop");
         permissions.push(permission(
             name,
-            if read { ConsentLevel::None } else { ConsentLevel::Always },
+            if read {
+                ConsentLevel::None
+            } else {
+                ConsentLevel::Always
+            },
             if read { Risk::Low } else { Risk::High },
             def["description"].as_str().unwrap_or_default(),
         ));
@@ -2054,7 +2298,10 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         let name = def["name"].as_str().expect("query name");
         let read = matches!(
             name,
-            "codegraph.status" | "codegraph.path" | "codegraph.query"
+            "codegraph.status"
+                | "codegraph.path"
+                | "codegraph.query"
+                | crate::tools::computer_tools::COMPUTER_TARGETS
         );
         permissions.push(permission(
             name,
@@ -2172,6 +2419,7 @@ fn build_project_tools(
         questions,
         question_resume,
         mut disabled_tools,
+        account_tool_db,
         terminals,
         file_backups,
         proposal_db,
@@ -2187,6 +2435,8 @@ fn build_project_tools(
         team_tools,
         thread_read_db,
         thread_control,
+        thread_create_only,
+        thread_execution,
         memory_db,
         conversation_db,
         homeassistant,
@@ -2264,7 +2514,11 @@ fn build_project_tools(
     if query_tools.is_some() {
         turn_tools.extend(QUERY_DEFS.iter().map(|d| borrowed_turn_tool(d, "")));
     }
-    turn_tools.extend(crate::tools::camera::DEFINITIONS.iter().map(|d| borrowed_turn_tool(d, "")));
+    turn_tools.extend(
+        crate::tools::camera::DEFINITIONS
+            .iter()
+            .map(|d| borrowed_turn_tool(d, "")),
+    );
     if decision_db.is_some() {
         turn_tools.push(borrowed_turn_tool(
             decision::metadata(),
@@ -2285,7 +2539,11 @@ fn build_project_tools(
         ));
         turn_tools.push(borrowed_turn_tool(&NOTIFY_DEF, "user.notify"));
     }
-    let thread_definition = crate::tools::thread_tools::native_metadata(thread_control.is_some());
+    let thread_definition = if thread_create_only {
+        thread_tools::create_metadata()
+    } else {
+        thread_tools::native_metadata(thread_control.is_some())
+    };
     if thread_read_db.is_some() {
         turn_tools.push(borrowed_turn_tool(
             thread_definition,
@@ -2913,11 +3171,12 @@ fn build_project_tools(
                         let input=input.value();
                         Box::pin(async move {Ok(rendered_result(notifications.notify(input,ctx.capabilities.execution()).await))})
                     }));
+                    let team_chat_scope = team_scope.clone();
                     registry.register(
                         crate::tools::team_chat::metadata().clone(),
                         Rc::new(move |_, input, ctx| {
                             let tools = team_tools.clone();
-                            let scope = team_scope.clone();
+                            let scope = team_chat_scope.clone();
                             let input = input.value();
                             Box::pin(async move {
                                 let result = tools.execute(input, ctx.capabilities.execution(), scope).await;
@@ -2927,11 +3186,13 @@ fn build_project_tools(
                     );
                 }
                 if let Some(database) = thread_read_db {
-                    // Direct execution validates against the full action schema;
-                    // the model-facing turn definition stays read-scoped above.
                     registry.register(
-                        crate::tools::thread_tools::metadata().clone(),
-                        thread_port(database, thread_control.clone()),
+                        if thread_create_only {
+                            thread_tools::create_metadata().clone()
+                        } else {
+                            thread_tools::metadata().clone()
+                        },
+                        thread_port(database, thread_control.clone(), team_scope.clone(), thread_create_only),
                     );
                 }
                 if let Some(control) = thread_control {
@@ -3290,7 +3551,9 @@ fn build_project_tools(
     .with_device_reviewer(device_reviewer)
     .with_external_tools(external_names)
     .with_disabled_tools(disabled_tools)
+    .with_account_tool_db(account_tool_db)
     .with_allowed_tools(allowed_tools.cloned())
+    .with_thread_execution(thread_execution)
     .with_consent_session(consent_session_id.clone())
     .with_supervised_team_handoff(supervised_team_handoff);
     #[cfg(unix)]
@@ -3301,11 +3564,267 @@ fn build_project_tools(
 }
 
 #[cfg(test)]
+mod account_tool_tests;
+
+#[cfg(test)]
 mod question_integration_tests {
     use super::*;
     use crate::security::consent_executor::{
         ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
     };
+
+    #[tokio::test]
+    async fn saved_agent_creation_binds_project_profile_and_tools_before_start() {
+        verify_saved_agent_creation(false).await;
+    }
+
+    #[tokio::test]
+    async fn scheduled_project_check_starts_child_only_with_current_authority() {
+        verify_saved_agent_creation(true).await;
+    }
+
+    async fn verify_saved_agent_creation(scheduled: bool) {
+        use crate::routes::auth::AuthState;
+        use crate::services::{
+            persona_self_check::{CHECK_SOURCE, PERSONA_SELF_CHECK_SCOPE},
+            sessions,
+            team_handoff_authority::{self, StoredRuntimeMode},
+        };
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"
+            INSERT INTO users (id, username, password_hash, created_at, updated_at)
+                VALUES ('owner','owner','unused','now','now');
+            INSERT INTO persona_agents VALUES
+                ('agent','owner','{"name":"Agent","providerId":"jait"}','now'),
+                ('other','owner','{"name":"Other","providerId":"jait"}','now');
+        "#,
+        )
+        .unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .canonicalize()
+            .unwrap();
+        let source = sessions::SessionService::new(&db)
+            .create_thread_execution(
+                sessions::CreateSession {
+                    user_id: Some("owner".into()),
+                    project_path: Some(root.to_str().unwrap().into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        db.execute(
+            "INSERT INTO agent_threads (id,user_id,session_id,persona_agent_id,title,provider_id,working_directory,created_at,updated_at)
+             VALUES ('source','owner',?1,'agent','Source','jait',?2,'now','now')",
+            rusqlite::params![source.id, root.to_str().unwrap()],
+        ).unwrap();
+        let expected_consent = if scheduled {
+            db.execute(
+                "INSERT INTO session_state (session_id,key,value,updated_at)
+                 VALUES ('source',?1,?2,'now'), ('source',?3,'scheduled-approval-chat','now')",
+                rusqlite::params![
+                    PERSONA_SELF_CHECK_SCOPE,
+                    json!(["file.read", "thread.control"]).to_string(),
+                    CHECK_SOURCE,
+                ],
+            )
+            .unwrap();
+            "scheduled-approval-chat"
+        } else {
+            "approval-chat"
+        };
+        let auth = AuthState::new(db, "thread-creator-test-key".into()).unwrap();
+        let starter_db = auth.worker();
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let control = threads::ThreadRoutes::new(auth.clone()).with_thread_turn_starter(Arc::new(
+            move |owner, id, action, payload| {
+                let db = starter_db.clone();
+                let started = started.clone();
+                Box::pin(async move {
+                    started.send(()).unwrap();
+                    assert_eq!(action, "start");
+                    assert_eq!(payload["message"], "Run the check");
+                    db.run(move |db| {
+                        let child = threads::select_owned_thread(db, &id, &owner)?.unwrap();
+                        let grant = team_handoff_authority::for_thread(db, &owner, &id)?.unwrap();
+                        assert_eq!(child["personaAgentId"], "agent");
+                        assert!(child["sessionId"].is_null());
+                        assert_eq!(grant.consent_session_id, expected_consent);
+                        assert_eq!(grant.runtime_mode(), StoredRuntimeMode::FullAccess);
+                        assert_eq!(
+                            grant.allowed_tools.unwrap(),
+                            vec!["file.read", "thread.control"]
+                        );
+                        Ok(json!({}))
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                })
+            },
+        ));
+        let allowed = HashSet::from(["file.read".into(), "thread.control".into()]);
+        let (definitions, executor) = project_tools_with_terminals(
+            "owner",
+            &source.id,
+            ConsentManager::default(),
+            ProjectToolOptions {
+                allowed_tools: Some(&allowed),
+                consent_session_id: Some("approval-chat".into()),
+                thread_read_db: Some(auth.worker()),
+                thread_control: Some(Arc::new(control)),
+                thread_create_only: !scheduled,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(definitions.iter().any(|tool| tool.name == "thread.control"));
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: source.id,
+            action_id: "action".into(),
+            project_root: root.clone(),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: Default::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let call = |input: Value| {
+            let context = &context;
+            let executor = &executor;
+            async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    executor.execute(
+                        thread_tools::NAME,
+                        &input,
+                        context,
+                        ExecuteOptions::default(),
+                    ),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            }
+        };
+        let result = call(json!({
+            "action":"create","kind":"delivery","prompt":"Run the check","providerId":"jait",
+            "model":"test","start":true,"detach":true,
+        }))
+        .await;
+        assert!(result.ok, "{}", result.message);
+        assert!(starts.try_recv().is_ok());
+        let child = &result.data.unwrap()["thread"];
+        assert_eq!(child["kind"], "delivery");
+        assert_eq!(child["workingDirectory"], json!(root));
+        let child_id = child["id"].as_str().unwrap().to_owned();
+
+        let batch = call(json!({
+            "action":"create_many","providerId":"jait","model":"test",
+            "threads":[{"title":"Test","prompt":"Prepare tests","workingDirectory":"src"}],
+        }))
+        .await;
+        assert!(batch.ok, "{}", batch.message);
+        if !scheduled {
+            let refused = call(json!({
+                "action":"start","threadId":child_id,"prompt":"Run the check",
+            }))
+            .await;
+            assert!(!refused.ok);
+        }
+        for input in [
+            json!({"action":"create","personaAgentId":"other","prompt":"Write","providerId":"jait"}),
+            json!({"action":"create","sessionId":"another","prompt":"Write","providerId":"jait"}),
+            json!({"action":"create","prompt":"Write","providerId":"jait","workingDirectory":".."}),
+            json!({"action":"create","prompt":"Write","providerId":"unrestricted"}),
+        ] {
+            let refused = call(input).await;
+            assert!(!refused.ok);
+        }
+
+        if scheduled {
+            auth.worker()
+                .run(move |db| {
+                    let updated = db.execute(
+                        "UPDATE session_state SET value=?1 WHERE session_id='source' AND key=?2",
+                        rusqlite::params![
+                            json!(["file.read"]).to_string(),
+                            PERSONA_SELF_CHECK_SCOPE
+                        ],
+                    )?;
+                    assert_eq!(updated, 1);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let refused = call(json!({
+                "action":"create","prompt":"Run the check","providerId":"jait",
+                "model":"test","start":true,"detach":true,
+            }))
+            .await;
+            assert!(!refused.ok);
+            assert!(refused.message.contains("outside this turn's permissions"));
+        }
+        assert!(starts.try_recv().is_err());
+
+        auth.worker()
+            .run(move |db| {
+                let children = threads::select_owned_threads(db, "owner", None, None)?;
+                assert_eq!(children.len(), 3);
+                assert!(
+                    threads::update_owned_thread(
+                        db,
+                        &child_id,
+                        "owner",
+                        &json!({
+                            "workingDirectory": root.parent().unwrap(),
+                        })
+                    )
+                    .is_err()
+                );
+                assert!(
+                    threads::update_owned_thread(
+                        db,
+                        &child_id,
+                        "owner",
+                        &json!({
+                            "personaAgentId":"other",
+                        })
+                    )
+                    .is_err()
+                );
+                assert!(
+                    threads::update_owned_thread(
+                        db,
+                        &child_id,
+                        "owner",
+                        &json!({
+                            "providerId":"unrestricted",
+                        })
+                    )
+                    .is_err()
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn project_memory_search_has_a_no_approval_policy() {
+        let permissions = build_permissions(vec![]);
+        let search = &permissions["memory.search"];
+        assert_eq!(search.consent_level, ConsentLevel::None);
+        assert_eq!(search.risk, Risk::Low);
+        let forget = crate::security::tool_permissions::resolve_tool_permission(
+            "memory.forget",
+            &permissions,
+        );
+        assert_ne!(forget.permission.consent_level, ConsentLevel::None);
+    }
 
     #[test]
     fn combined_reader_respects_each_component_policy_and_explicit_rules() {
@@ -3438,11 +3957,21 @@ mod question_integration_tests {
 
     #[tokio::test]
     async fn settings_dispatcher_shares_owner_scoped_question_service() {
+        check_owner_question(RuntimeMode::Guarded, "yes").await;
+    }
+
+    #[tokio::test]
+    async fn full_access_waits_for_the_owners_chat_answer_without_tool_approval() {
+        check_owner_question(RuntimeMode::FullAccess, "no").await;
+    }
+
+    async fn check_owner_question(runtime_mode: RuntimeMode, answer: &str) {
+        let consent = ConsentManager::default();
         let questions = crate::services::input_requests::UserQuestionService::default();
         let (tools, executor) = project_tools_with_questions(
             "owner",
             "session",
-            ConsentManager::default(),
+            consent.clone(),
             Some(questions.clone()),
         )
         .unwrap();
@@ -3453,7 +3982,7 @@ mod question_integration_tests {
             action_id: "action".into(),
             project_root: PathBuf::from("/"),
             origin: ExecutionOrigin::Agent,
-            runtime_mode: RuntimeMode::Guarded,
+            runtime_mode,
             cancellation: Default::default(),
             on_output: None,
             on_nested_event: None,
@@ -3462,7 +3991,7 @@ mod question_integration_tests {
             executor
                 .execute(
                     "user.ask",
-                    &json!({"questions":[{"id":"q","header":"Question","question":"Proceed?"}]}),
+                    &json!({"questions":[{"id":"q","header":"Question","question":"Send the project name to the search provider?"}]}),
                     &context,
                     ExecuteOptions::default(),
                 )
@@ -3483,6 +4012,8 @@ mod question_integration_tests {
         })
         .await
         .expect("dispatcher should create a question");
+        assert!(!task.is_finished());
+        assert_eq!(consent.pending_count(), 0);
         assert!(
             questions
                 .list_pending(Some("session"), Some("other"))
@@ -3491,7 +4022,7 @@ mod question_integration_tests {
         assert!(!questions.submit(&request.id, json!({"answers":{}}), Some("other")));
         assert!(questions.submit(
             &request.id,
-            json!({"answers":{"q":{"selected":["yes"]}}}),
+            json!({"answers":{"q":{"selected":[answer]}}}),
             Some("owner")
         ));
         let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
@@ -3499,7 +4030,8 @@ mod question_integration_tests {
             .unwrap()
             .unwrap();
         assert!(result.ok, "{}", result.message);
-        assert_eq!(result.data.unwrap()["answers"]["q"]["selected"][0], "yes");
+        assert_eq!(result.data.unwrap()["answers"]["q"]["selected"][0], answer);
+        assert_eq!(consent.pending_count(), 0);
     }
 }
 
@@ -3749,6 +4281,66 @@ mod path_policy_tests {
             assert_eq!(consent.pending_count(), 0);
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn chat_file_tools_preserve_changes_after_a_tracked_edit() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("chat-file-review-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("notes.md");
+        std::fs::write(&path, "original").unwrap();
+
+        let consent = ConsentManager::default();
+        consent.enable_approve_all_for_session("session").unwrap();
+        let (_, executor) = project_tools_with_terminals(
+            "owner",
+            "session",
+            consent,
+            ProjectToolOptions {
+                file_backups: Some(crate::routes::project::Backups::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let context = execution_context(root.clone());
+        let edit = |tool: &'static str, input: Value| {
+            let executor = &executor;
+            let context = &context;
+            async move {
+                executor
+                    .execute(tool, &input, context, ExecuteOptions::default())
+                    .await
+                    .unwrap()
+            }
+        };
+        let write = json!({"path": "notes.md", "content": "gateway draft"});
+        let patch = json!({
+            "path": "notes.md", "search": "draft", "replace": "revision",
+        });
+        let result = edit("file.write", write.clone()).await;
+        assert!(result.ok, "{}", result.message);
+        let result = edit("file.patch", patch.clone()).await;
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "gateway revision");
+
+        std::fs::write(&path, "contributors' draft").unwrap();
+        for (tool, input) in [("file.patch", patch), ("file.write", write)] {
+            let result = edit(tool, input).await;
+            assert!(!result.ok, "{}", result.message);
+            assert!(
+                result
+                    .message
+                    .contains("changed after the last gateway edit")
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "contributors' draft"
+            );
+        }
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[tokio::test]

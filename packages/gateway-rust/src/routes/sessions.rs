@@ -88,6 +88,7 @@ struct NoRuntime;
 impl SessionRuntime for NoRuntime {}
 #[derive(Clone)]
 pub struct SessionRoutes {
+    temporary: Option<crate::runtime::temporary_chat::Chats>,
     pub auth: AuthState,
     pub runtime: Arc<dyn SessionRuntime>,
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
@@ -102,6 +103,7 @@ impl SessionRoutes {
     pub fn new(auth: AuthState, project_root: String) -> Self {
         Self {
             auth,
+            temporary: None,
             runtime: Arc::new(NoRuntime),
             project_activity: None,
             projects: true,
@@ -116,9 +118,10 @@ impl SessionRoutes {
     }
 
     pub(crate) fn router_with_chat_trajectory(
-        self,
+        mut self,
         chat: Option<super::chat::ChatRoutes>,
     ) -> Router {
+        self.temporary = chat.as_ref().map(|chat| chat.temporary.clone());
         let state = self.session_state;
         let mut router = Router::new()
             .route("/api/sessions", get(handle).post(handle))
@@ -288,6 +291,10 @@ pub(super) fn new_audit(
 }
 #[derive(serde::Deserialize)]
 struct UniqueSessionRoutingFields {
+    #[serde(rename = "contextMode")]
+    _context_mode: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "temporaryContext")]
+    _temporary_context: Option<serde::de::IgnoredAny>,
     #[serde(rename = "projectId")]
     _project_id: Option<serde::de::IgnoredAny>,
     #[serde(rename = "projectPath")]
@@ -408,6 +415,30 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
             }
         }
     };
+    if method == Method::POST && path == "/api/sessions" && body["contextMode"] == "temporary" {
+        return super::chat::temporary::create(
+            &state.auth,
+            state.temporary.as_ref(),
+            user,
+            body,
+            state.projects,
+        )
+        .await;
+    }
+    if let Some(tail) = path.strip_prefix("/api/sessions/") {
+        let (encoded, action) = tail.split_once('/').unwrap_or((tail, ""));
+        let id = percent_encoding::percent_decode_str(encoded).decode_utf8_lossy();
+        if crate::runtime::temporary_chat::is_temporary(&id) {
+            return super::chat::temporary::session_action(
+                state.temporary.as_ref(),
+                &user,
+                &id,
+                &method,
+                action,
+            )
+            .await;
+        }
+    }
     if path.ends_with("/generate-title") {
         let owner = user.id.clone();
         match state
@@ -740,6 +771,13 @@ pub(super) fn create_session(
     body: Value,
     terminal_project: Option<(&str, &str)>,
 ) -> Result<Response, Error> {
+    let context_mode = match body.get("contextMode") {
+        None => "normal",
+        Some(value) => match value.as_str() {
+            Some(mode @ ("normal" | "fresh" | "isolated")) => mode,
+            _ => return Ok(response(400, json!({"error":"INVALID_CHAT_CONTEXT_MODE"}))),
+        },
+    };
     let owner = Some(user.id.as_str());
     let now = now(db, state)?;
     let tx = if terminal_project.is_some() {
@@ -799,6 +837,22 @@ pub(super) fn create_session(
         requested_chat_runtime_mode(&body),
     )?;
     new_audit(&tx, &now, &s.id, "create")?;
+    if context_mode == "fresh" {
+        tx.execute(
+            "INSERT INTO fresh_chat_contexts(session_id) VALUES(?)",
+            [&s.id],
+        )?;
+        let marked = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fresh_chat_contexts WHERE session_id=?1)",
+            [&s.id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !marked {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        }
+    } else if context_mode == "isolated" {
+        sessions.mark_context_isolated(&s.id, &user.id)?;
+    }
     tx.commit()?;
     state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
     if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
@@ -875,7 +929,10 @@ fn dispatch(
         )?;
         return Ok((
             axum::http::StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/json")],
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "private, no-store"),
+            ],
             buf,
         )
             .into_response());
@@ -887,6 +944,7 @@ fn dispatch(
         }
         return Ok((
             axum::http::StatusCode::OK,
+            [(header::CACHE_CONTROL, "private, no-store")],
             axum::Json(UnreadCountResponse {
                 count: SessionService::new(db).count_unread(&user.id)?,
             }),
@@ -894,10 +952,15 @@ fn dispatch(
             .into_response());
     }
     if path == "/api/sessions/last-active" {
-        return Ok(response(
+        let mut result = response(
             200,
             json!({"session":SessionService::new(db).last_active(owner)?}),
-        ));
+        );
+        result.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("private, no-store"),
+        );
+        return Ok(result);
     }
     if path == "/api/sessions/agent-chats" {
         return Ok(response(
@@ -956,17 +1019,18 @@ fn dispatch(
         // Fetch the session and its authorization state in one SQLite snapshot.
         let details = db
             .prepare_cached(
-                "SELECT s.id,s.user_id,s.project_id,s.name,s.project_path,s.created_at,s.last_active_at,s.viewed_at,s.status,s.metadata,s.shared_with_project, EXISTS(SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2))) FROM sessions s WHERE s.id=?1",
+                "SELECT s.id,s.user_id,s.project_id,s.name,s.project_path,s.created_at,s.last_active_at,s.viewed_at,s.status,s.metadata,s.shared_with_project,s.isolated_context, EXISTS(SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2))) FROM sessions s WHERE s.id=?1",
             )?
             .query_row(rusqlite::params![id.as_ref(), user.id], |row| {
                 Ok((
                     crate::services::sessions::record(row)?,
                     row.get::<_, bool>(10)?,
                     row.get::<_, bool>(11)?,
+                    row.get::<_, bool>(12)?,
                 ))
             })
             .optional()?;
-        let Some((session, shared, member)) = details else {
+        let Some((session, shared, isolated, member)) = details else {
             return Ok(missing("Session"));
         };
         let is_owner = session.user_id.as_deref() == Some(user.id.as_str());
@@ -990,7 +1054,7 @@ fn dispatch(
                 status: session.status,
                 metadata: session.metadata,
                 is_owner,
-                can_manage_share: is_owner && state.projects && member,
+                can_manage_share: is_owner && state.projects && member && !isolated,
             }),
         )
             .into_response());
@@ -1005,7 +1069,7 @@ fn dispatch(
             return Ok(response(404, json!({"error":"NOT_FOUND"})));
         }
         let changed = db.execute(
-            "UPDATE sessions SET shared_with_project=?1 WHERE id=?2 AND user_id=?3 AND status IS NOT 'deleted' AND EXISTS (SELECT 1 FROM projects p WHERE p.id=sessions.project_id AND p.status='active' AND (p.user_id=?3 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?3)))",
+            "UPDATE sessions SET shared_with_project=?1 WHERE id=?2 AND user_id=?3 AND status IS NOT 'deleted' AND (?1=0 OR isolated_context=0) AND EXISTS (SELECT 1 FROM projects p WHERE p.id=sessions.project_id AND p.status='active' AND (p.user_id=?3 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?3)))",
             rusqlite::params![shared, id.as_ref(), user.id],
         )?;
         return Ok(if changed == 0 {

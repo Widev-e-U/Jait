@@ -26,7 +26,7 @@ describe("worker skill scope", () => {
     }
   });
 
-  it("uses enabled pins within the current profile and respects empty lists", async () => {
+  it("uses enabled pins independent of legacy profile selections and respects empty lists", async () => {
     const registry = new SkillRegistry();
     await registry.discover([{ path: bundled, source: "bundled" }]);
     const pinned = { ...thread, personaAgentId: "agent", skillIds: ["email", "calendar", "debugging"] };
@@ -35,14 +35,15 @@ describe("worker skill scope", () => {
       return { usesAllSkills: false, skillIds: ["calendar", "debugging"] };
     } };
     const result = await loadWorkerSkills(registry, pinned, scoped, "continue");
-    expect(result.loaded.map(s => s.id)).toEqual(["calendar"]);
+    expect(result.loaded.map(s => s.id)).toEqual(["calendar", "email"]);
     expect(result.discoverable.map(s => s.id)).toEqual(["debugging"]);
     expect(result.block).toContain("calendar_events");
-    expect(result.block).not.toContain("email_accounts");
+    expect(result.block).toContain("email_accounts");
     expect(result.block).toContain("<skillDiscovery>");
     expect((await loadWorkerSkills(registry, pinned, threads, "/calendar")).block).toBeNull();
     expect((await loadWorkerSkills(registry, { ...thread, skillIds: [] }, threads, "/calendar")).block).toBeNull();
     registry.setEnabled("calendar", false);
+    registry.setEnabled("email", false);
     expect((await loadWorkerSkills(registry, pinned, scoped, "/calendar")).loaded).toHaveLength(0);
   });
 

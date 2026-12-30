@@ -429,6 +429,7 @@ class MatrixTests(unittest.TestCase):
             ("binary_git_routes", "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"),
             ("binary_plans_routes", "plan_integration_reports_owned_local_review_branch_through_the_binary"),
             ("binary_plans_routes", "worker_acp::plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles"),
+            ("binary_profiles_and_services", "project_check::persona_self_check_runs_assigned_project_once_after_a_historical_block"),
             ("binary_repos", "stage_option_like_filename_does_not_stage_other_files"),
             ("binary_session_routes", "plan_run_apply_and_cleanup_work_through_the_binary"),
             ("binary_session_routes", "session_loop_checks_plan_and_retry_tool_work_through_the_binary"),

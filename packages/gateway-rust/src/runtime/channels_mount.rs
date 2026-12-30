@@ -1773,6 +1773,27 @@ fn assigned_project_tool(name: &str, terminals: bool) -> bool {
     }
 }
 
+// Only a live, full-access project check can dispatch work of its own.
+fn allows_assigned_thread_creation(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
+    ctx.acp_project_tools
+        && !ctx.session_id_inferred
+        && ctx.paired_grant.is_none()
+        && ctx
+            .acp_revoked
+            .as_ref()
+            .is_some_and(|grant| !grant.is_cancelled())
+        && ctx.question_resume.as_ref().is_some_and(|scope| {
+            let selection = &scope.selection;
+            selection.assigned_check.is_some()
+                && selection.runtime_mode
+                    == Some(crate::providers::contracts::RuntimeMode::FullAccess)
+                && !selection
+                    .handoff
+                    .as_ref()
+                    .is_some_and(|grant| grant.requires_supervision())
+        })
+}
+
 // A scheduled project turn gets the gateway's own project tools only.
 fn allows_external_tools(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
     ctx.paired_grant.is_none()
@@ -1805,7 +1826,8 @@ impl ProjectMcpTools {
                 .as_ref()
                 .is_some_and(|scope| scope.selection.assigned_check.is_some())
         {
-            return assigned_project_tool(name, self.services.chat_terminals.is_some());
+            return assigned_project_tool(name, self.services.chat_terminals.is_some())
+                || (name == "thread.control" && allows_assigned_thread_creation(ctx));
         }
         if matches!(name, CREATE | CONTROL) {
             return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
@@ -2033,7 +2055,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     self.acp_tool_allowed(&tool.name, ctx)
                 })
                 .map(|mut tool| {
-                    if ctx.acp_revoked.is_some() && !ctx.acp_project_tools {
+                    if tool.name == "thread.control" && allows_assigned_thread_creation(ctx) {
+                        let definition = crate::tools::thread_tools::create_metadata();
+                        let tool = tool.to_mut();
+                        tool.parameters = definition["parameters"].clone();
+                        if let Some(description) = definition["description"].as_str() {
+                            tool.description = description.to_owned();
+                        }
+                    } else if ctx.acp_revoked.is_some() && !ctx.acp_project_tools {
                         super::acp_mcp::scope_descriptor(tool.to_mut(), ctx.acp_terminal);
                     }
                     tool
@@ -2065,7 +2094,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 Vec::new()
             };
-            let personal_call = personal_chat_tool(name);
+            let assigned_thread_creation = allows_assigned_thread_creation(&ctx);
+            let personal_call =
+                personal_chat_tool(name) && !(name == "thread.control" && assigned_thread_creation);
             let discovery = matches!(name, "jait.catalog" | "tools.search" | "tools.list");
             let personal_discovery = discovery && allows_project_chat(&ctx);
             let manual_listing = name == super::utcp::LIST;
@@ -2260,7 +2291,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 disabled_tools.extend(
                     self.descriptors
                         .iter()
-                        .filter(|tool| !assigned_project_tool(&tool.name, terminals))
+                        .filter(|tool| {
+                            !(assigned_project_tool(&tool.name, terminals)
+                                || (tool.name == "thread.control" && assigned_thread_creation))
+                        })
                         .map(|tool| tool.name.clone()),
                 );
             }
@@ -2298,6 +2332,23 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .map(|tool| tool.name.clone())
                         .collect(),
                 )
+            } else if assigned_thread_creation {
+                // Capture the project tool ceiling for the child, including
+                // the limits imposed by this provider grant itself.
+                let terminals = self.services.chat_terminals.is_some();
+                Some(
+                    self.descriptors
+                        .iter()
+                        .filter(|tool| {
+                            (assigned_project_tool(&tool.name, terminals)
+                                || tool.name == "thread.control")
+                                && handoff_allowed
+                                    .as_ref()
+                                    .is_none_or(|allowed| allowed.contains(&tool.name))
+                        })
+                        .map(|tool| tool.name.clone())
+                        .collect(),
+                )
             } else {
                 handoff_allowed
             };
@@ -2309,7 +2360,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .iter()
                         .filter_map(|tool| tool["name"].as_str())
                         .filter(|name| {
-                            (!personal_discovery && paired.is_none())
+                            (!personal_discovery
+                                && paired.is_none()
+                                && !(*name == "thread.control" && assigned_thread_creation))
                                 || allowed_tools
                                     .as_ref()
                                     .is_some_and(|set| !set.contains(*name))
@@ -2328,6 +2381,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id: handoff_consent,
                     supervised_team_handoff: supervised_handoff,
+                    thread_create_only: assigned_thread_creation,
+                    thread_execution: ctx
+                        .question_resume
+                        .as_ref()
+                        .is_some_and(|scope| scope.selection.thread_execution),
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
                     personal_tools: (account
@@ -2514,6 +2572,25 @@ mod project_chat_tests {
         }
         for tool in personal_chat_definitions() {
             assert!(!assigned_project_tool(tool["name"].as_str().unwrap(), true));
+        }
+    }
+
+    #[test]
+    fn assigned_thread_creation_needs_a_live_full_access_grant() {
+        for full_access in [false, true] {
+            let (_db, session, scope) =
+                crate::services::persona_self_check::active_provider_check(full_access);
+            let grant = crate::execution::process_runner::ProcessCancellation::default();
+            let ctx = McpToolContext {
+                session_id: Some(session),
+                acp_project_tools: true,
+                acp_revoked: Some(grant.clone()),
+                question_resume: Some(scope),
+                ..Default::default()
+            };
+            assert_eq!(allows_assigned_thread_creation(&ctx), full_access);
+            grant.cancel();
+            assert!(!allows_assigned_thread_creation(&ctx));
         }
     }
 

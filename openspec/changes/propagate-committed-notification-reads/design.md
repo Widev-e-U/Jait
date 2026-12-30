@@ -11,3 +11,7 @@ A detached task for the entire read could turn a cancelled queued operation into
 ## Checks
 
 Suspend the authenticated handler after submission. Let a later writer job confirm completion and observe both socket and dismissal callback without resuming the handler. Repeat for chat and user receipts. Drop a queued handler before dispatch and verify that the original alert remains available. Check duplicate, stale and foreign IDs, failed storage, normal reconnect and the mobile endpoint. Inspect the callback for scope, bounded queues and separation from provider I/O.
+
+## Attention fixture
+
+Use a supervised interactive Chat to trigger an approval. Ordinary Threads can act under their admitted scope without creating a Chat approval. Use the existing Thread fixture for a user question. Keep the web, desktop, reconnect and unrelated user assertions. Verify that the approval send completes after the owner answers.

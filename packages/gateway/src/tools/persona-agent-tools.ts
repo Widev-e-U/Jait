@@ -31,7 +31,7 @@ export function createPersonaAgentTool(deps: {
 }, options: { includeCheckHistory?: boolean } = {}): ToolDefinition<ProfileInput> {
   return {
     name: "agent.profiles", displayName: "Manage Jait agents", page: "agents",
-    description: "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
+    description: "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, repositories, notifications, and pause state. Agents inherit enabled Jait skills and tools. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
     tier: "standard", category: "agent", source: "builtin", risk: "medium", defaultConsentLevel: "once",
     discovery: { aliases: ["Agents page", "team", "Scrum", "organization", "persistent agents", "manager", "reports to"],
       examples: ["Set up a Scrum team", "Create a developer who reports to my lead", "Pause my agent"] },
@@ -42,7 +42,7 @@ export function createPersonaAgentTool(deps: {
         name: { type: "string" }, role: { type: "string" }, persona: { type: "string" }, avatar: { type: "string" },
         reportsToId: { type: ["string", "null"] },
         providerId: { type: "string" }, model: { type: ["string", "null"] },
-        repositoryIds: strings, skillIds: strings, usesAllSkills: { type: "boolean" }, allowedTools: strings,
+        repositoryIds: strings,
         paused: { type: "boolean" },
         schedule: { type: "object", properties: { kind: { type: "string", enum: ["adaptive", "cron"] }, rules: { type: "string" }, cron: { type: "string" } }, required: ["kind"] },
         notificationChannels: strings, notificationEvents: strings,
@@ -70,8 +70,8 @@ export function createPersonaAgentTool(deps: {
       }
       if (!input.profile || Array.isArray(input.profile)) return { ok: false, message: "Profile fields are required." };
       const id = input.action === "create" ? uuidv7() : input.id!;
-      const defaults = { persona: "", avatar: "Nova", role: "", reportsToId: null, repositoryIds: [], skillIds: [],
-        allowedTools: [], paused: false, schedule: { kind: "adaptive", rules: "" },
+      const defaults = { persona: "", avatar: "Nova", role: "", reportsToId: null, repositoryIds: [],
+        paused: false, schedule: { kind: "adaptive", rules: "" },
         notificationChannels: [], notificationEvents: ["task_done", "blocked", "question"] };
       const parsed = personaAgentProfileSchema.safeParse({ ...defaults, ...existing, ...input.profile, id });
       if (!parsed.success) return { ok: false, message: "Invalid agent profile: " + parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ") };

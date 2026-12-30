@@ -1,0 +1,1 @@
+Hold the document lock until an approved request has polled for admission. Replace fixture rows and release the lock. Check eligibility and unchanged bytes with the same unrelated row in every case. Include unchanged absence and presence controls. No writer or discovery is needed.

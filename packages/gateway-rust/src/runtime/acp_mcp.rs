@@ -214,6 +214,48 @@ impl Grants {
 }
 
 impl Lease {
+    /// Bind the provider to this turn only. The gateway still checks the live
+    /// assignment and each tool's permissions again when the MCP call arrives.
+    pub(super) fn thread_dispatch(
+        &self,
+        session: &str,
+    ) -> crate::providers::acp_provider::ThreadDispatch {
+        let session = session.to_owned();
+        let token = self.token.clone();
+        let grants = self.grants.clone();
+        let revoked = self.revoked.lock().unwrap().clone();
+        let names: Vec<_> = super::channels_mount::project_mcp_tool_definitions()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["name"].as_str().map(str::to_owned))
+            .collect();
+        Box::new(move |server, name| {
+            let Some(grant) = grants.lookup(&token) else {
+                return false;
+            };
+            if revoked.is_cancelled()
+                || grant.revoked.is_cancelled()
+                || grant.session != session
+                || !grant.scope.selection.thread_execution
+                || !grant.project_tools()
+                || !grant
+                    .scope
+                    .selection
+                    .assigned_check
+                    .as_ref()
+                    .is_some_and(|check| check.matches_turn(&grant.scope))
+            {
+                return false;
+            }
+            let resolved = crate::routes::mcp_server::find_registered_mcp_tool_name(
+                &names,
+                Some(server),
+                name,
+            );
+            names.contains(&resolved)
+        })
+    }
+
     /// Disarm the grant while an ACP session is parked idle between turns:
     /// cancels any in-flight MCP calls from the ending turn and rejects new
     /// calls until [`Self::resume_turn`] arms the next turn.
@@ -600,6 +642,37 @@ mod tests {
         drop(lease);
         assert!(second.revoked.is_cancelled());
         assert!(grants.lookup(&token).is_none());
+    }
+
+    #[test]
+    fn supervised_check_dispatch_requires_a_live_thread_grant() {
+        let grants = Grants::with_settings_key(Arc::new("fixture".into()));
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let (_db, session, mut scope) =
+            crate::services::persona_self_check::active_provider_check(false);
+        let lease = grants
+            .issue("u".into(), session.clone(), scope.clone(), false)
+            .unwrap();
+        let core = crate::providers::jait_mcp::JAIT_CORE_MCP_SERVER_NAME;
+        assert!(!lease.thread_dispatch(&session)(core, "team_chat"));
+        scope.selection.thread_execution = true;
+        lease.resume_turn(scope.clone(), false);
+        let dispatch = lease.thread_dispatch(&session);
+        assert!(dispatch(core, "team_chat"));
+        assert!(dispatch(core, "tools_search"));
+        assert!(!lease.thread_dispatch("another")(core, "team_chat"));
+        assert!(!dispatch(core, "unknown_tool"));
+        lease.pause_turn();
+        assert!(!dispatch(core, "team_chat"));
+        lease.resume_turn(scope.clone(), false);
+        assert!(
+            !dispatch(core, "team_chat"),
+            "a resumed turn cannot revive an earlier grant"
+        );
+        assert!(lease.thread_dispatch(&session)(core, "team_chat"));
+        scope.selection.assigned_check = None;
+        lease.resume_turn(scope, false);
+        assert!(!lease.thread_dispatch(&session)(core, "team_chat"));
     }
 
     #[test]

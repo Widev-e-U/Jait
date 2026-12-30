@@ -110,12 +110,22 @@ async fn secrets_routes_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
+            let authenticated_list = method == M::GET
+                && !token.is_empty()
+                && matches!(
+                    path.split('?').next(),
+                    Some("/api/secrets" | "/api/secrets/requests")
+                );
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
+            if authenticated_list {
+                assert_eq!(status, 200);
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+            }
             let text = response.text().await.unwrap();
             (
                 status,

@@ -1,8 +1,11 @@
+import { collectAttachments } from './attachment-list'
+import { ExpandableImage } from './image-viewer'
 import { UserMessageDisplaySegments } from './user-message-display-segments'
 import { HistoryToolGroup } from './history-tool-group'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { formatTerminalCommandNotice } from './terminal-command-notice'
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, use, useEffect, useState, type ReactNode } from 'react'
+import { QuestionResolutionsContext } from '@/hooks/useChatWaits'
 import { AlertTriangle, ArrowRight, Loader2, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -157,9 +160,12 @@ interface AssistantToolCallsProps extends Pick<AssistantBodyProps,
 }
 
 export function AssistantToolCalls({
-  calls, sessionId, provider, isStreaming, collapsible, onOpenPath,
-  subAgents = collectCodexSubAgents(calls), ...toolProps
+  calls: sourceCalls, sessionId, provider, isStreaming, collapsible, onOpenPath,
+  subAgents: groupedAgents, ...toolProps
 }: AssistantToolCallsProps) {
+  // Segmented messages already combined polls across groups in AssistantBody.
+  const calls = groupedAgents ? sourceCalls : coalesceQuestionCalls(sourceCalls, sessionId, use(QuestionResolutionsContext))
+  const subAgents = groupedAgents ?? collectCodexSubAgents(calls)
   const remaining = calls.filter(call => !subAgents.operationIds.has(call.callId))
   const agentsHere = subAgents.agents.filter(agent => calls.some(call => call.callId === agent.operations[0].callId))
   return (
@@ -210,7 +216,8 @@ export function AssistantBody({
   }
   const hasText = segments.some((s) => s.type === 'text' && typeof s.content === 'string' && s.content.trim())
 
-  const visibleToolCalls = coalesceQuestionCalls(toolCalls ?? [])
+  const resolutions = toolCalls?.length ? use(QuestionResolutionsContext) : undefined
+  const visibleToolCalls = coalesceQuestionCalls(toolCalls ?? [], sessionId, resolutions)
   const groupIndices = segments.flatMap((seg, i) => seg.type === 'toolGroup' ? [i] : [])
   const eagerStart = groupIndices[groupIndices.length - 3] ?? 0
   const renderedCallIds = new Set(segments.flatMap(seg => seg.type === 'toolGroup' && Array.isArray(seg.callIds) ? seg.callIds : []))
@@ -286,6 +293,7 @@ export function AssistantBody({
         } else if (seg.type === 'terminal_notice') {
           node = <SystemNoticeLine content={seg.content} />
         } else if (seg.type === 'steering') {
+          const images = collectAttachments(seg.attachments, seg.displaySegments).filter(item => item.mimeType.startsWith('image/'))
           node = (
             <div key={`sg-${i}`} className="relative ml-auto flex w-full max-w-full flex-col items-end">
               <span className="mb-1 inline-flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-primary/70">
@@ -294,17 +302,18 @@ export function AssistantBody({
               </span>
               <div className="min-w-0 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-4 py-3 text-sm leading-relaxed break-words [overflow-wrap:anywhere]">
                 {seg.displaySegments?.length ? (
-                  <UserMessageDisplaySegments segments={seg.displaySegments} />
+                  <UserMessageDisplaySegments segments={seg.displaySegments} userImages={images} />
                 ) : (seg.displayContent ?? seg.content) || null}
-                {seg.attachments?.length ? (
+                {images.length ? (
                   <div className="mt-2 flex flex-wrap justify-end gap-2 first:mt-0">
-                    {seg.attachments.filter(item => item.mimeType.startsWith('image/')).map((item, index) => (
+                    {images.map((item, index) => (
                       item.data ? (
-                        <img
+                        <ExpandableImage
                           key={`${item.name}-${index}`}
                           src={item.data.startsWith('data:') ? item.data : `data:${item.mimeType};base64,${item.data}`}
                           alt={item.name}
-                          className="max-h-48 max-w-full rounded-md border border-border/60 object-contain"
+                          triggerClassName="border border-border/60"
+                          className="max-h-48 max-w-full object-contain"
                         />
                       ) : (
                         <span

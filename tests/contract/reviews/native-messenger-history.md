@@ -1,7 +1,7 @@
 # Native messenger history review — 2026-10-26
 
 This review covers `packages/gateway/src/services/messenger-history.ts` and its
-native replacement `packages/gateway-rust/src/services/messenger_history.rs`.
+native replacement `packages/gateway-rust/crates/messenger/src/messenger_history.rs`.
 
 The native module is a complete service implementation, not a wrapper: it owns
 recovery-key validation, backup version/public-key agreement, `room_keys/keys`

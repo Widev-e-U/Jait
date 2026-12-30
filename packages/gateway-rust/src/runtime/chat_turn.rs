@@ -1017,15 +1017,6 @@ impl TurnCoordinator<'_> {
             {
                 return Err(TurnError::HistoryLimit);
             }
-            // Capture only displayable tokens, never arguments or tool deltas.
-            // Escaping can expand a byte to six bytes in durable JSON.
-            let snapshot_budget = self
-                .config
-                .max_history_bytes
-                .saturating_sub(history_bytes + 128)
-                / 6;
-            // Worst-case JSON escaping remains below the store's 1 MiB event cap.
-            let snapshot_budget = snapshot_budget.min(128 * 1024);
             if let Some(frames) = skill_card
                 .take()
                 .and_then(|card| card.frames(&context.session_id))
@@ -1056,7 +1047,6 @@ impl TurnCoordinator<'_> {
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) = partial_sink(
                     sink.clone(),
-                    snapshot_budget,
                     attempt_id.clone(),
                     std::mem::take(&mut compacted_bytes),
                 );
@@ -1076,12 +1066,8 @@ impl TurnCoordinator<'_> {
                     .flatten();
                 let result = if let Some(outer_batch) = outer_batch {
                     let round_sink_ptr = Arc::as_ptr(&round_sink) as *const () as usize;
-                    let round_batch = partial_batch_sink(
-                        outer_batch,
-                        partial.clone(),
-                        snapshot_budget,
-                        attempt_id.clone(),
-                    );
+                    let round_batch =
+                        partial_batch_sink(outer_batch, partial.clone(), attempt_id.clone());
                     bounded(
                         ACTIVE_BATCH_SINK.scope(
                             ScopedBatchSink {
@@ -1219,14 +1205,10 @@ impl TurnCoordinator<'_> {
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
                 failed => {
-                    let event = partial.lock().unwrap().acknowledged_reply();
+                    let event = partial.lock().unwrap().take_acknowledged_reply();
                     if let Some(event) = event {
-                        self.persist(
-                            &mut history,
-                            event,
-                            Some(Instant::now() + Duration::from_secs(5)),
-                        )
-                        .await?;
+                        self.persist(event, Some(Instant::now() + Duration::from_secs(5)))
+                            .await?;
                     }
                     return Err(match failed {
                         Err(error) => error,
@@ -1257,9 +1239,12 @@ impl TurnCoordinator<'_> {
                     });
                 }
             };
+            // The provider now owns the complete reply. Release the recovery copy
+            // before encoding history, even on cancellation or a deferred round.
+            let round_segments = partial.lock().unwrap().display_segments;
+            drop(partial);
             if parsed.interrupted || context.cancellation.is_cancelled() {
                 self.persist(
-                    &mut history,
                     TurnEvent::Assistant {
                         content: parsed.content_text,
                         thinking: parsed.thinking_text,
@@ -1305,20 +1290,24 @@ impl TurnCoordinator<'_> {
             }
             committed_content_length += parsed.content_text.encode_utf16().count();
             committed_thinking_length += parsed.thinking_text.encode_utf16().count();
-            committed_segments += partial.lock().unwrap().display_segments;
+            committed_segments += round_segments;
             if parsed.tool_calls.is_empty() {
                 let content = parsed.content_text.clone();
-                self.persist_tracked(
-                    &mut history,
-                    &mut history_bytes,
-                    TurnEvent::Assistant {
-                        content: parsed.content_text,
-                        thinking: parsed.thinking_text,
-                        tool_calls: vec![],
-                    },
-                    deadline,
-                )
-                .await?;
+                let assistant = TurnEvent::Assistant {
+                    content: parsed.content_text,
+                    thinking: parsed.thinking_text,
+                    tool_calls: vec![],
+                };
+                if steering.is_some() && !final_round {
+                    remember_assistant(
+                        &mut history,
+                        &mut history_bytes,
+                        &assistant,
+                        self.config.max_history_bytes,
+                        schemas_bytes,
+                    )?;
+                }
+                self.persist(assistant, deadline).await?;
                 if let Some(input) = steering.as_mut().filter(|_| !final_round) {
                     if !input.is_empty() {
                         continue;
@@ -1387,11 +1376,17 @@ impl TurnCoordinator<'_> {
                 thinking: parsed.thinking_text,
                 tool_calls: calls.iter().map(|(call, _, _, _)| call.clone()).collect(),
             };
-            let assistant_bytes = serde_json::to_vec(&json!({"version":1,"event":&assistant}))
-                .map_err(|_| TurnError::HistoryLimit)?
-                .len();
-            let mut bytes = assistant_bytes;
-            let mut max_event_bytes = assistant_bytes;
+            // Reserve exactly the records the journal will write, including
+            // any text fragments preceding the record with the tool calls.
+            let (records, mut bytes, mut max_event_bytes) = {
+                let payloads = super::chat_store::encode_turn_records(&assistant)
+                    .map_err(TurnError::Persistence)?;
+                (
+                    payloads.len(),
+                    payloads.iter().map(String::len).sum::<usize>(),
+                    payloads.iter().map(String::len).max().unwrap_or_default(),
+                )
+            };
             let mut result_messages_bytes = 0;
             let empty_result = ToolResult::message(false, "");
             let empty_result_json =
@@ -1421,16 +1416,18 @@ impl TurnCoordinator<'_> {
                     + 2 * self.config.max_tool_result_bytes
                     + 2;
             }
-            let assistant_message_bytes =
-                json_encoded_len(&assistant.to_message()).map_err(|_| TurnError::HistoryLimit)?;
-            if history_bytes + assistant_message_bytes + result_messages_bytes + calls.len() + 1
-                > self.config.max_history_bytes
-            {
-                return Err(TurnError::HistoryLimit);
-            }
+            remember_assistant(
+                &mut history,
+                &mut history_bytes,
+                &assistant,
+                self.config
+                    .max_history_bytes
+                    .saturating_sub(result_messages_bytes + calls.len()),
+                schemas_bytes,
+            )?;
             bounded(
                 self.persistence
-                    .check_capacity(1 + calls.len(), bytes, max_event_bytes),
+                    .check_capacity(records + calls.len(), bytes, max_event_bytes),
                 &context.cancellation,
                 deadline,
             )
@@ -1444,8 +1441,7 @@ impl TurnCoordinator<'_> {
                 )
                 .await?;
             }
-            self.persist_tracked(&mut history, &mut history_bytes, assistant, deadline)
-                .await?;
+            self.persist(assistant, deadline).await?;
             let mut stop = None;
             let mut cleanup_deadline = None;
             // Agent delegations in one round run concurrently (TS agent-loop
@@ -1718,33 +1714,12 @@ impl TurnCoordinator<'_> {
         if next_bytes > self.config.max_history_bytes {
             return Err(TurnError::HistoryLimit);
         }
-        let event = match event {
-            TurnEvent::UploadedUser { content, .. } => TurnEvent::User { content },
-            other => other,
-        };
-        // A timed-out write may still commit; the session manager must retain its lease.
-        let write = self.persistence.append(event);
-        let result = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, write)
-                .await
-                .map_err(|_| TurnError::TimedOut)?,
-            None => write.await,
-        };
-        result.map_err(TurnError::Persistence)
+        self.persist(event, deadline).await
     }
-    async fn persist(
-        &self,
-        history: &mut Vec<Value>,
-        event: TurnEvent,
-        deadline: Option<Instant>,
-    ) -> Result<(), TurnError> {
-        let message = event.to_message();
-        history.push(message);
-        if json_encoded_len(history).map_err(|_| TurnError::HistoryLimit)?
-            > self.config.max_history_bytes
-        {
-            return Err(TurnError::HistoryLimit);
-        }
+
+    // Output and interrupted replies are journal writes. The model's input
+    // budget only applies if we need to construct another request.
+    async fn persist(&self, event: TurnEvent, deadline: Option<Instant>) -> Result<(), TurnError> {
         let event = match event {
             TurnEvent::UploadedUser { content, .. } => TurnEvent::User { content },
             other => other,
@@ -1760,6 +1735,76 @@ impl TurnCoordinator<'_> {
         result.map_err(TurnError::Persistence)
     }
 }
+// Only the next model request needs a working copy. Prefer the visible
+// answer over reasoning, keep the end of long answers, and never crop a call.
+fn remember_assistant(
+    history: &mut Vec<Value>,
+    history_bytes: &mut usize,
+    assistant: &TurnEvent,
+    limit: usize,
+    schemas_bytes: usize,
+) -> Result<(), TurnError> {
+    let TurnEvent::Assistant {
+        content,
+        thinking,
+        tool_calls,
+    } = assistant
+    else {
+        unreachable!("only assistant messages enter the reply window")
+    };
+    let mut message = json!({"role":"assistant","content":"","reasoning_content":""});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    let overhead = json_encoded_len(&message).map_err(|_| TurnError::HistoryLimit)?
+        + usize::from(!history.is_empty());
+    let base = history_bytes.saturating_add(overhead);
+    if base > limit {
+        // A final answer can be saved even if no working copy fits.
+        return if tool_calls.is_empty() {
+            Ok(())
+        } else {
+            Err(TurnError::HistoryLimit)
+        };
+    }
+    // Leave room for schemas, request framing and subsequent steering.
+    let available = (limit - base).saturating_sub(schemas_bytes + 256);
+    let encoded = |s: &str| {
+        json_encoded_len(s)
+            .map(|len| len - 2)
+            .map_err(|_| TurnError::HistoryLimit)
+    };
+    let fits = |text: &str, room: usize| -> Result<Option<usize>, TurnError> {
+        if text.len() > room {
+            return Ok(None);
+        }
+        let len = encoded(text)?;
+        Ok((len <= room).then_some(len))
+    };
+    let mut used = 0;
+    if let Some(len) = fits(content, available)? {
+        used = len;
+        message["content"] = json!(content);
+        if let Some(len) = fits(thinking, available - used)? {
+            used += len;
+            message["reasoning_content"] = json!(thinking);
+        }
+    } else {
+        const MARKER: &str = "[Earlier reply text omitted from model context] ";
+        // Escaping a control character can require six JSON bytes.
+        if available >= MARKER.len() {
+            let tail = (available - MARKER.len()) / 6;
+            let start = content.ceil_char_boundary(content.len().saturating_sub(tail));
+            let excerpt = format!("{MARKER}{}", &content[start..]);
+            used = encoded(&excerpt)?;
+            message["content"] = json!(excerpt);
+        }
+    }
+    *history_bytes = base + used;
+    history.push(message);
+    Ok(())
+}
+
 fn check_cancelled(cancellation: &ProcessCancellation) -> Result<(), TurnError> {
     if cancellation.is_cancelled() {
         Err(TurnError::Cancelled)
@@ -1799,7 +1844,6 @@ async fn emit_tool_event(
 struct PartialResponse {
     content: String,
     thinking: String,
-    bytes: usize,
     display_segments: usize,
     tool_call_ids: std::collections::BTreeSet<String>,
     acknowledged_content: usize,
@@ -1807,18 +1851,46 @@ struct PartialResponse {
 }
 
 impl PartialResponse {
-    // The ordered sinks check the byte limit before starting a write. If the
-    // write fails or its future is dropped, keep the previous UTF-8 boundaries.
+    // Both ordered sinks tag the same events for rollback. Tool deltas
+    // contribute identifiers only, never executable recovered calls.
+    fn observe(&mut self, event: &mut Value, attempt_id: &str) {
+        match event["type"].as_str() {
+            Some(kind @ ("token" | "thinking")) => {
+                if let Some(text) = event["content"].as_str() {
+                    self.display_segments += 1;
+                    if kind == "token" {
+                        self.content.push_str(text);
+                    } else {
+                        self.thinking.push_str(text);
+                    }
+                }
+            }
+            Some("tool_call_delta") => {
+                if let Some(id) = event["call_id"].as_str() {
+                    if self.tool_call_ids.is_empty() {
+                        self.display_segments += 1;
+                    }
+                    self.tool_call_ids.insert(id.to_owned());
+                }
+            }
+            _ => return,
+        }
+        event["providerAttemptId"] = json!(attempt_id);
+    }
+
+    // A failed or dropped write leaves the previous UTF-8 boundaries intact.
     fn acknowledge(&mut self) {
         self.acknowledged_content = self.content.len();
         self.acknowledged_thinking = self.thinking.len();
     }
 
-    fn acknowledged_reply(&self) -> Option<TurnEvent> {
+    fn take_acknowledged_reply(&mut self) -> Option<TurnEvent> {
         (self.acknowledged_content != 0 || self.acknowledged_thinking != 0).then(|| {
+            self.content.truncate(self.acknowledged_content);
+            self.thinking.truncate(self.acknowledged_thinking);
             TurnEvent::Assistant {
-                content: self.content[..self.acknowledged_content].to_owned(),
-                thinking: self.thinking[..self.acknowledged_thinking].to_owned(),
+                content: std::mem::take(&mut self.content),
+                thinking: std::mem::take(&mut self.thinking),
                 tool_calls: vec![],
             }
         })
@@ -1827,7 +1899,6 @@ impl PartialResponse {
 
 fn partial_sink(
     sink: EventSink,
-    limit: usize,
     attempt_id: String,
     compacted_bytes: usize,
 ) -> (EventSink, Arc<Mutex<PartialResponse>>) {
@@ -1838,35 +1909,7 @@ fn partial_sink(
         let sink = sink.clone();
         let attempt_id = attempt_id.clone();
         Box::pin(async move {
-            if let (Some(kind @ ("token" | "thinking")), Some(text)) =
-                (event["type"].as_str(), event["content"].as_str())
-            {
-                let mut partial = capture.lock().unwrap();
-                if text.len() > limit.saturating_sub(partial.bytes) {
-                    return Err("Partial response exceeds persistence limit".into());
-                }
-                partial.bytes += text.len();
-                partial.display_segments += 1;
-                if kind == "token" {
-                    partial.content.push_str(text);
-                } else {
-                    partial.thinking.push_str(text);
-                }
-            } else if event["type"] == "tool_call_delta"
-                && let Some(id) = event["call_id"].as_str()
-            {
-                let mut partial = capture.lock().unwrap();
-                if partial.tool_call_ids.is_empty() {
-                    partial.display_segments += 1;
-                }
-                partial.tool_call_ids.insert(id.to_owned());
-            }
-            if matches!(
-                event["type"].as_str(),
-                Some("token" | "thinking" | "tool_call_delta")
-            ) {
-                event["providerAttemptId"] = json!(attempt_id);
-            }
+            capture.lock().unwrap().observe(&mut event, &attempt_id);
             if event["type"] == "context_usage" && event["composition"].is_object() {
                 event["compactedBytes"] = json!(compacted_bytes);
             }
@@ -1881,7 +1924,6 @@ fn partial_sink(
 fn partial_batch_sink(
     batch_sink: BatchEventSink,
     capture: Arc<Mutex<PartialResponse>>,
-    limit: usize,
     attempt_id: String,
 ) -> BatchEventSink {
     Arc::new(move |mut events| {
@@ -1889,51 +1931,14 @@ fn partial_batch_sink(
         let batch_sink = batch_sink.clone();
         let attempt_id = attempt_id.clone();
         Box::pin(async move {
-            let mut accepted = 0;
             {
                 let mut partial = capture.lock().unwrap();
                 for event in &mut events {
-                    if let (Some(kind @ ("token" | "thinking")), Some(text)) =
-                        (event["type"].as_str(), event["content"].as_str())
-                    {
-                        if text.len() > limit.saturating_sub(partial.bytes) {
-                            break;
-                        }
-                        partial.bytes += text.len();
-                        partial.display_segments += 1;
-                        if kind == "token" {
-                            partial.content.push_str(text);
-                        } else {
-                            partial.thinking.push_str(text);
-                        }
-                    } else if event["type"] == "tool_call_delta"
-                        && let Some(id) = event["call_id"].as_str()
-                    {
-                        if partial.tool_call_ids.is_empty() {
-                            partial.display_segments += 1;
-                        }
-                        partial.tool_call_ids.insert(id.to_owned());
-                    }
-                    if matches!(
-                        event["type"].as_str(),
-                        Some("token" | "thinking" | "tool_call_delta")
-                    ) {
-                        event["providerAttemptId"] = json!(attempt_id);
-                    }
-                    accepted += 1;
+                    partial.observe(event, &attempt_id);
                 }
             }
-            let exceeded = accepted < events.len();
-            // The individual sink forwards earlier deltas before rejecting
-            // the first one over the limit. Preserve that prefix in a batch.
-            if !exceeded || accepted > 0 {
-                events.truncate(accepted);
-                batch_sink(events).await?;
-                capture.lock().unwrap().acknowledge();
-            }
-            if exceeded {
-                return Err("Partial response exceeds persistence limit".into());
-            }
+            batch_sink(events).await?;
+            capture.lock().unwrap().acknowledge();
             Ok(())
         })
     })
@@ -2041,42 +2046,128 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn partial_batch_forwards_prefix_before_response_limit() {
-        let captured = Arc::new(Mutex::new(PartialResponse::default()));
-        let forwarded = Arc::new(Mutex::new(Vec::new()));
-        let sink: BatchEventSink = {
-            let forwarded = forwarded.clone();
-            Arc::new(move |events| {
-                let forwarded = forwarded.clone();
+    async fn long_reply_forwards_all_single_and_batch_frames() {
+        for batched in [false, true] {
+            let forwarded = Arc::new(Mutex::new(Vec::new()));
+            let saved = forwarded.clone();
+            let write: BatchEventSink = Arc::new(move |events| {
+                let saved = saved.clone();
                 Box::pin(async move {
-                    forwarded.lock().unwrap().extend(events);
+                    saved.lock().unwrap().extend(events);
                     Ok(())
                 })
-            })
-        };
-        let batch = partial_batch_sink(sink, captured.clone(), 4, "attempt".into());
-        let error = batch(vec![
-            json!({"type":"token","content":"ok"}),
-            json!({"type":"thinking","content":"ab"}),
-            json!({"type":"token","content":"over"}),
-            json!({"type":"tool_call_delta","call_id":"ignored"}),
-        ])
+            });
+            let one = write.clone();
+            let (single, captured) =
+                partial_sink(Arc::new(move |event| one(vec![event])), "attempt".into(), 0);
+            let reason = "🦀".repeat(34_000);
+            let frames = vec![
+                json!({"type":"token","content":"before "}),
+                json!({"type":"thinking","content":reason}),
+                json!({"type":"tool_call_delta","call_id":"provisional"}),
+                json!({"type":"token","content":"after"}),
+            ];
+            if batched {
+                partial_batch_sink(write, captured.clone(), "attempt".into())(frames)
+                    .await
+                    .unwrap();
+            } else {
+                for frame in frames {
+                    single(frame).await.unwrap();
+                }
+            }
+            let saved = forwarded.lock().unwrap();
+            assert_eq!(saved.len(), 4);
+            assert!(
+                saved
+                    .iter()
+                    .all(|frame| frame["providerAttemptId"] == "attempt")
+            );
+            assert_eq!(saved[3]["content"], "after");
+            let mut partial = captured.lock().unwrap();
+            assert_eq!(partial.display_segments, 4);
+            assert!(partial.tool_call_ids.contains("provisional"));
+            assert!(matches!(
+                partial.take_acknowledged_reply(),
+                Some(TurnEvent::Assistant {content, thinking, tool_calls})
+                    if content == "before after" && thinking == reason && tool_calls.is_empty()
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn long_reply_keeps_tool_exchange_and_final_answer_outside_request_budget() {
+        let mut first = reply(vec![call("id", "file_read", "{}")]);
+        first.thinking_text = "🦀".repeat(300_000);
+        first.content_text = format!("{}checking", "\0".repeat(200_000));
+        let mut last = reply(vec![]);
+        last.content_text = "answer".repeat(200_000);
+        let answer = last.content_text.clone();
+        let provider = Provider::new(vec![first, last]);
+        let tools = Tools::new(ToolResult::message(true, "contents"));
+        let store = Store::default();
+        let outcome = TurnCoordinator {
+            config: config(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        }
+        .run(vec![], "read".into(), &context(), sink())
         .await
-        .unwrap_err();
-        assert_eq!(error, "Partial response exceeds persistence limit");
-        assert_eq!(
-            *forwarded.lock().unwrap(),
-            [
-                json!({"type":"token","content":"ok","providerAttemptId":"attempt"}),
-                json!({"type":"thinking","content":"ab","providerAttemptId":"attempt"}),
-            ]
+        .unwrap();
+        assert_eq!(outcome.tool_calls, 1);
+        assert!(outcome.content == answer);
+        let requests = provider.requests.lock().unwrap();
+        assert!(json_encoded_len(&requests[1]).unwrap() <= config().max_history_bytes);
+        let messages = &requests[1]["messages"];
+        assert!(
+            messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("checking")
         );
-        let partial = captured.lock().unwrap();
-        assert!(matches!(
-            partial.acknowledged_reply(),
-            Some(TurnEvent::Assistant {content, thinking, ..}) if content == "ok" && thinking == "ab"
-        ));
-        assert!(partial.tool_call_ids.is_empty());
+        assert_eq!(messages[1]["tool_calls"][0]["id"], "id");
+        assert_eq!(messages[2]["tool_call_id"], "id");
+        let events = store.events.lock().unwrap();
+        assert!(
+            matches!(&events[1], TurnEvent::Assistant {content,thinking,..}
+            if content.len() == 200_008 && thinking.len() == 1_200_000)
+        );
+        assert!(matches!(&events[3], TurnEvent::Assistant {content,..} if content == &answer));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn long_reply_acp_thread_finishes_after_large_thinking_stream() {
+        use crate::runtime::chat_acp::backpressure_tests::burst_model;
+
+        let mut model = burst_model(80);
+        model.thread_execution = true;
+        let script = &model.config.args[1];
+        let token = script
+            .lines()
+            .find(|line| line.contains("agent_message_chunk"))
+            .unwrap();
+        let thought = token
+            .replace("agent_message_chunk", "agent_thought_chunk")
+            .replace("%s", &format!("{}%s", "r".repeat(2048)));
+        model.config.args[1] = script.replace(token, &format!("{thought}\n{token}"));
+        let store = Store::default();
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let result = TurnCoordinator {
+            config: config(),
+            provider: &model,
+            tools: &tools,
+            persistence: &store,
+        }
+        .run(vec![], "check".into(), &context(), sink())
+        .await
+        .unwrap();
+        let expected = (0..80).map(|i| i.to_string()).collect::<String>();
+        assert_eq!(result.content, expected);
+        assert!(matches!(store.events.lock().unwrap().as_slice(),
+            [TurnEvent::User {..}, TurnEvent::Assistant {content, thinking, tool_calls}]
+                if content == &expected && thinking.len() > 128 * 1024 && tool_calls.is_empty()));
     }
 
     #[tokio::test]
@@ -2095,18 +2186,14 @@ mod tests {
                     })
                 });
                 let one = write.clone();
-                let (single, captured) = partial_sink(
-                    Arc::new(move |event| one(vec![event])),
-                    256,
-                    "attempt".into(),
-                    0,
-                );
+                let (single, captured) =
+                    partial_sink(Arc::new(move |event| one(vec![event])), "attempt".into(), 0);
                 single(json!({"type":"token","content":"saved 🦀"}))
                     .await
                     .unwrap();
                 let next = json!({"type":"thinking","content":"unwritten"});
                 let pending = if batch {
-                    let send = partial_batch_sink(write, captured.clone(), 256, "attempt".into());
+                    let send = partial_batch_sink(write, captured.clone(), "attempt".into());
                     send(vec![
                         next,
                         json!({"type":"token","content":"also unwritten"}),
@@ -2121,7 +2208,7 @@ mod tests {
                     assert_eq!(pending.await.unwrap_err(), "write failed");
                 }
                 assert!(matches!(
-                    captured.lock().unwrap().acknowledged_reply(),
+                    captured.lock().unwrap().take_acknowledged_reply(),
                     Some(TurnEvent::Assistant {content, thinking, ..})
                         if content == "saved 🦀" && thinking.is_empty()
                 ));

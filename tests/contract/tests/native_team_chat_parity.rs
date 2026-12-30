@@ -1,7 +1,7 @@
 //! Native parity for the three W2 ledger components:
 //!   * `packages/gateway-rust/src/routes/team_chat.rs`
 //!   * `packages/gateway-rust/src/services/team_chat.rs`
-//!   * `packages/gateway-rust/src/services/messenger_matrix_runtime.rs`
+//!   * `packages/gateway-rust/crates/messenger/src/messenger_matrix_runtime.rs`
 //!
 //! WHERE THE EXPECTED VALUES COME FROM
 //! -----------------------------------
@@ -349,7 +349,7 @@ fn service_team_root_matches_typescript() {
 }
 
 // ===========================================================================
-// Component 3 - services/messenger_matrix_runtime.rs (event mapping)
+// Component 3 - crates/messenger/src/messenger_matrix_runtime.rs (event mapping)
 // ===========================================================================
 
 fn no_backend() -> Option<&'static dyn CryptoBackend> {

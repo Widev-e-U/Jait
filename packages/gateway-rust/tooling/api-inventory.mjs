@@ -50,7 +50,7 @@ const SEND_PATH = /\b(send\w*|broadcast\w*|relay\w*)\b/i;
 const FRAME_TYPE = /^[a-z][\w.:-]*$/;
 const DOTTED_FRAME = /^[a-z][\w-]*\.[\w.:-]*$/;
 
-export function nodeWsOutboundTypes(allFiles, wsSource = '') {
+export function nodeWsOutboundTypes(allFiles, wsSource = '', providerCallbacks = []) {
   const files = allFiles.filter((file) => !WS_UPSTREAM_SOURCES.has(file.path));
   const wsLiterals = objectTypeValues(parseTs('ws.ts', wsSource)).literals.map((literal) => literal.value);
   const types = new Set();
@@ -68,6 +68,13 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
     const sf = parseTs(path, text);
     const found = objectTypeValues(sf);
     for (const { value, calls } of found.literals) {
+      // Chat translates this callback to approval_required on the event stream.
+      // Keep other sites, including direct sends from the provider, in the socket scan.
+      if (path === 'providers/acp-provider.ts' && value === 'tool.approval-required'
+        && calls.length === 1 && calls[0] === 'this.provider.emitEvent') {
+        providerCallbacks.push({ type: value, source: path, emitter: calls[0] });
+        continue;
+      }
       if (path.startsWith('providers/') && PROVIDER_EVENT_TYPES.has(value) && !calls.some((call) => SEND_PATH.test(call))) continue;
       if (DOTTED_FRAME.test(value)) {
         const checkpoint = path === 'routes/chat.ts' && calls.at(-1) === 'persistStreamEvent'
@@ -106,14 +113,14 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
 // types are the Node emitters, the voice-assistant frames and the screen-share relays, and each client-only literal
 // (see clientOnlyWsEntries) is added in its direction. Rust inbound evidence comes from the hub or the separate voice client dispatch. Outbound
 // evidence is a quoted Rust name outside the direct dispatch guards, which is still a lexical hint.
-export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) {
+export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = [], providerCallbacks = []) {
   const voice = nodeFiles.find((file) => file.path === VOICE_SOURCE);
   const frames = voice ? voiceSocketFrames(voice.text) : { emitted: [], handled: [] };
   const inbound = new Set([
     ...websocketCandidates(wsSource, rust.ws).filter((entry) => entry.direction === 'client-to-server-candidate').map((entry) => entry.type),
     ...frames.handled,
   ]);
-  const outbound = new Set([...nodeWsOutboundTypes(nodeFiles, wsSource), ...frames.emitted, ...relayedWsTypes(wsSource)]);
+  const outbound = new Set([...nodeWsOutboundTypes(nodeFiles, wsSource, providerCallbacks), ...frames.emitted, ...relayedWsTypes(wsSource)]);
   const hubArms = rustInboundArms(rust.ws);
   const voiceTypes = new Set(frames.handled);
   const voiceClient = rust.voice?.match(/^    pub fn client\(.*?^    pub fn provider\(/ms)?.[0] ?? '';
@@ -447,6 +454,7 @@ const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
 });
 wsClientFiles.push({ path: WS_CLIENT_EVENT_TYPES, text: readFileSync(join(pkgs, '..', WS_CLIENT_EVENT_TYPES), 'utf8') });
 const RUST_PRIMARY_LINK_SOURCES = new Set([join('runtime', 'primary_link.rs'), join('services', 'primary_link.rs')]);
+const providerCallbacks = [];
 const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
@@ -466,6 +474,7 @@ const wsEntries = websocketInventory(
       }).join('\n'),
   },
   wsClientFiles,
+  providerCallbacks,
 );
 // session.closed was dropped from the inventory by explicit user decision: the shared
 // WsEventType union declares it, but no Node or Rust sender emits it and no client handler
@@ -749,7 +758,7 @@ summary.backgroundServicesMissing = services.filter((s) => s.rustStatus === 'mis
 summary.httpRustStatus = rustStatusCounts(entries);
 summary.wsRustStatus = rustStatusCounts(wsEntries);
 summary.serviceRustStatus = rustStatusCounts(services);
-const result = { summary, http: entries, ws: wsEntries, services, reviewedTimers, clientCandidates, clientRequestReviews: clientRequests, rustOnly: extraRust };
+const result = { summary, http: entries, ws: wsEntries, providerCallbacks, services, reviewedTimers, clientCandidates, clientRequestReviews: clientRequests, rustOnly: extraRust };
 const json = JSON.stringify(result, null, 2) + '\n';
 console.log(JSON.stringify(summary, null, 2));
 
@@ -809,6 +818,10 @@ if (write || check) {
     'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub or voice client dispatch, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
     ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || (w.exclusionTests ? 'exclusion only (no broadcast credit): ' + w.exclusionTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') : 'no binary test')}${w.clientOnly ? ' — clientOnly' : ''}${w.disposition ? ` — ${w.disposition}` : ''}`),
+    '',
+    '### Internal provider callbacks outside the WebSocket protocol',
+    '',
+    ...providerCallbacks.map(({ type, source, emitter }) => `- \`${type}\` in \`${source}\` via \`${emitter}\`. Chat streams \`approval_required\`. No socket test credit.`),
     '',
     '### Reviewed client literals outside the WebSocket protocol',
     '',

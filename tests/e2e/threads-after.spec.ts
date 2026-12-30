@@ -23,6 +23,26 @@ test('threads view has no skills chip or runtime line under the composer', async
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/threads-after.png'), fullPage: true })
 })
 
+test('keeps legacy approval controls out of the Threads composer', async ({ page }) => {
+  const sessionId = 'fixture-thread-1'
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.routeWebSocket(/\/ws(?:[/?]|$)/, () => {})
+  await page.route('**/api/auth/refresh', route => route.fulfill({ status: 401, json: {} }))
+  await page.route(`**/api/consent/pending/${sessionId}`, route => route.fulfill({
+    json: { requests: [{
+      id: 'legacy-thread-approval', sessionId, toolName: 'terminal.run',
+      summary: 'Run command: pwd', preview: { command: 'pwd' }, risk: 'medium', status: 'pending',
+    }] },
+  }))
+  await page.goto('/src/e2e-fixtures/threads-after.html', { waitUntil: 'networkidle' })
+
+  const fixture = page.getByTestId('threads-fixture')
+  await expect(fixture).toContainText('Send a follow-up message...')
+  await expect(fixture.getByRole('region', { name: 'Tool approval' })).toHaveCount(0)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/threads-without-approval.png'), fullPage: true })
+})
+
 test.describe('threads list on touch screens', () => {
   test.use({ viewport: { width: 390, height: 640 }, hasTouch: true, isMobile: true })
 

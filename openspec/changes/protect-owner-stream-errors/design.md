@@ -1,0 +1,1 @@
+Apply the cache policy at the owner stream response boundary after the existing handler chooses its status. Cover errors before and after the subscription attempt without changing receiver cleanup. Preserve the exact successful stream headers. Compare the authenticated foreign and missing session branches with an offline TypeScript projection and exercise the real Rust binary.

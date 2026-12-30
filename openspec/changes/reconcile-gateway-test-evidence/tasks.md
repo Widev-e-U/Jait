@@ -49,3 +49,4 @@
 - [ ] Compare offline Matrix command effects and rerun the real Messenger bundling contract.
 - [ ] Compare Teams account projection and verify cached and forced responses with isolated fixtures.
 - [ ] Verify the shell asset command from an unrelated working directory, including default and explicit package selection.
+- [ ] Check the meeting schema at its Unicode limits, mounted account deletion after cancellation and the validating HTTPS client on loopback.

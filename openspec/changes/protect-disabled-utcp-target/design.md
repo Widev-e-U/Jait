@@ -1,0 +1,1 @@
+Use the existing target snapshot at both boundaries. Accept an absent enabled flag for legacy rows or explicit true. Reject other values on the target alone. Preserve exact owner and snapshot checks, cancellation and scoped reads. Enabling a manual requires a separate decision outside this flow.

@@ -10,6 +10,13 @@ The Rust gateway SHALL require passed prerequisites from the same run before acc
 - **THEN** return a conflict without applying any decisions in that request, consuming attempts or clearing the pause
 - **AND** keep the existing foreign-owner denial
 
+#### Scenario: The gateway receives a retry after the prerequisite stops passing
+
+- **WHEN** the owner submits a valid retry to the authenticated resume endpoint for a paused native run whose prerequisite is unpassed
+- **THEN** return HTTP 409 and leave the run and its attempt history intact
+- **AND** deny the same request without authentication or from another account
+- **AND** allow a fresh attempt through the same endpoint after the prerequisite is restored
+
 #### Scenario: The owner declines a retry or the prerequisite is restored
 
 - **WHEN** the owner records a valid fail decision or retries after all prerequisites pass

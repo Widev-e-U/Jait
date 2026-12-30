@@ -6,7 +6,8 @@ use std::collections::HashMap;
 fn worker_context(db: &Connection, owner: &str, thread: &str) -> rusqlite::Result<Option<String>> {
     let Some(title) = db
         .query_row(
-            "SELECT substr(title,1,512) FROM agent_threads WHERE user_id=?1 AND id=?2",
+            "SELECT substr(title,1,512) FROM agent_threads t WHERE t.user_id=?1 AND t.id=?2
+             AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id=t.session_id AND s.isolated_context=1)",
             [owner, thread],
             |row| row.get::<_, String>(0),
         )

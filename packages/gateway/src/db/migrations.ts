@@ -2308,4 +2308,15 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    id: 104, name: "inherit_agent_settings",
+    run(db) {
+      // Normalize legacy profiles without changing thread pins or handoff grants.
+      db.exec(`
+        UPDATE persona_agents SET data=json_set(data,
+          '$.skillIds',json('[]'),'$.usesAllSkills',json('true'),'$.allowedTools',json('[]'))
+        WHERE json_valid(data) AND json_type(data)='object';
+      `);
+    },
+  },
 ];

@@ -211,15 +211,26 @@ describe("deterministic team execution end to end", () => {
     expect(state.messages.filter((message: any) => message.kind === "blocked")).toHaveLength(0);
   });
 
-  it("rejects relay/helper thread creation by a saved-team agent", async () => {
+  it("lets a saved-team agent create and start its own work thread", async () => {
     registry.register({ ...createThreadControlTool({ threadService: threads, providerRegistry: providers }), tier: "core" });
-    scripted.push(stream(toolReply("thread_control", { action: "create", title: "Relay helper", message: "Post my result to the team" })), stream(finalReply));
-    await post("no-relay-helper");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "relay restriction");
-    const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
-    const result = threads.getActivities(thread.id).find(activity => activity.kind === "tool.error");
-    expect(result?.summary).toContain("addressed team.chat assignments");
-    expect(threads.list(userId)).toHaveLength(1); expect(requests).toHaveLength(2);
+    scripted.push(stream(toolReply("thread_control", {
+      action: "create", title: "Verify fixture", prompt: "Check the fixture.",
+      providerId: "jait", model: "fixture-model", start: true,
+    })), stream(finalReply), stream(finalReply));
+    await post("start-own-thread");
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "parent work finished");
+    const state = await snapshot();
+    const parent = threads.getById(state.deliveries[0].sessionId)!;
+    const child = threads.list(userId).find(thread => thread.id !== parent.id);
+    expect(child).toMatchObject({
+      title: "Verify fixture", userId, personaAgentId: "Developer", workingDirectory: parent.workingDirectory,
+      sessionId: parent.id, status: "completed",
+    });
+    expect(threads.getActivities(child!.id)).toContainEqual(expect.objectContaining({
+      kind: "message", payload: expect.objectContaining({ role: "assistant", content: "Fixture task finished." }),
+    }));
+    expect(state.deliveries).toHaveLength(1);
+    expect(requests).toHaveLength(3);
   });
 
   it("recovers the original task and latest instruction without duplicating delivery or resetting failure limits", async () => {

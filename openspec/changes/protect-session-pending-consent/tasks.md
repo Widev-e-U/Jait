@@ -1,0 +1,3 @@
+- [x] Validate the proposal and compare the offline TypeScript handler.
+- [x] Protect session reads and test isolation and resolution.
+- [x] Run the isolated regressions, inventory and separate gates, then record the review and audit the regenerated matrix.

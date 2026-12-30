@@ -1,0 +1,2 @@
+- [x] Verify replay rejection and fresh consent in the staged lock test.
+- [x] Compare offline behavior, check public denial, run separate gates and audit the matrix.

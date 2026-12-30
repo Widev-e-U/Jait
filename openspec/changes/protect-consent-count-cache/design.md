@@ -1,0 +1,1 @@
+Use the existing response header branch for the exact count path. In the isolated two-account fixture, compare each count with the visible list before and after the owner resolves a request. Compare the TypeScript handler offline with fixture access checks.

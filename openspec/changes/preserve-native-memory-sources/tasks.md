@@ -12,4 +12,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and corrected paths and inspect storage independently.
-- [ ] 3.2 Run mounted registry and memory contracts and record limitations in the compliance map.
+- [x] 3.2 Run mounted registry and memory contracts and record limitations in the compliance map.

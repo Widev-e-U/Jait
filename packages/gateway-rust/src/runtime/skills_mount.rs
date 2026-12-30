@@ -19,9 +19,7 @@ use crate::integrations::skills::{BinCache, Skill, SkillRegistry, SkillSource, u
 use crate::routes::auth::AuthState;
 use crate::routes::skills::{SkillRecord, SkillRoutes, ToolStatus};
 use crate::services::provider_updates::{UpdateError, resolve_command_path};
-use crate::services::{
-    system_one, team_chat::PersonaAgentProfile, thread_router, users::UserService,
-};
+use crate::services::{system_one, thread_router, users::UserService};
 use crate::tools::skill_discovery::SkillFileReader;
 use serde_json::json;
 
@@ -123,10 +121,7 @@ impl LiveSkills {
             .collect()
     }
 
-    fn routing_candidates(
-        &mut self,
-        profile: Option<&PersonaAgentProfile>,
-    ) -> Vec<thread_router::RoutingSkill> {
+    fn routing_candidates(&mut self) -> Vec<thread_router::RoutingSkill> {
         self.refresh_if_stale();
         self.cached_skills
             .iter()
@@ -135,7 +130,6 @@ impl LiveSkills {
                     .get(&skill.id)
                     .copied()
                     .unwrap_or(skill.enabled)
-                    && profile_allows_skill(profile, &skill.id)
             })
             .map(|skill| thread_router::RoutingSkill {
                 id: skill.id.clone(),
@@ -276,26 +270,20 @@ const TURN_SKILL_MAX_UTF16: usize = 12_000;
 const TURN_SKILL_BLOCK_BYTES: usize = 96 * 1024;
 const TURN_SKILL_HEADER: &str = "Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):";
 
-fn profile_allows_skill(profile: Option<&PersonaAgentProfile>, id: &str) -> bool {
-    profile.is_none_or(|profile| {
-        profile.uses_all_skills || profile.skill_ids.iter().any(|allowed| allowed == id)
-    })
-}
-
-fn turn_profile(
+fn check_turn_profile(
     db: &rusqlite::Connection,
     owner: &str,
     persona: Option<&str>,
-) -> Result<Option<PersonaAgentProfile>, crate::routes::auth::Error> {
-    let Some(id) = persona else { return Ok(None) };
-    let profile = super::team_chat_mount::with_service(db, |s| s.profile_by_id(owner, id))?
-        .filter(|p| !p.paused)
-        .ok_or("Selected agent unavailable")?;
-    Ok(Some(profile))
+) -> Result<(), crate::routes::auth::Error> {
+    if let Some(id) = persona {
+        super::team_chat_mount::with_service(db, |s| s.profile_by_id(owner, id))?
+            .filter(|profile| !profile.paused)
+            .ok_or("Selected agent unavailable")?;
+    }
+    Ok(())
 }
 
 struct WorkerSkillScope {
-    profile: Option<PersonaAgentProfile>,
     pins: Option<Vec<String>>,
 }
 
@@ -319,8 +307,8 @@ impl WorkerSkillScope {
                 ))
             },
         )?;
+        check_turn_profile(db, owner, persona.as_deref())?;
         Ok(Self {
-            profile: turn_profile(db, owner, persona.as_deref())?,
             pins: pins.as_deref().map(serde_json::from_str).transpose()?,
         })
     }
@@ -329,15 +317,12 @@ impl WorkerSkillScope {
         let ids = match &self.pins {
             Some(pins) if pins.is_empty() => return WorkerSelection::default(),
             Some(pins) => pins.clone(),
-            None => thread_router::match_skills(
-                message,
-                &live.routing_candidates(self.profile.as_ref()),
-            ),
+            None => thread_router::match_skills(message, &live.routing_candidates()),
         };
         let ids: std::collections::HashSet<_> = ids.into_iter().collect();
         let mut selected = WorkerSelection::default();
         for skill in live.installed() {
-            if !ids.contains(&skill.id) || !profile_allows_skill(self.profile.as_ref(), &skill.id) {
+            if !ids.contains(&skill.id) {
                 continue;
             }
             if !thread_router::is_core_skill(&skill.id) {
@@ -455,7 +440,7 @@ impl TurnSkills {
         if message == super::execution_sessions::RECOVERY_PROMPT {
             return None;
         }
-        // Fast path when no persona filters skills and the skill cache is fresh:
+        // Fast path for ordinary chats with a fresh skill cache.
         // check precomputed skill words in O(prompt_words) before allocating or hitting SQLite.
         let preloaded_candidates: Option<Vec<thread_router::RoutingSkill>> = if persona.is_none() {
             if let Ok(mut live) = self.live.try_lock() {
@@ -477,7 +462,7 @@ impl TurnSkills {
                     if !thread_router::precomputed_may_match_any(message, enabled_iter) {
                         return None;
                     }
-                    let cands = live.routing_candidates(None);
+                    let cands = live.routing_candidates();
                     if cands.is_empty() {
                         return None;
                     }
@@ -504,12 +489,11 @@ impl TurnSkills {
         // session's previous agent, including when switching or detaching.
         let persona = persona.map(str::to_owned);
         let lookup = (owner.clone(), persona.clone());
-        let (settings, profile) = auth
+        let settings = auth
             .with_read_database(move |db| {
                 let (owner, persona) = lookup;
-                let settings = UserService::new(db).get_settings_if_present(&owner)?;
-                let profile = turn_profile(db, &owner, persona.as_deref())?;
-                Ok((settings, profile))
+                check_turn_profile(db, &owner, persona.as_deref())?;
+                Ok(UserService::new(db).get_settings_if_present(&owner)?)
             })
             .await
             .ok()?;
@@ -519,16 +503,17 @@ impl TurnSkills {
         let candidates: Vec<_> = match preloaded_candidates {
             Some(cands) => cands,
             None => {
-                let fast = self.live.try_lock().ok().and_then(|mut live| {
-                    live.is_fresh()
-                        .then(|| live.routing_candidates(profile.as_ref()))
-                });
+                let fast = self
+                    .live
+                    .try_lock()
+                    .ok()
+                    .and_then(|mut live| live.is_fresh().then(|| live.routing_candidates()));
                 match fast {
                     Some(candidates) => candidates,
                     None => {
                         let live = self.live.clone();
                         tokio::task::spawn_blocking(move || {
-                            Some(live.lock().ok()?.routing_candidates(profile.as_ref()))
+                            Some(live.lock().ok()?.routing_candidates())
                         })
                         .await
                         .ok()
@@ -594,8 +579,7 @@ impl TurnSkills {
         }
         // Ranking can wait on a remote model. Recheck the persona and enabled
         // registry before reading any selected instruction files.
-        let profile = auth
-            .with_database(move |db| turn_profile(db, &owner, persona.as_deref()))
+        auth.with_database(move |db| check_turn_profile(db, &owner, persona.as_deref()))
             .await
             .ok()?;
         let live = self.live.clone();
@@ -605,7 +589,6 @@ impl TurnSkills {
             let installed = live.lock().ok()?.installed();
             let selected = ids
                 .iter()
-                .filter(|id| profile_allows_skill(profile.as_ref(), id))
                 .filter_map(|id| installed.iter().find(|skill| &skill.id == id));
             read_turn_skills(selected, &reader, &cancellation)
         })
@@ -854,10 +837,7 @@ mod worker_skill_tests {
     #[test]
     fn worker_skill_delivery_reads_only_selected_native_files() {
         let (mut live, reader) = registry();
-        let scope = WorkerSkillScope {
-            profile: None,
-            pins: None,
-        };
+        let scope = WorkerSkillScope { pins: None };
         let selected = scope.select("Lies meine E-Mails", &mut live);
         let loaded = selected
             .load(&reader, &ProcessCancellation::default())
@@ -882,24 +862,21 @@ mod worker_skill_tests {
     }
 
     #[test]
-    fn worker_skill_pins_respect_registry_profile_and_root() {
+    fn worker_skill_pins_respect_registry_and_root() {
         let (mut live, _) = registry();
-        let mut scope = WorkerSkillScope {
-            profile: None,
-            pins: Some(vec![]),
-        };
+        let mut scope = WorkerSkillScope { pins: Some(vec![]) };
         assert!(scope.select("/email", &mut live).bundled.is_empty());
         scope.pins = Some(vec!["calendar".into(), "email".into(), "debugging".into()]);
-        scope.profile = Some(
-            serde_json::from_value(json!({
-                "id": "p", "name": "Worker", "skillIds": ["email", "debugging"]
-            }))
-            .unwrap(),
-        );
         let pinned = scope.select("continue", &mut live);
-        assert_eq!(pinned.bundled.len(), 1);
-        assert_eq!(pinned.bundled[0].id, "email");
+        let mut bundled: Vec<_> = pinned
+            .bundled
+            .iter()
+            .map(|skill| skill.id.as_str())
+            .collect();
+        bundled.sort_unstable();
+        assert_eq!(bundled, ["calendar", "email"]);
         assert_eq!(pinned.discoverable[0].id, "debugging");
+        scope.pins = Some(vec!["email".into(), "debugging".into()]);
         live.enabled.insert("email".into(), false);
         assert!(scope.select("/email", &mut live).bundled.is_empty());
         live.enabled.insert("email".into(), true);
@@ -916,12 +893,43 @@ mod worker_skill_tests {
     }
 
     #[test]
+    fn worker_skill_selection_respects_pins_and_live_settings() {
+        let (mut live, _) = registry();
+        let mut scope = WorkerSkillScope { pins: Some(vec![]) };
+
+        let selected = scope.select("check my email inbox", &mut live);
+        assert!(selected.bundled.is_empty());
+        assert!(selected.discoverable.is_empty());
+
+        scope.pins = Some(vec!["calendar".into()]);
+        let selected = scope.select("check my email inbox", &mut live);
+        assert_eq!(selected.bundled.len(), 1);
+        assert_eq!(selected.bundled[0].id, "calendar");
+
+        scope.pins = None;
+        live.enabled.insert("email".into(), false);
+        let selected = scope.select("check my email inbox", &mut live);
+        assert!(selected.bundled.iter().all(|skill| skill.id != "email"));
+        assert!(
+            selected
+                .discoverable
+                .iter()
+                .all(|skill| skill.id != "email")
+        );
+        let selected = scope.select("show my calendar events", &mut live);
+        assert!(selected.bundled.iter().any(|skill| skill.id == "calendar"));
+
+        live.enabled.insert("email".into(), true);
+        let selected = scope.select("check my email inbox", &mut live);
+        assert!(selected.bundled.iter().any(|skill| skill.id == "email"));
+    }
+
+    #[test]
     fn worker_pins_offer_discovery_without_reading_non_core_instructions() {
         let (mut live, reader) = registry();
         let cancel = ProcessCancellation::default();
         let mut scope = WorkerSkillScope {
             pins: Some(vec!["debugging".into(), "email".into(), "debugging".into()]),
-            profile: None,
         };
         let selection = scope.select("continue", &mut live);
         let loaded = selection.load(&reader, &cancel).unwrap();
@@ -955,15 +963,27 @@ mod worker_skill_tests {
     #[test]
     fn worker_skill_scope_requires_an_owned_running_binding() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE agent_threads(id, user_id, session_id, status, persona_agent_id, skill_ids);
-            INSERT INTO agent_threads VALUES ('a','u','s','running',NULL,NULL),
-              ('b','u','s','running',NULL,'[]'), ('c','u','s','running',NULL,'bad'),
-              ('d','u','s','completed',NULL,NULL);").unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE agent_threads(id, user_id, session_id, status, persona_agent_id, skill_ids);
+               CREATE TABLE persona_agents(id, user_id, data);
+               INSERT INTO persona_agents VALUES
+                 ('owned','u','{"name":"Owned","usesAllSkills":false,"skillIds":["calendar"]}'),
+                 ('paused','u','{"name":"Paused","paused":true}'),
+                 ('foreign','other','{"name":"Foreign"}');
+               INSERT INTO agent_threads VALUES ('a','u','s','running',NULL,NULL),
+                 ('b','u','s','running',NULL,'[]'), ('c','u','s','running',NULL,'bad'),
+                 ('d','u','s','completed',NULL,NULL), ('e','u','s','running','owned',NULL),
+                 ('f','u','s','running','paused',NULL), ('g','u','s','running','foreign',NULL);"#,
+        )
+        .unwrap();
         let read = |owner, session, thread| WorkerSkillScope::read(&db, owner, session, thread);
         assert!(read("u", "s", "a").unwrap().pins.is_none());
         assert!(read("u", "s", "b").unwrap().pins.unwrap().is_empty());
         assert!(read("u", "s", "c").is_err());
         assert!(read("u", "s", "d").is_err());
+        assert!(read("u", "s", "e").unwrap().pins.is_none());
+        assert!(read("u", "s", "f").is_err());
+        assert!(read("u", "s", "g").is_err());
         assert!(read("other", "s", "a").is_err());
         assert!(read("u", "other", "a").is_err());
     }

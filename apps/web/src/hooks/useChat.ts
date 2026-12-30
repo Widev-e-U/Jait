@@ -699,6 +699,7 @@ export interface ChatAttachment {
 }
 
 interface ChatHttpErrorContext {
+  code?: string
   provider?: string
   attachments?: ChatAttachment[]
   displaySegments?: UserMessageSegment[]
@@ -713,6 +714,18 @@ function hasImageAttachment(context: ChatHttpErrorContext): boolean {
 }
 
 export function formatChatHttpError(status: number, context: ChatHttpErrorContext = {}): string {
+  if (status === 400) {
+    switch (context.code) {
+      case 'CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER':
+        return 'This provider cannot use the selected chat mode. Choose a compatible provider or a native Jait model.'
+      case 'MODEL_NOT_CONFIGURED':
+        return 'The selected model is unavailable. Choose a configured model and retry.'
+      case 'PROVIDER_NOT_CONFIGURED':
+        return 'The selected provider is not configured. Check your provider settings and retry.'
+      case 'AUTO_SELECTION_FAILED':
+        return 'Auto could not select a compatible model. Choose a configured model and retry.'
+    }
+  }
   if (status === 413) {
     if (context.provider && providerTypeFromId(context.provider) === 'codex' && hasImageAttachment(context)) {
       return 'Codex cannot use image uploads in Jait yet, and this image is too large for the gateway to accept. Remove the image or reference it as a project file path instead.'
@@ -2124,7 +2137,9 @@ export function useChat(
       }
 
       if (!response.ok && response.status !== 202) {
+        const refusal = response.status === 400 ? await response.json().catch(() => null) : null
         throw new Error(formatChatHttpError(response.status, {
+          code: refusal?.error,
           provider: options.provider,
           attachments: outboundAttachments,
           displaySegments: options.displaySegments,

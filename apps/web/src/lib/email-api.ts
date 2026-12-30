@@ -143,3 +143,37 @@ export const emailApi = {
     return data.folders
   },
 }
+
+type Recipient = { emailAddress: { address: string } }
+export interface DraftReview {
+  id: string
+  changeKey: string
+  subject?: string
+  body: { contentType: string; content: string }
+  toRecipients?: Recipient[]
+  ccRecipients?: Recipient[]
+  bccRecipients?: Recipient[]
+  attachments?: { id: string; name: string; size: number; isInline?: boolean }[]
+}
+
+type DraftAction =
+  | { action: 'review' }
+  | { action: 'save'; patch: Record<string, string | boolean> }
+  | { action: 'add'; name: string; content: string }
+  | { action: 'remove'; attachmentId: string }
+  | { action: 'send'; review: DraftReview; from: string }
+
+export async function draftRequest(accountId: string, id: string, input: DraftAction, changeKey?: string) {
+  const res = await apiFetch(`${API_URL}/api/email/draft`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accountId, id, changeKey, ...input }),
+  })
+  const result = await asJson<DraftReview & { draftMessageId?: string }>(res)
+  if (input.action === 'send' && result.draftMessageId !== id) {
+    throw new Error('Outlook did not confirm the send.')
+  }
+  if (input.action === 'review' && (result.id !== id || !result.changeKey || typeof result.body?.content !== 'string')) {
+    throw new Error('Unable to verify this draft.')
+  }
+  return result
+}

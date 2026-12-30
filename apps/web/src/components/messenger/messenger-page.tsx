@@ -17,6 +17,7 @@ import { needsDayDivider } from '@/lib/day-divider'
 import { messageGroupPositions } from '@/lib/messenger/grouping'
 import { channelThreads } from '@/lib/messenger/channel-threads'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
+import { ExpandableImage } from '@/components/chat/image-viewer'
 import { collectAttachments } from '@/components/chat/attachment-list'
 import type { ChatAttachment } from '@/hooks/useChat'
 import { ALBUM_PREVIEW_SIZE, imageMessageGroups } from '@/lib/messenger/image-groups'
@@ -52,7 +53,7 @@ function StagedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
   }, [file])
   return <div className="relative">
     {url
-      ? <img src={url} alt={file.name} className="h-20 w-20 rounded-md object-cover" />
+      ? <ExpandableImage src={url} alt={file.name} className="h-20 w-20 object-cover" />
       : <div className="flex h-20 max-w-40 items-center rounded-md border bg-background px-2 text-xs"><span className="truncate">{file.name}</span></div>}
     <Button type="button" variant="secondary" size="icon" className="absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full" aria-label={`Remove ${file.name}`} onClick={onRemove}><X className="h-3 w-3" /></Button>
   </div>

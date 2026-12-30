@@ -1,0 +1,3 @@
+- [x] Compare the TypeScript replay loop offline.
+- [x] Guard malformed provider approval IDs and verify owner replay and access denial through the binary.
+- [x] Record separate migration checks and audit the regenerated matrix.

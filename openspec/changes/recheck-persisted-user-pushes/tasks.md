@@ -11,5 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Exercise accepted and stale deliveries, registration changes and receipt-free sends.
-- [ ] 3.2 Run the existing Thread, read, attention and mobile comparison regressions.
+- [x] 3.2 Run the existing Thread, read, attention and mobile comparison regressions.
 - [x] 3.3 Inspect the dispatch boundary and update the compliance map.

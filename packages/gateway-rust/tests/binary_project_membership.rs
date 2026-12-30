@@ -553,6 +553,10 @@ async fn project_membership_is_owner_managed_and_revocable() {
         .await
         .unwrap();
     assert_eq!(shared_stream.status(), 200);
+    assert_eq!(
+        shared_stream.headers()["cache-control"],
+        "private, no-store, no-cache, no-transform"
+    );
     let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\n\n") {

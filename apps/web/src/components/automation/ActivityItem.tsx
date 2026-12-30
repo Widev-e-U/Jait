@@ -4,7 +4,7 @@
  * Extracted from AutomationPage for reuse in the merged Chat view.
  */
 
-import { AlertCircle, CheckCircle2, Info, MessageSquare, Network, Shield, User, Wrench, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Info, MessageSquare, Network, User, Wrench, XCircle, type LucideIcon } from 'lucide-react'
 import type { ThreadActivity } from '@/lib/agents-api'
 import { asRecordOrNull } from '@/lib/record'
 
@@ -64,7 +64,6 @@ function getMeta(kind: string, role?: string): ActivityMeta {
     'tool.start': { icon: Wrench, label: 'Tool Start', cardClass: 'bg-card mr-8' },
     'tool.result': { icon: CheckCircle2, label: 'Tool Result', cardClass: 'bg-card mr-8 border-green-500/20' },
     'tool.error': { icon: XCircle, label: 'Tool Error', cardClass: 'bg-card mr-8 border-red-500/30' },
-    'tool.approval': { icon: Shield, label: 'Approval Required', cardClass: 'bg-card mr-8 border-amber-500/30' },
     session: { icon: Info, label: 'Session', cardClass: 'bg-card mr-8' },
     error: { icon: AlertCircle, label: 'Error', cardClass: 'bg-card mr-8 border-red-500/30' },
     reasoning: { icon: Network, label: 'Reasoning', cardClass: 'bg-card mr-8' },
@@ -73,6 +72,7 @@ function getMeta(kind: string, role?: string): ActivityMeta {
 }
 
 export function ActivityItem({ activity }: { activity: ThreadActivity }) {
+  if (activity.kind === 'tool.approval' || activity.kind === 'tool.approval-response') return null
   const payload = asRecordOrNull(activity.payload)
   const role = typeof payload?.role === 'string' ? payload.role : undefined
   const tool = typeof payload?.tool === 'string' ? payload.tool : undefined

@@ -156,11 +156,17 @@ export class ConsentAwareExecutor {
       && toolName === "team.chat" && args.action === "send"
       && typeof args.roomId === "string" && args.roomId.trim().length > 0
       && typeof args.content === "string" && args.content.trim().length > 0;
-    // Delegate only after consent to this specific full-access action. The chat stays supervised.
-    const delegatesWork = !isFullAccess && (
-      (toolName === "thread.control" && ["create", "create_many", "start", "send", "update"].includes(String(args.action))) ||
-      (toolName === "team.chat" && args.action === "send") || toolName === "project.message"
-    );
+    const managesWork = toolName === "thread.control"
+      && ["create", "create_many", "start", "send", "update"].includes(String(args.action));
+    const postsInTeam = toolName === "team.chat" && args.action === "send";
+    const postsTeamUpdate = postsInTeam && args.targetSessionId === undefined
+      && (args.roomId !== undefined || args.agentId === undefined)
+      && ["discussion", "result", "verification", "blocked"].includes(String(args.kind ?? "discussion"));
+    const delegatesWithinThread = Boolean(context.threadId && context.personaAgentId
+      && (managesWork || postsTeamUpdate) && this.toolRegistry.get(toolName)?.source === "builtin");
+    // A Chat authorizes a full-access launch. A Thread's handlers enforce the existing grant.
+    const delegatesWork = !isFullAccess && !delegatesWithinThread
+      && (managesWork || postsInTeam || toolName === "project.message");
     const changesDefaultAccess = settingsWrite && (Object.hasOwn(args, "defaultChatRuntimeMode") || Object.hasOwn(args, "defaultAgentSandbox"));
     const requiresActionApproval = cameraApproval || outgoing || changesDefaultAccess || (!isFullAccess && (
       delegatesWork || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
@@ -223,6 +229,10 @@ export class ConsentAwareExecutor {
       }
     }
 
+    const teamRoomRead = toolName === "team.chat" && (args.action === "get" || args.action === "list")
+      && this.toolRegistry.get(toolName)?.source === "builtin";
+    const withinThreadGrant = Boolean(context.threadId && !irreversibleReason
+      && (permission.consentLevel === "none" || permission.consentLevel === "once" || teamRoomRead || delegatesWithinThread));
     const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
     // Account approvals apply to interactive tools where the account owner authorized the call.
     // Jobs, workers with their own review, and delegated senders keep their existing authority.
@@ -255,7 +265,7 @@ export class ConsentAwareExecutor {
           input,
           summary,
           preview,
-          requiresConsent: !hasSavedApproval && (requiresActionApproval || (!isFullAccess && needsConsent)),
+          requiresConsent: !hasSavedApproval && (requiresActionApproval || (!isFullAccess && !withinThreadGrant && needsConsent)),
           trustLevel,
           risk: permission.risk,
           policy: {
@@ -285,9 +295,9 @@ export class ConsentAwareExecutor {
     }
 
     // ── Auto-execute if no consent required ──
-    // Sub-agents ask in the chat that spawned them; everything else asks in its own session.
+    // Threads cannot inherit Chat approval or forward requests to a parent Chat.
     const consentSessionId = context.consentSessionId ?? context.sessionId;
-    const approveAllEnabled = !context.supervisedTeamHandoff
+    const approveAllEnabled = !context.threadId && !context.supervisedTeamHandoff
       && this.consentManager.isApproveAllEnabledForSession(consentSessionId);
     if (requiresActionApproval && (sendsOutsideChannel || (outgoing && (toolName === "channel.send" || toolName === "channel.remind"))) && typeof args.prompt === "string" && args.prompt.trim()) {
       return { ok: false, message: "Use a fixed message when sending to another conversation so the exact text can be approved" };
@@ -296,7 +306,7 @@ export class ConsentAwareExecutor {
     if (hasSavedApproval) return this.runTool(toolName, input, context);
 
     // Changes to the default chat access require a fresh decision even in full access.
-    if (!requiresActionApproval && (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && approveAllEnabled))) {
+    if (!requiresActionApproval && (isFullAccess || withinThreadGrant || !needsConsent || (!settingsWrite && !irreversibleReason && approveAllEnabled))) {
       const result = await this.runTool(toolName, input, context);
 
       // Record successful approval for trust progression
@@ -305,6 +315,10 @@ export class ConsentAwareExecutor {
       }
 
       return result;
+    }
+
+    if (context.threadId) {
+      return { ok: false, message: "This action requires authorization in a chat." };
     }
 
     if (options.suppressApprovalPrompt && !outgoing && !directTeamRelay) {

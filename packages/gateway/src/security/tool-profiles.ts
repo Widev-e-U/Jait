@@ -22,10 +22,13 @@ function perm(
   return { toolName, consentLevel, risk, description, ...extra };
 }
 
+const MEMORY_SEARCH = perm("memory.search", "none", "low", "Search saved memories and agent reminders.");
+
 // ── Minimal Profile ──────────────────────────────────────────────────
 // Read-only. No terminal, no installs, no writes.
 
 const MINIMAL: ToolPermission[] = [
+  { ...MEMORY_SEARCH },
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
   perm("settings.get", "none", "low", "Read saved account settings and credential status."),
@@ -80,6 +83,7 @@ const MINIMAL: ToolPermission[] = [
 // File read/write/patch auto, terminal requires consent.
 
 const CODING: ToolPermission[] = [
+  { ...MEMORY_SEARCH },
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
   perm("settings.get", "none", "low", "Read saved account settings and credential status."),
@@ -147,6 +151,7 @@ const CODING: ToolPermission[] = [
 // Maximum capability. Dangerous ops still require consent.
 
 const FULL: ToolPermission[] = [
+  { ...MEMORY_SEARCH },
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
   perm("settings.get", "none", "low", "Read saved account settings and credential status."),

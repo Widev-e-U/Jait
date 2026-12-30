@@ -90,7 +90,7 @@ fn bound_assignment(
 ) -> Result<Option<Assignment>> {
     let row = db.query_row(
         "SELECT r.user_id, d.session_id, d.room_id, d.agent_id, d.message_id, m.data, p.data,
-                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway')
+                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway'), m.client_key
          FROM team_room_deliveries d
          JOIN team_room_messages m ON m.id = d.message_id AND m.room_id = d.room_id
          JOIN team_rooms r ON r.id = d.room_id
@@ -101,7 +101,7 @@ fn bound_assignment(
         params![id,status,delivery_status], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
             r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
-            r.get::<_,String>(10)?)),
+            r.get::<_,String>(10)?,r.get::<_,String>(11)?)),
     ).optional()?;
     let Some((
         owner,
@@ -115,6 +115,7 @@ fn bound_assignment(
         model,
         mode,
         node,
+        client_key,
     )) = row
     else {
         return Ok(None);
@@ -122,14 +123,11 @@ fn bound_assignment(
     if halted(db, &owner)? {
         return Ok(None);
     }
-    let Some((room, agent)) = with_service(db, |service| {
+    let Some((room, agent, members)) = with_service(db, |service| {
         let room = service.get(&owner, &room_id).ok()?;
-        let agent = service
-            .room_members(&owner, &room_id)
-            .ok()?
-            .into_iter()
-            .find(|agent| agent.id == agent_id)?;
-        Some((room, agent))
+        let members = service.room_members(&owner, &room_id).ok()?;
+        let agent = members.iter().find(|agent| agent.id == agent_id)?.clone();
+        Some((room, agent, members))
     })?
     else {
         return Ok(None);
@@ -140,6 +138,11 @@ fn bound_assignment(
     ) else {
         return Ok(None);
     };
+    // Claim and initial admission use the queued prompt. Terminal history and
+    // steering refer to work that had already started under its own checks.
+    let queued = status
+        .is_none()
+        .then_some((members.as_slice(), client_key.as_str()));
     if agent.paused
         || agent.provider_id.trim().is_empty()
         || agent.provider_id != provider
@@ -148,7 +151,7 @@ fn bound_assignment(
         || room.id != room_id
         || message.id != message_id
         || message.room_id != room_id
-        || !coordination::goal_is_current(&room, &message)
+        || !coordination::goal_is_current(&room, &message, queued)
         || !message.recipient_ids.contains(&agent_id)
         || message.content.trim().is_empty()
         || (message.sender.kind == "user" && message.sender.id != owner)

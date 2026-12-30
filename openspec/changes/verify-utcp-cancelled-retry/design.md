@@ -1,0 +1,1 @@
+Keep the same action, owner, session and proposal. Cancel the approved attempt while the document lock is held. After releasing it, replace only the cancellation token and compare request identities. Try the old decision through the ownership check. Inspect the new outcome before granting fresh consent. Retain the post-admission cancellation and byte comparison.

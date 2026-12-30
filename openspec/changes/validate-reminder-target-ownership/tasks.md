@@ -11,5 +11,6 @@
 ## 3. Verify
 
 - [x] 3.1 Check authenticated HTTP writes, owner-first failures, changed ownership, storage state and rollback.
-- [ ] 3.2 Run binary and contract controls and inspect both the mounted path and injected ports.
-- [ ] 3.3 Record outcomes and remaining limits in the compliance map.
+- [x] 3.2 Run binary and contract controls and inspect both the mounted path and injected ports.
+- [x] 3.3 Record outcomes and remaining limits in the compliance map.
+- [x] 3.4 Assert the authenticated owner on injected lookups in the Rust HTTP contract.

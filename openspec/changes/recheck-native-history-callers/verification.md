@@ -55,3 +55,13 @@ Execution `5e217133-dcdb-4904-bb51-312d876aeadc` on `term-01a2c066-39e4-75fd-b5e
 ## Integrated paired path binding
 
 Execution `ef034489-6411-4b74-b127-b52719508ef5` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` applied the [paired and removal patch](../../../.jait/artifacts/bible-removal-01a2bd25/integrated/changes.patch) and checked all [30 selected inputs](../../../.jait/artifacts/bible-removal-01a2bd25/final.sha256). Inspections `88a6f260-9f2f-42a5-a49f-4f5b1dd3303a`, `a728514e-31dc-4a40-8410-00af43ed679b`, `302e8c23-cc76-4e19-bca9-084b4dea5c9b` and `3317df5d-21cb-4a67-a246-abb355c6faed` traced the applied local and paired call sites. Direct and channel tools share their admitted binding across both operations. The tool registry supplies the executing identity, and the adapter checks the caller in the transaction used for retrieval. The existing worker restriction pins the chat before queuing. Search intersects the Thread filter with the session and owner filters. An explicit target skips project ranking but still requires caller authorization. The queued paired operation compares the original path and rechecks the grant, including cancellation. Mounted execution and contract results are separate.
+
+## Mounted caller scopes
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+Native history accepted the current owner and rejected a changed origin even with an explicit target. The restricted worker stayed within its attached chat, and a paired caller could no longer read with a revoked grant. This covers the registry and copied-grant fixtures. Workspace binding and conversation contracts have separate checks.
+
+## Paired path and conversation contracts
+
+The [conversation tool contract](../../../.jait/artifacts/contract-parallel/run-ybfHhu/4-gateway_rust_conversation_tools.log) passed all 12 cases, including exact trace scoping, real indexed search and context ownership over supplied identity. Inspection `72a6fdfc-a28e-4d61-97bd-b43ea24c9a72` tied the passing mounted paired fixture to the same-root sibling move. The old binding refused both reads, a fresh binding allowed both, and grant withdrawal and cancellation revoked access. The paired fixture uses a private database and registered test grant.

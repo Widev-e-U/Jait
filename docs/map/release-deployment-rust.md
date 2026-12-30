@@ -138,12 +138,13 @@ node packages/gateway-rust/run.mjs test -p jait-gateway-evaluation --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-execution --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-providers --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-node-command --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-messenger --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-prompts --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-build-tools --lib
 ```
 
-Node command and prompt library tests share a checkout-specific target
-and the `library-tests.lock` queue. Either can run while the gateway builds.
+Messenger, node command and prompt library tests share a checkout-specific target
+and the `library-tests.lock` queue. Each can run while the gateway builds.
 Keep the dedicated test directory physical. A symlink could point to a
 target protected by a different lock, so the runner rejects it.
 Use the exact library command above with up to one test filter. Extra flags

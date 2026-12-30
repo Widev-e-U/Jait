@@ -1,0 +1,3 @@
+- [x] Verify the offline TypeScript handler and validate the change.
+- [x] Protect successful reads and run isolated two-account regressions.
+- [x] Run separate gates, review evidence, regenerate and check the matrix and log the results.

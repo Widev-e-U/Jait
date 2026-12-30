@@ -45,3 +45,13 @@ Busy admission, selected-message order and stored choices passed. Inspection `77
 - [queued_web_send_replays_its_choices_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/010-binary_thread_turns.log)
 
 See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.
+
+## Current mounted queue controls
+
+Execution `477e53d8-48d1-4e90-b14c-96f852963b4b` confirmed Cargo exit zero for all 12 selected library tests and matched the nine recorded inputs against the checkout. See the [gateway test log](../../../.jait/artifacts/bible-acp-edit-01a2bd25/queue-restart-outcome-regressions.log).
+
+The router retained the selected attachment and the order of held siblings. It skipped a second submission of the consumed queue ID, preserved the chosen provider settings, denied stale controllers and kept pending guidance through a failed queue write. The isolated binary rerun has separate evidence.
+
+## Current authenticated queue controls
+
+The [seven-case gateway report](../../../.jait/artifacts/gateway-rust/matrix-batch-x5ph3240/report.json) records successful busy-send resumption, stop-and-send order and saved web queue choices on the current snapshot. The three queue cases and the existing mounted denials cover attachment identity, held siblings, duplicate suppression and refusal after authority changes. Execution `cb6eb3e9-972a-4fac-b345-c5e0b72502f8` checked all ten selected inputs. The matrix wrapper reported a stale agent-list review. Each named queue case exited successfully.

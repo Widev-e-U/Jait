@@ -1,0 +1,1 @@
+Set the cache directive in the callback redirect helper shared by the error and success paths. Use the existing isolated binary with redirect following disabled and mock GitHub. Compare the status and destination with the offline TypeScript handler using fixture state. Confirm setup still proceeds after a successful exchange.

@@ -1,0 +1,3 @@
+- [x] Check the offline reference and validate OpenSpec.
+- [x] Protect policy reads and verify unauthenticated and authenticated binary requests.
+- [x] Check inventory and separate gates, review evidence, regenerate and audit the matrix and log results.

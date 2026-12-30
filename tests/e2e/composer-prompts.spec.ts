@@ -171,3 +171,24 @@ test('an ordinary background chat presents its questions through the Android mod
   const presented = await page.evaluate(() => JSON.parse(sessionStorage.getItem('presentedQuestion') || 'null'))
   expect(presented).toEqual({ id: question.id, title: question.title, attention: question.attention, questions: question.questions })
 })
+
+test('opening a question image does not select or submit an answer', async ({ page }) => {
+  await page.route('**/api/browser/screenshot?**', route => {
+    expect(new URL(route.request().url()).searchParams.get('sessionId')).toBe('session')
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="64"/>' })
+  })
+  const submissions = await openPrompt(page, 'question', {
+    ...question, questions: [{ ...question.questions[0], options: [
+      { label: 'Option A', description: '![Draft](.jait/shots/draft.png)' },
+      { label: 'Option B', description: 'Use the other draft' },
+    ] }],
+  })
+  const trigger = page.getByRole('button', { name: 'Expand image Draft' })
+  await trigger.tap()
+  const dialog = page.getByRole('dialog', { name: 'Draft' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).tap()
+  await expect(trigger).toBeFocused()
+  await expect(page.getByRole('radio').first()).not.toBeChecked()
+  expect(submissions).toEqual([])
+})

@@ -10,4 +10,4 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Check route and isolated gateway cases, inspect ownership and persistence and record the limits.
+- [x] 3.1 Check route and isolated gateway cases, inspect ownership and persistence and record the limits.

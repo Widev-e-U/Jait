@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { personaAgentProfileSchema } from "@jait/shared";
 import type { AppConfig } from "../config.js";
 import { migrateDatabase, openDatabase } from "../db/index.js";
-import { messages, teamDeliveries } from "../db/schema.js";
+import { messages, scheduledJobRuns, scheduledJobs, teamDeliveries } from "../db/schema.js";
 import type { CliProviderAdapter, ProviderEvent } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { AgentControlService } from "./agent-control.js";
@@ -331,7 +331,7 @@ describe("saved-agent self-checks", () => {
     expect(startThread.mock.calls[0]?.[2]).toContain("Stay quiet by default");
     expect(startThread.mock.calls[0]?.[2]).toContain("do not call user.notify");
     expect(startThread.mock.calls[0]?.[2]).toContain("unavailable after one discovery attempt");
-    expect(startThread.mock.calls[0]?.[5]).toMatch(/^Check authorized sources for a requested result or alert/);
+    expect(startThread.mock.calls[0]?.[5]).toMatch(/^Review a due standing commitment, requested result or alert/);
     await runner.sweep();
     expect(startThread).toHaveBeenCalledTimes(1);
   });
@@ -495,7 +495,7 @@ describe("saved-agent self-checks", () => {
     expect(startThread.mock.calls[0]![2]).toContain("use agent.github with action=test");
   });
 
-  it("keeps tool and work source instructions specific to the team even for an owned milestone", async () => {
+  it("keeps the team work source and ignores legacy tool selections", async () => {
     const room = ensureTeam();
     threads.savePersonaAgent(owner, { ...profile, allowedTools: ["file.read"],
       schedule: { kind: "adaptive", rules: "Check the editorial calendar for approved drafts." } });
@@ -505,10 +505,8 @@ describe("saved-agent self-checks", () => {
     const [, id, prompt] = startThread.mock.calls[0]!;
     expect(prompt).toContain("editorial calendar");
     expect(prompt).toContain("refresh the goal and work source");
-    expect(prompt).not.toMatch(/\bgit(hub)?\b/i);
-    expect(prompt).toContain("Do not run terminal commands to inspect credentials.");
-    expect(threads.handoffAuthority(owner, id)?.allowedTools).toEqual(expect.arrayContaining(["file.read"]));
-    expect(threads.handoffAuthority(owner, id)?.allowedTools).not.toContain("jait.terminal");
+    expect(prompt).toContain("do not run terminal commands to inspect credentials.");
+    expect(threads.handoffAuthority(owner, id)?.allowedTools).toBeNull();
   });
 
   it.each(["result", "verification", "blocked", "implicit", "restricted", "changed", "question"])(
@@ -688,6 +686,49 @@ describe("saved-agent self-checks", () => {
     expect(startThread).not.toHaveBeenCalled();
   });
 
+  it("checks a standing duty using direct history and owned delivery evidence", async () => {
+    const now = new Date().toISOString();
+    database.db.insert(scheduledJobs).values({
+      id: "briefing", userId: owner, name: "Morning briefing", cron: "30 8 * * *", toolName: "thread.control",
+      enabled: 0, lastRunAt: now, createdAt: now, updatedAt: now,
+    }).run();
+    database.db.insert(scheduledJobRuns).values({
+      id: "attempt", jobId: "briefing", status: "failed", startedAt: now,
+    }).run();
+    threads.savePersonaAgent(owner, {
+      ...profile, role: "Personal briefing assistant", schedule: { kind: "adaptive", rules: "Check after 08:30 Berlin time" },
+      tasks: [{ id: "daily", name: "Morning briefing", prompt: "Deliver a daily briefing", cron: "30 8 * * *", jobId: "briefing" }],
+    });
+    const chat = team.openProfileChat(owner, profile.id)!;
+    const sessions = new SessionService(database.db);
+    sessions.appendTranscriptMessage({
+      userId: owner, sessionId: chat.id, role: "user", content: "Send the briefing on quiet days too",
+      createdAt: new Date(Date.now() - 1_000).toISOString(),
+    });
+    sessions.appendTranscriptMessage({ userId: owner, sessionId: chat.id, role: "assistant", content: "I will", createdAt: now });
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("idle"));
+
+    await runner.sweep();
+    const [, state, questions] = vi.mocked(evaluateDecision).mock.calls[0]!;
+    const evidence = JSON.parse(state.slice(state.indexOf("\n") + 1));
+    expect(questions.next.instructions).toContain("what the owner would expect");
+    expect(evidence.profile).toMatchObject({ role: "Personal briefing assistant", adaptiveRules: "Check after 08:30 Berlin time" });
+    expect(evidence.directChat).toContainEqual(expect.objectContaining({ content: "Send the briefing on quiet days too" }));
+    expect(evidence.savedTasks).toEqual([expect.objectContaining({
+      name: "Morning briefing", job: { enabled: false, lastRunAt: now, latestRunStatus: "failed" },
+    })]);
+
+    const room = ensureTeam();
+    team.setGoal(owner, room.id, "Ship the release", ["Verify the deliverable"], sender);
+    team.post(owner, room.id, { sender, kind: "discussion", content: "Check the release counter", clientKey: "owner-note", recipientIds: [profile.id] });
+    await runner.sweep(true);
+    const teamState = vi.mocked(evaluateDecision).mock.calls.at(-1)![1];
+    const teamEvidence = JSON.parse(teamState.slice(teamState.indexOf("\n") + 1));
+    expect(teamEvidence.recentAddressedMessages).toContainEqual(expect.objectContaining({ fromOwner: true, text: "Check the release counter" }));
+    expect(teamEvidence).not.toHaveProperty("savedTasks");
+    expect(teamEvidence).not.toHaveProperty("directChat");
+  });
+
   it("keeps a private clarification in the agent's full-access thread, including with a long history", async () => {
     const room = ensureTeam();
     const rules = "Report urgent changes only. ".repeat(20) + "Check once between 08:30 and 10:30.";
@@ -771,7 +812,7 @@ describe("saved-agent self-checks", () => {
     expect(prompt).toContain("Keep the check private");
     expect(prompt).toContain("Missing sample");
     expect(threads.getById(id)).toMatchObject({ personaAgentId: profile.id, workingDirectory: "/agent-project" });
-    expect(threads.handoffAuthority(owner, id)).toMatchObject({ selfCheck: true, allowedTools: expect.arrayContaining(["file.read"]) });
+    expect(threads.handoffAuthority(owner, id)).toMatchObject({ selfCheck: true, allowedTools: null });
     expect(team.workForSession(owner, id)).toBeNull();
     expect(threads.getPersonaAgent(profile.id, owner)?.chatSessionId).toBeUndefined();
     threads.markCompleted(id);

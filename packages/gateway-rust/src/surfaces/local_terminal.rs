@@ -1576,12 +1576,17 @@ fn spawn_shell(
     let bash_rc = configure_prompt_hook(&mut command, shell, &mut spec.args, paired)
         .ok()
         .flatten();
+    // Paired shells inherit the PTY size. Fixed environment values can
+    // override later resizes in terminal utilities such as BusyBox stty.
+    if !paired {
+        command
+            .env("COLUMNS", cols.to_string())
+            .env("LINES", rows.to_string());
+    }
     command
         .args(&spec.args)
         .current_dir(project_root)
         .env("TERM", "xterm-256color")
-        .env("COLUMNS", cols.to_string())
-        .env("LINES", rows.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

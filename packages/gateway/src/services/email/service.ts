@@ -411,7 +411,15 @@ export class EmailService {
     return { ...saved, accountId: account.id };
   }
 
-  private withSignature<T extends DraftMessageInput>(account: EmailAccount, input: T): T {
+  draftBodyWithSignature(account: EmailAccount, body: string, html?: boolean): string {
+    const suffix = this.withSignature(account, { body: "", html }).body;
+    if (!suffix) throw new Error("This mailbox has no enabled Jait signature.");
+    const closingBody = html ? body.match(/<\/body>/i)?.index : undefined;
+    const insertion = closingBody ?? body.length;
+    return body.slice(0, insertion) + suffix + body.slice(insertion);
+  }
+
+  private withSignature<T extends Pick<DraftMessageInput, "body" | "html" | "includeSignature">>(account: EmailAccount, input: T): T {
     let body = input.body;
     const signature = account.signature?.trim();
     if (input.includeSignature !== false && account.signatureEnabled !== false && signature) {
@@ -444,14 +452,14 @@ export class EmailService {
   async withOutlook<T>(
     userId: string | null,
     accountId: string | undefined,
-    operation: (client: OutlookClient, token: string) => Promise<T>,
+    operation: (client: OutlookClient, token: string, account: EmailAccount) => Promise<T>,
     options: { write?: boolean; rules?: boolean } = {},
   ): Promise<{ accountId: string; result: T }> {
     const account = this.resolveAccount(userId, accountId);
     if (account.provider !== "outlook") throw new Error("This operation requires a connected Outlook account.");
     const token = await this.validAccessToken(account);
     try {
-      const result = await operation(this.clients.outlook, token);
+      const result = await operation(this.clients.outlook, token, account);
       return { accountId: account.id, result };
     } catch (error) {
       if (options.rules && error instanceof OutlookGraphError && error.status === 403) {

@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-const mocks = vi.hoisted(() => ({ approve: vi.fn(), refresh: vi.fn(), message: vi.fn() }))
-vi.mock('@/lib/agents-api', () => ({ agentsApi: { approveToolCall: mocks.approve } }))
+const mocks = vi.hoisted(() => ({ refresh: vi.fn(), message: vi.fn() }))
+vi.mock('@/lib/agents-api', () => ({ agentsApi: {} }))
 vi.mock('@/components/chat', () => ({
   Conversation: ({ children }: any) => children,
   Message: (props: any) => { mocks.message(props); return null },
@@ -24,7 +24,6 @@ vi.mock('@/components/manager/manager-thread-ui', () => ({
   ManagerThreadListItem: () => null,
   getVisibleThreadPrState: () => null,
 }))
-vi.mock('./thread-approval-notice', () => ({ ThreadApprovalNotice: () => null }))
 import { ThreadsPage } from './threads-page'
 
 function render(
@@ -121,38 +120,8 @@ describe('thread composer execution selection', () => {
   })
 })
 
-
-describe('thread approval response', () => {
-  it.each([true, false])('sends the explicit %s decision and refreshes recorded activity', async (approved) => {
-    mocks.approve.mockReset().mockResolvedValue(undefined)
-    mocks.refresh.mockReset().mockResolvedValue(undefined)
-    mocks.message.mockClear()
-    render({ id: 'thread-1', status: 'running' }, [{ id: 'message', role: 'assistant', content: '' }])
-    const respond = mocks.message.mock.calls[0][0].onApprovalResponse
-    await respond('request-1', approved)
-    expect(mocks.approve).toHaveBeenCalledWith('thread-1', 'request-1', approved)
-    expect(mocks.refresh).toHaveBeenCalledOnce()
-  })
-
-  it('waits for the submission before refreshing activity', async () => {
-    let resolveSubmission!: () => void
-    mocks.approve.mockReset().mockReturnValue(new Promise<void>((resolve) => { resolveSubmission = resolve }))
-    mocks.refresh.mockReset().mockResolvedValue(undefined)
-    mocks.message.mockClear()
-    render({ id: 'thread-1', status: 'running' }, [{ id: 'message', role: 'assistant', content: '' }])
-    const pending = mocks.message.mock.calls[0][0].onApprovalResponse('request-1', true)
-    expect(mocks.refresh).not.toHaveBeenCalled()
-    resolveSubmission()
-    await pending
-    expect(mocks.refresh).toHaveBeenCalledOnce()
-  })
-
-  it('propagates submission failure without refreshing or claiming success', async () => {
-    mocks.approve.mockReset().mockRejectedValue(new Error('No active session'))
-    mocks.refresh.mockReset()
-    mocks.message.mockClear()
-    render({ id: 'thread-1', status: 'running' }, [{ id: 'message', role: 'assistant', content: '' }])
-    await expect(mocks.message.mock.calls[0][0].onApprovalResponse('request-1', false)).rejects.toThrow('No active session')
-    expect(mocks.refresh).not.toHaveBeenCalled()
-  })
+it('never gives thread messages an approval handler', () => {
+  mocks.message.mockClear()
+  render({ id: 'thread-1', status: 'running' }, [{ id: 'message', role: 'assistant', content: '' }])
+  expect(mocks.message.mock.calls[0][0].onApprovalResponse).toBeUndefined()
 })

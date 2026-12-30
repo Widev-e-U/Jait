@@ -12,3 +12,4 @@
 
 - [x] 3.1 Check accepted, stale, denied and independently eligible work.
 - [x] 3.2 Inspect the owner and effect boundaries and record evidence in the compliance map.
+- [x] 3.3 Verify the authenticated resume endpoint for an unpassed prerequisite, denied callers and a restored prerequisite.

@@ -20,3 +20,17 @@ The Rust gateway SHALL schedule the existing owner-scoped dismissal once per suc
 
 - **WHEN** a queued read is cancelled before dispatch, a write fails, or the identity is stale, foreign or already read
 - **THEN** send no dismissal and preserve stored state and current access-denial behavior
+
+#### Scenario: An interactive Chat approval settles across client apps
+
+- **GIVEN** a web tab and Desktop are connected as the same owner
+- **WHEN** a supervised interactive Chat requests an approval and its owner answers it
+- **THEN** both clients receive the same keyed attention item and its dismissal
+- **AND** Desktop receives native notification priority, the owner can reconnect to the saved receipt and another user sees none of it
+
+#### Scenario: A Thread question settles across client apps
+
+- **GIVEN** a web tab and Desktop are connected as the same owner
+- **WHEN** an authorized Thread asks a question and the owner answers it
+- **THEN** both clients receive the same keyed question and clear it after it settles
+- **AND** only the owner receives its attention frames

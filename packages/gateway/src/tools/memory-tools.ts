@@ -76,6 +76,8 @@ export function createMemorySaveTool(memory: MemoryService, reminders?: Reminder
 export function createMemorySearchTool(memory: MemoryService, reminders?: ReminderService): ToolDefinition<{ query: string; limit?: number; scope?: MemoryScope; includeReminders?: boolean; projectId?: string }> {
   return {
     name: "memory.search",
+    defaultConsentLevel: "none",
+    risk: "low",
     description: "Search saved memories and optionally include explicit agent reminders.",
     tier: "standard",
     category: "memory",

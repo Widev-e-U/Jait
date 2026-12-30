@@ -345,6 +345,15 @@ fn page(items: Vec<Value>, query: &HashMap<String, Value>, default_size: f64) ->
         .collect::<Vec<_>>();
     json!({"items":items,"total":total,"page":js_number(page),"size":js_number(size)})
 }
+fn private_job_response(body: Value) -> Response {
+    let mut result = response(200, body);
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    result
+}
+
 fn detail(code: u16, text: &str) -> Response {
     response(code, json!({"detail":text}))
 }
@@ -604,7 +613,9 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
     };
     let result: Result<Response, Box<Response>> = async {
         if path == "/api/jobs/providers/available" {
-            return Ok(response(200, state.available_providers(&user.id).await));
+            return Ok(private_job_response(
+                state.available_providers(&user.id).await,
+            ));
         }
         if path == "/api/jobs" {
             if method == Method::POST {
@@ -630,7 +641,7 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .await?;
-            return Ok(response(200, page(jobs, &query, 100.0)));
+            return Ok(private_job_response(page(jobs, &query, 100.0)));
         }
         let suffix = path.strip_prefix("/api/jobs/").unwrap_or("");
         let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
@@ -701,7 +712,7 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 .repository(move |r| r.get_run(&id, &run_id, &owner))
                 .await?;
             return Ok(match run {
-                Some(run) => response(200, map_run(run)),
+                Some(run) => private_job_response(map_run(run)),
                 None => detail(404, "Job run not found"),
             });
         }
@@ -720,7 +731,7 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 .into_iter()
                 .map(map_run)
                 .collect();
-            return Ok(response(200, page(runs, &query, 20.0)));
+            return Ok(private_job_response(page(runs, &query, 20.0)));
         }
         Ok(if method == Method::DELETE {
             let owner = user.id;
@@ -747,7 +758,7 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 })
                 .await?
         } else {
-            response(200, state.repository(move |r| mapped_job(r, job)).await?)
+            private_job_response(state.repository(move |r| mapped_job(r, job)).await?)
         })
     }
     .await;

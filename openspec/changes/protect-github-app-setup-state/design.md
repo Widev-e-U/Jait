@@ -1,0 +1,1 @@
+Reuse the installation URL response header branch for successful setup. Keep error handling and the existing installation URL policy unchanged. Use the isolated binary with its mock GitHub callback and compare the TypeScript route by injecting requests with a fixture service.

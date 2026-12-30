@@ -1,5 +1,5 @@
 //! Resolve saved workers while the run is being admitted. The frozen role,
-//! prompt and tool subset belong to that run. Re-check the saved selection
+//! prompt and admitted task tools belong to that run. Re-check the saved selection
 //! and provider before dispatching or resuming any external effect.
 use super::{CreateRun, NativeWorker, TextTask, issue, valid_model, valid_task_id};
 use crate::providers::registry::ProviderRegistry;
@@ -62,18 +62,12 @@ fn saved(db: &Connection, owner: &str, id: &str) -> rusqlite::Result<Result<Nati
         },
         _ => return Ok(Err(invalid.into())),
     };
-    let allowed_tools = profile["allowedTools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|tool| tool.as_str().map(str::to_owned))
-        .collect();
     Ok(Ok(NativeWorker::Agent {
         agent_id: id.into(),
         name: Some(name.into()),
         role: Some(text("role").into()),
         persona: Some(profile["persona"].as_str().unwrap_or_default().into()),
-        allowed_tools: Some(allowed_tools),
+        allowed_tools: Some(Vec::new()),
         base: Some(Box::new(base)),
     }))
 }
@@ -101,10 +95,32 @@ impl NativeWorker {
         }
     }
     pub(crate) fn live(&self, db: &Connection, owner: &str) -> rusqlite::Result<bool> {
-        let Self::Agent { agent_id, .. } = self else {
+        let Self::Agent {
+            agent_id,
+            name,
+            role,
+            persona,
+            base,
+            ..
+        } = self
+        else {
             return Ok(true);
         };
-        Ok(saved(db, owner, agent_id)?.is_ok_and(|worker| &worker == self))
+        // Older snapshots include the former profile tool list. The admitted task
+        // still carries the effective tool list that was approved for this run.
+        Ok(matches!(
+            saved(db, owner, agent_id)?,
+            Ok(Self::Agent {
+                name: current_name,
+                role: current_role,
+                persona: current_persona,
+                base: current_base,
+                ..
+            }) if &current_name == name
+                && &current_role == role
+                && &current_persona == persona
+                && &current_base == base
+        ))
     }
 }
 
@@ -135,17 +151,7 @@ impl TextTask {
                 Ok(worker) => worker,
                 Err(reason) => return Ok(Err(error(&format!("agent {agent_id}: {reason}")))),
             };
-            if let NativeWorker::Agent {
-                allowed_tools: Some(allowed),
-                ..
-            } = &worker
-            {
-                let mut tools = self.effective_tools();
-                if !allowed.is_empty() {
-                    tools.retain(|name| allowed.contains(name));
-                }
-                self.tools = Some(tools);
-            }
+            self.tools = Some(self.effective_tools());
             self.worker = worker;
         }
         if let NativeWorker::Acp { provider_id, .. } = self.worker.selection() {
@@ -243,10 +249,10 @@ mod tests {
         assert_eq!(snapshot["name"], "Rita");
         assert_eq!(snapshot["role"], "Reviewer");
         assert_eq!(snapshot["persona"], "Thorough and terse.");
-        assert_eq!(snapshot["allowedTools"], json!(["file.read"]));
+        assert_eq!(snapshot["allowedTools"], json!([]));
         assert_eq!(snapshot["base"]["kind"], "jait");
         assert_eq!(snapshot["base"]["model"], "gemma4:e4b");
-        assert_eq!(resolved.tools, Some(vec!["file.read".to_owned()]));
+        assert_eq!(resolved.tools.unwrap(), ["file.read", "file.list"]);
         assert!(resolved.worker.live(&db, "owner").unwrap());
         let Err(CreateRun::Invalid(issues)) = admit("other-user") else {
             panic!("a different owner must be refused");

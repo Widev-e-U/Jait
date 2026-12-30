@@ -856,19 +856,6 @@ export class AgentsApi {
     if (!res.ok) throw new Error(`Failed to interrupt thread: ${res.statusText}`)
   }
 
-  async approveToolCall(id: string, requestId: string, approved: boolean): Promise<void> {
-    const res = await fetch(`${API_URL}/api/threads/${id}/approve`, {
-      method: 'POST',
-      headers: this.getHeaders(true),
-      body: JSON.stringify({ requestId, approved }),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => null) as { error?: unknown } | null
-      const detail = typeof body?.error === 'string' ? body.error : `${res.status} ${res.statusText}`.trim()
-      throw new Error(`Failed to submit approval response: ${detail}`)
-    }
-  }
-
   async createPullRequest(id: string, params: CreateThreadPrRequest): Promise<CreateThreadPrResponse> {
     const res = await fetch(`${API_URL}/api/threads/${id}/create-pr`, {
       method: 'POST',

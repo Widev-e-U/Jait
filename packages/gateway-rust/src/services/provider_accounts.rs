@@ -2801,8 +2801,13 @@ cat "$CODEX_HOME/quota.json"
 
             const SECRET: &str = "provider-delete-fixture-secret";
             const WAIT: Duration = Duration::from_secs(5);
-            let fixtures =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts/disposable");
+            // The real account store rejects parent components during its
+            // descriptor walk. Start at the checkout root without any "..".
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .unwrap()
+                .join(".jait/artifacts/disposable");
             std::fs::create_dir_all(&fixtures).unwrap();
             let path = fixtures.join(format!("provider-delete-{}", uuid::Uuid::new_v4()));
             create_private_dir(&path).unwrap();

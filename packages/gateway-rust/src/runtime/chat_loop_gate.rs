@@ -186,12 +186,15 @@ impl LoopGateRunner {
                 .await
                 .map_err(|error| error.to_string())?
         };
-        let (_, mut executor) = super::chat_tools::project_tools_with_policy(
+        let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
             &owner,
             &session_id,
             self.consent.clone(),
-            None,
-            disabled,
+            super::chat_tools::ProjectToolOptions {
+                disabled_tools: disabled,
+                account_tool_db: Some(self.database.clone()),
+                ..Default::default()
+            },
         )?;
         Arc::get_mut(&mut executor)
             .expect("new gate executor")

@@ -4,7 +4,7 @@
  *
  * Grouping logic:
  *  - A `message` activity with role=user produces a standalone user message.
- *  - Consecutive tool activities (tool.start / tool.output / tool.result / tool.error / tool.approval)
+ *  - Consecutive tool activities (tool.start / tool.output / tool.result / tool.error)
  *    are collected into a single assistant message's `toolCalls` array.
  *  - A `message` activity with role=assistant produces an assistant message
  *    (text content). If it immediately follows tool calls, those are folded
@@ -134,8 +134,6 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
   let currentSegments: MessageSegment[] = []
   // callId → ToolCallInfo for fast look-up when results arrive
   const toolCallMap = new Map<string, ToolCallInfo>()
-  // Approval request IDs belong to a thread, independently of tool call IDs.
-  const approvalsByThread = new Map<string, Map<string, ToolCallInfo>>()
   // callIds accumulated in the current tool group for segments
   let currentToolGroupIds: string[] = []
 
@@ -278,50 +276,10 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
         break
       }
 
-      case 'tool.approval': {
-        const msg = ensureAssistant(act.id)
-        const requestId = asString(payload.requestId)
-        const callId = requestId ?? act.id
-        const tc: ToolCallInfo = {
-          callId,
-          parentCallId: payload.parentCallId as string | undefined,
-          tool: (payload.tool as string) ?? 'unknown',
-          args: normalizeToolArgs(
-            String(payload.tool ?? 'unknown'),
-            (payload.args as Record<string, unknown>) ?? {},
-          ),
-          status: 'pending',
-          ...(requestId ? { approvalRequestId: requestId, approvalState: 'pending' as const } : {}),
-          startedAt: new Date(act.createdAt).getTime(),
-        }
-        msg.toolCalls = msg.toolCalls ?? []
-        msg.toolCalls.push(tc)
-        toolCallMap.set(callId, tc)
-        if (requestId) {
-          let approvals = approvalsByThread.get(act.threadId)
-          if (!approvals) {
-            approvals = new Map()
-            approvalsByThread.set(act.threadId, approvals)
-          }
-          approvals.set(requestId, tc)
-        }
-        currentToolGroupIds.push(callId)
+      // Legacy permission records are not tool calls or decisions a thread can make.
+      case 'tool.approval':
+      case 'tool.approval-response':
         break
-      }
-
-      case 'tool.approval-response': {
-        const requestId = asString(payload.requestId)
-        const tc = requestId ? approvalsByThread.get(act.threadId)?.get(requestId) : undefined
-        // Only a recorded decision resolves a pending request. Failed or malformed
-        // responses must not turn a pending request into an approval.
-        if (!tc || tc.status !== 'pending' || typeof payload.approved !== 'boolean' || payload.ok === false) break
-        const approved = payload.approved
-        tc.status = approved ? 'success' : 'error'
-        tc.approvalState = approved ? 'approved' : 'rejected'
-        tc.result = { ok: approved, message: approved ? 'Approved' : 'Rejected' }
-        tc.completedAt = new Date(act.createdAt).getTime()
-        break
-      }
 
       // ── Skill activation ─────────────────────────────────────
       case 'skill.active': {

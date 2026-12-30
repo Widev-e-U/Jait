@@ -528,6 +528,31 @@ pub(crate) async fn call_private_jait_llm_completion(
     completion_text(&data, &llm.openai_model)
 }
 
+pub(crate) async fn call_skill_test_completion(
+    llm: &ResolvedJaitLlmConfig,
+    messages: Vec<Value>,
+    run_id: &str,
+    cancel: &ProcessCancellation,
+) -> Result<String, String> {
+    let data =
+        completion_response(llm, messages, Some(512), Some(0.0), run_id, None, cancel).await?;
+    let choice = &data["choices"][0];
+    let message = &choice["message"];
+    if choice["finish_reason"] != "stop"
+        || message["refusal"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+        || (!message["tool_calls"].is_null()
+            && message["tool_calls"]
+                .as_array()
+                .is_none_or(|calls| !calls.is_empty()))
+        || !message["function_call"].is_null()
+    {
+        return Err("The model did not complete the tool-free skill test".into());
+    }
+    completion_text(&data, &llm.openai_model)
+}
+
 async fn completion_response(
     llm: &ResolvedJaitLlmConfig,
     messages: Vec<Value>,

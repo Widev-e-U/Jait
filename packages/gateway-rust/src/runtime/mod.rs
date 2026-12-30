@@ -47,6 +47,7 @@ pub(crate) mod chat_loop_gate;
 #[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_guard;
 mod chat_memory;
+pub(crate) use chat_memory::search_temporary;
 mod chat_recovery;
 pub mod chat_settings;
 pub mod chat_terminal;
@@ -97,9 +98,11 @@ pub mod chat_store;
 mod chat_flow_tests;
 
 pub mod chat_sessions;
+pub(crate) mod temporary_chat;
 
 pub(crate) mod execution_sessions;
 
+pub(crate) mod chat_edit_history;
 pub mod chat_projection;
 
 pub mod chat_config;

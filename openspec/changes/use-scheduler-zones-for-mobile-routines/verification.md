@@ -13,3 +13,7 @@ The [handler](../../../packages/gateway-rust/src/routes/mobile.rs) authenticates
 ## First frozen gateway checks
 
 Execution `b2d54e5c-19b1-4600-83c7-d19ea733020e` passed both saved-agent dispatch cases and the mobile time zone unit case in [the frozen library batch](../../../.jait/artifacts/bible-zones-01a2bd25/zones1-library.log), confirmed by inspection `8614de56-a807-4f02-a885-1a88328baa94`. The overall batch failed one [outcome comparison](../align-responsibility-outcome-limits/verification.md), and six live email inputs changed during the run. The later suites did not run. Authenticated checks remain open.
+
+## Authenticated routine results
+
+Execution `fa4e7f99-acb3-4c7c-9e98-7528fce5d9d5` passed the [owner-scoped push device and mobile routine case](../../../.jait/artifacts/gateway-rust/matrix-batch-erwipa5s/012-binary_mobile_routes.log) and the [general mobile route case](../../../.jait/artifacts/gateway-rust/matrix-batch-erwipa5s/011-binary_mobile_routes.log). The routine case covers a bundled Europe/Berlin zone, changes from the authenticated owner, rejected invalid zones that leave the saved schedule intact, and separate device registration. Execution `d6ff9208-7352-4ad6-9b5f-bf274a6e5176` confirmed that all six zone change inputs still match the applied digests. The [wider report](../../../.jait/artifacts/gateway-rust/matrix-batch-erwipa5s/report.json) has two other failing cases. Source inspection and the time zone unit case remain part of the evidence above.

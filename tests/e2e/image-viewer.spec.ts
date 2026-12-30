@@ -78,3 +78,51 @@ test('mobile pinch zooms and a single finger pans without scrolling the page', a
   await page.getByRole('button', { name: 'Close', exact: true }).tap()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
+
+test('a saved Markdown image zooms inside the conversation and keeps its place', async ({ page }, info) => {
+  const touch = info.project.name === 'mobile-chrome'
+  await page.setViewportSize(touch ? { width: 320, height: 640 } : { width: 1280, height: 800 })
+  let requests = 0
+  await page.route('**/api/browser/screenshot?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('sessionId')).toBe('image-chat')
+    expect(params.get('path')).toBe('.jait/shots/mobile-preview.png')
+    requests++
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="100%" height="100%" fill="teal"/></svg>' })
+  })
+  await page.goto('/src/e2e-fixtures/index.html?imagePreview&reloaded')
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+  const trigger = page.getByRole('button', { name: 'Expand image Mobile draft' })
+  await expect(trigger).toBeEnabled()
+  await trigger.scrollIntoViewIfNeeded()
+  const transcript = page.locator('[data-conversation-scroll]')
+  const before = await transcript.evaluate(node => node.scrollTop)
+  if (touch) await trigger.tap()
+  else await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Mobile draft' })
+  const image = dialog.getByRole('img')
+  await expect(image).toHaveJSProperty('naturalHeight', 844)
+  const viewport = dialog.getByRole('region', { name: 'Image viewport' })
+  await dialog.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)) })
+  if (touch) await dialog.getByRole('button', { name: 'Zoom in' }).tap()
+  else {
+    await viewport.hover()
+    await page.mouse.wheel(0, -180)
+  }
+  await expect(dialog.getByLabel('Image zoom')).not.toHaveText('100%')
+  const style = await image.getAttribute('style')
+  await viewport.press('ArrowDown')
+  await expect(image).not.toHaveAttribute('style', style!)
+  await viewport.press('0')
+  await expect(dialog.getByLabel('Image zoom')).toHaveText('100%')
+  if (touch) {
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
+    await page.evaluate(() => { document.documentElement.style.fontSize = '' })
+  }
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(trigger).toBeFocused()
+  expect(await transcript.evaluate(node => node.scrollTop)).toBeCloseTo(before, 0)
+  expect(requests).toBe(1)
+})

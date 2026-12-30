@@ -53,7 +53,7 @@ For a direct request outside an agent's specialty, apply the same delegation cri
 
 ## 6. Give agents broad capabilities by default
 
-Agents inherit the capabilities the user has authorized for Jait. Users can restrict individual agents' access to tools, projects, memories and other resources. Existing permission boundaries and action approval requirements still apply.
+Saved agents inherit the user's enabled Jait tools and skills through shared settings. The product owner confirmed that saved profiles no longer configure those selections. Projects, memories, tasks and handoffs retain their own access rules. Existing permission boundaries and action approval requirements still apply. See [shared agent settings](../share-jait-agent-settings/specs/agent-settings/spec.md).
 
 Memory layers guide which information agents receive automatically. Agents can look up other relevant information within their permissions. Private memories and sensitive information retain the sharing rules in decision 4.
 
@@ -61,14 +61,20 @@ Memory layers guide which information agents receive automatically. Agents can l
 
 Keep the existing supervised and full-access modes. Default directly assigned agent work to full access within the user's authorized boundaries. Respect narrower agent and project policies. A temporary elevation has an explicit scope and end condition. On expiry or revocation, use the remaining policy. Only an explicit policy change persists across sessions.
 
+In Full Access, the agent evaluates an external request before calling the tool. A routine query about a public API can go straight to OpenAI. If the query would include private project details, the agent should first ask in chat whether the user wants to share those details. Wait for agreement and leave the request unsent if the user declines or does not reply. The approval strip remains part of Supervised mode. A chat answer cannot grant access or replace a separate safeguard such as confirming delivery of a message.
+
+The [chat instructions](../../../packages/gateway-rust/src/runtime/chat_instructions.rs) steer that judgment for native and provider calls. The [consent executor](../../../packages/gateway-rust/src/security/consent_executor.rs) enforces the current grant and the [web adapter](../../../packages/gateway-rust/src/runtime/query_tools/web.rs) checks the destination and credentials. See the [external request scenarios](../honor-full-access-external-requests/specs/action-authorization/spec.md).
+
 The [TypeScript team route](../../../packages/gateway/src/routes/team-chat.ts) and [Rust team service](../../../packages/gateway-rust/src/services/team_chat.rs) distinguish direct work from supervised handoffs. The [Rust consent executor](../../../packages/gateway-rust/src/security/consent_executor.rs) checks scheduled work separately. Preserve explicit supervision requirements and the separate rules for scheduled work. Delegation alone should leave the receiving agent's configured mode intact. A batch approval does not change modes. See the [authorization requirements](specs/action-authorization/spec.md). End-to-end enforcement remains unverified.
 
 ### Proposed acceptance scenarios
 
 - A newly created agent can run an authorized project's tests without a separate tool grant.
-- If the user disables terminal access for that agent, a direct request to run a command cannot bypass the restriction.
+- An account-disabled tool is unavailable to a saved agent. A Plan Run can use only its approved task tools, including when it resumes after the settings migration.
 - An agent can look up an authorized project's build instructions even when they were absent from its initial context.
 - An agent with access to a messaging tool still needs any required approval before sending a message.
+
+[Browser-profile review](../require-individual-browser-profile-review/verification.md#mounted-and-authenticated-results) verifies that individual approval still applies to saved browser-profile changes in personal Chat, including Full Access.
 
 ## 7. Give agents proactive responsibilities
 
@@ -155,6 +161,8 @@ Block agent creation when the destination lacks enough usable disk space. The ag
 - If background work would consume the personal reserve, defer it or route it to an authorized alternative with available capacity.
 - A full destination leaves no partially created profile or team membership. Show what could be removed and the estimated space recoverable before asking for approval.
 - Without approval, leave the data untouched and creation blocked. After approval, remove only approved items and check actual free space again before retrying. If space is still insufficient, keep creation blocked.
+
+The [Rust profile storage scenarios](../handle-agent-profile-storage-exhaustion/specs/agent-profile-storage-exhaustion/spec.md) cover a full destination, denied saves and a successful explicit retry. The [mounted verification](../handle-agent-profile-storage-exhaustion/verification.md#mounted-gateway-results) checks both save entry points and the retained records. Any proposed cleanup still requires its own preview and approval.
 
 ### Personal reserves and budgets
 
@@ -541,7 +549,9 @@ Evaluate later outcomes and revise guidance that fails or becomes stale. See the
 
 Jait may apply improvements to skills, tools, workflows and instructions within existing authority when the change is clear, tested, versioned and reversible. Assess the actual effect across all affected users and agents. Changes to fundamental behavior, security controls or permissions require explicit approval from the appropriate authority. Only the product owner may approve fundamental product changes. An editable instruction cannot grant authority to change these boundaries.
 
-For self-improvement, any uncertainty requires a question before proceeding with the affected change, even for a small edit. State what is unclear, leave the current version active and wait for the user's answer. Preserve a reviewable change history and verify recovery if a regression requires rollback. See the [continuous improvement requirements](specs/continuous-improvement/spec.md). Runtime enforcement remains unverified.
+For self-improvement, any uncertainty requires a question before proceeding with the affected change, even for a small edit. State what is unclear, leave the current version active and wait for the user's answer. Preserve a reviewable change history and verify recovery if a regression requires rollback. See the [continuous improvement requirements](specs/continuous-improvement/spec.md). Runtime enforcement for autonomous tool, workflow and instruction revisions still needs verification.
+
+For project skill changes proposed by Jait, the owner chose to require a passing Jait run of project-defined behavior cases against the exact proposal before publication. The owner still approves publication separately. The [project skill validation change](../require-tested-project-skill-revisions/proposal.md) specifies how the gateway records and checks this evidence. The [gateway verification](../require-tested-project-skill-revisions/verification.md) records the mounted denial, retry and publication cases, the authenticated owner review and the legacy migration check.
 
 ## 37. Use judgment on reversible details and ask about protected decisions
 
@@ -630,5 +640,7 @@ The [web client](../../../apps/web/src/App.tsx) refreshes selected state on reco
 ## 51. Offer a customizable lifetime agent as a reusable template
 
 Let the owner create a persistent Jait agent from an editable [profile template](../../../apps/web/src/lib/agent-templates.ts). It coordinates authorized specialists, verifies outcomes and proactively follows up within communication preferences. Saving the profile grants no additional authority and starts no scheduled work.
+
+The initial lifetime-agent draft uses the existing scheduled-work pause. The owner can enable scheduled tasks from the saved profile. The [local lifecycle verification](../verify-lifetime-agent-profile-lifecycle/verification.md#verified-local-profile-lifecycle) confirms profile persistence, owner isolation, no authority changes and the startup pause.
 
 Across restarts, reconcile pending work and prior notifications before resuming. Respect pauses and revoked access. Test that an offline watch returning after a restart produces one resolution notice without repeating the phone approval request. Persistent monitoring, recovery and delivery require separate runtime verification.

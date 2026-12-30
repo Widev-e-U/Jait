@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "17cfff876e0cd28a563f7e24b8321fdea084943e707e2a3afc528107586714dc",
+  "source_sha256": "f7a0b7e37d3bd1b3b014a526b5dbe6dc50a7b2a5c8a8eb7123e8ebfdd4304d2c",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -2037,6 +2037,50 @@
         {
           "kind": "sql",
           "sql": "\n        CREATE TABLE IF NOT EXISTS agent_check_history (\n          id INTEGER PRIMARY KEY,\n          user_id TEXT NOT NULL,\n          agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,\n          outcome TEXT NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS agent_check_recent ON agent_check_history(user_id,agent_id,id);\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "name": "inherit_agent_settings",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        UPDATE persona_agents SET data=json_set(data,\n          '$.skillIds',json('[]'),'$.usesAllSkills',json('true'),'$.allowedTools',json('[]'))\n        WHERE json_valid(data) AND json_type(data)='object';\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 105,
+      "name": "fresh_chat_contexts",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS fresh_chat_contexts (\n          session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE\n        );\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "name": "isolate_chat_context",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        ALTER TABLE sessions ADD COLUMN isolated_context INTEGER NOT NULL DEFAULT 0\n          CHECK (isolated_context IN (0, 1) AND (isolated_context = 0 OR shared_with_project = 0));\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 107,
+      "name": "project_skill_proposal_tests",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        ALTER TABLE project_skill_proposals ADD COLUMN requires_test INTEGER NOT NULL DEFAULT 1\n          CHECK (requires_test IN (0, 1));\n        UPDATE project_skill_proposals SET requires_test=0\n        WHERE status IN ('applied', 'rejected') OR EXISTS (\n          SELECT 1 FROM project_skill_proposal_revisions\n          WHERE proposal_id=project_skill_proposals.id AND reverts_proposal_id IS NOT NULL\n        );\n        CREATE TABLE project_skill_proposal_tests (\n          proposal_id TEXT PRIMARY KEY NOT NULL REFERENCES project_skill_proposals(id) ON DELETE CASCADE,\n          run_id TEXT NOT NULL,\n          candidate_digest TEXT NOT NULL,\n          fixture_digest TEXT NOT NULL,\n          model TEXT NOT NULL,\n          started_at TEXT NOT NULL,\n          completed_at TEXT,\n          passed INTEGER CHECK (passed IN (0, 1)),\n          cases TEXT,\n          CHECK ((completed_at IS NULL AND passed IS NULL AND cases IS NULL)\n                 OR (completed_at IS NOT NULL AND passed IS NOT NULL AND cases IS NOT NULL AND json_valid(cases)))\n        );\n      ",
           "ignore_errors": false
         }
       ]

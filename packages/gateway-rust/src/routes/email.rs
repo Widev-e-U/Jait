@@ -1,5 +1,6 @@
 //! Explicitly mounted email API. Runtime composition and disconnect supervision
 //! remain host responsibilities; no production router is changed by this module.
+mod drafts;
 use crate::{
     routes::auth::{self, AuthState, response},
     services::email::{
@@ -50,6 +51,7 @@ impl EmailRoutes {
             .route("/api/email/messages/{id}", get(handle))
             .route("/api/email/messages/{id}/tag", post(handle))
             .route("/api/email/messages/{id}/delete", post(handle))
+            .route("/api/email/draft", post(handle))
             .route("/api/email/send", post(handle))
             .route("/api/email/folders", get(handle))
             .with_state(self)
@@ -242,6 +244,11 @@ async fn dispatch(State(state): State<EmailRoutes>, request: Request) -> Respons
                 let mut seen=HashSet::new();let mut images=serde_json::Map::new();
                 for url in urls{if seen.insert(url)&&let Ok(data)=remote_images::load_mail_image_with(url,&state.image_resolver,&state.image_transport).await{images.insert(url.into(),json!(data));}}
                 Ok(json!({"images":images}))
+            },
+            "/api/email/draft"=>{
+                let content_type=headers.get("content-type").and_then(|v|v.to_str().ok()).unwrap_or_default();
+                if !content_type.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/json"){return Err("Expected JSON".into());}
+                drafts::handle(&state.email,user.ok_or("Authentication required")?,&body).await
             },
             "/api/email/send"=>{
                 if body["to"].as_str().unwrap_or("").is_empty() && body["replyToMessageId"].as_str().unwrap_or("").is_empty() { return Err("A recipient is required".into()); }

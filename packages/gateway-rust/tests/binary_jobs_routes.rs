@@ -149,6 +149,12 @@ async fn jobs_routes_through_the_binary() {
     // Auth required.
     let r = client.get(url("/api/jobs")).send().await.unwrap();
     assert_eq!(r.status(), 401);
+    let picker = client
+        .get(url("/api/jobs/providers/available"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(picker.status(), 401);
 
     // Validation.
     let (st, _) = call(M::POST, "/api/jobs".into(), owner.clone(), Some(json!({}))).await;
@@ -183,19 +189,37 @@ async fn jobs_routes_through_the_binary() {
     assert_eq!(job["job_type"], "system_job");
     assert_eq!(job["enabled"], false);
     let id = job["id"].as_str().unwrap().to_owned();
-    let (st, list) = call(M::GET, "/api/jobs".into(), owner.clone(), None).await;
-    assert!(st == 200 && list["total"] == 1, "{list}");
-    let (_, list) = call(
-        M::GET,
-        "/api/jobs?include_disabled=false".into(),
-        owner.clone(),
-        None,
-    )
-    .await;
-    assert_eq!(list["total"], 0, "{list}");
-    let (_, list) = call(M::GET, "/api/jobs".into(), other.clone(), None).await;
-    assert_eq!(list["total"], 0, "{list}");
-    let (st, got) = call(M::GET, format!("/api/jobs/{id}"), owner.clone(), None).await;
+    for (path, token, total) in [
+        ("/api/jobs", &owner, 1),
+        ("/api/jobs?include_disabled=false", &owner, 0),
+        ("/api/jobs", &other, 0),
+    ] {
+        let response = client
+            .get(url(path))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let list = response.json::<Value>().await.unwrap();
+        assert_eq!(list["total"], total, "{list}");
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), total as usize);
+        if total == 1 {
+            assert_eq!(items[0]["id"], id);
+        }
+    }
+    let detail = client
+        .get(url(&format!("/api/jobs/{id}")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(detail.headers()["cache-control"], "private, no-store");
+    let st = detail.status().as_u16();
+    let got = detail.json::<Value>().await.unwrap();
+    assert_eq!(got["name"], job["name"]);
     assert!(st == 200 && got["id"] == id.as_str(), "{got}");
 
     // Another user cannot see or change it.
@@ -236,8 +260,16 @@ async fn jobs_routes_through_the_binary() {
     );
 
     // Runs, providers.
-    let (st, b) = call(M::GET, format!("/api/jobs/{id}/runs"), owner.clone(), None).await;
-    assert!(st == 200 && b["items"].is_array(), "{b}");
+    let runs = client
+        .get(url(&format!("/api/jobs/{id}/runs")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(runs.status(), 200);
+    assert_eq!(runs.headers()["cache-control"], "private, no-store");
+    let b = runs.json::<Value>().await.unwrap();
+    assert!(b["items"].is_array(), "{b}");
     let catalogue = axum::Router::new().route(
         "/v1/models",
         axum::routing::get(|| async {
@@ -261,15 +293,17 @@ async fn jobs_routes_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(saved.status(), 200);
-    let (st, b) = tokio::time::timeout(
-        Duration::from_secs(10),
-        call(
-            M::GET,
-            "/api/jobs/providers/available".into(),
-            owner.clone(),
-            None,
-        ),
-    )
+    let (st, b) = tokio::time::timeout(Duration::from_secs(10), async {
+        let response = client
+            .get(url("/api/jobs/providers/available"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let status = response.status().as_u16();
+        (status, response.json::<Value>().await.unwrap())
+    })
     .await
     .expect("a stalled CLI must not hold up the jobs picker");
     #[cfg(unix)]
@@ -551,15 +585,15 @@ async fn manual_job_runs_remain_distinct_and_pageable_after_gateway_restart() {
 
     let mut seen = Vec::new();
     for page in [1, 2, 3] {
-        let (status, result) = json_call(
-            &client,
-            M::GET,
-            format!("{history}?page={page}&size=1"),
-            &owner,
-            None,
-        )
-        .await;
-        assert_eq!(status, 200, "{result}");
+        let response = client
+            .get(format!("{history}?page={page}&size=1"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let result = response.json::<Value>().await.unwrap();
         assert_eq!(result["total"], 2, "{result}");
         assert_eq!(result["page"], page, "{result}");
         assert_eq!(result["size"], 1, "{result}");

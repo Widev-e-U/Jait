@@ -1,0 +1,1 @@
+Reuse the consent route's existing cache header after authentication. Check missing credentials, then compare the policy returned to two authenticated users of the same gateway. Verify the count against the permissions array and preserve mandatory consent for unknown tools.

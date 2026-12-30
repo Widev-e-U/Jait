@@ -39,3 +39,9 @@ The gateway required individual review for the selected mailbox. Rejection, dry 
 - [mail_tools_require_exact_account_and_individual_change_approval](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/031-binary_email_refresh.log)
 
 See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.
+
+## Mounted consent and SMTP controls
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+The personal tool fixture drove the real approval question and changed the tool setting, chat project or mailbox while the simulated SMTP resolver was running. Each change blocked submission. A fresh authorized review sent the recorded body once to the configured recording host. The wire cases checked the envelope, recipient and content boundaries, along with cancellation and deadline handling.

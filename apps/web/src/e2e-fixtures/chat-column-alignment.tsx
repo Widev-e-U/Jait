@@ -44,14 +44,19 @@ function Harness() {
     ? Array.from({ length: 60 }, (_, index) => ({ role: 'user', content: `Sample prompt ${index + 1}` }) as const)
     : LONG_HISTORY
   const compactActions = new URLSearchParams(window.location.search).has('compactActions')
-  const firstPrompt = new URLSearchParams(window.location.search).has('firstPrompt')
+  const imagePreview = new URLSearchParams(window.location.search).has('imagePreview')
+  const firstPrompt = imagePreview || new URLSearchParams(window.location.search).has('firstPrompt')
   const longMessages = new URLSearchParams(window.location.search).has('longMessages')
-  const assistantText = longMessages
-    ? 'I checked the mobile layout at two widths. The reply wraps inside its own column, and the menu stays beside it even with a long word like antidisestablishmentarianism.'
-    : MESSAGE_TEXT
-  const prompt = longMessages
-    ? { ...LAST_PROMPT, content: 'Could you check how the action menu behaves when my message wraps across several lines on a narrow phone?' }
-    : LAST_PROMPT
+  const assistantText = imagePreview
+    ? 'Here’s the mobile layout with sample data.\n\n![Mobile draft](.jait/shots/mobile-preview.png)'
+    : longMessages
+      ? 'I checked the mobile layout at two widths. The reply wraps inside its own column, and the menu stays beside it even with a long word like antidisestablishmentarianism.'
+      : MESSAGE_TEXT
+  const prompt = imagePreview
+    ? { ...LAST_PROMPT, content: 'Can I see the draft on mobile?' }
+    : longMessages
+      ? { ...LAST_PROMPT, content: 'Could you check how the action menu behaves when my message wraps across several lines on a narrow phone?' }
+      : LAST_PROMPT
   const compactPrompt = { role: 'user', content: 'merge into main' } as const
   const assistantMessage = { role: 'assistant', content: assistantText } as const
   const messages = firstPrompt
@@ -76,6 +81,7 @@ function Harness() {
             ? history.map((message, index) => <Message key={index} {...message} />)
             : <Message
                 role="assistant"
+                sessionId={imagePreview ? 'image-chat' : undefined}
                 compact={compactActions}
                 isStreaming={overflowFixture}
                 onOpenPath={() => {}}

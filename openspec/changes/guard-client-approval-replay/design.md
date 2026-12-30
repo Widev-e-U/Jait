@@ -1,0 +1,1 @@
+Validate both approval formats in the shared durable reader. Browser approvals require nonblank request_id, call_id and tool strings and a present args key. Provider approvals retain the existing requestId and tool checks and generated call ID. Use the existing incomplete replay response. Keep unrelated frames unchanged.

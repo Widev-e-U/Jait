@@ -1,4 +1,4 @@
-import { withJaitDestination } from "@jait/shared";
+import { withJaitDestination, type EmailAccount } from "@jait/shared";
 import { basename, posix, win32 } from "node:path";
 import { z } from "zod";
 import type { EmailService } from "../services/email/index.js";
@@ -38,8 +38,11 @@ const draftPatch = z.strictObject({
     emailBodyGuidance,
   ),
   html: z.boolean().optional().describe("Format of replacement body. Defaults to plain text."),
+  includeSignature: z.boolean().optional().describe("Apply the mailbox's enabled Jait signature to the supplied body. Default false."),
 }).refine((patch) => patch.html === undefined || patch.body !== undefined, "Provide a body when setting html.")
-  .refine((patch) => Object.keys(patch).length > 0, "Provide at least one draft field to update.");
+  .refine((patch) => !patch.includeSignature || patch.body !== undefined, "Include a body when requesting the saved signature.")
+  .refine((patch) => Object.keys(patch).some((field) => field !== "includeSignature"),
+    "Provide at least one draft field to update.");
 const rulePatch = z.strictObject(outlookRuleFields).partial()
   .refine((patch) => Object.keys(patch).length > 0, "Provide at least one rule field to update.");
 
@@ -92,7 +95,7 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
     shape: S,
     risk: NonNullable<ToolDefinition["risk"]>,
     success: string,
-    operation: (client: OutlookClient, token: string, input: z.output<z.ZodObject<S>>, context: ToolContext) => Promise<object | void>,
+    operation: (client: OutlookClient, token: string, input: z.output<z.ZodObject<S>>, context: ToolContext, account: EmailAccount) => Promise<object | void>,
     options: { rules?: boolean; mailboxWrite?: boolean } = {},
   ) {
     const schema = z.strictObject({ ...shape, accountId });
@@ -100,7 +103,7 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
       const input = parsed as unknown as z.output<z.ZodObject<S>> & { accountId?: string };
       const write = options.mailboxWrite ?? (risk !== "low");
       const result = await email.withOutlook(context.userId ?? null, input.accountId,
-        (client, token) => operation(client, token, input, context), { write, rules: options.rules });
+        (client, token, account) => operation(client, token, input, context, account), { write, rules: options.rules });
       if (write) refresh(context, result.accountId);
       const data = { ...result.result, accountId: result.accountId };
       if (result.result && "folder" in result.result && result.result.folder === "drafts" &&
@@ -188,11 +191,16 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
         assertEmailBodyFormatting(input.comment);
         return client.createConversationDraft(token, input.id, input.action, input.comment, input.to);
       }),
-    outlook("email_draft_update", "Edit an existing Outlook draft in place. Omitted fields stay as they are. Empty recipient fields clear those recipients.",
+    outlook("email_draft_update", "Edit an Outlook draft in place. Omitted fields stay unchanged. Set patch.includeSignature to add the saved Jait signature to the supplied body. Empty recipient fields clear those recipients.",
       { id, patch: draftPatch }, "medium", "Outlook draft updated.",
-      (client, token, input) => {
-        assertEmailBodyFormatting(input.patch.body, input.patch.html);
-        return client.updateDraft(token, input.id, input.patch);
+      (client, token, input, _context, account) => {
+        const { includeSignature, ...patch } = input.patch;
+        assertEmailBodyFormatting(patch.body, patch.html);
+        if (includeSignature) {
+          if (patch.body === undefined) throw new Error("Include a body when requesting the saved signature.");
+          patch.body = email.draftBodyWithSignature(account, patch.body, patch.html);
+        }
+        return client.updateDraft(token, input.id, patch);
       }),
     outlook("email_draft_send", "Send an existing Outlook draft as it currently stands, including its recipients, body and attachments. Use email_read and email_attachments to review it first.",
       { id }, "high", "Outlook accepted the draft for sending.",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, memo, useDeferredValue, type ComponentProps } from 'react'
+import { useEffect, useMemo, useState, memo, useDeferredValue } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -12,15 +12,13 @@ import {
 import { cn } from '@/lib/utils'
 import { FileIcon } from '@/components/icons/file-icons'
 import { parseInlinePathCandidate, parseProjectLinkTarget } from '@/lib/project-links'
-import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
-import { useGatewayImage } from '@/hooks/useGatewayImage'
 import { safeNotificationLink } from '@jait/shared'
 import { parseFileDownloadLink } from '@/components/ui/file-download-link'
 import { MessageLink } from '@/components/ui/message-link'
 import { TooltipHint } from '@/components/ui/tooltip'
-import { ChatImageConsent } from './chat-image-consent'
+import { useChatMarkdownImage } from './markdown-image'
+import { remarkImageLinks } from '@/lib/remark-image-links'
 import { OpenUIBlock } from './openui-block'
-import { LoadingIndicator } from '@/components/ui/loading-state'
 
 /**
  * Shared assistant-markdown renderer: syntax-highlighted code blocks, project
@@ -28,34 +26,6 @@ import { LoadingIndicator } from '@/components/ui/loading-state'
  * tool-call surface (e.g. sub-agent output) that should render markdown
  * identically to a normal assistant reply.
  */
-
-function ChatMarkdownImage({ src, sessionId, ...props }: ComponentProps<'img'> & { sessionId?: string | null }) {
-  const image = typeof src === 'string' ? getChatImageSource(resolveChatImageUrl(src, undefined, sessionId)) : null
-  return <ChatImagePreview key={image?.src} source={image?.src ?? null} externalHost={image?.externalHost} {...props} />
-}
-
-function ChatImagePreview({ source, externalHost, alt, ...props }: Omit<ComponentProps<'img'>, 'src'> & {
-  source: string | null
-  externalHost?: string
-}) {
-  const [requested, setRequested] = useState(false)
-  const [unavailable, setUnavailable] = useState(false)
-  const { src: displaySrc, failed } = useGatewayImage(externalHost && !requested ? null : source)
-  if (externalHost && !requested) {
-    return <ChatImageConsent host={externalHost} alt={alt} onLoad={() => setRequested(true)} />
-  }
-  if (!source || failed || unavailable) {
-    return <span className="inline-flex rounded-md border border-dashed border-border/70 px-2 py-1 text-xs text-muted-foreground">image unavailable</span>
-  }
-  if (!displaySrc) {
-    return <span role="status" className="inline-flex items-center gap-2 text-xs text-muted-foreground"><LoadingIndicator /> Loading image…</span>
-  }
-  return (
-    <a href={displaySrc} target="_blank" rel="noreferrer" className="not-prose block overflow-hidden rounded-xl border border-border/60 bg-muted/20 no-underline">
-      <img {...props} src={displaySrc} alt={alt ?? 'Chat image'} loading="lazy" referrerPolicy="no-referrer" className="max-h-[28rem] w-full object-contain bg-background/80" onError={() => setUnavailable(true)} />
-    </a>
-  )
-}
 
 export type OnOpenPath = (path: string, line?: number, column?: number) => Promise<void> | void
 
@@ -259,12 +229,23 @@ function ProjectPathLink({
   )
 }
 
-export function buildMarkdownComponents(
+const MarkdownTable: Components['table'] = ({ children, ref: _ref, node: _node, ...props }) => (
+  <div className="my-0 w-full max-w-full overflow-x-auto">
+    <table
+      className={cn(props.className, 'w-max min-w-full')}
+      {...props}
+    >
+      {children}
+    </table>
+  </div>
+)
+
+function buildMarkdownComponents(
+  img: NonNullable<Components['img']>,
   onOpenPath?: OnOpenPath,
   isStreaming = false,
   onOpenUIAction?: (message: string) => void,
-  sessionId?: string | null,
-): Components | undefined {
+): Components {
   return {
     pre: ({ children }) => <>{children}</>,
     code: ({ node, className, children, ref: _ref, ...props }: any) => {
@@ -334,17 +315,8 @@ export function buildMarkdownComponents(
 
       return <ProjectPathLink href={href} target={target} onOpenPath={onOpenPath} />
     },
-    table: ({ children, ref: _ref, node: _node, ...props }) => (
-      <div className="my-0 w-full max-w-full overflow-x-auto">
-        <table
-          className={cn(props.className, 'w-max min-w-full')}
-          {...props}
-        >
-          {children}
-        </table>
-      </div>
-    ),
-    img: ({ node: _node, ref: _ref, ...props }) => <ChatMarkdownImage {...props} sessionId={sessionId} />,
+    table: MarkdownTable,
+    img,
   }
 }
 
@@ -355,11 +327,11 @@ const MarkdownTree = memo(function MarkdownTree({
   components,
 }: {
   content: string
-  components: Components | undefined
+  components: Components
 }) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkImageLinks]}
       components={components}
       urlTransform={(url, key) => {
         const safeUrl = defaultUrlTransform(url)
@@ -391,9 +363,10 @@ function StaticMarkdown({
   onOpenUIAction?: (message: string) => void
   sessionId?: string | null
 }) {
+  const img = useChatMarkdownImage(sessionId)
   const components = useMemo(
-    () => buildMarkdownComponents(onOpenPath, isStreaming, onOpenUIAction, sessionId),
-    [isStreaming, onOpenPath, onOpenUIAction, sessionId],
+    () => buildMarkdownComponents(img, onOpenPath, isStreaming, onOpenUIAction),
+    [img, isStreaming, onOpenPath, onOpenUIAction],
   )
   // A streaming assistant message re-parses its entire markdown on every token
   // flush, and that cost grows with message length — in long chats it starts

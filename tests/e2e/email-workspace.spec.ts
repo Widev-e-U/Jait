@@ -233,12 +233,15 @@ test('a tool refresh shows the saved formatting of an open Outlook draft', async
       searches.push(url.searchParams.get('q') ?? '')
       return route.fulfill({ json: { account, messages: [draft] } })
     }
+    if (url.pathname === '/api/email/draft') return route.fulfill({ json: {
+      id: draft.id, changeKey: bodyHtml === draft.bodyHtml ? '1' : '2', subject: draft.subject, body: { contentType: 'html', content: bodyHtml },
+    } })
     if (url.pathname === '/api/email/messages/m1') return route.fulfill({ json: { message: { ...draft, bodyHtml } } })
     return route.fulfill({ json: {} })
   })
   await page.goto('/src/e2e-fixtures/email-workspace.html?accountId=work&folder=drafts&q=proposal')
   await page.getByRole('button', { name: /Site proposal/ }).click()
-  const content = page.frameLocator('iframe[title="Email content"]')
+  const content = page.frameLocator('iframe[title="Edit message"]')
   await expect(content.getByText('Original draft')).toBeVisible()
   const search = page.getByRole('searchbox', { name: 'Search mail' })
   await search.fill('unfinished search')
@@ -263,3 +266,91 @@ test('a tool refresh shows the saved formatting of an open Outlook draft', async
   expect(searches.every(query => query === 'proposal')).toBe(true)
   await page.screenshot({ path: path.join(shotsDir, 'email-outlook-draft-formatting.png') })
 })
+
+for (const width of [320, 390, 1280]) {
+  test(`linked Outlook draft editor at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const account = { id: 'work', provider: 'outlook', email: 'alex@example.test', status: 'connected' }
+    const draft = { ...message, isDraft: true, subject: 'Umsatzübersicht zum heutigen Termin' }
+    const rich = width === 1280
+    const text = 'Hallo Mia,\n\nvielen Dank für das Gespräch. Im Anhang findest du die Übersicht für das laufende Jahr.\n\nLiebe Grüße\nAlex'
+    const review = {
+      id: draft.id, changeKey: '1', subject: draft.subject, toRecipients: [{ emailAddress: { address: 'mia@example.test' } }],
+      body: { contentType: rich ? 'html' : 'text', content: rich ? '<p>Hallo Mia</p><p><b>Alex</b></p><img src="cid:test">' : text },
+      attachments: [{ id: '1', name: 'Umsatzübersicht_2026.xlsx', size: 41984 }],
+    }
+    const actions: string[] = []
+    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/email/draft') {
+        const input = route.request().postDataJSON()
+        expect(input.accountId).toBe(account.id)
+        expect(input.id).toBe(draft.id)
+        if (input.action === 'review') return route.fulfill({ json: review })
+        expect(input.changeKey).toBe(review.changeKey)
+        actions.push(input.action)
+        if (input.action === 'add') review.attachments.push({ id: '2', name: input.name, size: 42 })
+        if (input.action === 'remove') review.attachments = review.attachments.filter(file => file.id !== input.attachmentId)
+        if (input.action === 'save') {
+          review.subject = input.patch.subject
+          review.body.content = input.patch.body
+          expect(input.patch.html).toBe(rich)
+        }
+        if (input.action === 'send') {
+          expect(input.review).toEqual(review)
+          return route.fulfill({ json: { draftMessageId: review.id } })
+        }
+        review.changeKey += 'x'
+        return route.fulfill({ json: { ok: true } })
+      }
+      return route.fulfill({ json: { accounts: [account], folders: [], messages: [draft], message: draft, user: null } })
+    })
+    await page.goto('/src/e2e-fixtures/email-workspace.html?accountId=work&messageId=m1')
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await expect(send).toBeInViewport()
+    await expect(page.getByText('Umsatzübersicht_2026.xlsx')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    if (width === 390) await page.screenshot({ path: path.join(shotsDir, 'outlook-draft-mobile.png') })
+    await page.getByLabel('Subject', { exact: true }).fill('Updated')
+    if (rich) {
+      const body = page.frameLocator('iframe[title="Edit message"]').locator('body')
+      await body.press('Home')
+      await body.pressSequentially('Updated ')
+    } else await page.getByLabel('Message', { exact: true }).fill('Updated message')
+    if (width === 390) {
+      await page.route('**/api/email/draft', route => route.fulfill({ status: 400, json: { error: 'Draft changed' } }), { times: 1 })
+      await send.click()
+      await expect(page.getByRole('alert')).toContainText('Draft changed')
+      await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Updated')
+      await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0)
+      expect(actions).toEqual([])
+    }
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+    const name = 'Lange-Dateibezeichnung-für-den-aktuellen-Geschäftsbericht.pdf'
+    await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/pdf', buffer: Buffer.from('sample') })
+    const remove = page.getByRole('button', { name: 'Remove ' + name })
+    await expect(remove).toBeVisible()
+    expect(review.body.content).toContain('Updated')
+    if (rich) expect(review.body.content).toContain('cid:test')
+    if (width === 320) {
+      await page.evaluate(() => document.documentElement.dir = 'rtl')
+      await expect(send).toBeInViewport()
+      expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+    if (width === 1280) {
+      await page.evaluate(() => { document.documentElement.style.zoom = '2' })
+      await expect(send).toBeVisible()
+      await page.evaluate(() => { document.documentElement.style.zoom = '' })
+    }
+    page.once('dialog', dialog => dialog.accept())
+    await remove.click()
+    await expect(remove).toHaveCount(0)
+    await send.click()
+    expect(actions).toEqual(['save', 'add', 'remove'])
+    await page.getByRole('button', { name: 'Send now' }).click()
+    await expect(send).toHaveCount(0)
+    expect(actions).toEqual(['save', 'add', 'remove', 'send'])
+  })
+}

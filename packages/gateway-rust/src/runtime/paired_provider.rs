@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::providers::acp_adapter::{default_definitions, definitions_from_env};
-use crate::providers::acp_provider::{AcpProviderConfig, AcpTransport};
+use crate::providers::acp_provider::{
+    AcpProviderConfig, AcpRpcError, AcpTransport, CancelToken, ThreadScope,
+};
 use crate::services::primary_link::{provider_event, provider_op_response};
 
 type Outbound = mpsc::UnboundedSender<Value>;
@@ -92,19 +94,31 @@ impl PairedProviderHost {
 
         let config = provider_config(&provider_type, &provider_id)?;
         let env = env_params(params);
-        let (mut transport, mut events, _cancel) = AcpTransport::spawn_configured(
+        let mode = string_param(params, "mode");
+        let full_access = mode.as_deref() == Some("full-access");
+        let (mut transport, mut events, cancel) = AcpTransport::spawn_configured(
             &config,
             &cwd,
             &env,
             None,
             None,
-            string_param(params, "mode").as_deref() == Some("full-access"),
+            full_access,
             params
                 .get("mcpServers")
                 .and_then(Value::as_array)
                 .is_some_and(|servers| !servers.is_empty()),
         )
         .map_err(|error| format!("Failed to start {provider_type}: {error}"))?;
+        let thread_binding = if params.get("threadExecution").and_then(Value::as_bool) == Some(true)
+        {
+            Some(start_thread_permissions(
+                &mut transport,
+                full_access,
+                cancel,
+            )?)
+        } else {
+            None
+        };
         transport
             .initialize(&provider_type)
             .await
@@ -129,7 +143,16 @@ impl PairedProviderHost {
             .ok_or_else(|| "Provider did not return a session id".to_string())?
             .to_string();
 
-        if let Some(mode) = string_param(params, "mode") {
+        if let Some(binding) = thread_binding {
+            if acp_session_id.is_empty() || session_id.is_empty() {
+                return Err("Session identities must be nonempty".into());
+            }
+            binding
+                .send(acp_session_id.clone())
+                .map_err(|_| "ACP thread permission receiver closed")?;
+        }
+
+        if let Some(mode) = mode {
             let _ = transport
                 .request(
                     "session/set_mode",
@@ -366,6 +389,48 @@ impl PairedProviderHost {
     }
 }
 
+fn start_thread_permissions(
+    transport: &mut AcpTransport,
+    full_access: bool,
+    cancel: CancelToken,
+) -> Result<oneshot::Sender<String>, &'static str> {
+    let mut callbacks = transport
+        .take_callbacks()
+        .ok_or("ACP callback receiver already taken")?;
+    let (bind_session, mut binding) = oneshot::channel::<String>();
+    // Paired devices retain their existing sandbox. They have no local
+    // scheduler grant and never allocate a Chat approval owner.
+    let scope = if full_access {
+        ThreadScope::FullAccess
+    } else {
+        ThreadScope::Restricted(None)
+    };
+    tokio::spawn(async move {
+        let mut session = None;
+        while let Some(callback) = callbacks.recv().await {
+            if session.is_none() {
+                session = binding.try_recv().ok();
+            }
+            let result = if let Some(id) = session.as_deref() {
+                scope.respond(callback, id, None).await
+            } else {
+                callback
+                    .respond(Err(AcpRpcError {
+                        code: -32602,
+                        message: "ACP thread session is not ready".into(),
+                        data: None,
+                    }))
+                    .await
+            };
+            if result.is_err() {
+                cancel.cancel();
+                break;
+            }
+        }
+    });
+    Ok(bind_session)
+}
+
 fn string_param(params: &Map<String, Value>, key: &str) -> Option<String> {
     params
         .get(key)
@@ -504,6 +569,49 @@ mod tests {
             config_option_id(&started, &["reasoning_effort"]).as_deref(),
             Some("reasoning_effort")
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn paired_thread_permissions_resolve_without_chat() {
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                r#"IFS= read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":"wrong","method":"session/request_permission","params":{"sessionId":"other","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"}]}}'
+IFS= read -r mismatch
+printf '%s\n' '{"jsonrpc":"2.0","id":"valid","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
+IFS= read -r decision
+printf '%s\n' '{"jsonrpc":"2.0","id":"persistent","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"always","kind":"allow_always"}]}}'
+IFS= read -r persistent
+printf '{"jsonrpc":"2.0","id":1,"result":[%s,%s,%s]}\n' "$mismatch" "$decision" "$persistent"
+IFS= read -r keep_open"#.into(),
+            ],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+
+        for (full_access, expected_option) in [(false, "no"), (true, "yes")] {
+            let (mut transport, _events, cancel) =
+                AcpTransport::spawn(&config, ".", &Default::default()).unwrap();
+            let bind_session =
+                start_thread_permissions(&mut transport, full_access, cancel).unwrap();
+            bind_session.send("agent".into()).unwrap();
+
+            let reply = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                transport.request("session/prompt", json!({})),
+            )
+            .await
+            .expect("no interactive decision required")
+            .unwrap();
+            assert_eq!(reply[0]["error"]["code"], -32602);
+            assert_eq!(reply[1]["result"]["outcome"]["optionId"], expected_option);
+            assert_eq!(reply[2]["result"]["outcome"]["outcome"], "cancelled");
+            transport.shutdown().await;
+        }
     }
 
     #[tokio::test]

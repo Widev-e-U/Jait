@@ -43,6 +43,15 @@ fn single_query_param(query: &str, name: &str) -> Option<String> {
     (values.len() == 1).then(|| values[0].clone())
 }
 
+fn private_list(body: Value) -> Response {
+    let mut result = response(200, body);
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    result
+}
+
 async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();
     let user = match auth::require_user(&state.auth, &headers).await {
@@ -59,10 +68,9 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
 
     if method == Method::GET && path == "/api/secrets/requests" {
         let session = single_query_param(&query, "sessionId");
-        return response(
-            200,
-            json!({"requests": state.secret_input.list_pending(session.as_deref(), Some(&user.id))}),
-        );
+        return private_list(json!({
+            "requests": state.secret_input.list_pending(session.as_deref(), Some(&user.id))
+        }));
     }
 
     if path.starts_with("/api/secrets/requests/") {
@@ -232,7 +240,7 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
             })
             .await
         {
-            Ok(list) => response(200, json!({"secrets": list})),
+            Ok(list) => private_list(json!({"secrets": list})),
             Err(error) => auth::database_failure(&error),
         };
     }

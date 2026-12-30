@@ -1,0 +1,1 @@
+Reuse the private job run response helper after the repository resolves the visible job. Rename it to cover all three reads. Keep mutations and errors unchanged. Check the real binary and compare the offline TypeScript handler with synthetic records.

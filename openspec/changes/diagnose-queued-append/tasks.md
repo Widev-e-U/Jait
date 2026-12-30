@@ -1,0 +1,4 @@
+- [x] Restrict queued append diagnostics to fixed categories.
+- [x] Exercise the isolated cancellation fixture and check the deadline.
+- [ ] Verify reviews, inventory, matrix and separate migration gates.
+- [x] Test wrapped guard, constraint and private unknown failures and repeat the offline regression.

@@ -12,6 +12,7 @@ import { UserMessageImages } from './user-message-images'
 import { UserMessageDisplaySegments } from './user-message-display-segments'
 import { memo, useMemo, useEffect, useRef, useState, useCallback, type ReactNode, type ReactElement, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react'
 import { ArrowRight, Brain, Check, Copy, Eye, Loader2, MessageSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
+import { parseSideToolSnapshot, SideToolSnapshot } from './side-tool-snapshot'
 import { AssistantMarkdown } from './assistant-markdown'
 import {
   Message as AIMessage,
@@ -273,6 +274,10 @@ function MessageInner({
   // them, which throws "h.filter is not a function". Coerce to arrays once.
   const segments = Array.isArray(segmentsProp) ? segmentsProp : []
   const toolCalls = Array.isArray(toolCallsProp) ? toolCallsProp.filter(shouldRenderToolCall) : []
+
+  const snapshot = !isUser && !isStreaming && !segments.length && !toolCalls.length
+    ? parseSideToolSnapshot(content)
+    : null
 
   // ── Lazy-loaded contextFlow ──────────────────────────────────────────
   // Snapshots only carry lightweight `hasContextFlow` / `hasMemoryProvenance`
@@ -1180,14 +1185,16 @@ function MessageInner({
                     data-message-from="assistant"
                     className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]"
                   >
-                    <AssistantMarkdown
-                      sessionId={conversationId}
-                      content={content}
-                      compact={compact}
-                      isStreaming={isStreaming}
-                      preferLlmUi={preferLlmUi}
-                      onOpenPath={onOpenPath}
-                    />
+                    {snapshot ? <SideToolSnapshot rows={snapshot} /> : (
+                      <AssistantMarkdown
+                        sessionId={conversationId}
+                        content={content}
+                        compact={compact}
+                        isStreaming={isStreaming}
+                        preferLlmUi={preferLlmUi}
+                        onOpenPath={onOpenPath}
+                      />
+                    )}
                   </AIMessageContent>
                   {assistantFooter}
                 </div>

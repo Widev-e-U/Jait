@@ -276,6 +276,7 @@ impl ProviderGeneration {
             uuid::Uuid::new_v4()
         );
         let runner = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: None,
             workflow: None,

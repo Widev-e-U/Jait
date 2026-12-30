@@ -1,0 +1,3 @@
+- [x] Compare the offline handler and validate the specification.
+- [x] Protect successful list reads and test authenticated and unauthenticated access.
+- [x] Verify offline cases, inventory and separate gates, then review and audit the matrix.

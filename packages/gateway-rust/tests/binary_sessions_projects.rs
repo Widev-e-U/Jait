@@ -186,12 +186,20 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
+            let session_list =
+                method == reqwest::Method::GET && path.split('?').next() == Some("/api/sessions");
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
+            if session_list {
+                assert_eq!(
+                    response.headers()[reqwest::header::CACHE_CONTROL],
+                    "private, no-store"
+                );
+            }
             let text = response.text().await.unwrap();
             (
                 status,
@@ -280,8 +288,24 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     let (status, list) = call(M::GET, "/api/sessions".into(), owner.clone(), None).await;
     assert_eq!(status, 200, "{list}");
     assert!(list.to_string().contains(&id), "{list}");
-    let (_, other_list) = call(M::GET, "/api/sessions".into(), other.clone(), None).await;
+    let (status, other_list) = call(M::GET, "/api/sessions".into(), other.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(other_list, json!({"sessions": [], "hasMore": false}));
     assert!(!other_list.to_string().contains(&id), "{other_list}");
+    let (status, second) = call(
+        M::POST,
+        "/api/sessions".into(),
+        owner.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 201, "{second}");
+    let (status, page) = call(M::GET, "/api/sessions?limit=1".into(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(page["hasMore"], true);
+    let first = &page["sessions"][0]["id"];
+    assert!(first == &list["sessions"][0]["id"] || first == &second["id"]);
     let (status, got) = call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
     assert_eq!(status, 200, "{got}");
     assert_eq!(got["id"], id.as_str());

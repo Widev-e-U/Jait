@@ -94,7 +94,7 @@ impl TryFrom<String> for VoiceLabel {
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         let label = js_trim(&value);
-        if label.encode_utf16().count() > 80
+        if label.chars().count() > 80
             || label.chars().any(|ch| {
                 ch.is_control() || matches!(ch, ':' | '[' | ']' | '\u{2028}' | '\u{2029}')
             })
@@ -162,13 +162,20 @@ impl SettingsUpdate {
             self.nemotron_url.as_mut(),
             self.nemotron_model.as_mut(),
             self.obsidian_url.as_mut(),
-            self.obsidian_vault.as_mut(),
         ]
         .into_iter()
         .flatten()
         {
             *value = js_trim(value).to_owned();
             if value.encode_utf16().count() > 500 {
+                return Err(SettingsValidation::Invalid);
+            }
+        }
+        // The schema counts code points in text fields. Endpoint URLs also
+        // have a separate, stricter JavaScript String.length check.
+        if let Some(vault) = &mut self.obsidian_vault {
+            *vault = js_trim(vault).to_owned();
+            if vault.chars().count() > 500 {
                 return Err(SettingsValidation::Invalid);
             }
         }

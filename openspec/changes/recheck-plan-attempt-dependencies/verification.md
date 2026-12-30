@@ -27,3 +27,14 @@ The runner compiles the full store, its embedded scenarios and real quota, setti
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The store refused dispatch and retry with missing prerequisites, checked inputs at settlement and retained independent ready work. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Authenticated retry and restart scenarios
+
+Execution `571c3f3e-63ea-49bf-8041-6724fbc97543` on terminal `term-01a2c793-32fc-72e6-9fe8-52254ba7f18f` passed strict validation of the authenticated retry scenario before the binary test was added. [Validation log](../../../.jait/artifacts/bible-acp-edit-01a2bd25/plan-retry/pre-test-openspec-Ji3TpI.log)
+
+The first run stopped at the initial status read because the fixture omitted required fields from the saved task definition. The corrected fixture uses the persisted task format. Execution `7c77862d-0778-4ee7-a71b-c036600b13d4` on the same terminal passed both isolated binary cases. The matrix verified its frozen inputs and the test, route, store and worker matched the selected live source digests after execution. [Runtime log](../../../.jait/artifacts/bible-acp-edit-01a2bd25/plan-retry/authenticated-retry-fixed-2c1mES.log) · [Matrix report](../../../.jait/artifacts/gateway-rust/matrix-batch-xm5abhwt/report.json)
+
+- The retry case returned 401 to an anonymous request and 404 to another account. The owner's retry with a failed prerequisite returned 409 and left the entire run and attempt history intact. After restoring the prerequisite, the same route accepted the retry. Attempt two passed the repository file check and the original interruption remained in history.
+- The restart case recovered the in-progress attempt as interrupted, preserved earlier completed work and retained the cancellation and the original attempt across a second restart.
+
+The retry case uses a check-only task against an owned fixture repository. The store and worker scenarios above cover prerequisites that change during an active attempt. [Binary tests](../../../packages/gateway-rust/tests/binary_plans_routes.rs)

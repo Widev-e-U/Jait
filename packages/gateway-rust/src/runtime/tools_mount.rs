@@ -74,6 +74,7 @@ impl InteractiveTools {
         chat_tools::ProjectToolOptions {
             file_backups: Some(auth.file_backups.clone()),
             decision_db: Some(auth.worker()),
+            account_tool_db: Some(auth.worker()),
             attachment_db: Some(auth.worker()),
             meeting_notes_db: Some(auth.worker()),
             messenger: Some(self.messenger.clone()),
@@ -252,6 +253,7 @@ pub(crate) fn scheduled_tool_executor(
                 consent,
                 chat_tools::ProjectToolOptions {
                     disabled_tools: disabled.into_iter().collect(),
+                    account_tool_db: Some(auth.worker()),
                     decision_db: Some(auth.worker()),
                     messenger: Some(messenger),
                     calendar,

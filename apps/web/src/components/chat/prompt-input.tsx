@@ -1,5 +1,7 @@
 import { readBlobDataUrl } from '@/lib/blob-to-base64'
 import { collectAttachments } from './attachment-list'
+import { Dialog } from '@/components/ui/dialog'
+import { ImageViewerContent } from './image-viewer'
 import { createInlineImageNode, createInlineNodeRef, readInlineImageNode } from './prompt-input-image'
 import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
@@ -1209,6 +1211,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const dragCounter = useRef(0)
   const [chatIdCopied, setChatIdCopied] = useState(false)
   const [isEmpty, setIsEmpty] = useState(isTextEmpty(value))
+  const [imagePreview, setImagePreview] = useState<{ src: string; alt: string; returnFocus: HTMLElement } | null>(null)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [readingAttachments, setReadingAttachments] = useState(0)
   const [attachments, setAttachments] = useState<ChatAttachment[]>(
@@ -3141,6 +3144,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         }}
       />
       {attachmentError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{attachmentError}</p>}
+      {imagePreview && <Dialog open onOpenChange={open => { if (!open) setImagePreview(null) }}>
+        <ImageViewerContent {...imagePreview} />
+      </Dialog>}
       {/* Editable area with inline references, images and files */}
       <div
         className={cn(
@@ -3176,6 +3182,13 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             aria-multiline
             suppressContentEditableWarning
             onKeyDown={handleKeyDown}
+            onClick={event => {
+              const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-image-preview]') : null
+              const preview = trigger?.querySelector('img')
+              if (!trigger || !preview?.naturalWidth) return
+              event.stopPropagation()
+              setImagePreview({ src: preview.src, alt: preview.alt || 'Image', returnFocus: trigger })
+            }}
             onBlur={saveComposerSelection}
             onFocus={() => { if (isMobile) setEmojiPickerOpen(false) }}
             onPaste={handlePaste}

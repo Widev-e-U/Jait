@@ -49,6 +49,7 @@ async fn turn(peer: ReusableAcpTransport, text: &str, interrupt: bool) -> AcpTur
         text.to_owned(),
         json!([{"type":"text","text":text}]),
         AcpTurnOptions {
+            thread_scope: None,
             cancellation: ProcessCancellation::default(),
             steering: None,
             keep_alive: text != "next",

@@ -1,0 +1,3 @@
+- [x] Verify the offline reference and protect the count response.
+- [x] Check both accounts before and after resolution through the isolated binary.
+- [x] Review evidence, run separate gates, log results and regenerate and audit the matrix.

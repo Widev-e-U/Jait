@@ -7,7 +7,7 @@
 //! get no completion alert. Queued work suppresses successful replies. The read state backs the `root:/chat-notifications`
 //! snapshot and `notification.read` on the socket.
 //!
-//! A best-effort model summary supplies the body and its expanded Android version.
+//! Use the reply itself unless a direct Agent chat supplies a model summary.
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -55,7 +55,19 @@ pub(crate) enum ChatResult {
 pub(crate) type CompletionSink =
     Arc<dyn Fn(CompletedChatTurn) -> BoxFuture<'static, ()> + Send + Sync>;
 
-/// The reference's `chatNotificationLink`.
+fn reply_headline(preview: &str) -> &str {
+    if preview.is_empty() {
+        return "New reply";
+    }
+    // Keep the full preview for expanded notifications.
+    for (index, _) in preview.match_indices(['.', '?', '!']) {
+        if preview[index + 1..].starts_with(' ') {
+            return &preview[..=index];
+        }
+    }
+    preview
+}
+
 pub(crate) fn chat_notification_link(session: &str, project: Option<&str>) -> String {
     let mut params = url::form_urlencoded::Serializer::new(String::new());
     params.append_pair("sessionId", session);
@@ -172,7 +184,6 @@ impl TurnGuard {
             "kind": "completion",
             "sessionId": session_id,
             "link": chat_notification_link(session_id, self.project_id.as_deref()),
-            "title": "Response ready",
             "body": "",
             "level": "success",
             "includeToast": false,
@@ -292,11 +303,10 @@ pub(crate) fn completion_sink(
                 return;
             };
             let preview = notification_preview(&content);
-            notification["body"] = json!(if preview.is_empty() {
-                "New reply in chat."
-            } else {
-                &preview
-            });
+            notification["title"] = json!(reply_headline(&preview));
+            if !preview.is_empty() {
+                notification["expandedBody"] = json!(preview);
+            }
             if summarize && let Some(model) = model {
                 let model = &model;
                 let session_id = &session;
@@ -557,6 +567,20 @@ pub(crate) fn read_sink(push: Arc<MobilePushService>) -> Arc<dyn Fn(String, Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_headlines_use_the_first_sentence_or_a_safe_empty_fallback() {
+        assert_eq!(
+            reply_headline("Version 2.1 shipped. Tests passed."),
+            "Version 2.1 shipped."
+        );
+        assert_eq!(
+            reply_headline("Which branch? I need a name."),
+            "Which branch?"
+        );
+        assert_eq!(reply_headline("Backup complete"), "Backup complete");
+        assert_eq!(reply_headline(""), "New reply");
+    }
 
     fn chat_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();

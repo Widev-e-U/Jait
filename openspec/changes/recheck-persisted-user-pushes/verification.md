@@ -42,3 +42,7 @@ The Thread receipt, reconnect, per-client attention and general mobile route che
 - [mobile_routes_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/011-binary_mobile_routes.log)
 
 See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.
+
+## Current Thread and mobile results
+
+Execution `fa4e7f99-acb3-4c7c-9e98-7528fce5d9d5` on terminal `term-01a2c4fb-691f-72b4-877f-c938a3343cf5` passed the [authenticated mobile routes, push registration and routine, Thread reconnect and chat read checks](../../../.jait/artifacts/bible-replay-01a2bd25/resumed-matrix-default.log). The [interactive Chat and Thread attention rerun](../propagate-committed-notification-reads/verification.md#supervised-chat-attention) passed in execution `31067fc2-8034-4179-a06a-6b08d4d4409c`. The [earlier mobile comparison](../recheck-queued-chat-pushes/verification.md#current-mobile-scenarios) exercised the current payload and device checks against the reference fixture.

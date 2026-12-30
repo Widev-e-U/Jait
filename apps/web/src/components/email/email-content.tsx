@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { emailApi } from '@/lib/email-api'
 import { LoadingIndicator } from '@/components/ui/loading-state'
 
-const emailSanitizer = DOMPurify()
+export const emailSanitizer = DOMPurify()
 if (emailSanitizer.isSupported) {
   emailSanitizer.addHook('beforeSanitizeElements', node => {
     if (node.nodeName !== 'STYLE') return

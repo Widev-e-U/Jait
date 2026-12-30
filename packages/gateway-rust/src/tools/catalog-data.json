@@ -196,13 +196,13 @@
     "agents": {
       "title": "Agents",
       "path": "/agents",
-      "description": "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, repositories, skills, and tool preferences. These are saved agents from the Agents page, distinct from temporary execution workers.",
+      "description": "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, and repositories. Saved agents inherit enabled Jait skills and tools. These are saved agents from the Agents page, distinct from temporary execution workers.",
       "examples": [
         "Set up a Scrum team",
         "Create an agent",
         "Give the developer a manager",
         "Pause an agent",
-        "Assign skills to my team"
+        "Change an agent’s role"
       ],
       "features": [
         {

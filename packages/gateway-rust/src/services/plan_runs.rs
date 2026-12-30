@@ -2438,7 +2438,7 @@ pub(super) mod plan_worker_selection_tests {
         assert!(store.finish_text_attempt(&independent, passed()).unwrap());
 
         let mut changed = profile.clone();
-        changed["allowedTools"] = json!([]);
+        changed["persona"] = json!("Review a different task.");
         for (owner, worker) in [("owner", &paused), ("owner", &changed), ("other", &profile)] {
             set_worker_profile(&db, owner, worker);
             assert!(
@@ -2480,6 +2480,38 @@ pub(super) mod plan_worker_selection_tests {
         let dependent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
         assert_eq!(dependent.task.id, "dependent");
         assert_eq!(dependent.completed_dependencies[0].task_id, "produce");
+    }
+
+    #[test]
+    fn plan_dispatch_preserves_tools_for_pre_migration_worker_snapshot() {
+        let (db, run, mut profile) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        // Model the database after migration 104 left the admitted run intact.
+        profile["allowedTools"] = json!([]);
+        set_worker_profile(&db, "owner", &profile);
+        assert_eq!(
+            db.execute(
+                "UPDATE orchestration_runs SET definition = json_set(definition,
+                    '$.tasks[0].worker.allowedTools', json_array('file.read'),
+                    '$.tasks[0].tools', json_array('file.read'),
+                    '$.tasks[0].claims.reads', json_array('out'))
+                 WHERE id = ?1 AND json_extract(definition, '$.tasks[0].id') = 'produce'",
+                [&run],
+            )
+            .unwrap(),
+            1
+        );
+
+        let mut budget = quota::DispatchBudget::default();
+        let attempt = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(attempt.task.id, "produce");
+        assert_eq!(attempt.task.tools.as_deref().unwrap(), ["file.read"]);
+        assert_eq!(attempt.task.claims.reads, ["out"]);
+        assert!(store.text_attempt_admitted(&attempt).unwrap());
+
+        profile["paused"] = json!(true);
+        set_worker_profile(&db, "owner", &profile);
+        assert!(!store.text_attempt_admitted(&attempt).unwrap());
     }
 
     #[test]

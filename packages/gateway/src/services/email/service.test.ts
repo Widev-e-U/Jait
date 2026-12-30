@@ -335,6 +335,30 @@ describe("Outlook mailbox management through registered tools", () => {
     expect(graph).toHaveBeenCalledTimes(4);
   });
 
+  it("adds the saved signature to the existing Outlook draft body only when requested", async () => {
+    service.updateAccount("u1", accountId, { signature: "<Team>\nExample" });
+    const text = "Hello,\nHere is the site plan.";
+    const content = "<p>Hello,</p><p>Here is the site plan.</p>";
+    const html = `<html><body>${content}</body></html>`;
+    const graph = mockGraph([
+      ["GET", "/me/messages/draft?$select=isDraft", undefined, Response.json({ isDraft: true })],
+      ["PATCH", "/me/messages/draft", { body: { contentType: "HTML", content: `<html><body>${content}<br><br>-- <br>&lt;Team&gt;<br>Example</body></html>` } },
+        Response.json({ id: "draft", conversationId: "thread" })],
+      ["GET", "/me/messages/draft?$select=isDraft", undefined, Response.json({ isDraft: true })],
+      ["PATCH", "/me/messages/draft", { body: { contentType: "Text", content: text } }, Response.json({ id: "draft" })],
+    ]);
+    expect(await run("email_draft_update", { id: "draft", patch: { body: html, html: true, includeSignature: true } }))
+      .toMatchObject({ ok: true, data: { messageId: "draft" } });
+    service.updateAccount("u1", accountId, { signatureEnabled: false });
+    expect(await run("email_draft_update", { id: "draft", patch: { body: text, includeSignature: true } }))
+      .toMatchObject({ ok: false, message: "This mailbox has no enabled Jait signature." });
+    expect(await run("email_draft_update", { id: "draft", patch: { includeSignature: true } }))
+      .toMatchObject({ ok: false, message: expect.stringContaining("Include a body") });
+    expect(await run("email_draft_update", { id: "draft", patch: { body: text, includeSignature: false } }))
+      .toMatchObject({ ok: true, data: { messageId: "draft" } });
+    expect(graph).toHaveBeenCalledTimes(4);
+  });
+
   it("validates account ownership, provider and draft-only changes before writing", async () => {
     const gmailAccount = seedMailbox("u1", "owner@gmail.com");
     const graph = mockGraph([

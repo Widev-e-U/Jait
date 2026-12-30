@@ -1,0 +1,3 @@
+- [x] Compare the TypeScript denial branch offline.
+- [x] Protect error responses and extend isolated owner stream coverage.
+- [x] Check snapshot compatibility, review inputs, migration checks and matrix.

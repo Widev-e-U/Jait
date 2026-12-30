@@ -4,7 +4,7 @@
 
 ## What changes
 
-Keep an interrupted task under review when its prerequisites are unavailable. Recheck the task's same-run prerequisites and original summary inputs at existing execution and settlement checks. Preserve independent work and the owner's decision to fail an interrupted task. Report a stale dependency without exposing report contents.
+Keep an interrupted task under review when its prerequisites are unavailable. Recheck the task's same-run prerequisites and original summary inputs at existing execution and settlement checks. Preserve independent work and the owner's decision to fail an interrupted task. Report a stale dependency without exposing report contents. Verify the decision through the authenticated resume endpoint on a saved native run.
 
 ## Impact
 

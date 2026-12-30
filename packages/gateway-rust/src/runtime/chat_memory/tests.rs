@@ -889,6 +889,228 @@ mod history {
     }
 
     #[tokio::test]
+    async fn fresh_context_restricts_native_reads_until_a_saved_answer() {
+        use crate::routes::auth::AuthState;
+        use crate::runtime::{
+            chat_store::SqliteTurnStore,
+            chat_turn::{TurnEvent, TurnPersistence},
+        };
+
+        let db = history_fixture();
+        db.execute_batch(
+            "DELETE FROM messages WHERE id='own';
+             INSERT INTO fresh_chat_contexts(session_id) VALUES('session');",
+        )
+        .unwrap();
+        let sessions = SessionService::new(&db);
+        let fresh = sessions.get("session", Some("owner")).unwrap().unwrap();
+        let ordinary = sessions.get("sibling", Some("owner")).unwrap().unwrap();
+        let auth = AuthState::new(db, "fresh-context-fixture".into()).unwrap();
+        let worker = auth.worker();
+        let history = history_tools(&worker, &fresh.id, Binding::local(&fresh), false);
+        let other_history = history_tools(&worker, &ordinary.id, Binding::local(&ordinary), false);
+        let memory = port(worker.clone(), Binding::local(&fresh));
+        let ctx = json!({"userId":"owner","sessionId":fresh.id});
+        let query = json!({"query":"migration"});
+        let preference = json!({"query":"language"});
+        let from_project = json!({"query":"marker"});
+        let first = history("session.search", query.clone()).await;
+        assert!(first.ok, "{first:?}");
+        assert_eq!(first.data.unwrap()["results"], json!([]));
+        denied(history("chat.traces", exact()).await);
+        denied(
+            history(
+                "session.search",
+                json!({"query":"migration","sessionId":"sibling"}),
+            )
+            .await,
+        );
+        assert_eq!(
+            history(
+                "session.search",
+                json!({"query":"hidden","threadId":"outside","includeMessages":false})
+            )
+            .await
+            .data
+            .unwrap()["results"],
+            json!([])
+        );
+        assert_eq!(
+            memory("memory.search", &preference, &ctx).await.unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            other_history("chat.traces", exact()).await.data.unwrap()["toolCall"]["output"],
+            "saved evidence"
+        );
+
+        let store = SqliteTurnStore::new(auth.clone(), "owner".into(), fresh.id.clone()).unwrap();
+        for terminal in [
+            json!({"type":"error","message":"Provider unavailable"}),
+            json!({"type":"done","cancelled":true}),
+        ] {
+            let turn = store.clone().with_turn();
+            turn.append(TurnEvent::User {
+                content: "Try the review".into(),
+            })
+            .await
+            .unwrap();
+            turn.append_stream_terminal(terminal).await.unwrap();
+            assert_eq!(
+                memory("memory.search", &preference, &ctx).await.unwrap(),
+                json!([])
+            );
+            assert_eq!(
+                memory("memory.search", &from_project, &ctx).await.unwrap(),
+                json!([])
+            );
+            assert_eq!(
+                history("session.search", query.clone()).await.data.unwrap()["results"],
+                json!([])
+            );
+        }
+        let foreign = json!({"userId":"other","sessionId":fresh.id});
+        assert!(
+            memory("memory.search", &preference, &foreign)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            memory("memory.forget", &json!({"id":"pref"}), &ctx)
+                .await
+                .unwrap(),
+            false
+        );
+
+        let success = store.with_turn();
+        success
+            .append(TurnEvent::User {
+                content: "Check the result".into(),
+            })
+            .await
+            .unwrap();
+        success
+            .append(TurnEvent::Assistant {
+                content: "Verdict is teal".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        success
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let recalled = memory("memory.search", &preference, &ctx).await.unwrap();
+        assert_eq!(recalled[0]["id"], "pref");
+        assert_eq!(
+            history("chat.traces", exact()).await.data.unwrap()["toolCall"]["output"],
+            "saved evidence"
+        );
+        let persisted = other_history("session.search", json!({"query":"teal"})).await;
+        assert_eq!(persisted.data.unwrap()["results"][0]["sessionId"], fresh.id);
+        let resumed = history("session.search", json!({"query":"teal"})).await;
+        assert_eq!(resumed.data.unwrap()["results"][0]["sessionId"], fresh.id);
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn isolated_context_hides_saved_sources_from_other_native_callers() {
+        let db = history_fixture();
+        let sessions = SessionService::new(&db);
+        sessions.mark_context_isolated("session", "owner").unwrap();
+        let isolated = sessions.get("session", Some("owner")).unwrap().unwrap();
+        let ordinary = sessions.get("sibling", Some("owner")).unwrap().unwrap();
+        db.execute_batch(r#"
+            INSERT INTO messages(id,session_id,role,content,created_at,tool_calls) VALUES
+                ('isolated','session','assistant','isolated malachite reply','2025','[{"callId":"private-attempt","output":"malachite tool evidence"}]');
+            INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+                VALUES ('isolated-memory','contact','malachite memory','agent','session','chat','07','old');
+            INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,created_at,updated_at)
+                VALUES ('isolated-thread','owner','session','Private work','fixture','old','old');
+            INSERT INTO agent_thread_activities(id,thread_id,kind,summary,created_at)
+                VALUES ('isolated-activity','isolated-thread','message','malachite activity','old');
+        "#).unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap();
+        let inside = history_tools(&worker, &isolated.id, Binding::local(&isolated), false);
+        let outside = history_tools(&worker, &ordinary.id, Binding::local(&ordinary), false);
+        let project_worker = history_tools(&worker, &ordinary.id, Binding::local(&ordinary), true);
+        let source = json!({"chatId":"session","messageId":"isolated","callId":"private-attempt"});
+        assert_eq!(
+            inside("chat.traces", source.clone()).await.data.unwrap()["toolCall"]["output"],
+            "malachite tool evidence"
+        );
+        let exact_denied = outside("chat.traces", source).await;
+        assert!(!exact_denied.ok, "{exact_denied:?}");
+        assert_eq!(exact_denied.data.unwrap()["found"], false);
+        let thread_denied = outside("chat.traces", json!({"chatId":"isolated-thread"})).await;
+        assert!(!thread_denied.ok, "{thread_denied:?}");
+        assert_eq!(thread_denied.data.unwrap()["found"], false);
+        for query in [
+            json!({"query":"malachite"}),
+            json!({"query":"malachite","sessionId":"session"}),
+            json!({"query":"malachite","threadId":"isolated-thread","includeMessages":false}),
+        ] {
+            let result = outside("session.search", query).await;
+            assert!(result.ok, "{result:?}");
+            assert_eq!(result.data.unwrap()["results"], json!([]));
+        }
+        let worker_search = project_worker("session.search", json!({"query":"malachite"})).await;
+        assert_eq!(worker_search.data.unwrap()["results"], json!([]));
+        assert_eq!(
+            inside(
+                "session.search",
+                json!({"query":"malachite","includeThreadActivities":false})
+            )
+            .await
+            .data
+            .unwrap()["results"][0]["id"],
+            "isolated"
+        );
+        assert_eq!(
+            inside("session.search", json!({"query":"migration"}))
+                .await
+                .data
+                .unwrap()["results"],
+            json!([])
+        );
+
+        let private_memory = port(worker.clone(), Binding::local(&isolated));
+        let ordinary_memory = port(worker.clone(), Binding::local(&ordinary));
+        let ordinary_caller = json!({"userId":"owner","sessionId":"sibling"});
+        let private_caller = json!({"userId":"owner","sessionId":"session"});
+        assert_eq!(
+            ordinary_memory(
+                "memory.search",
+                &json!({"query":"malachite"}),
+                &ordinary_caller
+            )
+            .await
+            .unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            private_memory(
+                "memory.search",
+                &json!({"query":"language"}),
+                &private_caller
+            )
+            .await
+            .unwrap(),
+            json!([])
+        );
+        assert!(
+            private_memory(
+                "memory.save",
+                &json!({"content":"malachite draft"}),
+                &private_caller
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn native_history_search_requires_current_index_sources() {
         let db = inconsistent_index();
         let caller = SessionService::new(&db)
@@ -1129,4 +1351,33 @@ mod history {
         denied(call("chat.traces", exact()).await);
         worker.shutdown().await.unwrap();
     }
+}
+
+#[test]
+fn temporary_memory_search_uses_owner_and_project_scope_without_writing() {
+    let db = fixture();
+    db.execute_batch("
+        INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at,expires_at)
+          VALUES ('language','contact','I prefer German for replies.','agent','personal','chat','07','old',NULL),
+                 ('mixed','contact','Language preference: French. My trip is in June.','agent','personal','chat','08','old',NULL),
+                 ('expired','contact','I prefer Spanish for replies.','agent','personal','chat','09','old','2000-01-01T00:00:00.000Z'),
+                 ('foreign-language','contact','Language preference: Finnish','agent','shared','chat','10','old',NULL);
+    ").unwrap();
+    let mut temporary = SessionService::new(&db)
+        .get("session", Some("owner"))
+        .unwrap()
+        .unwrap();
+    temporary.id = "temporary-test".into();
+    let before = rows(&db);
+    let read = |query, language_only| {
+        search_temporary(&db, "owner", &temporary, query, 10, None, language_only)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read("marker exact", false), ["allowed"]);
+    assert_eq!(read("trip", true), ["language"]);
+    assert!(read("Spanish", false).is_empty());
+    assert_eq!(rows(&db), before);
 }

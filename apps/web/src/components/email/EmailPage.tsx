@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils'
 import { MessageLink } from '@/components/ui/message-link'
 import { ResizableSidePanel } from '@/components/ui/resizable-side-panel'
 import { SidePanelRow } from '@/components/ui/side-panel'
+import { DraftEditor } from './DraftEditor'
 import { EmailContent } from './email-content'
 
 interface EmailPageProps {
@@ -81,6 +82,8 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
 
   activeAccountRef.current = activeAccount?.id ?? null
   const composeAccount = accounts?.find(account => account.id === (compose?.accountId ?? activeAccount?.id))
+  const draftGuard = useRef<'busy' | 'dirty' | null>(null)
+  const canLeave = () => !draftGuard.current || (draftGuard.current === 'dirty' && window.confirm('Discard unsaved draft changes?'))
   const closeMessage = () => {
     if (linkedMessageId) setLinkedMessageId('')
     messageRequest.current++
@@ -90,10 +93,12 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     setMessageFailure(null)
   }
   const changeFolder = (id: string) => {
+    if (!canLeave()) return
     closeMessage()
     setActiveFolder(id)
   }
   const changeAccount = (id: string) => {
+    if (!canLeave()) return
     closeMessage()
     activeAccountRef.current = id
     listRequest.current++
@@ -256,7 +261,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
         accountId?: string; folder?: string; messageId?: string
         to?: string; subject?: string; body?: string; replyToMessageId?: string
       }
-      if (!data) return
+      if (!data || draftGuard.current) return
       const acct = data.accountId ?? activeAccount?.id
       if (data.action === 'refresh') {
         if (!acct || acct !== activeAccount?.id) return
@@ -321,6 +326,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
 
   const mailboxFolders = [{ id: 'inbox', name: 'Inbox' }, ...folders.filter((folder) => folder.name.toLowerCase() !== 'inbox')]
   const showDetailPane = !isMobile || selectedId !== null
+  const editingDraft = activeAccount?.provider === 'outlook' && openMessage?.isDraft
   const isStarred = openMessage?.labels.some((label) => label.toLowerCase() === 'starred') ?? false
 
   return (
@@ -413,7 +419,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               key={m.id}
               type="button"
               aria-current={selectedId === m.id || undefined}
-              onClick={() => { if (linkedMessageId) setLinkedMessageId(''); void openMsg(m.id) }}
+              onClick={() => { if (!canLeave()) return; if (linkedMessageId) setLinkedMessageId(''); void openMsg(m.id) }}
               className={cn(
                 'flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
                 selectedId === m.id && 'bg-primary/15',
@@ -448,11 +454,15 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
           {(isMobile || openMessage) && (
             <header className="ui-panel-toolbar">
               {isMobile && (
-                <Button variant="ghost" size="panel-icon" aria-label="Back to messages" onClick={closeMessage}>
+                <Button variant="ghost" size="panel-icon" aria-label="Back to messages" onClick={() => { if (canLeave()) closeMessage() }}>
                   <ArrowLeft />
                 </Button>
               )}
-              {openMessage && <>
+              {editingDraft && <div className="flex min-w-0 items-center gap-2">
+                <strong className="text-sm">Draft</strong>
+                <span className="truncate text-sm text-muted-foreground">{activeAccount.email}</span>
+              </div>}
+              {openMessage && !editingDraft && <>
                 <Button variant="ghost" size="panel" onClick={() => startReply(openMessage)}>
                   <Reply /> Reply
                 </Button>
@@ -473,6 +483,16 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               retrying={loadingMsg && Boolean(messageFailure)}
               onRetry={messageFailure ? () => { void openMsg(messageFailure.id, messageFailure.accountId) } : undefined}
             />
+          ) : editingDraft && openMessage && activeAccount ? (
+            <DraftEditor key={JSON.stringify([activeAccount.id, openMessage.id])} account={activeAccount} id={openMessage.id}
+              guard={draftGuard}
+              onSaved={review => setMessages(rows => rows.map(row => row.id === review.id
+                ? { ...row, subject: review.subject ?? '', hasAttachments: Boolean(review.attachments?.length) }
+                : row))}
+              onSent={() => {
+                closeMessage()
+                setMessages(rows => rows.filter(row => row.id !== openMessage.id))
+              }} />
           ) : openMessage ? (
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto break-words [overflow-wrap:anywhere] p-4">
               <h1 className="workspace-title [overflow-wrap:anywhere]">{openMessage.subject || '(no subject)'}</h1>

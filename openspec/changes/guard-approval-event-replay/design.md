@@ -1,0 +1,1 @@
+In the replay reader, treat provider approvals with a missing, non-string or blank requestId as incomplete before falling back to the stored payload. Reuse the corrupt-row handling so the cursor cannot advance past the bad row. Exercise a valid prefix, a malformed row and a later marker through the isolated HTTP stream.

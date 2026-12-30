@@ -1,0 +1,2 @@
+- [x] Verify TypeScript projections offline and extend the Rust reader and isolated regression.
+- [x] Check both streams, migration gates, review inputs and regenerated matrix.

@@ -61,6 +61,8 @@
   },
   "search": {
     "name": "memory.search",
+    "defaultConsentLevel": "none",
+    "risk": "low",
     "description": "Search saved memories and optionally include explicit agent reminders.",
     "tier": "standard",
     "category": "memory",

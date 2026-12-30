@@ -112,12 +112,23 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
+            let private_read = method == M::GET
+                && matches!(
+                    path.as_str(),
+                    "/api/consent/tool-approvals" | "/api/consent/policy" | "/api/trust/levels"
+                );
+            let approval_status = method == M::GET
+                && path.starts_with("/api/consent/pending/")
+                && path.ends_with("/approve-all");
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
+            if private_read || (approval_status && status == 200) {
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+            }
             let text = response.text().await.unwrap();
             (
                 status,
@@ -142,6 +153,28 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     assert_eq!(status, 200, "{count}");
     let (status, policy) = call(M::GET, "/api/consent/policy".into(), owner.clone(), None).await;
     assert_eq!(status, 200, "{policy}");
+    assert!(policy.get("activeProfileName").is_some());
+    assert_eq!(policy["unknownToolsRequireConsent"], true);
+    assert_eq!(
+        policy["toolCount"],
+        policy["permissions"].as_array().unwrap().len()
+    );
+    let (status, other_policy) =
+        call(M::GET, "/api/consent/policy".into(), other.clone(), None).await;
+    assert_eq!(status, 200, "{other_policy}");
+    assert_eq!(other_policy, policy);
+
+    let anonymous = client.get(url("/api/consent/policy")).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    let error = anonymous.text().await.unwrap();
+    for field in [
+        "permissions",
+        "activeProfileName",
+        "toolCount",
+        "unknownToolsRequireConsent",
+    ] {
+        assert!(!error.contains(field), "Anonymous response exposed {field}");
+    }
 
     // Per-user permanent tool approvals: auth, eligibility, CRUD and cross-user isolation.
     let approvals_path = "/api/consent/tool-approvals";
@@ -320,6 +353,35 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     // Trust levels.
     let (status, levels) = call(M::GET, "/api/trust/levels".into(), owner.clone(), None).await;
     assert_eq!(status, 200, "{levels}");
+    assert!(
+        levels["levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["actionType"] != "fixture.trust")
+    );
+    let (status, reset) = call(
+        M::POST,
+        "/api/trust/levels/fixture.trust/reset".into(),
+        owner.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200, "{reset}");
+    assert_eq!(
+        reset,
+        json!({"actionType":"fixture.trust","approvedCount":0,"revertedCount":0,"currentLevel":0})
+    );
+    for token in [&owner, &other] {
+        let (status, updated) = call(M::GET, "/api/trust/levels".into(), token.clone(), None).await;
+        assert_eq!(status, 200, "{updated}");
+        assert!(updated["levels"].as_array().unwrap().contains(&reset));
+    }
+    let denied = client.get(url("/api/trust/levels")).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    let body = denied.json::<Value>().await.unwrap();
+    assert!(body.get("levels").is_none());
+    assert!(!body.to_string().contains("fixture.trust"));
     let (status, trust) = call(M::GET, "/api/trust".into(), owner.clone(), None).await;
     assert_eq!(status, 200, "{trust}");
 
@@ -339,9 +401,12 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     let pending_for_session = format!("/api/consent/pending/{id}");
     let response = client.get(url(&approve_all)).send().await.unwrap();
     assert_eq!(response.status(), 401);
+    let denied = response.json::<Value>().await.unwrap();
+    assert!(denied.get("approveAllEnabled").is_none());
     for method in [M::GET, M::POST, M::DELETE] {
         let (status, body) = call(method, approve_all.clone(), other.clone(), None).await;
         assert_eq!(status, 404, "{body}");
+        assert!(body.get("approveAllEnabled").is_none());
     }
     let (status, body) = call(M::GET, pending_for_session.clone(), other.clone(), None).await;
     assert_eq!(status, 404, "{body}");
@@ -350,18 +415,27 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     assert_eq!(body["requests"], json!([]));
     let (status, body) = call(M::GET, approve_all.clone(), owner.clone(), None).await;
     assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sessionId"], id);
     assert_eq!(body["approveAllEnabled"], false);
     let (status, body) = call(M::POST, approve_all.clone(), owner.clone(), Some(json!({}))).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["approveAllEnabled"], true);
     assert_eq!(body["approvedCount"], 0);
+    let (status, body) = call(M::GET, approve_all.clone(), other.clone(), None).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(body.get("approveAllEnabled").is_none());
     let (status, body) = call(M::DELETE, approve_all.clone(), other.clone(), None).await;
     assert_eq!(status, 404, "{body}");
     let (status, body) = call(M::GET, approve_all.clone(), owner.clone(), None).await;
     assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sessionId"], id);
     assert_eq!(body["approveAllEnabled"], true);
     let (status, body) = call(M::DELETE, approve_all.clone(), owner.clone(), None).await;
     assert_eq!(status, 200, "{body}");
+    assert_eq!(body["approveAllEnabled"], false);
+    let (status, body) = call(M::GET, approve_all.clone(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sessionId"], id);
     assert_eq!(body["approveAllEnabled"], false);
     let (status, state) = call(
         M::GET,

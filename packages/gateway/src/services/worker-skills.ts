@@ -12,15 +12,11 @@ export async function loadWorkerSkills(
   const empty = { block: null, loaded: [], discoverable: [] };
   if (!registry || thread.skillIds?.length === 0) return empty;
 
-  let allowed = registry.listEnabled();
+  const allowed = registry.listEnabled();
   if (thread.personaAgentId) {
     if (!thread.userId) return empty;
     const profile = threads.getPersonaAgent(thread.personaAgentId, thread.userId);
     if (!profile || profile.paused === true) return empty;
-    if (profile.usesAllSkills !== true) {
-      const ids = new Set(Array.isArray(profile.skillIds) ? profile.skillIds : []);
-      allowed = allowed.filter(skill => ids.has(skill.id));
-    }
   }
 
   // A non-null list is both a set of pins and the thread's allow-list.

@@ -222,6 +222,34 @@ Jait SHALL support supervised and full-access modes, persistent project policies
 - **WHEN** a scheduled job requests a write authorized only in an earlier interactive session
 - **THEN** require the job's own authorization and leave the target unchanged if it is missing
 
+### Requirement: Respect chat mode for external requests
+
+Before direct or provider calls in Full Access, Jait SHALL steer the agent to assess intent, destination, data and consequences. The agent MAY send a clearly appropriate, authorized request. When unsure it SHALL ask in chat and wait for agreement before calling the tool. Full Access SHALL omit the approval strip for external requests. Supervised mode SHALL retain tool approval. Both modes SHALL enforce independent safeguards and current permissions.
+
+#### Scenario: A Full Access chat searches the web
+
+- **WHEN** a Full Access agent determines that a public OpenAI web search, fetch or enabled external tool call is expected, low risk and within scope
+- **THEN** the agent can proceed without a question or approval strip
+- **AND** the gateway checks the request without saving a grant
+
+#### Scenario: A search might disclose private information
+
+- **WHEN** a Full Access agent is unsure whether the user wants to share internal project details with a search provider
+- **THEN** it asks in chat whether to send those details to that provider and waits without submitting the request or opening an approval strip
+- **AND** a refusal or no answer leaves the details unsent
+
+#### Scenario: The user agrees to a specific request
+
+- **WHEN** the user agrees in chat and the proposed request still matches that decision
+- **THEN** the agent may submit that request subject to current permissions and safety checks
+- **AND** the agent reassesses any changed destination, data or consequence before acting
+
+#### Scenario: A supervised search needs approval
+
+- **WHEN** the user switches the chat to Supervised and the next search requires tool approval
+- **THEN** Jait waits for the user's decision before sending the request
+- **AND** a refusal leaves the query unsent
+
 ### Requirement: Preserve agent autonomy during delegation
 
 Jait SHALL preserve the receiving agent's configured autonomy while enforcing the original task's authorization and all applicable restrictions. It SHALL pass only necessary, transferable permissions for the assigned work. A handoff SHALL NOT expand scope, duplicate a grant, bypass required review or change a saved profile.

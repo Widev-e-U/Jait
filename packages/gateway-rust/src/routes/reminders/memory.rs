@@ -8,7 +8,7 @@ use rusqlite::{Connection, Result, params};
 // Only a verified source chat establishes ownership. An imported surface may
 // reuse the same source ID, and a shared session does not transfer ownership.
 const OWNED: &str = "source_surface='chat' AND source_id<>'' AND ?1<>''
-    AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=memories.source_id AND s.user_id=?1)";
+    AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=memories.source_id AND s.user_id=?1 AND s.isolated_context=0)";
 
 pub(super) fn list(db: &Connection, owner: &str) -> Result<Vec<MemoryEntry>> {
     let tx = db.unchecked_transaction()?;

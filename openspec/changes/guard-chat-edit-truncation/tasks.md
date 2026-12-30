@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and new storage behavior and inspect cancellation and rollback.
-- [ ] 3.2 Run authenticated and mounted controls and record remaining replay gaps.
+- [x] 3.2 Run authenticated and mounted controls and record remaining replay gaps.

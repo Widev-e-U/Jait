@@ -11,5 +11,6 @@
 ## 3. Verify
 
 - [x] 3.1 Check ownership changes, denied targets, imported entries, expired rows and database failure with independent storage inspection.
-- [ ] 3.2 Run authenticated binary listing, deletion and restart scenarios plus the route contract.
+- [x] 3.2 Run authenticated binary listing, deletion and restart scenarios plus the route contract.
 - [x] 3.3 Inspect the management boundary and record limitations in the compliance map.
+- [x] 3.4 Assert the authenticated owner on injected memory calls in the Rust HTTP contract.

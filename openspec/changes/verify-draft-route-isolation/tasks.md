@@ -1,0 +1,3 @@
+- [x] Validate the change and extend the isolated email route fixture.
+- [x] Run the binary case offline and inspect the denial responses.
+- [x] Map only passing evidence and verify inventory and matrix preservation.

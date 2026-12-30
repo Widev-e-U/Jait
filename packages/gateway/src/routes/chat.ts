@@ -4445,7 +4445,6 @@ export function registerChatRoutes(
     } : undefined;
     const personaFingerprint = personaProfile ? createHash("sha256").update(JSON.stringify({
       id: personaProfile.id, persona: personaProfile.persona, name: personaProfile.name, role: personaProfile.role,
-      skillIds: personaProfile.skillIds, usesAllSkills: personaProfile.usesAllSkills,
     })).digest("hex") : undefined;
 
     if (!content.trim() && attachments.length === 0 && !systemNotification) {
@@ -4795,7 +4794,7 @@ export function registerChatRoutes(
     // must not be steered into loop.check calls (core hierarchy, docs/map/chat-sessions-threads.md).
     const loopInstructions = personaProfile ? undefined : chatLoopInstructions(loopAtTurnStart);
     const teamInstructions = personaProfile ? teamChat?.context(authUser.id, sessionId, personaProfile) : undefined;
-    const availableSkills = (skillRegistry?.listEnabled() ?? []).filter(skill => !personaProfile || personaProfile.usesAllSkills || personaProfile.skillIds.includes(skill.id));
+    const availableSkills = skillRegistry?.listEnabled() ?? [];
     const promptCtx: PromptContext = {
       systemOne: systemOneEnabled(userApiKeys) && !userSettings?.disabledTools?.includes("decision.evaluate"),
       projectRoot: wsRoot,

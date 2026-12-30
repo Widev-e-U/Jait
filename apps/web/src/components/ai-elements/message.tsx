@@ -1,6 +1,8 @@
+import { ExpandableImage } from '@/components/chat/image-viewer'
+import { remarkImageLinks } from '@/lib/remark-image-links'
 import { MessageLink } from '@/components/ui/message-link'
 import { type ComponentProps } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
@@ -80,6 +82,18 @@ export function MessageToolbar({
   return <div className={cn('mt-3 flex items-center justify-between gap-3', className)} {...props} />
 }
 
+const responseComponents: Components = {
+  img: ({ src, alt, title }) => typeof src === 'string' && src
+    ? <ExpandableImage src={src} alt={alt} title={title} className="max-w-full" />
+    : null,
+  a: ({ node: _node, ...props }) => <MessageLink {...props} />,
+  table: ({ children, ref: _ref, node: _node, ...props }) => (
+    <div className="my-0 w-full max-w-full overflow-x-auto">
+      <table {...props}>{children}</table>
+    </div>
+  ),
+}
+
 export function MessageResponse({
   className,
   children,
@@ -96,15 +110,8 @@ export function MessageResponse({
     >
       <ReactMarkdown
         disallowedElements={allowImages ? undefined : ['img']}
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ node: _node, ...props }) => <MessageLink {...props} />,
-          table: ({ children, ref: _ref, node: _node, ...props }) => (
-            <div className="my-0 w-full max-w-full overflow-x-auto">
-              <table {...props}>{children}</table>
-            </div>
-          ),
-        }}
+        remarkPlugins={allowImages ? [remarkGfm, remarkImageLinks] : [remarkGfm]}
+        components={responseComponents}
       >
         {String(children ?? '')}
       </ReactMarkdown>

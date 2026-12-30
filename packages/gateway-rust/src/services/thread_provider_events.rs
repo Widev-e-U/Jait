@@ -200,11 +200,6 @@ pub(crate) fn tool_activity(event: &Value) -> Option<(&'static str, String, Valu
             format!("Using {tool}"),
             payload(event, &["tool", "args", "callId", "parentCallId"]),
         )),
-        "tool.approval-required" => Some((
-            "tool.approval",
-            format!("Approval required: {tool}"),
-            payload(event, &["tool", "args", "requestId"]),
-        )),
         "tool.result" => {
             let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
             Some((
@@ -297,6 +292,12 @@ impl ThreadProviderEvents {
             }
             "activity" => {
                 let kind = field(event, "kind");
+                if matches!(
+                    kind,
+                    "tool.approval" | "tool.approval-required" | "tool.approval-response"
+                ) {
+                    return Ok(None);
+                }
                 let summary = field(event, "summary");
                 let data = event.get("payload");
                 if kind == "context_flow" {
@@ -674,4 +675,18 @@ mod tests {
         );
         assert!(service.pending.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn thread_activity_omits_provider_permission_events() {
+    for kind in ["tool.approval-required", "tool.approval-response"] {
+        assert!(tool_activity(&json!({"type":kind,"tool":"team.chat"})).is_none());
+    }
+    assert_eq!(
+        tool_activity(&json!({"type":"tool.result","tool":"team.chat","ok":true}))
+            .unwrap()
+            .0,
+        "tool.result"
+    );
 }

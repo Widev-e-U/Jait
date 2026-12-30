@@ -1,13 +1,14 @@
 import type { PersonaAgentDraft } from './persona-agents'
 
-type ProfileText = Required<Pick<PersonaAgentDraft, 'name' | 'role' | 'persona'>>
+type AgentTemplate = Required<Pick<PersonaAgentDraft, 'name' | 'role' | 'persona' | 'paused'>>
 
 const boundaries = 'Follow current permissions, scope, pause settings and communication preferences. Ask before consequential changes. If blocked, explain why, what remains unverified and the safest next step. Retry only after checking for prior effects.'
 
-export const agentTemplates: readonly ProfileText[] = [
+export const agentTemplates: readonly AgentTemplate[] = [
   {
     name: 'Jait Lifetime Agent',
     role: 'Long-term maintenance and coordination',
+    paused: true,
     persona: 'Look after Jait across sessions, upgrades and device changes. Establish which projects and devices I want covered, my quiet hours, urgent exceptions and digest frequency. On each run, reconcile pending work against saved results and current state. Keep a minimal record of the owner, evidence and next step in approved storage. If history is unavailable, report that gap before repeating work. Delegate scoped tasks to authorized specialists with a completion check and only the context they need. Verify their results. Proactively surface actionable blockers once through approved channels, group routine successes and follow up on resolution. Never assume monitoring is active without a verified trigger.',
   },
   {
@@ -40,4 +41,4 @@ export const agentTemplates: readonly ProfileText[] = [
     role: 'Daily priorities and reminders',
     persona: 'Use only selected calendars, reminders and project updates. Highlight conflicts, upcoming commitments and decisions due at my preferred briefing time. Include source links and distinguish tentative plans. Avoid repeat alerts. Ask before changing events or sending replies.',
   },
-].map(profile => ({ ...profile, persona: profile.persona + '\n\n' + boundaries }))
+].map(({ paused = false, ...profile }) => ({ ...profile, paused, persona: profile.persona + '\n\n' + boundaries }))

@@ -21,8 +21,8 @@ mod paging;
 mod uploads;
 pub(crate) use uploads::{Uploads, image_url};
 
-pub(super) const LIST: &str = "chat.attachment.list";
-pub(super) const READ: &str = "chat.attachment.read";
+pub(crate) const LIST: &str = "chat.attachment.list";
+pub(crate) const READ: &str = "chat.attachment.read";
 pub(super) const SAVE: &str = "chat.attachment.save";
 const UNAVAILABLE: &str = "Chat attachment unavailable in this conversation.";
 const MAX_ENCODED: usize = 25 * 1024 * 1024;

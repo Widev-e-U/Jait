@@ -70,7 +70,8 @@ static TOOLS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     let body = text(0, 500_000);
     let mut patch = object(
         json!({"to":addresses,"cc":addresses,"bcc":addresses,"subject":text(0,998),
-        "body":body,"html":{"type":"boolean"}}),
+        "body":body,"html":{"type":"boolean"},"includeSignature":{"type":"boolean",
+            "description":"Apply the mailbox's enabled Jait signature to the supplied body. Default false."}}),
         &[],
     );
     patch["minProperties"] = json!(1);
@@ -158,7 +159,7 @@ static TOOLS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         ),
         spec(
             "email_draft_update",
-            "Edit an Outlook draft. Omitted fields stay unchanged. Preserve any quoted history and signature in the replacement body.",
+            "Edit an Outlook draft in place. Omitted fields stay unchanged. Set patch.includeSignature to add the saved Jait signature to the supplied body. Preserve quoted history.",
             "medium",
             "Outlook draft updated.",
             json!({"id":id,"patch":patch}),
@@ -347,6 +348,14 @@ impl Spec {
                 if patch.get("html").is_some() && patch.get("body").is_none() {
                     return Err("Include a body when setting html.".into());
                 }
+                if patch["includeSignature"] == true && patch.get("body").is_none() {
+                    return Err("Include a body when requesting the saved signature.".into());
+                }
+                if patch["includeSignature"] == false
+                    && patch.as_object().is_some_and(|fields| fields.len() == 1)
+                {
+                    return Err("Provide at least one draft field to update.".into());
+                }
                 if patch["subject"]
                     .as_str()
                     .is_some_and(|s| s.contains(['\r', '\n', '\0']))
@@ -435,6 +444,14 @@ mod tests {
             (
                 "email_draft_update",
                 json!({"id":"m","patch":{"html":true}}),
+            ),
+            (
+                "email_draft_update",
+                json!({"id":"m","patch":{"includeSignature":true}}),
+            ),
+            (
+                "email_draft_update",
+                json!({"id":"m","patch":{"includeSignature":false}}),
             ),
             (
                 "email_draft_update",

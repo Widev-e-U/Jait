@@ -1,5 +1,5 @@
 """Check matrix review fingerprints without modifying evidence or granting credit."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import hashlib
 import json
@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[3]
 REVIEWS = "packages/gateway-rust/docs/matrix-reviews.json"
 
 
-def _read(root, name):
+@contextmanager
+def _open_input(root, name):
     # Match the package boundary in matrix-map.mjs. Walk by directory descriptor
     # so a concurrent symlink replacement cannot redirect a read outside it.
     parts = name.split("/")
@@ -32,7 +33,7 @@ def _read(root, name):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError(f"expected regular review input: {name}")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            return stream.read()
+            yield stream
 
 
 def _unique_keys(pairs):
@@ -44,7 +45,8 @@ def _unique_keys(pairs):
 
 def review_drift(root, sources=None, *, capture=None):
     """Report differences for every row, hashing each shared input only once."""
-    reviews = json.loads(_read(root, REVIEWS), object_pairs_hook=_unique_keys)
+    with _open_input(root, REVIEWS) as stream:
+        reviews = json.load(stream, object_pairs_hook=_unique_keys)
     if not isinstance(reviews, list) or not reviews:
         raise ValueError("expected a nonempty matrix review list")
     if sources is not None and not isinstance(sources, dict):
@@ -65,7 +67,11 @@ def review_drift(root, sources=None, *, capture=None):
                 raise ValueError(f"invalid review digest for {path}")
             if path not in live:
                 try:
-                    live[path] = hashlib.sha256(_read(root, path)).hexdigest()
+                    with _open_input(root, path) as stream:
+                        digest = hashlib.sha256()
+                        for chunk in iter(lambda: stream.read(64 * 1024), b""):
+                            digest.update(chunk)
+                    live[path] = digest.hexdigest()
                 except FileNotFoundError:
                     live[path] = None
             if expected != live[path]:

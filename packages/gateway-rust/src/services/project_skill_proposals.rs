@@ -1,4 +1,6 @@
 //! Explicit owner review of changes to existing project-local skills.
+pub(crate) mod validation;
+
 use std::{io, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -16,7 +18,9 @@ use crate::{
 const MAX_BYTES: usize = 24 * 1024;
 const SKILL_FILE: &str = "SKILL.md";
 const SUMMARY: &str =
-    "id, skill_id, source_session_id, base_digest, status, created_at, resolved_at";
+    "id, skill_id, source_session_id, base_digest, status, created_at, resolved_at, requires_test";
+const PUBLIC_SOURCE: &str =
+    "NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id=source_session_id AND s.isolated_context=1)";
 
 #[derive(Debug)]
 pub enum ProposalError {
@@ -47,6 +51,12 @@ pub struct CreateProposal {
     pub(crate) after_content: String,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ProposalAuthor {
+    Owner,
+    Jait,
+}
+
 struct Proposal {
     summary: Value,
     reverts_proposal_id: Option<String>,
@@ -57,6 +67,10 @@ struct Proposal {
 }
 
 impl Proposal {
+    fn requires_test(&self) -> bool {
+        self.summary["testRequired"] == true
+    }
+
     fn into_json(self) -> Value {
         let mut result = self.summary;
         result["beforeContent"] = json!(self.before_content);
@@ -77,32 +91,40 @@ fn summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "status": row.get::<_, String>(4)?,
         "createdAt": row.get::<_, String>(5)?,
         "resolvedAt": row.get::<_, Option<String>>(6)?,
+        "testRequired": row.get::<_, bool>(7)?,
     }))
 }
 
 fn record(db: &Connection, project: &str, id: &str) -> Result<Proposal, ProposalError> {
-    db.query_row(
-        &format!(
-            "SELECT {SUMMARY}, before_content, after_content, project_root,
+    let mut proposal = db
+        .query_row(
+            &format!(
+                "SELECT {SUMMARY}, before_content, after_content, project_root,
              reverts_proposal_id, publication_order
              FROM project_skill_proposals
              LEFT JOIN project_skill_proposal_revisions ON proposal_id=id
-             WHERE project_id=? AND id=?"
-        ),
-        params![project, id],
-        |row| {
-            Ok(Proposal {
-                summary: summary(row)?,
-                before_content: row.get(7)?,
-                after_content: row.get(8)?,
-                project_root: row.get(9)?,
-                reverts_proposal_id: row.get(10)?,
-                publication_order: row.get(11)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or(ProposalError::Missing)
+             WHERE project_id=? AND id=? AND {PUBLIC_SOURCE}"
+            ),
+            params![project, id],
+            |row| {
+                Ok(Proposal {
+                    summary: summary(row)?,
+                    before_content: row.get(8)?,
+                    after_content: row.get(9)?,
+                    project_root: row.get(10)?,
+                    reverts_proposal_id: row.get(11)?,
+                    publication_order: row.get(12)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or(ProposalError::Missing)?;
+    if proposal.requires_test()
+        && let Some(result) = validation::review(db, id)?
+    {
+        proposal.summary["test"] = result;
+    }
+    Ok(proposal)
 }
 
 fn root(db: &Connection, project: &str, owner: &str) -> Result<String, ProposalError> {
@@ -143,9 +165,13 @@ fn directory(root: &str, skill: &str) -> Result<Directory, ProposalError> {
         .child(skill, false)?)
 }
 
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 fn snapshot(directory: &Directory) -> Result<(String, String), ProposalError> {
     let bytes = directory.read_single_link(SKILL_FILE, MAX_BYTES)?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = digest(&bytes);
     let content = String::from_utf8(bytes)
         .map_err(|_| ProposalError::Invalid("The skill file must be UTF-8"))?;
     Ok((digest, content))
@@ -163,7 +189,7 @@ pub fn load_skill(
 
 pub fn list(db: &Connection, project: &str, owner: &str) -> Result<Value, ProposalError> {
     root(db, project, owner)?;
-    let proposals = db.prepare(&format!("SELECT {SUMMARY} FROM project_skill_proposals WHERE project_id=? ORDER BY status IN ('pending', 'applying') DESC, id DESC LIMIT 100"))?
+    let proposals = db.prepare(&format!("SELECT {SUMMARY} FROM project_skill_proposals WHERE project_id=? AND {PUBLIC_SOURCE} ORDER BY status IN ('pending', 'applying') DESC, id DESC LIMIT 100"))?
         .query_map([project], summary)?.collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"proposals":proposals}))
 }
@@ -173,19 +199,38 @@ pub fn get(db: &Connection, project: &str, owner: &str, id: &str) -> Result<Valu
     Ok(record(db, project, id)?.into_json())
 }
 
-pub fn create(
+pub(crate) fn create(
     db: &Connection,
     project: &str,
     owner: &str,
     input: CreateProposal,
+    author: ProposalAuthor,
+) -> Result<Value, ProposalError> {
+    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    create_in_transaction(transaction, project, owner, input, author)
+}
+
+pub(crate) fn create_in_transaction(
+    transaction: Transaction<'_>,
+    project: &str,
+    owner: &str,
+    input: CreateProposal,
+    author: ProposalAuthor,
 ) -> Result<Value, ProposalError> {
     check_content(&input.after_content)?;
-    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let root = root(&transaction, project, owner)?;
     check_source(&transaction, project, owner, &input.source_session_id)?;
     let (digest, content) = snapshot(&directory(&root, &input.skill_id)?)?;
     check_base(&digest, &input.base_digest)?;
-    insert_proposal(transaction, project, &root, input, content, None)
+    insert_proposal(
+        transaction,
+        project,
+        &root,
+        input,
+        content,
+        None,
+        matches!(author, ProposalAuthor::Jait),
+    )
 }
 
 pub fn prepare_revert(
@@ -222,6 +267,7 @@ pub fn prepare_revert(
         input,
         content,
         Some(original_id),
+        false,
     )
 }
 
@@ -250,9 +296,11 @@ fn check_source(
     owner: &str,
     source: &str,
 ) -> Result<(), ProposalError> {
-    if SessionService::new(db)
+    let sessions = SessionService::new(db);
+    if sessions
         .get(source, Some(owner))?
         .is_none_or(|session| session.project_id.as_deref() != Some(project))
+        || sessions.isolated_context(source)?
     {
         return Err(ProposalError::Invalid(
             "Select a source chat from this project",
@@ -268,6 +316,7 @@ fn insert_proposal(
     input: CreateProposal,
     content: String,
     reverts: Option<&str>,
+    requires_test: bool,
 ) -> Result<Value, ProposalError> {
     if content == input.after_content {
         return Err(ProposalError::Invalid("The proposed skill is unchanged"));
@@ -278,14 +327,16 @@ fn insert_proposal(
          LEFT JOIN project_skill_proposal_revisions ON proposal_id=id
          WHERE project_id=? AND skill_id=? AND source_session_id=? AND base_digest=?
            AND after_content=? AND status IN ('pending', 'applying') AND reverts_proposal_id IS ?
-         LIMIT 1",
+           AND requires_test>=?
+         ORDER BY requires_test DESC LIMIT 1",
             params![
                 project,
                 input.skill_id,
                 input.source_session_id,
                 input.base_digest,
                 input.after_content,
-                reverts
+                reverts,
+                requires_test,
             ],
             |row| row.get(0),
         )
@@ -304,8 +355,8 @@ fn insert_proposal(
     }
     let id = uuidv7().to_string();
     transaction.execute(
-        "INSERT INTO project_skill_proposals (id, project_id, project_root, skill_id, source_session_id, base_digest, before_content, after_content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![id, project, root, input.skill_id, input.source_session_id, input.base_digest, content, input.after_content],
+        "INSERT INTO project_skill_proposals (id, project_id, project_root, skill_id, source_session_id, base_digest, before_content, after_content, status, created_at, requires_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)",
+        params![id, project, root, input.skill_id, input.source_session_id, input.base_digest, content, input.after_content, requires_test],
     )?;
     if let Some(original) = reverts {
         transaction.execute(
@@ -341,6 +392,7 @@ pub fn decide(
                 &snapshot(&directory)?.0,
                 proposal.summary["baseDigest"].as_str().unwrap_or_default(),
             )?;
+            validation::require_passed(&transaction, project, owner, &proposal, &directory)?;
             // Commit the approval before publishing. Retrying can recover a
             // process interruption between publishing and recording success.
             transaction.execute(
@@ -366,7 +418,7 @@ pub fn decide(
         _ => return Err(ProposalError::Conflict("The proposal decision changed")),
     }
     let result = check_revert(&transaction, project, owner, &proposal)
-        .and_then(|()| publish(&project_root, &proposal));
+        .and_then(|()| publish(&transaction, project, owner, &project_root, &proposal));
     let directory = match result {
         Ok(directory) => directory,
         Err(error) => {
@@ -501,7 +553,13 @@ fn check_base(current: &str, expected: &str) -> Result<(), ProposalError> {
     Ok(())
 }
 
-fn publish(root: &str, proposal: &Proposal) -> Result<Directory, ProposalError> {
+fn publish(
+    db: &Connection,
+    project: &str,
+    owner: &str,
+    root: &str,
+    proposal: &Proposal,
+) -> Result<Directory, ProposalError> {
     let directory = proposal_directory(root, proposal)?;
     let (digest, content) = snapshot(&directory)?;
     if content == proposal.after_content {
@@ -509,6 +567,7 @@ fn publish(root: &str, proposal: &Proposal) -> Result<Directory, ProposalError> 
     }
     let expected = proposal.summary["baseDigest"].as_str().unwrap_or_default();
     check_base(&digest, expected)?;
+    validation::require_passed(db, project, owner, proposal, &directory)?;
     let stage_name = format!(".proposal-{}", uuidv7());
     let staging = directory.create_child(&stage_name)?;
     let result = match directory.stage_replacement(
@@ -523,6 +582,7 @@ fn publish(root: &str, proposal: &Proposal) -> Result<Directory, ProposalError> 
                     return Err(ProposalError::Conflict("The skill directory changed"));
                 }
                 check_base(&snapshot(&directory)?.0, expected)?;
+                validation::require_passed(db, project, owner, proposal, &directory)?;
                 staging.publish_replacement(SKILL_FILE, &directory, SKILL_FILE)?;
                 Ok(())
             })();

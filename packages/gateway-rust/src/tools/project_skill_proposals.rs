@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use crate::{
     db::worker::DatabaseWorker,
     services::{
-        project_skill_proposals::{self as proposals, CreateProposal, ProposalError},
+        project_skill_proposals::{
+            self as proposals, CreateProposal, ProposalAuthor, ProposalError,
+        },
         sessions::SessionService,
     },
 };
@@ -16,7 +18,7 @@ const CHAT_RESULT_LIMIT: usize = 14 * 1024;
 pub(crate) fn definition() -> Value {
     json!({
         "name": NAME,
-        "description": "Read an existing .jait/skills skill in this chat's project, or submit replacement Markdown for the project owner's review. The proposal does not change the skill until the owner applies it.",
+        "description": "Read an existing .jait/skills skill in this chat's project, or submit replacement Markdown for the project owner's review. Publication requires a passing project skill test and owner approval.",
         "source": "builtin",
         "tier": "standard",
         "category": "skills",
@@ -82,11 +84,11 @@ pub(crate) async fn execute(
                         source_session_id: session_id,
                         base_digest,
                         after_content,
-                    })?;
+                    }, ProposalAuthor::Jait)?;
                     Ok(json!({
                         "ok":true,
-                        "message":"Skill proposal is ready for owner review in Settings → Skills",
-                        "data":{"id":proposal["id"],"projectId":project_id,"skillId":proposal["skillId"],"status":proposal["status"]},
+                        "message":"Skill proposal saved for owner review in Settings → Skills. Run the project skill tests before applying.",
+                        "data":{"id":proposal["id"],"projectId":project_id,"skillId":proposal["skillId"],"status":proposal["status"],"testRequired":proposal["testRequired"]},
                     }))
                 }
             }

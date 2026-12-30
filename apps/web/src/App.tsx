@@ -3,8 +3,7 @@ import { MeetingRecordingSurface } from '@/components/meetings/MeetingRecordingW
 import { MeetingRecordingContext, useMeetingRecording } from '@/hooks/useMeetingRecording'
 import { handleMessengerNotification } from '@/lib/messenger/notification-actions'
 import { applyPendingApprovalEvent } from '@/lib/pending-approvals'
-import { applyPendingQuestionEvent, pendingQuestionSessionIds } from '@/lib/pending-questions'
-import { applySessionWaitEvent, type SessionWaitMap } from '@/lib/session-waits'
+import { QuestionResolutionsContext, useChatWaits } from '@/hooks/useChatWaits'
 import { jaitDestinationHref, safeNotificationLink } from '@jait/shared'
 import { openNotification, subscribeNotificationNavigation, retryNotificationNavigation, androidNotificationBridge, setAndroidNotificationContext, watchAndroidNotifications } from '@/lib/notification-navigation'
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react'
@@ -782,23 +781,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const handleConsentEvent = useCallback((event: { type: string; payload: unknown }) => {
     setPendingApprovals((prev) => applyPendingApprovalEvent(prev, event))
   }, [])
-  // Open `user.ask` questions, tracked per request so one chat can show a
-  // question badge until every one of its questions is answered.
-  const [pendingQuestions, setPendingQuestions] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const questionSessionIds = useMemo(() => pendingQuestionSessionIds(pendingQuestions), [pendingQuestions])
-  useEffect(() => { setPendingQuestions(new Map()) }, [token])
-  const handleUserQuestionEvent = useCallback((event: { type: string; payload: unknown }) => {
-    setPendingQuestions((prev) => applyPendingQuestionEvent(prev, event))
-  }, [])
-  // Why each chat is currently stopped, in one channel: a `user.ask` question,
-  // a tool consent prompt, a secret prompt, the user holding browser control, a
-  // terminal blocked on an interactive prompt, or (non-blocking) a running
-  // background command. The chat list renders a single reason-aware icon.
-  const [sessionWaits, setSessionWaits] = useState<SessionWaitMap>(() => new Map())
-  useEffect(() => { setSessionWaits(new Map()) }, [token])
-  const handleSessionWaitEvent = useCallback((event: { type: string; payload: unknown }) => {
-    setSessionWaits((prev) => applySessionWaitEvent(prev, event))
-  }, [])
+  const { questionSessionIds, sessionWaits, questionResolutions, handleWaitEvent, handleQuestionResolved } = useChatWaits(token)
   const {
     streamingSessionIds, handleSessionStreamingSnapshot, handleSessionStreamingChange,
     startSessionSend, cancelStartingSession,
@@ -884,14 +867,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       // page editor; the profile is already saved, so this trails behind.
       void (async () => {
         try {
-          const skillIds = (saved.usesAllSkills ?? saved.skillIds.length === 0) ? availableSkills.map((skill) => skill.id) : saved.skillIds
           const colleagues = agents.map((item) => item.id === saved.id ? saved : item)
           for (const task of saved.tasks ?? []) {
             if (!task.jobId) continue
             await jobsApi.updateJob(task.jobId, {
               name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, colleagues)}`,
               provider: saved.providerId, model: saved.model ?? null,
-              payload: { personaAgentId: saved.id, skillIds },
+              payload: { personaAgentId: saved.id },
             })
           }
         } catch (error) { toast.error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
@@ -900,7 +882,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       toast.error(error instanceof Error ? error.message : 'Could not save agent provider')
       setAgentChatRevision((revision) => revision + 1)
     }
-  }, [availableSkills])
+  }, [])
   const flushPendingAgentProvider = useCallback(async () => {
     if (!activeChatAgent || !pendingForActiveAgent) return
     const agentId = activeChatAgent.id
@@ -1121,6 +1103,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [automation.selectedThreadId])
   const userQuestionInput = useUserQuestionPrompt({
     token,
+    onResolved: handleQuestionResolved,
     sessionId: currentView === 'threads' ? automation.selectedThreadId
       : currentView === 'chat' && !showTeamChats ? activeSessionId : null,
   })
@@ -2239,8 +2222,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     onSessionStreamingChange: handleSessionStreamingChange,
     onSessionStreamingSnapshot: handleSessionStreamingSnapshot,
     onConsentEvent: handleConsentEvent,
-    onUserQuestionEvent: handleUserQuestionEvent,
-    onSessionWaitEvent: handleSessionWaitEvent,
+    onUserQuestionEvent: handleWaitEvent,
+    onSessionWaitEvent: handleWaitEvent,
     onAgentHaltEvent: agentControl.applyEvent,
     onThreadEvent: useCallback((type: string, payload: Record<string, unknown>) => {
       if (type.startsWith('project.') || type.startsWith('chat.')) {
@@ -5716,6 +5699,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       canPrompt={!requiresAuthGate && !showNodePermissionsGate && !showFirstProjectSetup}>
     <ScreenShareProvider value={screenShare}>
     <UnreadChatCountContext.Provider value={unreadChatCount}>
+    <QuestionResolutionsContext.Provider value={questionResolutions}>
     <TooltipProvider>
       <MeetingRecordingSurface />
       <div
@@ -5900,7 +5884,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       threads={managerThreads}
                       onOpenThread={openThread}
                       onRefreshThreads={() => { void automation.refresh() }}
-                      onOpenSettings={(tab) => { window.localStorage.setItem('jait.settings.activeTab', tab); setCurrentView('settings') }}
                     />
                   </LazyContent>
                 )}
@@ -6403,24 +6386,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                             running={isLoading || chatAgentActiveThreads.some((thread) => thread.status === 'running')}
                             isMobile={isMobile}
                             repositories={automation.repositories}
-                            availableSkills={availableSkills}
                             threads={managerThreads}
                             onClose={() => setOpenAgentPanelId(null)}
                             onOpenThread={openThread}
                             onRefreshThreads={() => { void automation.refresh() }}
-                            onOpenSettings={(settingsTab) => {
-                              window.localStorage.setItem('jait.settings.activeTab', settingsTab)
-                              setCurrentView('settings')
-                            }}
-                            onRefreshSkills={refreshSkills}
                             onFocusChat={() => {
                               if (isMobile) setOpenAgentPanelId(null)
                               promptInputRef.current?.focus()
                             }}
-                            onPrepareBuilderChat={(kind, agentName) => {
-                              const prompt = kind === 'skill'
-                                ? `Help me create a reusable skill for ${agentName}. Ask what I need it to do, which tools or sources it should use, and when to use it. Then create or import the skill, and help me test it.`
-                                : `Help me set up a task for ${agentName}. Ask what outcome I want, which skills it needs, and whether it should run on a schedule. Help me turn it into clear instructions and save it as a task.`
+                            onPrepareBuilderChat={(_, agentName) => {
+                              const prompt = `Help me set up a task for ${agentName}. Ask what outcome I want, which skills it needs, and whether it should run on a schedule. Help me turn it into clear instructions and save it as a task.`
                               setInputValue(prompt)
                               if (isMobile) setOpenAgentPanelId(null)
                               promptInputRef.current?.focus()
@@ -6639,6 +6614,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
       {/* Voice overlay removed — voice controls are now inline in the header */}
     </TooltipProvider>
+    </QuestionResolutionsContext.Provider>
     </UnreadChatCountContext.Provider>
     </ScreenShareProvider>
     </MeetingVoiceProfilesProvider>

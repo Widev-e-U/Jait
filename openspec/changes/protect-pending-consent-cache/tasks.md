@@ -1,0 +1,2 @@
+- [x] Protect the authenticated list and test both accounts before and after resolution.
+- [x] Compare offline outputs, verify inventory and reviews, regenerate and check the matrix and run separate gates.

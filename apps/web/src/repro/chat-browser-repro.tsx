@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useUserQuestionPrompt } from '@/components/prompts/input-prompts'
+import { useUICommands } from '@/hooks/useUICommands'
 import { Conversation } from '@/components/chat/conversation'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { createRoot } from 'react-dom/client'
@@ -19,7 +20,10 @@ function BrowserChatFixture() {
   const [userSends, setUserSends] = useState(0)
   const sessionId = fixture?.sessionId ?? 'chat-fixture'
   const firstCall = fixture?.call ?? call
-  const handoff = useUserQuestionPrompt({ token: new URLSearchParams(location.search).has('handoff') ? 'fixture-token' : null, sessionId: otherChat ? 'other-chat' : sessionId })
+  const token = new URLSearchParams(location.search).has('handoff') ? 'fixture-token' : null
+  const activeSessionId = otherChat ? 'other-chat' : sessionId
+  useUICommands({ listeners: {}, token, sessionId: activeSessionId })
+  const handoff = useUserQuestionPrompt({ token, sessionId: activeSessionId })
   const messages = started ? [
     { id: 'first', content: '', toolCalls: [firstCall] },
     ...Array.from({ length: fixture?.messageCount ?? 30 }, (_, index) => ({ id: `text-${index}`, content: `Chat message ${index}`, toolCalls: [] })),

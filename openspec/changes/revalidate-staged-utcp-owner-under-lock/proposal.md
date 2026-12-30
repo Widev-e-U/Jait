@@ -8,4 +8,6 @@ Keep the approved target snapshot with the private candidate. Recheck authentica
 
 ## Impact
 
-Keep public manual writes and discovery disabled. Verify the lock boundary with disposable storage and the native consent queue.
+Verify that a settled approval does not survive loss of gateway ownership while waiting for the lock. Keep public manual writes and discovery disabled. Verify the lock boundary with disposable storage and the native consent queue.
+
+Verify that transferring an active chat also invalidates the original owner’s approval while the manual is queued.

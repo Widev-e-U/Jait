@@ -1,0 +1,4 @@
+- [x] Verify explicit empty pins, restricted pins, and automatic selection in Rust.
+- [x] Compare the same inputs with the offline TypeScript worker selector.
+- [x] Record the evidence and regenerate and check the matrix.
+- [x] Verify pinned guidance in restricted and unrestricted offline model requests.

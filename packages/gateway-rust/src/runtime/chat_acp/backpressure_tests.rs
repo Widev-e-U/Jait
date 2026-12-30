@@ -20,6 +20,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 IFS= read -r done
 "#;
     AcpModel {
+        thread_execution: false,
         allow_session_approve_all: false,
         text_only: None,
         workflow: None,

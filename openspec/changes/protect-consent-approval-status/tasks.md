@@ -1,0 +1,3 @@
+- [x] Compare the offline reference and validate the proposal.
+- [x] Protect successful reads and test state transitions and access restrictions.
+- [x] Run inventory, separate gates and review checks, update the log and verify the regenerated matrix.

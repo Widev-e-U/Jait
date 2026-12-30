@@ -17,7 +17,7 @@ const contracts = new Map([
   }],
   ['--steering', {
     target: 'gateway_rust_thread_turns',
-    cases: ['thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary'],
+    cases: ['thread_steer_replaces_an_in_progress_turn_through_the_binary'],
   }],
 ]);
 

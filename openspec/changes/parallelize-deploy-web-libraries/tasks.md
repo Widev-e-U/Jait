@@ -1,0 +1,3 @@
+- [x] Measure serial and paired builds.
+- [x] Schedule web libraries within the resource budget.
+- [x] Verify failure handling, ordering and output equivalence.

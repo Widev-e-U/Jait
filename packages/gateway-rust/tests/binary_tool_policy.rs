@@ -22,8 +22,8 @@ impl Gateway {
 
     fn start_with(configure: impl FnOnce(&mut Command, &std::path::Path)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-tool-policy-tests")
-            .join(uuid::Uuid::new_v4().to_string());
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-tool-policy-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
@@ -2215,6 +2215,56 @@ await lines.next();
             .unwrap();
         assert_eq!(result["result"]["isError"], false, "{result}");
         assert!(marker.exists());
+
+        if full_access {
+            // Verify the actual provider sees the choice before a tool call.
+            let prompt = first["prompt"].to_string();
+            assert!(prompt.contains("evaluate each external request before calling a tool"));
+            assert!(prompt.contains("ask the user in chat whether to proceed"));
+            assert!(prompt.contains("Wait for a clear yes before calling the tool"));
+
+            // Port zero passes request preparation but the transport refuses it
+            // before DNS. Reaching that refusal proves neither nested call waited
+            // for approval, without sending the fixture query or key anywhere.
+            client
+                .patch(url("/api/auth/settings"))
+                .bearer_auth(token)
+                .json(&json!({"api_keys":{
+                    "OPENAI_API_KEY":"fixture-only",
+                    "OPENAI_BASE_URL":"https://search.invalid:0/v1"
+                }}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let code = r#"
+                let search = call("web.search", #{query: "fixture", provider: "openai"});
+                let fetch = call("web.fetch", #{url: "https://example.invalid:0/"});
+                return [search, fetch];
+            "#;
+            let response: Value = request(json!({"jsonrpc":"2.0","id":4,"method":"tools/call",
+                "params":{"name":"tools_execute","arguments":{"code":code}}
+            }))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .expect("Full Access web requests must not wait for approval")
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+            let result: Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            for (index, operation) in ["openai search failed", "Fetch failed"].iter().enumerate() {
+                let message = result["data"][index]["message"].as_str().unwrap();
+                assert!(message.starts_with(operation), "{result}");
+                assert!(message.contains("public web destination"), "{result}");
+            }
+            assert!(!result.to_string().contains("fixture-only"));
+        }
 
         std::fs::write(gateway.directory.join("finish-acp-1"), b"").unwrap();
         turn.await.unwrap();

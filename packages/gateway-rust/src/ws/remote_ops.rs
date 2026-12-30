@@ -189,6 +189,54 @@ impl WsHub {
         }))
     }
 
+    /// Terminal dispatch uses a paired socket, independent of file or worker sharing.
+    pub(crate) async fn desktop_targets(&self, owner: &str) -> Option<Vec<Value>> {
+        let nodes = self.config.nodes.as_ref()?;
+        let sockets = {
+            let inner = self.inner.lock().ok()?;
+            inner
+                .clients
+                .iter()
+                .filter_map(|(id, client)| {
+                    let (_, identity) = client.node.as_ref()?;
+                    (identity.user_id == owner).then(|| PairedNodeSocket {
+                        user_id: owner.to_owned(),
+                        node_id: identity.node_id.clone(),
+                        client_id: id.clone(),
+                        generation: client.generation,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut targets = Vec::new();
+        for socket in sockets {
+            if self.current_node(&socket.client_id).await != Some(true) {
+                continue;
+            }
+            let granted = matches!(
+                self.capability_target(owner, &socket.node_id, NodeCapability::Terminal).await,
+                Ok(id) if id == socket.client_id
+            );
+            let inner = self.inner.lock().ok()?;
+            if !self.paired_socket_current(&inner, &socket) {
+                continue;
+            }
+            let Some(node) = nodes.paired_node(&socket.node_id, &socket.client_id) else {
+                continue;
+            };
+            let mut value = serde_json::to_value(&node).ok()?;
+            value["nodeId"] = json!(node.id);
+            if let Some(target) = crate::tools::computer_tools::target_from_node(&value) {
+                let mut result = target.to_json();
+                result["platform"] = json!(node.platform);
+                result["terminalGranted"] = json!(granted);
+                targets.push(result);
+            }
+        }
+        targets.sort_by(|a, b| a["nodeId"].as_str().cmp(&b["nodeId"].as_str()));
+        Some(targets)
+    }
+
     /// Presence alone never authorizes a request. Dispatch checks ownership and the agent grant.
     pub(crate) fn has_connected_paired_node(&self, node: &str) -> bool {
         let inner = self.inner.lock().expect("hub state");

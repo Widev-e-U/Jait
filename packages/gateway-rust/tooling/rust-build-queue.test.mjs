@@ -337,6 +337,7 @@ test('focused library tests use independent locks and targets without weakening 
       'jait-gateway-execution': 'execution-tests',
       'jait-gateway-node-command': 'library-tests',
       'jait-gateway-prompts': 'library-tests',
+      'jait-gateway-messenger': 'library-tests',
     }[args[1]];
     assert.equal(run.lock, isolated ? join(dir, scope + '.lock') : mainLock);
     assert.equal(run.busy, 1);
@@ -352,6 +353,9 @@ test('focused library tests use independent locks and targets without weakening 
   const prompts = ['--package', 'jait-gateway-prompts', '--lib'];
   const nodeCommand = ['-p', 'jait-gateway-node-command', '--lib'];
   const shared = invoke(prompts, true);
+  const messenger = ['-p', 'jait-gateway-messenger', '--lib'];
+  assert.equal(shared, invoke(messenger, true));
+  invoke([...messenger, '--workspace'], false);
   assert.notEqual(shared, separate);
   assert.equal(shared, invoke([...nodeCommand, 'node_sign_in'], true));
   invoke([...nodeCommand, '--workspace'], false);

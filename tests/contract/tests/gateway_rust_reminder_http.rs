@@ -68,10 +68,38 @@ async fn scenario(call: Value) {
         let step = active.clone();
         let definition = call.clone();
         let port: ReminderExtraPort = Arc::new(move |method, args| {
+            let request = step.lock().unwrap();
+            let owner_index = match (name.as_str(), method) {
+                ("memory", "list") => Some(0),
+                ("memory", "forget") | ("sessions", "getById") => Some(1),
+                _ => None,
+            };
+            if let Some(index) = owner_index {
+                let owner = request["user"]
+                    .as_str()
+                    .or_else(|| request["cookie"].as_str())
+                    .expect("an owner-scoped port requires an authenticated request");
+                assert_eq!(
+                    args.len(),
+                    index + 1,
+                    "unexpected argument count for {name}.{method}"
+                );
+                assert_eq!(
+                    args[index].as_str(),
+                    Some(owner),
+                    "{name}.{method} must receive the authenticated owner"
+                );
+            }
+            // The reference memory ports use the earlier argument shape.
+            // Session lookup arguments compare in full.
+            let reference_args = match (name.as_str(), owner_index) {
+                ("memory", Some(index)) => &args[..index],
+                _ => args.as_slice(),
+            };
             logs.lock()
                 .unwrap()
-                .push(json!({"service":name,"method":method,"args":args}));
-            let fail = step.lock().unwrap()["portError"] == format!("{name}.{method}");
+                .push(json!({"service":name,"method":method,"args":reference_args}));
+            let fail = request["portError"] == format!("{name}.{method}");
             let result = if fail {
                 Err(format!("fixture {name} failure"))
             } else {

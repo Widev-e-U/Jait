@@ -6,6 +6,7 @@ import {
   getCodeHighlightDelay,
   highlightCodeHtml,
 } from './assistant-markdown'
+import { MessageResponse } from '@/components/ai-elements/message'
 import { formatOpenUIActionMessage } from './openui-block'
 
 describe('AssistantMarkdown', () => {
@@ -150,6 +151,34 @@ describe('AssistantMarkdown', () => {
     expect(html).toContain('aria-label="Download report.pdf"')
     expect(html).not.toContain('aria-label="Download readme.md"')
     expect(html).toContain('L3')
+  })
+
+  it('keeps linked images and consent buttons outside links, including formatted references', () => {
+    const content = [
+      '[**![Diagram][source]**][guide]',
+      '[![Other](https://other.test/chart.png) Read **more**](https://docs.test/details)',
+      '[source]: https://images.test/diagram.png',
+      '[guide]: https://docs.test/guide',
+    ].join('\n\n')
+    const html = renderToStaticMarkup(<AssistantMarkdown content={content} />)
+    expect(html).toContain('images.test')
+    expect(html).toContain('other.test')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('href="https://docs.test/guide"')
+    expect(html).toContain('Open link</a>')
+    expect(html).toContain('Read <strong>more</strong></a>')
+    expect(html).not.toMatch(/<a [^>]+>(?:(?!<\/a>).)*<button/)
+  })
+
+  it('keeps Markdown images disabled on surfaces that suppress media', () => {
+    const content = '[![Photo](https://images.test/card.png)](https://docs.test/guide)'
+    const allowed = renderToStaticMarkup(<MessageResponse>{content}</MessageResponse>)
+    expect(allowed).toContain('aria-label="Expand image Photo"')
+    expect(allowed).toContain('href="https://docs.test/guide"')
+    const blocked = renderToStaticMarkup(<MessageResponse allowImages={false}>{content}</MessageResponse>)
+    expect(blocked).not.toContain('<img')
+    expect(blocked).not.toContain('images.test')
+    expect(blocked).not.toContain('Expand image')
   })
 
   it('highlights completed code without a debounce delay', () => {

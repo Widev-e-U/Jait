@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::execution::process_runner::ProcessCancellation;
 use crate::routes::auth::AuthState;
-use crate::runtime::chat_tools::project_tools;
+use crate::runtime::chat_tools::{ProjectToolOptions, project_tools, project_tools_with_terminals};
 use crate::runtime::chat_turn::TurnProvider;
 use crate::security::consent_executor::{
     ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
@@ -414,6 +414,7 @@ impl DelegationHost for LiveVoiceHost {
                     _ => crate::providers::contracts::RuntimeMode::Supervised,
                 };
                 let runner = crate::runtime::chat_acp::AcpModel {
+                    thread_execution: false,
                     allow_session_approve_all: false,
                     text_only: None,
                     config: launch.config,
@@ -668,8 +669,15 @@ impl ConsentExecutor for LiveVoiceHost {
                     data: None,
                 });
             }
-            let (_tools, executor) =
-                project_tools(&context.user_id, &context.session_id, self.consent.clone())?;
+            let (_tools, executor) = project_tools_with_terminals(
+                &context.user_id,
+                &context.session_id,
+                self.consent.clone(),
+                ProjectToolOptions {
+                    account_tool_db: Some(self.auth.worker()),
+                    ..Default::default()
+                },
+            )?;
             let execution_context = ToolExecutionContext {
                 user_id: context.user_id.clone(),
                 session_id: context.session_id.clone(),

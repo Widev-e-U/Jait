@@ -244,13 +244,10 @@ function Harness() {
               running={params.has('running')}
               isMobile={isMobile}
               repositories={[]}
-              availableSkills={[]}
               threads={sampleThreads}
               onClose={() => setAgentPanelOpen(false)}
               onOpenThread={openThread}
               onRefreshThreads={noop}
-              onOpenSettings={noop}
-              onRefreshSkills={noop}
               onFocusChat={() => {
                 if (isMobile) setAgentPanelOpen(false)
                 promptRef.current?.focus()

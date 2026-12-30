@@ -1,0 +1,3 @@
+- [x] Compare both account responses offline.
+- [x] Protect unread counts and verify isolation and viewing.
+- [x] Review affected evidence, run separate gates and audit the matrix.

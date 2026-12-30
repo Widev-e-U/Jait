@@ -25,3 +25,13 @@ The combined run `781a3af2-06d7-4be4-842a-7474a071d0fd` detected a source change
 Execution `ef41741b-924d-4122-81ca-843bf059a073` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [both router tests](../../../.jait/artifacts/bible-reminders-01a2bd25/deletion/router.log). The enclosing command then failed its broader source comparison because the separate Plan Run worker fixture changed. No binary or contract tests ran in that command. Execution `47e4f85d-0965-4e3f-add2-7302dbc91293` verified both named results and matched all 26 scoped file digests against the live tree, frozen copy and manifest before reuse of the build directory.
 
 Inspections `cf11f621-39be-495d-a863-a95ffb696aae` and `8fa60155-3823-4a20-8d21-29ce27fe3da4` checked the [authenticated requests and assertions](../../../packages/gateway-rust/src/routes/reminders/writes/tests.rs). An ignored delete and a failure after mutation both returned a generic error, preserved ordinary rows and made no call to the injected port. Foreign and missing IDs gave the same response. With the native adapter, the reminder disappeared first. A late memory failure left its content independently readable in storage. The next request removed the memory and the repeated request returned missing. The other owner's reminder remained unchanged.
+
+## Mounted deletion controls
+
+The [serial gateway library run](../../../.jait/artifacts/bible-acp-edit-01a2bd25/mounted-regressions-serial.log) passed all 51 selected tests. Execution `f85204c7-5eb4-494b-bae4-79c72b87269a` confirmed Cargo exit zero and matched all 15 selected inputs before, after, and against the working tree.
+
+Both mounted router controls passed. A matched failure blocked fallback to a colliding memory, and a late memory failure rolled back before a successful retry. Binary and HTTP contract controls have separate evidence.
+
+## Binary and HTTP deletion contracts
+
+The [authenticated deletion case](../../../.jait/artifacts/gateway-rust/matrix-batch-erwipa5s/report.json) observed the original reminder and its colliding memory after a failed delete. Retrying removed the reminder first, then the authorized engine entry, and subsequent reads confirmed the result. Foreign IDs used the same missing response. Execution `77dbfec8-bb88-4f61-b986-d44cd01793ab` on terminal `term-01a2c53b-25cb-7295-acd9-2fa9cda3a695` passed all seven [Rust reminder HTTP contract cases](../../../.jait/artifacts/bible-acp-edit-01a2bd25/owner-profile-corrected-contracts.log) with matching selected inputs.

@@ -1849,6 +1849,7 @@ impl HostState {
             env.extend(self.provider_account_env(provider_id, &provider)?);
         }
         let mut spec = core::providers::to_runner_spec(&session_id, &req, &cwd, &mode, env);
+        spec.thread_execution = params["threadExecution"].as_bool() == Some(true);
         spec.reasoning_effort = params
             .get("reasoningEffort")
             .and_then(Value::as_str)

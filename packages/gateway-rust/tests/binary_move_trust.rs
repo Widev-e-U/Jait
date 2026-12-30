@@ -110,11 +110,15 @@ async fn session_move_trust_and_project_search_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
+            let trust_read = method == M::GET && path.starts_with("/api/trust/levels/");
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
+            if trust_read {
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+            }
             let status = response.status().as_u16();
             let text = response.text().await.unwrap();
             (
@@ -313,6 +317,19 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     assert_eq!(found["projects"], json!([]), "{found}");
 
     // Trust level read and reset.
+    let detail = "/api/trust/levels/file.write";
+    let denied = client.get(url(detail)).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    let denial = denied.json::<Value>().await.unwrap();
+    for field in [
+        "actionType",
+        "approvedCount",
+        "revertedCount",
+        "currentLevel",
+    ] {
+        assert!(denial.get(field).is_none());
+    }
+    assert!(!denial.to_string().contains("file.write"));
     let (status, state) = call(
         M::GET,
         "/api/trust/levels/file.write".into(),
@@ -321,6 +338,7 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{state}");
+    assert_eq!(state["actionType"], "file.write");
     let (status, state) = call(
         M::POST,
         "/api/trust/levels/file.write/reset".into(),
@@ -329,4 +347,11 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        state,
+        json!({"actionType":"file.write","approvedCount":0,"revertedCount":0,"currentLevel":0})
+    );
+    let (status, updated) = call(M::GET, detail.into(), other, None).await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated, state);
 }

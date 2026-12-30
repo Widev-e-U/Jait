@@ -88,6 +88,7 @@ impl PlanWorker {
         let body = json!({"messages":[{"role":"system","content":system},{"role":"user","content":prompt}]});
         let launch = launch.launch;
         let worker = AcpModel {
+            thread_execution: false,
             allow_session_approve_all: false,
             text_only: None,
             config: launch.config,

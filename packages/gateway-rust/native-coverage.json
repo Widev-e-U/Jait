@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 544,
+  "inventory_total": 545,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -4786,8 +4786,8 @@
     },
     {
       "reference": "packages/gateway/src/security/tool-profiles.ts",
-      "reference_sha256": "090e83dc1d45f6a8fbaa9e1424fc848080dfe005f79677062b9ebcc47deeb4bb",
-      "status": "verified",
+      "reference_sha256": "ddb8d6ab48f43c229500fba770e52b11de8f8f75868f9c7077d527f2aea9c682",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/security/tool_profiles.rs",
         "packages/gateway-rust/src/security/tool-profile-assets.json"
@@ -4800,10 +4800,10 @@
       "targets": [
         "gateway_rust_tool_profiles"
       ],
-      "review": "Complete profile data and all four exports, ordered overrides and shared permission identity; actual source comparisons and two caught/restored policy/identity mutations. No duplicate permission-engine credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_tool_profiles passed on serial receipt contract-runs/run-RWG9fD (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: tool-profile-assets.json rewritten from the TS profile lists (settings.get, settings.update, meeting.notes.list/read/update entries added; minimal 42, coding/full 43).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-RWG9fD",
-      "remaining": null
+      "review": "Complete profile data and all four exports, ordered overrides and shared permission identity; actual source comparisons and two caught/restored policy/identity mutations. No duplicate permission-engine credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_tool_profiles passed on serial receipt contract-runs/run-RWG9fD (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: tool-profile-assets.json rewritten from the TS profile lists (settings.get, settings.update, meeting.notes.list/read/update entries added; minimal 42, coding/full 43). | 2026-12-29 offline re-verification: All 9 offline tool-profile contracts passed, including complete ordered Minimal, Coding and Full profiles with the low-risk, no-approval memory.search entry. The 12 recorded inputs matched before and after execution 067cc4cd-a421-4407-9f06-b4c0590a1983.",
+      "reviewed_at": "2026-12-29",
+      "evidence": ".jait/artifacts/gateway-rust/memory-preflight-retry-gVPeYk",
+      "remaining": "The embedded profiles match the generated entries. Recheck the new camera permissions against the native profile comparisons before claiming parity."
     },
     {
       "reference": "packages/gateway/src/security/trust-engine.ts",
@@ -6515,7 +6515,7 @@
       "reference_sha256": "af4e3f4455b8da1ea04d8cf93b346c46973c43df2f2175b3ca9e33c75783867b",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/messenger_history.rs"
+        "packages/gateway-rust/crates/messenger/src/messenger_history.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_messenger_history.rs",
@@ -6534,7 +6534,7 @@
       "reference_sha256": "1a02a0539d0b2177174b98fdbfc33644c9dc6191caf54a7275e209332b7f1d38",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/messenger_matrix_runtime.rs",
+        "packages/gateway-rust/crates/messenger/src/messenger_matrix_runtime.rs",
         "packages/gateway-rust/src/routes/messenger/attachment.rs"
       ],
       "contracts": [],
@@ -7891,7 +7891,7 @@
     {
       "reference": "packages/gateway/src/services/team-handoff-authority.ts",
       "reference_sha256": "b9026a412601427f050e1dd42fb21ade318a892e43b913744cea004f7b90656d",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/team_handoff_authority.rs"
       ],
@@ -7901,10 +7901,13 @@
       "targets": [
         "binary_thread_routes"
       ],
-      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (TeamHandoffAuthority, publicTeamMessage, intersectTeamTools, teamProfileToolScope, readTeamHandoffAuthority, sessionTeamHandoffAuthority) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed. Batch 53 (2026-12-18): stored_team_handoff_authority_fences_thread_settings_and_turn_admission passed on cargo-runs/run-uESbwt against the current snapshot (24 passed/7 failed overall; remaining failures are unrelated surfaces); target and contract credited from that suite; reference_sha256 refreshed and remaining cleared. Fixes in this batch: TS PATCH ignores runtimeMode (native assignment and full-access fence removed) and start/send/steer now refuse a supervised legacy handoff with the TS 403 before the provider tool-limit fence.",
-      "reviewed_at": "2026-12-18",
-      "evidence": [],
-      "remaining": null
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (TeamHandoffAuthority, publicTeamMessage, intersectTeamTools, teamProfileToolScope, readTeamHandoffAuthority, sessionTeamHandoffAuthority) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed. Batch 53 (2026-12-18): stored_team_handoff_authority_fences_thread_settings_and_turn_admission passed on cargo-runs/run-uESbwt against the current snapshot (24 passed/7 failed overall; remaining failures are unrelated surfaces); target and contract credited from that suite; reference_sha256 refreshed and remaining cleared. Fixes in this batch: TS PATCH ignores runtimeMode (native assignment and full-access fence removed) and start/send/steer now refuse a supervised legacy handoff with the TS 403 before the provider tool-limit fence. The 2026-12-30 review verified current supervised admission, creator settings updates and refusal after a workspace moved outside its authorized project. The native grant checks canonical paths within the authorized project. The reference binds the exact assigned directory.",
+      "reviewed_at": "2026-12-30",
+      "evidence": [
+        "e56f57b4-aa63-43a3-95c3-e980b2eb3248 · creator-binding scenarios and recorded nested-directory difference",
+        "cb6eb3e9-972a-4fac-b345-c5e0b72502f8 · passed authenticated stored team and creator binding cases"
+      ],
+      "remaining": "Resolve the creator-bound Thread policy for moves within a canonical project before declaring complete reference parity under the creator binding OpenSpec."
     },
     {
       "reference": "packages/gateway/src/services/thread-defaults.ts",
@@ -8173,7 +8176,7 @@
     },
     {
       "reference": "packages/gateway/src/services/worker-skills.ts",
-      "reference_sha256": "5d020704eedf6ce153a9d68a92ea59cab1cb850b89aa0c5de370750d39411520",
+      "reference_sha256": "34a4d095cde0da4642b78fdfacf896aa11330ed7217c395efb6cd54de5cafea4",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/runtime/skills_mount.rs",
@@ -8187,11 +8190,14 @@
       "targets": [
         "runtime::skills_mount::worker_skill_tests::"
       ],
-      "review": "Checked owned, running thread and profile bindings, root constraints, ignored disabled or untrusted entries, explicit empty pins and selected skills. Only trusted bundled core instructions are loaded eagerly. Other selected skills appear in discovery without reading their content.",
-      "reviewed_at": "2026-12-29",
+      "review": "Checked owned, running thread and profile bindings, root constraints, ignored disabled or untrusted entries, explicit empty pins and selected skills. Only trusted bundled core instructions are loaded eagerly. Other selected skills appear in discovery without reading their content. The 2026-12-30 Decision 6 review matched enabled-registry selection on the reference and native paths. The mounted checks and authenticated legacy-profile fixtures verified active ownership, explicit pins, disabled skills and discovery without eager plugin reads.",
+      "reviewed_at": "2026-12-30",
       "evidence": [
         "cargo-runs/run-ZGzRQH · runtime::skills_mount::worker_skill_tests::",
-        "reference-2.log · services/worker-skills.test.ts (3 tests)"
+        "reference-2.log · services/worker-skills.test.ts (3 tests)",
+        "a5764c50-77b6-4228-8209-7ae2bbaf9bd7 · live worker skill source comparison",
+        "f85204c7-5eb4-494b-bae4-79c72b87269a · mounted worker skill scope and pin tests",
+        "ba89cdd6-595e-4471-863a-3676161e6050 · authenticated legacy profile and live skill settings cases"
       ],
       "remaining": null
     },
@@ -8810,6 +8816,20 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Run tool contract comparisons and exercise both tools with a Microsoft account through the binary."
+    },
+    {
+      "reference": "packages/gateway/src/tools/camera.ts",
+      "reference_sha256": "ab2a64731cc36e482c63eec56981ed60f58d1ef9dabbd13b4db05e27acf6dd84",
+      "status": "unreviewed",
+      "native": [
+        "packages/gateway-rust/src/tools/camera.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Camera operations use a shared worker. The Rust and TypeScript entry points have separate session and cancellation logic.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Compare the camera entry points and consent behavior before claiming parity."
     },
     {
       "reference": "packages/gateway/src/tools/catalog-tools.ts",
@@ -9736,7 +9756,7 @@
     },
     {
       "reference": "packages/gateway/src/tools/memory-tools.ts",
-      "reference_sha256": "1563e569328ce2652c4b5764bd06c5651c2b73b965c448a5494d56f85894ed76",
+      "reference_sha256": "8151ddbf4a9acb9b0f109b3873a728a0323fe62684395e1940fa5c701d2fc6ad",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/memory_tools.rs",
@@ -9750,9 +9770,9 @@
       "targets": [
         "gateway_rust_memory_tools"
       ],
-      "review": "tests/contract/reviews/native-memory-tools.md: actual TypeScript comparisons, metadata/arguments/call ordering, error boundaries and caught/restored mutations. Full frozen validation controls credit; service/transport authorization and production activation remain separate. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_memory_tools passed (code 0, 11/11) on serial receipt contract-runs/run-u44flR (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Native fix in this batch: memory.save source omits id when both sessionId and actionId are empty, matching TS memorySourceForTool (memory_tools.rs save path).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-u44flR",
+      "review": "tests/contract/reviews/native-memory-tools.md: actual TypeScript comparisons, metadata/arguments/call ordering, error boundaries and caught/restored mutations. Full frozen validation controls credit; service/transport authorization and production activation remain separate. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_memory_tools passed (code 0, 11/11) on serial receipt contract-runs/run-u44flR (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Native fix in this batch: memory.save source omits id when both sessionId and actionId are empty, matching TS memorySourceForTool (memory_tools.rs save path). | 2026-12-29 offline re-verification: All 11 offline memory-tool contracts passed, including complete memory.search metadata with low risk and no default approval. The 12 recorded inputs matched before and after execution 067cc4cd-a421-4407-9f06-b4c0590a1983.",
+      "reviewed_at": "2026-12-29",
+      "evidence": ".jait/artifacts/gateway-rust/memory-preflight-retry-gVPeYk",
       "remaining": null
     },
     {
@@ -9950,7 +9970,7 @@
     },
     {
       "reference": "packages/gateway/src/tools/persona-agent-tools.ts",
-      "reference_sha256": "d9db7f1e8f899d44d6121740815bc6d3fcb17f60cda886376a0efc4e5d5d0fbd",
+      "reference_sha256": "afa7c6d0a6f10fa37feb9a874979c4460334ac4b316bdeec76f845a81280d2a1",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/persona_agents.rs",
@@ -9963,10 +9983,12 @@
       "targets": [
         "gateway_rust_persona_tools"
       ],
-      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16). | 2026-12-29 Compared the owner-scoped check history read and service call order against the current inspection tool. Missing profiles, unauthenticated callers and management reads return no history. This tool comparison uses a scripted service port. Database ownership and history bounds have separate gateway tests.",
-      "reviewed_at": "2026-12-29",
+      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16). The 2026-12-30 Decision 6 review verified the current reference and native profile tools with a rebuilt shared schema. The contract compared metadata, settings inheritance, validation, owner scope and service failures.",
+      "reviewed_at": "2026-12-30",
       "evidence": [
-        "contract-runs/run-Xd0DYR · gateway_rust_persona_tools"
+        "contract-runs/run-yDtEhD",
+        "e7f635d7-f0c3-47a8-8df7-78338128000e · rebuilt and verified the shared profile schema",
+        "77dbfec8-bb88-4f61-b986-d44cd01793ab · gateway_rust_persona_tools (12 passed)"
       ],
       "remaining": null
     },
@@ -10418,7 +10440,7 @@
     {
       "reference": "packages/gateway/src/tools/prompts/shared-sections.ts",
       "reference_sha256": "20270560d869ef71e5ff32ff1471d80759c2ca5a914ce0c6bf7269d8ad6a267c",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/crates/prompts/src/lib.rs",
         "packages/gateway-rust/crates/prompts/src/assets.json"
@@ -10442,7 +10464,7 @@
         "contract-runs/run-7pgmXe · gateway_rust_prompts, gateway_rust_terminal_execution",
         "reference-16.log · packages/gateway/src/tools/prompts/shared-sections.test.ts (8 tests)"
       ],
-      "remaining": null
+      "remaining": "The native notification wording intentionally differs. Review the camera guidance and notification text before claiming parity."
     },
     {
       "reference": "packages/gateway/src/tools/prompts/xai-prompt.ts",

@@ -20,4 +20,8 @@ The shared helper still resolves settings for team execution and persona self-ch
 
 ## First frozen gateway checks
 
-Execution `b2d54e5c-19b1-4600-83c7-d19ea733020e` passed both saved-agent dispatch cases and the mobile time zone unit case in [the frozen library batch](../../../.jait/artifacts/bible-zones-01a2bd25/zones1-library.log), confirmed by inspection `8614de56-a807-4f02-a885-1a88328baa94`. The overall batch failed one [outcome comparison](../align-responsibility-outcome-limits/verification.md), and six live email inputs changed during the run. The later suites did not run. Authenticated checks remain open.
+Execution `b2d54e5c-19b1-4600-83c7-d19ea733020e` passed both saved-agent dispatch cases and the mobile time zone unit case in [the frozen library batch](../../../.jait/artifacts/bible-zones-01a2bd25/zones1-library.log), confirmed by inspection `8614de56-a807-4f02-a885-1a88328baa94`. The overall batch failed one [outcome comparison](../align-responsibility-outcome-limits/verification.md), and six live email inputs changed during the run. The later suites did not run in that execution.
+
+## Authenticated private runner
+
+Execution `fa4e7f99-acb3-4c7c-9e98-7528fce5d9d5` on terminal `term-01a2c4fb-691f-72b4-877f-c938a3343cf5` passed the [webhook and private runner case](../../../.jait/artifacts/bible-replay-01a2bd25/resumed-matrix-default.log). Together with the two dispatch timing cases, this covers authorized admission and settlement and denial before private prompt submission when authority or selected evidence changes. The other failures in that batch concern Chat attention and Plan Run profile settings.

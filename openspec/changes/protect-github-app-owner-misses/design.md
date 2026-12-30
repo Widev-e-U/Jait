@@ -1,0 +1,1 @@
+Mark only read misses at the existing agent lookup. Do not query connections or secrets after denial. Preserve authentication, mutation responses and the installation flow. Verify owner reads before setup and after connection, plus cross-owner denials through the isolated binary.

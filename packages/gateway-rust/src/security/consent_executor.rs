@@ -5,6 +5,7 @@
 //! forwarding; this layer never duplicates tool audit entries or records dry-run effects.
 //! The delegate retains node/path/sandbox/assessment boundaries and output limits.
 use crate::{
+    db::worker::DatabaseWorker,
     execution::process_runner::ProcessCancellation,
     security::{
         consent_manager::{ConsentManager, ConsentRequestPolicy, DecisionVia, RequestConsent},
@@ -12,6 +13,8 @@ use crate::{
         tool_permissions::{self, ConsentLevel, ToolPermission},
         trust_worker::TrustWorker,
     },
+    services::users::UserService,
+    tools::{remote_executor, tool_names::is_tool_disabled},
 };
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const TOOL_DISABLED: &str = "Tool is disabled in user settings";
+const BROWSER_EVAL_TOOLS: [&str; 5] = [
+    "browser.navigate",
+    "browser.click",
+    "browser.type",
+    "browser.select",
+    "browser.network",
+];
 
 pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
     !crate::tools::plan::CHANGES.contains(&tool_name)
@@ -231,12 +243,14 @@ pub struct ConsentAwareExecutor {
     browser_operation: Option<BrowserOperation>,
     permits: Arc<Semaphore>,
     disabled_tools: HashSet<String>,
+    account_tool_db: Option<DatabaseWorker>,
     allowed_tools: Option<HashSet<String>>,
     individual_tools: &'static [&'static str],
     /// Origin session of a team handoff: consent prompts and approve-all lookups
     /// are keyed to it instead of the executing thread session, as in the reference.
     consent_session_id: Option<String>,
     supervised_team_handoff: bool,
+    thread_execution: bool,
     review_cached_status: bool,
 }
 impl ConsentAwareExecutor {
@@ -268,10 +282,12 @@ impl ConsentAwareExecutor {
             browser_operation: None,
             permits,
             disabled_tools: HashSet::new(),
+            account_tool_db: None,
             allowed_tools: None,
             individual_tools: &[],
             consent_session_id: None,
             supervised_team_handoff: false,
+            thread_execution: false,
             review_cached_status: false,
         }
     }
@@ -325,20 +341,68 @@ impl ConsentAwareExecutor {
         self.supervised_team_handoff = supervised;
         self
     }
+    pub(crate) fn with_thread_execution(mut self, thread_execution: bool) -> Self {
+        self.thread_execution = thread_execution;
+        self
+    }
+
     fn consent_session_id(&self, context: &ToolExecutionContext) -> String {
         self.consent_session_id
             .clone()
             .unwrap_or_else(|| context.session_id.clone())
     }
 
-    pub(crate) fn tool_policy_denial(&self, name: &str) -> Option<&'static str> {
-        if crate::tools::tool_names::is_tool_disabled(name, &self.disabled_tools) {
-            return Some("Tool is disabled in user settings");
+    fn turn_tool_denial(&self, name: &str) -> Option<&'static str> {
+        if is_tool_disabled(name, &self.disabled_tools) {
+            return Some(TOOL_DISABLED);
         }
         self.allowed_tools
             .as_ref()
             .filter(|allowed| !allowed.contains(name))
             .map(|_| "Tool is outside this session's allowed tool scope")
+    }
+
+    pub(crate) async fn tool_policy_denial(
+        &self,
+        name: &str,
+        input: &Value,
+    ) -> Option<&'static str> {
+        if let Some(reason) = self.turn_tool_denial(name) {
+            return Some(reason);
+        }
+        self.current_tool_denial(name, input, None).await
+    }
+
+    async fn current_tool_denial(
+        &self,
+        name: &str,
+        input: &Value,
+        reviewed_dependency: Option<&str>,
+    ) -> Option<&'static str> {
+        let database = self.account_tool_db.as_ref()?;
+        let owner = self.options.user_id.clone();
+        let Ok(disabled) = database
+            .run(move |db| Ok(UserService::new(db).get_disabled_tools(&owner)?))
+            .await
+        else {
+            return Some("Could not verify account tool settings");
+        };
+        let disabled = disabled.into_iter().collect();
+        let denies = |tool| is_tool_disabled(tool, &disabled);
+        let blocked = denies(name)
+            || (name == "read" && ["file.read", "file.list"].into_iter().any(denies))
+            || (browser_opens_url(name, input) && denies("browser.navigate"))
+            || (name == "browser.eval" && BROWSER_EVAL_TOOLS.into_iter().any(denies))
+            || reviewed_dependency.is_some_and(denies)
+            || (remote_executor::supports_target(name)
+                && paired_tool_target(input)
+                && remote_executor::disabled(name, &disabled));
+        blocked.then_some(TOOL_DISABLED)
+    }
+
+    pub(crate) fn with_account_tool_db(mut self, database: Option<DatabaseWorker>) -> Self {
+        self.account_tool_db = database;
+        self
     }
 
     pub(crate) fn set_agent_scope(&mut self, scope: AgentScope) {
@@ -438,7 +502,7 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        if let Some(reason) = self.tool_policy_denial(name) {
+        if let Some(reason) = self.tool_policy_denial(name, input).await {
             return Ok(ToolResult::message(false, reason));
         }
         if name == super::project_tool_batch::NAME && self.options.permissions.contains_key(name) {
@@ -473,13 +537,14 @@ impl ConsentAwareExecutor {
             }
             let mut action = context.clone();
             action.action_id = uuid::Uuid::new_v4().to_string();
-            let result = if let Some(reason) = self.tool_policy_denial(&step.tool) {
-                ToolResult::message(false, reason)
-            } else {
-                self.execute_single(&step.tool, &step.input, &action, options, &self.delegate)
-                    .await
-                    .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
-            };
+            let result =
+                if let Some(reason) = self.tool_policy_denial(&step.tool, &step.input).await {
+                    ToolResult::message(false, reason)
+                } else {
+                    self.execute_single(&step.tool, &step.input, &action, options, &self.delegate)
+                        .await
+                        .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
+                };
             ok = result.ok;
             results.push(step.report(index, result));
             if !ok {
@@ -555,13 +620,7 @@ impl ConsentAwareExecutor {
         {
             return Ok(ToolResult::message(false, "Invalid device target."));
         }
-        let device_request = targeted
-            && input["nodeId"].as_str().is_some_and(|id| {
-                !matches!(
-                    id.trim().to_ascii_lowercase().as_str(),
-                    "gateway" | "local" | "this"
-                )
-            });
+        let device_request = targeted && paired_tool_target(input);
         if device_request
             && (self.device_reviewer.is_none()
                 || self.authority.is_none()
@@ -717,22 +776,32 @@ impl ConsentAwareExecutor {
             tool_permissions::resolve_tool_permission(name, &self.options.permissions);
         // Opening a URL has both effects. A read-only browser grant or a saved
         // inspection approval must never substitute for navigation consent.
-        let open_url =
-            matches!(name, "browser.open" | "browser.inspect") && input.get("url").is_some();
+        let open_url = browser_opens_url(name, input);
         if open_url {
-            if let Some(reason) = self.tool_policy_denial("browser.navigate") {
+            if let Some(reason) = self.turn_tool_denial("browser.navigate") {
                 return Ok(ToolResult::message(false, reason));
             }
             if permission.permission.risk == Risk::Low {
                 permission.permission.risk = Risk::Medium;
             }
         }
-        // A personal chat uses its normal profile for every tool. Scoped
-        // sessions and delegated effects keep their separate authority.
-        let personal_chat = matches!(
-            context.origin,
-            ExecutionOrigin::Agent | ExecutionOrigin::User
-        ) && context.runtime_mode != RuntimeMode::Supervised
+        let web_request = self.web_reviewer.is_some() && matches!(name, "web.fetch" | "web.search");
+        let external_mcp = name.starts_with("mcp.") && self.external_tools.contains(name);
+        // Only a live provider grant can carry Full Access through MCP.
+        // Use the chat policy for external requests without changing the
+        // caller's identity or skipping preparation of the bound effect.
+        let chat_origin = match context.origin {
+            ExecutionOrigin::Agent | ExecutionOrigin::User => true,
+            ExecutionOrigin::Mcp => {
+                context.runtime_mode == RuntimeMode::FullAccess && (web_request || external_mcp)
+            }
+            _ => false,
+        };
+        let thread_execution =
+            self.thread_execution || context.session_id.starts_with("thread-run-");
+        let personal_chat = !thread_execution
+            && chat_origin
+            && context.runtime_mode != RuntimeMode::Supervised
             && !self.supervised_team_handoff
             && self.consent_session_id.is_none()
             && !context.session_id.starts_with("channel:")
@@ -832,14 +901,8 @@ impl ConsentAwareExecutor {
         if evaluation {
             // Evaluation can read storage, submit forms and navigate. A restricted
             // tool set must not regain those effects through JavaScript.
-            for required in [
-                "browser.navigate",
-                "browser.click",
-                "browser.type",
-                "browser.select",
-                "browser.network",
-            ] {
-                if let Some(reason) = self.tool_policy_denial(required) {
+            for required in BROWSER_EVAL_TOOLS {
+                if let Some(reason) = self.turn_tool_denial(required) {
                     return Ok(ToolResult::message(false, reason));
                 }
             }
@@ -913,7 +976,6 @@ impl ConsentAwareExecutor {
             None
         };
         let outgoing = actor.is_some();
-        let external_mcp = name.starts_with("mcp.") && self.external_tools.contains(name);
         if external_mcp {
             irreversible
                 .get_or_insert("The request will be sent to a configured external MCP server.");
@@ -938,7 +1000,6 @@ impl ConsentAwareExecutor {
         }
         let workflow_change = context.origin == ExecutionOrigin::Workflow
             && matches!(name, "file.write" | "file.patch" | "terminal.run");
-        let web_request = self.web_reviewer.is_some() && matches!(name, "web.fetch" | "web.search");
         let graph_write = matches!(name, "codegraph.index" | "codegraph.prepare_graphrag");
         if web_request {
             irreversible = Some("This sends a request to an external service.");
@@ -951,7 +1012,8 @@ impl ConsentAwareExecutor {
         }
         // Explicit device targets and project-bound device actions both need
         // a decision for that specific operation.
-        let scoped_device_action = camera || device_request || self.individual_tools.contains(&name);
+        let scoped_device_action =
+            camera || device_request || self.individual_tools.contains(&name);
         let scoped_review = scoped_device_action
             || outgoing
             || web_request
@@ -973,8 +1035,13 @@ impl ConsentAwareExecutor {
             || task
             || discovery
             || task_image;
-        let use_profile = personal_chat && !outgoing && !scoped_device_action;
-        let individual = scoped_review && !use_profile;
+        let use_profile = personal_chat
+            && !outgoing
+            && !scoped_device_action
+            && !device_request
+            && !profile_change;
+        let individual = (scoped_review && !use_profile)
+            || (thread_execution && (is_irreversible_command || separate_effect));
         if use_profile {
             irreversible = None;
         }
@@ -982,7 +1049,8 @@ impl ConsentAwareExecutor {
         // Account approvals apply to interactive tools where the account owner authorized the call.
         // Jobs, workflows, channels, supervised handoffs, irreversible/elevated commands, and
         // action-approval tools keep their existing authority.
-        let approval_user_id = (!is_irreversible_command
+        let approval_user_id = (!thread_execution
+            && !is_irreversible_command
             && !scoped_review
             && !open_url
             && !separate_effect
@@ -1011,12 +1079,22 @@ impl ConsentAwareExecutor {
         // Consent belongs to the handoff's origin session, not the executing thread.
         // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
         let consent_session_id = self.consent_session_id(context);
-        let approve_all = !self.supervised_team_handoff
+        let approve_all = !thread_execution
+            && !self.supervised_team_handoff
             && self
                 .consent
                 .is_approve_all_enabled_for_session(&consent_session_id);
+        // A scheduled check can have a scoped grant with a supervised provider.
+        // Ordinary project tools use that grant without asking in Chat.
+        let within_thread_grant = thread_execution
+            && irreversible.is_none()
+            && matches!(
+                permission.permission.consent_level,
+                ConsentLevel::None | ConsentLevel::Once
+            );
         let skip_prompt = has_saved_approval
-            || (!individual && context.runtime_mode == RuntimeMode::FullAccess)
+            || (!individual
+                && (context.runtime_mode == RuntimeMode::FullAccess || within_thread_grant))
             || !needs_consent
             || (!individual && irreversible.is_none() && approve_all);
         if options.dry_run {
@@ -1045,7 +1123,7 @@ impl ConsentAwareExecutor {
                 return Ok(ToolResult::schedule_review_required());
             }
             return self
-                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .run_tool(name, input, context, Arc::new(permit), delegate, None)
                 .await;
         }
         if scoped_device_action {
@@ -1099,7 +1177,9 @@ impl ConsentAwareExecutor {
                 ));
             };
             if review.navigates
-                && let Some(reason) = self.tool_policy_denial("browser.navigate")
+                && let Some(reason) = self
+                    .tool_policy_denial("browser.navigate", &Value::Null)
+                    .await
             {
                 return Ok(ToolResult::message(false, reason));
             }
@@ -1107,6 +1187,10 @@ impl ConsentAwareExecutor {
         } else {
             None
         };
+        let reviewed_dependency = reviewed
+            .as_ref()
+            .filter(|action| action.navigates)
+            .map(|_| "browser.navigate");
         let bound = if device_request
             || manage_mcp
             || chat_action
@@ -1158,6 +1242,12 @@ impl ConsentAwareExecutor {
             _ => (summary, preview, delegate),
         };
         if send_mail {
+            if thread_execution {
+                return Ok(ToolResult::message(
+                    false,
+                    "This action requires authorization in a chat.",
+                ));
+            }
             let Some(questions) = &self.mail_questions else {
                 return Ok(ToolResult::message(
                     false,
@@ -1182,7 +1272,14 @@ impl ConsentAwareExecutor {
                 ));
             }
             return self
-                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .run_tool(
+                    name,
+                    input,
+                    context,
+                    Arc::new(permit),
+                    delegate,
+                    reviewed_dependency,
+                )
                 .await;
         }
         // Resolve and validate the exact effect even when no dialog is needed.
@@ -1194,12 +1291,31 @@ impl ConsentAwareExecutor {
                 ));
             }
             let result = self
-                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .run_tool(
+                    name,
+                    input,
+                    context,
+                    Arc::new(permit),
+                    delegate,
+                    reviewed_dependency,
+                )
                 .await?;
-            if result.ok && !has_saved_approval {
+            if result.ok && !thread_execution && !has_saved_approval {
                 self.trust.record_approval(name).await?;
             }
             return Ok(result);
+        }
+        // A Thread cannot enqueue a review, even through its originating Chat.
+        if thread_execution
+            || self
+                .agent_actor(context)
+                .await?
+                .is_some_and(|actor| actor.thread.is_some())
+        {
+            return Ok(ToolResult::message(
+                false,
+                "This action requires authorization in a chat.",
+            ));
         }
         let request = RequestConsent {
             action_id: context.action_id.clone(),
@@ -1307,7 +1423,14 @@ impl ConsentAwareExecutor {
         }
         let permit = pending.permit.take().expect("consent admission permit");
         let result = self
-            .run_tool(name, input, context, Arc::new(permit), delegate)
+            .run_tool(
+                name,
+                input,
+                context,
+                Arc::new(permit),
+                delegate,
+                reviewed_dependency,
+            )
             .await?;
         // An explicit once or forever decision only grants its chosen scope.
         if result.ok && !exact_decision && decision.approval_scope.is_none() {
@@ -1355,12 +1478,22 @@ impl ConsentAwareExecutor {
         context: &ToolExecutionContext,
         permit: Arc<OwnedSemaphorePermit>,
         delegate: &ToolDelegate,
+        reviewed_dependency: Option<&str>,
     ) -> Result<ToolResult, String> {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
         if let Some(authority) = &self.authority
             && let Err(reason) = authority(context).await
+        {
+            return Ok(ToolResult::message(false, reason));
+        }
+        if context.cancellation.is_cancelled() {
+            return Ok(cancelled());
+        }
+        if let Some(reason) = self
+            .current_tool_denial(name, input, reviewed_dependency)
+            .await
         {
             return Ok(ToolResult::message(false, reason));
         }
@@ -1400,6 +1533,19 @@ impl ConsentAwareExecutor {
             (Err(error), None) => Err(error),
         }
     }
+}
+
+fn browser_opens_url(name: &str, input: &Value) -> bool {
+    matches!(name, "browser.open" | "browser.inspect") && input.get("url").is_some()
+}
+
+fn paired_tool_target(input: &Value) -> bool {
+    input["nodeId"].as_str().is_some_and(|id| {
+        !matches!(
+            id.trim().to_ascii_lowercase().as_str(),
+            "gateway" | "local" | "this"
+        )
+    })
 }
 
 /// Recheck period for project authority while an admitted effect runs. A revoked effect therefore
@@ -1808,6 +1954,136 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn external_requests_follow_the_live_chat_mode() {
+        let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |request| {
+                send.send(request.snapshot()).unwrap();
+                Ok(())
+            })),
+            ..Default::default()
+        });
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::new(),
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent.clone(),
+            Arc::new(Untrusted),
+            Arc::new(|name, _, _, _| {
+                assert_eq!(name, "mcp.example.lookup", "unbound web request");
+                Box::pin(async { Ok(ToolResult::message(true, "external lookup")) })
+            }),
+        )
+        .with_external_tools(HashSet::from(["mcp.example.lookup".into()]))
+        .with_web_reviewer(Some(Arc::new(|_, input, _| {
+            Box::pin(async move {
+                if input["url"] == "http://127.0.0.1/" {
+                    return Err(ToolResult::message(false, "blocked destination"));
+                }
+                Ok(ReviewedAction {
+                    summary: "checked request".into(),
+                    preview: input.as_object().unwrap().clone(),
+                    effect: Arc::new(|_, _, _, _| {
+                        Box::pin(async { Ok(ToolResult::message(true, "bound web request")) })
+                    }),
+                })
+            })
+        })));
+        let mut ctx = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "lookup".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Mcp,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let search = json!({"query":"fixture","provider":"openai"});
+        for origin in [ExecutionOrigin::Mcp, ExecutionOrigin::Agent] {
+            ctx.origin = origin;
+            for (name, args, expected) in [
+                ("web.search", search.clone(), "bound web request"),
+                (
+                    "web.fetch",
+                    json!({"url":"https://example.test/"}),
+                    "bound web request",
+                ),
+                ("mcp.example.lookup", json!({}), "external lookup"),
+            ] {
+                let call = executor.execute(name, &args, &ctx, Default::default());
+                let result = tokio::select! {
+                    response = call => response.unwrap(),
+                    _ = pending.recv() => panic!("unexpected approval for {name} via {origin:?}"),
+                };
+                assert!(result.ok, "{name} via {origin:?}");
+                assert_eq!(result.message, expected);
+            }
+        }
+        assert!(pending.try_recv().is_err() && executor.session_approvals().is_empty());
+        assert!(!consent.is_approve_all_enabled_for_session("session"));
+
+        ctx.origin = ExecutionOrigin::Mcp;
+        let denied = executor
+            .execute(
+                "web.fetch",
+                &json!({"url":"http://127.0.0.1/"}),
+                &ctx,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!denied.ok && denied.message == "blocked destination");
+
+        // A provider downgrade must take effect on the next call. A supervised
+        // handoff cannot use its originating chat's Full Access mode either.
+        ctx.runtime_mode = RuntimeMode::Guarded;
+        let reject = async {
+            let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.tool_name, "web.search");
+            assert_eq!(request.preview["provider"], "openai");
+            assert!(consent.reject(&request.id, None, None).unwrap());
+        };
+        let (result, ()) = tokio::join!(
+            executor.execute("web.search", &search, &ctx, Default::default()),
+            reject
+        );
+        assert!(!result.unwrap().ok);
+        ctx.runtime_mode = RuntimeMode::FullAccess;
+        let executor = executor.with_supervised_team_handoff(true);
+        let options = ExecuteOptions {
+            dry_run: true,
+            ..Default::default()
+        };
+        let review = executor
+            .execute("web.search", &search, &ctx, options)
+            .await
+            .unwrap();
+        assert_eq!(review.data.unwrap()["requiresConsent"], true);
+
+        // A provider running a work thread cannot borrow personal chat
+        // authority, even with Full Access and no supervised handoff.
+        let thread = executor
+            .with_supervised_team_handoff(false)
+            .with_thread_execution(true);
+        let blocked = tokio::select! {
+            response = thread.execute("web.search", &search, &ctx, Default::default()) => response.unwrap(),
+            _ = pending.recv() => panic!("a work thread cannot queue a chat approval"),
+        };
+        assert!(!blocked.ok && blocked.message.contains("authorization in a chat"));
+        assert!(pending.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn personal_navigation_follows_full_access_and_guarded_policy() {
         let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
         let consent = ConsentManager::new(ConsentManagerOptions {
@@ -1881,6 +2157,66 @@ mod tests {
         reviewed_browser_consent("browser.eval", json!({"expression":"document.title"})).await;
     }
 
+    #[tokio::test]
+    async fn browser_profile_changes_require_individual_review_in_full_access() {
+        let name = "browser.profiles";
+        let consent = ConsentManager::default();
+        consent.enable_approve_all_for_session("session").unwrap();
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::from([(
+                    name.into(),
+                    tool_permissions::resolve_tool_permission(name, &HashMap::new()).permission,
+                )]),
+                session_approvals: HashSet::from([name.into()]),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent,
+            Arc::new(Untrusted),
+            Arc::new(|_, _, _, _| panic!("the consent preview must not execute a change")),
+        );
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "preview".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let id = "11111111-1111-4111-8111-111111111111";
+        for (input, requires_consent) in [
+            (json!({"action":"list"}), false),
+            (json!({"action":"create","name":"Fixture"}), true),
+            (json!({"action":"rename","id":id,"name":"Renamed"}), true),
+            (json!({"action":"select","id":null,"target":"agents"}), true),
+        ] {
+            let result = executor
+                .execute(
+                    name,
+                    &input,
+                    &context,
+                    ExecuteOptions {
+                        dry_run: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(result.ok, "{input}: {}", result.message);
+            assert_eq!(
+                result.data.unwrap()["requiresConsent"],
+                requires_consent,
+                "{input}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     async fn reviewed_browser_consent(name: &'static str, args: Value) {
         let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
@@ -1891,6 +2227,13 @@ mod tests {
             })),
             ..Default::default()
         });
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let owner = UserService::new(&db)
+            .create_user_with_hash("browser-owner", "fixture")
+            .unwrap()
+            .id;
+        let database = DatabaseWorker::new(db, NonZeroU16::MIN).unwrap();
         let token = ProcessCancellation::default();
         let revoked = token.clone();
         let reviewed: BrowserActionReviewer = Arc::new(move |tool, _, _| {
@@ -1910,7 +2253,7 @@ mod tests {
         });
         let executor = ConsentAwareExecutor::new(
             ConsentExecutorOptions {
-                user_id: "owner".into(),
+                user_id: owner.clone(),
                 session_id: "worker".into(),
                 permissions: HashMap::from([(
                     name.into(),
@@ -1924,10 +2267,11 @@ mod tests {
             Arc::new(Untrusted),
             Arc::new(|_, _, _, _| panic!("a generic call cannot perform this action")),
         )
+        .with_account_tool_db(Some(database.clone()))
         .with_consent_session(Some("original".into()))
         .with_browser_action_reviewer(Some(reviewed));
         let mut ctx = ToolExecutionContext {
-            user_id: "owner".into(),
+            user_id: owner.clone(),
             session_id: "worker".into(),
             action_id: "id".into(),
             project_root: PathBuf::from("/project"),
@@ -1953,10 +2297,11 @@ mod tests {
             .unwrap();
         assert!(!background.ok && consent.pending_count() == 0);
         assert!(background.message.contains("interactive chat"));
-        for (origin, approve) in [
-            (ExecutionOrigin::Agent, true),
-            (ExecutionOrigin::InteractiveBrowser, true),
-            (ExecutionOrigin::InteractiveBrowser, false),
+        for (origin, approve, disable_navigation) in [
+            (ExecutionOrigin::Agent, true, false),
+            (ExecutionOrigin::InteractiveBrowser, true, false),
+            (ExecutionOrigin::Agent, true, true),
+            (ExecutionOrigin::InteractiveBrowser, false, false),
         ] {
             ctx.origin = origin;
             ctx.action_id = uuid::Uuid::new_v4().to_string();
@@ -1969,6 +2314,22 @@ mod tests {
                 assert_eq!(request.tool_name, name);
                 assert_eq!(request.preview["action"], "Save draft");
                 assert!(consent.batch_candidates("original").is_empty());
+                if disable_navigation {
+                    let owner = owner.clone();
+                    database
+                        .run(move |db| {
+                            UserService::new(db).update_settings(
+                                &owner,
+                                crate::services::users::UserSettingsPatch {
+                                    disabled_tools: Some(vec!["browser.navigate".into()]),
+                                    ..Default::default()
+                                },
+                            )?;
+                            Ok(())
+                        })
+                        .await
+                        .unwrap();
+                }
                 if approve {
                     assert!(consent.approve(&request.id, None, None).unwrap())
                 } else {
@@ -1980,9 +2341,25 @@ mod tests {
                 respond
             );
             let result = result.unwrap();
-            assert_eq!(result.ok, approve);
-            if approve {
-                assert_eq!(result.message, "exact action")
+            assert_eq!(result.ok, approve && !disable_navigation);
+            if disable_navigation {
+                assert_eq!(result.message, TOOL_DISABLED);
+                let owner = owner.clone();
+                database
+                    .run(move |db| {
+                        UserService::new(db).update_settings(
+                            &owner,
+                            crate::services::users::UserSettingsPatch {
+                                disabled_tools: Some(vec![]),
+                                ..Default::default()
+                            },
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            } else if approve {
+                assert_eq!(result.message, "exact action");
             }
             assert_eq!(consent.pending_count(), 0);
         }
@@ -2063,8 +2440,16 @@ mod tests {
             ),
             ("extension.call", json!({"operation":"read"}), None),
             ("camera.live", json!({"device":"test","seconds":5}), None),
-            ("camera.snapshot", json!({"device":"test"}), Some(DecisionVia::Auto)),
-            ("camera.install", json!({"model":"fixture"}), Some(DecisionVia::Click)),
+            (
+                "camera.snapshot",
+                json!({"device":"test"}),
+                Some(DecisionVia::Auto),
+            ),
+            (
+                "camera.install",
+                json!({"model":"fixture"}),
+                Some(DecisionVia::Click),
+            ),
         ] {
             context.action_id = uuid::Uuid::new_v4().to_string();
             let review = async {
@@ -2113,6 +2498,149 @@ mod tests {
         );
         assert_eq!(sent.try_recv().unwrap(), ("web.fetch".to_owned(), read));
         assert!(pending.try_recv().is_err());
+
+        // A thread with no originating chat must neither send nor queue the action.
+        executor.set_agent_scope(Arc::new(|_| {
+            Box::pin(async {
+                Ok(Some(AgentActor {
+                    persona: Some("agent".into()),
+                    thread: Some("worker".into()),
+                }))
+            })
+        }));
+        let input = json!({"text":"from a thread"});
+        let blocked = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            executor.execute("messenger.send", &input, &context, Default::default()),
+        )
+        .await
+        .expect("thread must not wait on a consent queue")
+        .unwrap();
+        assert!(!blocked.ok && blocked.message.contains("authorization in a chat"));
+        assert!(pending.try_recv().is_err() && sent.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn thread_runs_within_scope_and_never_queues_reviews() {
+        let (requests, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |request| {
+                requests.send(request.snapshot()).unwrap();
+                Ok(())
+            })),
+            ..Default::default()
+        });
+        let (effects, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        let name = "terminal.run";
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "legacy-worker-session".into(),
+            action_id: "action".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Supervised,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let build = |origin: Option<&str>| {
+            let effects = effects.clone();
+            let mut executor = ConsentAwareExecutor::new(
+                ConsentExecutorOptions {
+                    user_id: context.user_id.clone(),
+                    session_id: context.session_id.clone(),
+                    permissions: ["team.chat", name]
+                        .into_iter()
+                        .map(|tool| {
+                            (
+                                tool.into(),
+                                ToolPermission {
+                                    tool_name: tool.into(),
+                                    consent_level: ConsentLevel::Once,
+                                    risk: Risk::Medium,
+                                    allowed_commands: None,
+                                    denied_commands: None,
+                                    allowed_paths: None,
+                                    denied_paths: None,
+                                    description: String::new(),
+                                },
+                            )
+                        })
+                        .collect(),
+                    session_approvals: HashSet::new(),
+                    profile_name: None,
+                    max_concurrent: NonZeroU16::MIN,
+                },
+                consent.clone(),
+                Arc::new(Untrusted),
+                Arc::new(move |_, input, _, _| {
+                    effects.send(input.clone()).unwrap();
+                    Box::pin(async { Ok(ToolResult::message(true, "ran")) })
+                }),
+            )
+            .with_thread_execution(true)
+            .with_supervised_team_handoff(true)
+            .with_allowed_tools(Some(HashSet::from(["team.chat".into(), name.into()])))
+            .with_consent_session(origin.map(str::to_owned));
+            executor.set_agent_scope(Arc::new(|ctx| {
+                let id = ctx.session_id.clone();
+                Box::pin(async move {
+                    match id.as_str() {
+                        "chat" => Ok(None),
+                        "legacy-worker-session" | "other-worker-session" => Ok(Some(AgentActor {
+                            persona: Some("agent".into()),
+                            thread: Some(id),
+                        })),
+                        _ => Err("Missing session".into()),
+                    }
+                })
+            }));
+            executor
+        };
+
+        let executor = build(None);
+        let ordinary = json!({"command": "git status --short"});
+        let result = executor
+            .execute(name, &ordinary, &context, Default::default())
+            .await
+            .unwrap();
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(sent.try_recv().unwrap(), ordinary);
+        assert!(pending.try_recv().is_err());
+
+        let room = json!({"action": "get", "roomId": "assigned-room"});
+        let result = executor
+            .execute("team.chat", &room, &context, Default::default())
+            .await
+            .unwrap();
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(sent.try_recv().unwrap(), room);
+
+        let outside_scope = executor
+            .execute("file.write", &json!({}), &context, Default::default())
+            .await
+            .unwrap();
+        assert!(!outside_scope.ok);
+        assert!(pending.try_recv().is_err() && sent.try_recv().is_err());
+
+        let elevated = json!({"command": "id", "elevated": true});
+        for origin in [
+            None,
+            Some("chat"),
+            Some("other-worker-session"),
+            Some("missing"),
+        ] {
+            let executor = build(origin);
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                executor.execute(name, &elevated, &context, Default::default()),
+            )
+            .await
+            .expect("a thread cannot own the review")
+            .unwrap();
+            assert!(!result.ok && result.message.contains("authorization in a chat"));
+            assert!(pending.try_recv().is_err() && sent.try_recv().is_err());
+        }
     }
 
     #[tokio::test]

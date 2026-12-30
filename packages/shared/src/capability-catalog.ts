@@ -78,8 +78,8 @@ export const JAIT_PAGES = {
   },
   agents: {
     title: "Agents", path: "/agents",
-    description: "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, repositories, skills, and tool preferences. These are saved agents from the Agents page, distinct from temporary execution workers.",
-    examples: ["Set up a Scrum team", "Create an agent", "Give the developer a manager", "Pause an agent", "Assign skills to my team"],
+    description: "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, and repositories. Saved agents inherit enabled Jait skills and tools. These are saved agents from the Agents page, distinct from temporary execution workers.",
+    examples: ["Set up a Scrum team", "Create an agent", "Give the developer a manager", "Pause an agent", "Change an agent’s role"],
     features: [{ id: "profiles", examples: ["Set up a Scrum team", "Create an agent", "Ein Team erstellen", "Einen Agenten anlegen"], description: "List, inspect, create, update, pause, and delete persistent agent profiles and configure reporting relationships.", toolRefs: ["agent.profiles.inspect", "agent.profiles"] },
       { id: "work", description: "Run work using a saved personaAgentId; use cron tools for executable schedules. Profile schedules and tasks describe preferences; saving a profile alone does not launch work.", toolRefs: ["thread.control", "cron.add", "cron.update"] }],
     toolPrefixes: ["agent.profiles"],

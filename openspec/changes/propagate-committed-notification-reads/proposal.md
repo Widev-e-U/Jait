@@ -9,3 +9,5 @@ Hand each successful read to the existing owner delivery path from the job that 
 ## Impact
 
 This covers the Rust WebSocket and mobile read handlers. Dismissing an alert never answers a question or approves work. No new storage, credentials, retry queue or contact channel is required.
+
+Verify client attention using an interactive Chat approval and a Thread question. Both exercise the owner receipt across connected apps and on reconnect.

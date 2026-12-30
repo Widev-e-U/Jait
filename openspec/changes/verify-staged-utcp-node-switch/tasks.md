@@ -1,0 +1,3 @@
+- [x] Review the TypeScript entry guard offline.
+- [x] Test remote node changes under the document lock and retain the local control.
+- [x] Verify public denial in isolation, record separate migration checks and audit the matrix.

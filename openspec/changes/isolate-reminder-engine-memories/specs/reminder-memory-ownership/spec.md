@@ -45,3 +45,8 @@ When a reminder deletion misses, the native adapter SHALL delete only one curren
 
 - **WHEN** the database rejects deletion or expiry cleanup
 - **THEN** report the existing service failure without exposing private data or claiming successful removal
+
+#### Scenario: An injected memory port receives a request
+
+- **WHEN** an authenticated list, export or deletion uses an injected memory service
+- **THEN** pass the authenticated account to that service with the existing lookup arguments

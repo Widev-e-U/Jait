@@ -1,14 +1,17 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { Minus, Plus, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type PointerEvent, type ReactNode } from 'react'
+import { Maximize2, Minus, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { cn } from '@/lib/utils'
 
 type Point = { x: number; y: number }
 type View = Point & { scale: number }
 const initialView: View = { scale: 1, x: 0, y: 0 }
+const viewerImageClass = 'pointer-events-none max-h-full max-w-full shrink-0 object-contain'
+type ViewerImage = { src: string; alt: string; preview?: HTMLImageElement }
 
 /** Shared expanded image view. Scale is relative to the image fitted to the viewport. */
-export function ZoomableImage({ src, alt, toolbarEnd }: { src: string; alt: string; toolbarEnd?: ReactNode }) {
+export function ZoomableImage({ src, alt, preview, toolbarEnd }: ViewerImage & { toolbarEnd?: ReactNode }) {
   const viewport = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const current = useRef<View>(initialView)
@@ -16,6 +19,32 @@ export function ZoomableImage({ src, alt, toolbarEnd }: { src: string; alt: stri
   const pointers = useRef(new Map<number, Point>())
   const [view, setView] = useState(initialView)
   const [dragging, setDragging] = useState(false)
+
+  // A second <img> can contact a remote host again, even for an identical URL.
+  // Move the loaded preview for the lifetime of the dialog, reserving its space.
+  useLayoutEffect(() => {
+    if (!preview) return
+    const placeholder = document.createElement('span')
+    placeholder.className = 'block'
+    placeholder.style.width = `${preview.offsetWidth}px`
+    placeholder.style.height = `${preview.offsetHeight}px`
+    const originalClass = preview.className
+    const originalTransform = preview.style.transform
+    preview.replaceWith(placeholder)
+    preview.className = viewerImageClass
+    viewport.current!.append(preview)
+    image.current = preview
+    return () => {
+      preview.className = originalClass
+      preview.style.transform = originalTransform
+      placeholder.replaceWith(preview)
+      image.current = null
+    }
+  }, [preview])
+
+  useLayoutEffect(() => {
+    if (image.current) image.current.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
+  }, [preview, view])
 
   function update(next: View) {
     const area = viewport.current
@@ -100,15 +129,15 @@ export function ZoomableImage({ src, alt, toolbarEnd }: { src: string; alt: stri
   }
 
   return <>
-    <div className="flex shrink-0 items-center gap-1">
-      <Button type="button" variant="outline" size="icon" className="size-9" aria-label="Zoom out" disabled={view.scale <= 1} onClick={() => zoom(1 / 1.5)}>
+    <div className="flex shrink-0 flex-wrap items-center gap-1">
+      <Button type="button" variant="outline" size="icon" aria-label="Zoom out" disabled={view.scale <= 1} onClick={() => zoom(1 / 1.5)}>
         <Minus aria-hidden="true" />
       </Button>
       <output className="min-w-10 text-center text-xs tabular-nums" aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
-      <Button type="button" variant="outline" size="icon" className="size-9" aria-label="Zoom in" disabled={view.scale >= 16} onClick={() => zoom(1.5)}>
+      <Button type="button" variant="outline" size="icon" aria-label="Zoom in" disabled={view.scale >= 16} onClick={() => zoom(1.5)}>
         <Plus aria-hidden="true" />
       </Button>
-      <Button type="button" variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => update(initialView)}>
+      <Button type="button" variant="outline" size="sm" className="h-11 max-w-full whitespace-normal px-2 text-xs [@media(pointer:fine)]:h-9" onClick={() => update(initialView)}>
         Reset zoom
       </Button>
       {toolbarEnd}
@@ -127,23 +156,67 @@ export function ZoomableImage({ src, alt, toolbarEnd }: { src: string; alt: stri
         else return
         event.preventDefault()
       }}>
-      <img ref={image} src={src} alt={alt} referrerPolicy="no-referrer" draggable={false} onLoad={() => update(initialView)}
-        className="pointer-events-none max-h-full max-w-full shrink-0 object-contain"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
+      {!preview && <img ref={image} src={src} alt={alt} referrerPolicy="no-referrer" draggable={false}
+        onLoad={() => update(initialView)} className={viewerImageClass} />}
     </div>
   </>
 }
 
-export function ImageViewerContent(props: { src: string; alt: string }) {
-  return <DialogContent data-no-message-edit onClick={event => event.stopPropagation()} className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-1.5 overflow-hidden p-2" showCloseButton={false}>
+export function ImageViewerContent({ returnFocus, ...props }: ViewerImage & { returnFocus?: HTMLElement }) {
+  return <DialogContent
+    data-no-message-edit
+    onClick={event => event.stopPropagation()}
+    onCloseAutoFocus={event => {
+      // Composer thumbnails are native nodes inside the editable area, outside DialogTrigger.
+      if (!returnFocus?.isConnected) return
+      event.preventDefault()
+      returnFocus.focus({ preventScroll: true })
+    }}
+    className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-1.5 overflow-hidden p-2"
+    showCloseButton={false}
+  >
     <DialogTitle className="sr-only">{props.alt}</DialogTitle>
     <DialogDescription className="sr-only">Scroll to zoom. Drag to pan. Pinch to zoom on touchscreens.</DialogDescription>
     <ZoomableImage {...props} toolbarEnd={
       <DialogClose asChild>
-        <Button type="button" variant="ghost" size="icon" className="ml-auto size-9" aria-label="Close">
+        <Button type="button" variant="ghost" size="icon" className="ml-auto" aria-label="Close">
           <X aria-hidden="true" />
         </Button>
       </DialogClose>
     } />
   </DialogContent>
+}
+
+type ExpandableImageProps = Pick<ComponentPropsWithoutRef<'img'>, 'alt' | 'title' | 'className' | 'loading' | 'onError'> & {
+  src: string
+  triggerClassName?: string
+  triggerLabel?: string
+  fallback?: ReactNode
+}
+
+/** Use the image source already resolved and authorized by the caller. */
+export function ExpandableImage({ src, alt, triggerClassName, triggerLabel, onError, fallback, ...props }: ExpandableImageProps) {
+  const [result, setResult] = useState<{ src: string; image: HTMLImageElement | null }>()
+  const name = alt?.trim() || 'Image'
+  const loadedImage = result?.src === src ? result.image : undefined
+  if (loadedImage === null) return fallback ?? <span className="text-xs text-muted-foreground">{name} unavailable</span>
+
+  return <Dialog key={src}>
+    <DialogTrigger asChild>
+      <button type="button" disabled={!loadedImage} aria-label={triggerLabel ?? (alt?.trim() ? `Expand image ${name}` : 'Expand image')} data-no-message-edit
+        className={cn('not-prose relative block min-h-11 min-w-11 max-w-full cursor-zoom-in overflow-hidden rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', triggerClassName)}
+        onClick={event => event.stopPropagation()}>
+        <img {...props} src={src} alt={name} referrerPolicy="no-referrer"
+          onLoad={event => setResult({ src, image: event.currentTarget })}
+          onError={event => {
+            setResult({ src, image: null })
+            onError?.(event)
+          }} />
+        {loadedImage && <span aria-hidden="true" className="pointer-events-none absolute right-2 top-2 rounded-md bg-background/90 p-1.5 text-foreground shadow-sm ring-1 ring-border/60">
+          <Maximize2 className="size-icon-md" />
+        </span>}
+      </button>
+    </DialogTrigger>
+    <ImageViewerContent src={src} alt={name} preview={/^(?:blob:|data:)/i.test(src) ? undefined : loadedImage} />
+  </Dialog>
 }

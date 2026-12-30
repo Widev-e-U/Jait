@@ -11,5 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and corrected paths with direct storage checks and retry.
-- [ ] 3.2 Run mounted, binary and contract controls and inspect transaction, scope and error behavior.
-- [ ] 3.3 Record outcomes and remaining limits in the compliance map.
+- [x] 3.2 Run mounted, binary and contract controls and inspect transaction, scope and error behavior.
+- [x] 3.3 Record outcomes and remaining limits in the compliance map.

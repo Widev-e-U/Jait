@@ -1,0 +1,5 @@
+Discard obsolete selections at profile boundaries. Use enabled skills at execution time. Keep task and handoff limits independent. Existing agents may gain access to additional enabled tools. Preserve approval and repository checks.
+
+A Plan Run stores its effective tool list on the admitted task. The saved worker snapshot also carries the former profile tool list for compatibility. Recheck the owner, active profile, frozen identity, instructions and provider before dispatch or retry. Ignore the obsolete profile list during that comparison. Carry forward the approved task tools and the existing file claims, account settings and review checks.
+
+Read the current owned, active profile to validate a saved-agent turn. Select skills from the enabled registry. Keep Thread pins, the owner and session binding, the bundled file rules and the check after Chat skill ranking. New team and scheduled self-check Threads start without copying legacy profile skill IDs into their pins. The scheduled-project regression initializes a disposable repository using the matrix runner's checked offline Git executable.

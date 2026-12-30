@@ -1,0 +1,3 @@
+- [x] Compare populated and empty TypeScript responses offline.
+- [x] Protect successful last-active responses and verify both accounts.
+- [x] Review affected evidence, check migration gates and regenerate the matrix.

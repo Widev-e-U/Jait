@@ -144,7 +144,7 @@ describe("selectThreadSnapshotThreads", () => {
 });
 
 describe("CLI execution safeguards", () => {
-  it("requires an explicit thread approval decision and request identity", async () => {
+  it("rejects legacy approval requests without calling the thread provider", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const threadService = new ThreadService(db);
@@ -164,17 +164,11 @@ describe("CLI execution safeguards", () => {
     }
     expect(respond).not.toHaveBeenCalled();
     const denied = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "req", approved: false } });
-    expect(denied.statusCode).toBe(200);
-    expect(respond).toHaveBeenCalledWith("mock-session-1", "req", false);
-    respond.mockRejectedValueOnce(new Error("stale"));
-    const stale = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "stale", approved: true } });
-    expect(stale.statusCode).toBe(409);
-    expect(threadService.getActivities(thread.id).filter((activity) => activity.kind === "tool.approval-response")).toHaveLength(1);
-    threadService.update(thread.id, { executionNodeId: "remote-node" });
-    const remote = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "remote", approved: true } });
-    expect(remote.statusCode).toBe(409);
-    expect(respond).toHaveBeenCalledTimes(2);
-    expect(threadService.getActivities(thread.id).filter((activity) => activity.kind === "tool.approval-response")).toHaveLength(1);
+    expect(denied.statusCode).toBe(409);
+    const approved = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "req", approved: true } });
+    expect(approved.statusCode).toBe(409);
+    expect(respond).not.toHaveBeenCalled();
+    expect(threadService.getActivities(thread.id).some(activity => activity.kind === "tool.approval-response")).toBe(false);
     await app.close();
     sqlite.close();
   });
@@ -372,9 +366,9 @@ describe("thread routes", () => {
       const userMessage = service.addActivity(modern.id, "message", "Run", { role: "user" });
       service.addActivity(modern.id, "tool.approval", "Waiting", { requestId: "action", tool: "Tool" });
       service.addActivity(modern.id, "tool.approval-response", "Other", { requestId: "other" });
-      await expectProfile(2, "waiting");
+      await expectProfile(2, "running");
       const runtime = await app.inject({ method: "GET", url: runtimeUrl, headers });
-      expect(runtime.json()).toEqual({ running: true, startedAt: userMessage.createdAt, state: "waiting" });
+      expect(runtime.json()).toEqual({ running: true, startedAt: userMessage.createdAt, state: "running" });
       service.addActivity(modern.id, "tool.approval-response", "Answered", { requestId: "action" });
       await expectProfile(2, "running");
       const foreignHeaders = await authHeader(config.jwtSecret, "foreign");
@@ -935,7 +929,7 @@ describe("thread routes", () => {
     };
     const saved = await app.inject({ method: "PUT", url: "/api/persona-agents/agent-1", headers: owner, payload: profile });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json()).toMatchObject({ id: "agent-1", name: "Researcher", skillIds: ["research"], requiresApproval: false });
+    expect(saved.json()).toMatchObject({ id: "agent-1", name: "Researcher", skillIds: [], usesAllSkills: true, requiresApproval: false });
     const list = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });
     expect(list.json().agents).toHaveLength(1);
     const otherList = await app.inject({ method: "GET", url: "/api/persona-agents", headers: other });

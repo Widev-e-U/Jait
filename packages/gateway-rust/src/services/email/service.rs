@@ -976,31 +976,38 @@ impl EmailService {
         mut input: SendMessageInput,
     ) -> SendMessageInput {
         if input.include_signature != Some(false)
-            && a.signature_enabled != Some(false)
-            && let Some(signature) = a
-                .signature
-                .as_deref()
-                .map(crate::text::js_trim)
-                .filter(|s| !s.is_empty())
+            && let Some(suffix) = Self::signature_suffix(a, input.html == Some(true))
         {
-            if input.html == Some(true) {
-                input.body.push_str("<br><br>-- <br>");
-                input.body.push_str(
-                    &signature
-                        .replace('&', "&amp;")
-                        .replace('<', "&lt;")
-                        .replace('>', "&gt;")
-                        .replace('"', "&quot;")
-                        .replace("\r\n", "\n")
-                        .replace('\n', "<br>"),
-                );
-            } else {
-                input.body.push_str("\n\n-- \n");
-                input.body.push_str(signature);
-            }
+            input.body.push_str(&suffix);
         }
         input
     }
+
+    fn signature_suffix(account: &EmailAccount, html: bool) -> Option<String> {
+        if account.signature_enabled == Some(false) {
+            return None;
+        }
+        let signature = account
+            .signature
+            .as_deref()
+            .map(crate::text::js_trim)
+            .filter(|s| !s.is_empty())?;
+        Some(if html {
+            format!(
+                "<br><br>-- <br>{}",
+                signature
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('"', "&quot;")
+                    .replace("\r\n", "\n")
+                    .replace('\n', "<br>")
+            )
+        } else {
+            format!("\n\n-- \n{signature}")
+        })
+    }
+
     pub async fn tag_message(
         &self,
         user: Option<&str>,

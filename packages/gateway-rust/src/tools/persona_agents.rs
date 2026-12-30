@@ -48,6 +48,9 @@ pub fn execute_with_id(
             "Authenticated user required to manage agent profiles.",
         ));
     };
+    if !matches!(action, "list" | "get" | "create" | "update" | "delete") {
+        return Ok(fail("Unsupported agent profile action."));
+    }
     if action == "list" {
         return Ok(
             json!({"ok":true,"message":"Persistent Jait agents.","data":{"agents":port.list(user)?}}),
@@ -56,6 +59,15 @@ pub fn execute_with_id(
     let id = input["id"].as_str().unwrap_or("");
     if action != "create" && (id.is_empty() || id.encode_utf16().count() > 100) {
         return Ok(fail("A valid agent profile id is required."));
+    }
+    if action == "delete" {
+        return Ok(match port.delete(id, user) {
+            Ok(()) => {
+                json!({"ok":true,"message":"Agent deleted; direct reports and thread references were detached.","data":{"id":id}})
+            }
+            Err(HostError::Error(message)) => fail(message),
+            Err(HostError::Thrown(_)) => fail("Unable to remove agent profile."),
+        });
     }
     let existing = if id.is_empty() {
         Value::Null
@@ -70,17 +82,11 @@ pub fn execute_with_id(
             json!({"ok":true,"message":format!("Agent: {}",existing["name"].as_str().unwrap_or("undefined")),"data":{"agent":existing}}),
         );
     }
-    if action == "delete" {
-        port.delete(id, user)?;
-        return Ok(
-            json!({"ok":true,"message":"Agent deleted; direct reports and thread references were detached.","data":{"id":id}}),
-        );
-    }
     let profile = &input["profile"];
     if !crate::services::calendar::truthy(profile) || profile.is_array() {
         return Ok(fail("Profile fields are required."));
     }
-    let mut merged = json!({"persona":"","avatar":"Nova","role":"","reportsToId":null,"repositoryIds":[],"skillIds":[],"allowedTools":[],"paused":false,"schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":["task_done","blocked","question"]});
+    let mut merged = json!({"persona":"","avatar":"Nova","role":"","reportsToId":null,"repositoryIds":[],"paused":false,"schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":["task_done","blocked","question"]});
     for source in [&existing, profile] {
         if let Some(fields) = source.as_object() {
             for (key, value) in fields {
@@ -189,9 +195,6 @@ fn fields() -> Vec<Field> {
         field("providerId", nonempty(100)),
         field("model", string(200)).nullable().optional(),
         field("repositoryIds", ids()),
-        field("skillIds", ids()),
-        field("usesAllSkills", Rule::Bool).optional(),
-        field("allowedTools", ids()),
         field("paused", Rule::Bool),
         field("schedule", Rule::Schedule),
         field("notificationChannels", ids()),
@@ -396,6 +399,10 @@ pub fn parse_profile(value: &Value) -> Result<Value, String> {
         validation.value(&Rule::Object(fields()), Some(value), "")
     };
     if let Some(fields) = out.as_object_mut() {
+        // Keep legacy clients compatible without accepting profile overrides.
+        fields.insert("skillIds".into(), json!([]));
+        fields.insert("usesAllSkills".into(), Value::Bool(true));
+        fields.insert("allowedTools".into(), json!([]));
         fields.insert("requiresApproval".into(), Value::Bool(false));
     }
     if !validation.aborted {
@@ -410,5 +417,111 @@ pub fn parse_profile(value: &Value) -> Result<Value, String> {
         Ok(out)
     } else {
         Err(validation.issues.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingPort(Vec<&'static str>);
+
+    impl PersonaPort for RecordingPort {
+        fn list(&mut self, user: &str) -> Result<Value, HostError> {
+            assert_eq!(user, "owner");
+            self.0.push("list");
+            Ok(json!([]))
+        }
+        fn get(&mut self, id: &str, user: &str) -> Result<Value, HostError> {
+            assert_eq!((id, user), ("saved", "owner"));
+            self.0.push("get");
+            Ok(json!({"id": id, "name": "Before", "providerId": "local"}))
+        }
+        fn delete(&mut self, id: &str, user: &str) -> Result<(), HostError> {
+            assert_eq!((id, user), ("saved", "owner"));
+            self.0.push("delete");
+            Ok(())
+        }
+        fn save(&mut self, user: &str, profile: Value) -> Result<Value, HostError> {
+            assert_eq!(user, "owner");
+            assert_eq!(profile["name"], "After");
+            self.0.push("save");
+            Ok(profile)
+        }
+        fn provider_available(&mut self, provider: &str, user: &str) -> Result<bool, HostError> {
+            assert_eq!((provider, user), ("local", "owner"));
+            self.0.push("provider");
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn invalid_actions_never_touch_the_port() {
+        let mut port = RecordingPort::default();
+        let mut input = json!({"id":"saved","profile":{"name":"After"}});
+        for action in [
+            None,
+            Some(json!(null)),
+            Some(json!(1)),
+            Some(json!("")),
+            Some(json!("rename")),
+            Some(json!("update ")),
+        ] {
+            if let Some(value) = action {
+                input["action"] = value;
+            }
+            for (inspect, user, error) in [
+                (false, Some("owner"), "Unsupported agent profile action."),
+                (
+                    false,
+                    None,
+                    "Authenticated user required to manage agent profiles.",
+                ),
+                (
+                    true,
+                    Some("owner"),
+                    "Inspection supports only list and get.",
+                ),
+            ] {
+                let result = execute_with_id(&mut port, inspect, &input, user, || {
+                    panic!("unexpected ID allocation")
+                })
+                .unwrap();
+                assert_eq!(result, fail(error));
+                assert!(port.0.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn supported_actions_keep_owner_scope() {
+        for (action, calls) in [
+            ("list", vec!["list"]),
+            ("get", vec!["get"]),
+            ("create", vec!["provider", "save"]),
+            ("update", vec!["get", "provider", "save"]),
+            ("delete", vec!["delete"]),
+        ] {
+            let mut port = RecordingPort::default();
+            let mut input = json!({"action":action,"id":"saved","profile":{"name":"After"}});
+            if action == "create" {
+                input.as_object_mut().unwrap().remove("id");
+                input["profile"]["providerId"] = json!("local");
+            }
+            let result = execute_with_id(&mut port, false, &input, Some("owner"), || {
+                assert_eq!(action, "create");
+                "new".into()
+            })
+            .unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(port.0, calls);
+            if matches!(action, "create" | "update") {
+                assert_eq!(
+                    result["data"]["agent"]["id"],
+                    if action == "create" { "new" } else { "saved" }
+                );
+            }
+        }
     }
 }

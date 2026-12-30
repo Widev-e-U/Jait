@@ -427,11 +427,11 @@ impl BrowserProfileRoutes {
 }
 
 fn no_store_json(status: u16, body: Value) -> Response {
-    let mut resp = (
-        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        Json(body),
-    )
-        .into_response();
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    no_store((status, Json(body)).into_response())
+}
+
+fn no_store(mut resp: Response) -> Response {
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
@@ -599,7 +599,7 @@ fn parse_action(body: &Value) -> Option<ParsedAction> {
 async fn get_profiles(State(routes): State<BrowserProfileRoutes>, headers: HeaderMap) -> Response {
     let user = match auth::require_user(&routes.auth, &headers).await {
         Ok(u) => u,
-        Err(e) => return *e,
+        Err(e) => return no_store(*e),
     };
     match build_response(&routes.state, &user.id) {
         Ok(payload) => no_store_json(200, payload),

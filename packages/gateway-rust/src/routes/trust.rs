@@ -34,7 +34,7 @@ async fn handle(State(state): State<TrustRoutes>, request: Request) -> Response 
     }
     if path == "/api/trust/levels" {
         return match state.trust.list().await {
-            Ok(levels) => response(200, json!({"levels":levels})),
+            Ok(levels) => private_read(json!({"levels":levels})),
             Err(error) => failure(error),
         };
     }
@@ -53,9 +53,18 @@ async fn handle(State(state): State<TrustRoutes>, request: Request) -> Response 
     } else {
         state.trust.get(action).await
     } {
-        Ok(level) => response(200, json!(level)),
+        Ok(level) if reset => response(200, json!(level)),
+        Ok(level) => private_read(json!(level)),
         Err(error) => failure(error),
     }
+}
+fn private_read(body: serde_json::Value) -> Response {
+    let mut result = response(200, body);
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    result
 }
 fn failure(error: DatabaseError) -> Response {
     auth::database_failure(&(Box::new(error) as auth::Error))

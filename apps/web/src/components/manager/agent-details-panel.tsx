@@ -1,10 +1,9 @@
 import { Responsibilities } from './responsibilities'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { jaitDestinationHref } from '@jait/shared'
-import { ArrowLeft, ExternalLink, ListChecks, Loader2, MessageSquare, Plus, Puzzle, RefreshCw, Settings2, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ListChecks, Loader2, MessageSquare, Plus, RefreshCw, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 
-import type { PromptSkill } from '@/components/chat'
 import { ProviderModelSelector } from '@/components/chat/provider-model-selector'
 import { Button } from '@/components/ui/button'
 import { confirmationAnchor, ConfirmationPopover, type ConfirmationAnchor } from '@/components/ui/confirm-dialog'
@@ -18,9 +17,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { availableManagers } from '@/lib/agent-organization'
 import { agentsApi, type AgentThread } from '@/lib/agents-api'
-import { getAuthToken } from '@/lib/auth-token'
 import { CRON_PRESETS, describeCron, normalizeCronExpression, validateCron } from '@/lib/cron-utils'
-import { getApiUrl } from '@/lib/gateway-url'
 import { jobsApi } from '@/lib/jobs-api'
 import { agentTaskPrompt, PERSONA_AVATARS, type PersonaAgentDraft, type PersonaTask } from '@/lib/persona-agents'
 import { AgentAvatar } from './agent-avatar'
@@ -28,79 +25,16 @@ import { AgentGithubConnection } from './agent-github-connection'
 import { AgentRunsOverview } from './agent-runs-overview'
 import { AgentTasksList } from './agent-tasks-list'
 
-export type AgentDetailTab = 'chat' | 'runs' | 'skills' | 'tools' | 'profile'
+export type AgentDetailTab = 'chat' | 'runs' | 'profile'
 export interface AgentRepositoryChoice { id: string; name: string; localPath?: string }
 
 const EMPTY_TASKS: PersonaTask[] = []
-
-export function agentSkillIds(agent: PersonaAgentDraft, availableSkills: PromptSkill[]): string[] {
-  return (agent.usesAllSkills ?? agent.skillIds.length === 0)
-    ? availableSkills.map((skill) => skill.id)
-    : agent.skillIds
-}
-
-export function AgentSkillsTable({ skills, selectedIds, onChange, onOpenStore }: {
-  skills: PromptSkill[]
-  selectedIds: string[]
-  onChange: (ids: string[]) => void
-  onOpenStore: () => void
-}) {
-  const [page, setPage] = useState(0)
-  const [filter, setFilter] = useState('')
-  const filtered = useMemo(() => skills.filter((skill) => (skill.name || skill.id).toLowerCase().includes(filter.toLowerCase())), [skills, filter])
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 8))
-  const shown = filtered.slice(Math.min(page, pageCount - 1) * 8, (Math.min(page, pageCount - 1) + 1) * 8)
-  return (
-    <div className="max-h-[500px] overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b p-3">
-        <p className="w-full text-xs text-muted-foreground">Available skills are selected for new agents. Adjust only if this agent needs fewer.</p>
-        <input aria-label="Filter skills" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0) }} placeholder="Find a skill" className="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm" />
-        <Button variant="ghost" size="sm" onClick={() => onChange(skills.map((skill) => skill.id))}>Select all</Button>
-        <Button variant="outline" size="sm" onClick={onOpenStore}>Browse skill store <ExternalLink className="ml-1 h-3.5 w-3.5" /></Button>
-      </div>
-      <div className="max-h-[360px] overflow-y-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-muted/80">
-            <tr>
-              <th className="px-3 py-2">Skill</th>
-              <th className="px-3 py-2 text-right">Use</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((skill) => (
-              <tr key={skill.id} className="border-t">
-                <td className="px-3 py-2">{skill.name || skill.id}</td>
-                <td className="px-3 py-2 text-right">
-                  <input
-                    type="checkbox"
-                    aria-label={`Assign ${skill.name || skill.id}`}
-                    checked={selectedIds.includes(skill.id)}
-                    onChange={(event) => onChange(event.target.checked ? [...selectedIds, skill.id] : selectedIds.filter((id) => id !== skill.id))}
-                  />
-                </td>
-              </tr>
-            ))}
-            {shown.length === 0 && <tr><td colSpan={2} className="px-3 py-6 text-center text-muted-foreground">No matching skills</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex items-center justify-between border-t px-3 py-2 text-xs text-muted-foreground">
-        <span>{filtered.length} skills · Page {Math.min(page, pageCount - 1) + 1} of {pageCount}</span>
-        <span className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
-          <Button variant="outline" size="sm" disabled={page >= pageCount - 1} onClick={() => setPage(page + 1)}>Next</Button>
-        </span>
-      </div>
-    </div>
-  )
-}
 
 export interface AgentDetailsPanelProps {
   agent: PersonaAgentDraft
   agents: PersonaAgentDraft[]
   threads: AgentThread[]
   repositories: AgentRepositoryChoice[]
-  availableSkills: PromptSkill[]
   tab: AgentDetailTab
   onTabChange: (tab: AgentDetailTab) => void
   running?: boolean
@@ -112,7 +46,7 @@ export interface AgentDetailsPanelProps {
   chatTabContent?: ReactNode
   onOpenChat?: () => void
   onDiscussThread?: (threadId: string) => void
-  onPrepareBuilderChat?: (kind: 'skill' | 'task') => void
+  onPrepareBuilderChat?: (kind: 'task') => void
   showChatActivity?: boolean
   defaultHistoryOpen?: boolean
   pendingTaskPrompt?: { prompt: string; version: number } | null
@@ -124,8 +58,6 @@ export interface AgentDetailsPanelProps {
   onDeleteAgent?: () => Promise<void>
   onOpenThread: (threadId: string) => void
   onRefreshThreads: () => void
-  onOpenSettings: (tab: 'skills' | 'tools') => void
-  onRefreshSkills: () => void
   className?: string
 }
 
@@ -134,7 +66,6 @@ export function AgentDetailsPanel({
   agents,
   threads,
   repositories,
-  availableSkills,
   tab,
   onTabChange,
   running = false,
@@ -158,8 +89,6 @@ export function AgentDetailsPanel({
   onDeleteAgent,
   onOpenThread,
   onRefreshThreads,
-  onOpenSettings,
-  onRefreshSkills,
   className = 'absolute inset-y-0 right-0 z-20 flex min-h-0 w-full flex-col border-l bg-background sm:w-[min(560px,50%)]',
 }: AgentDetailsPanelProps) {
   const [internalBusy, setInternalBusy] = useState(false)
@@ -196,24 +125,7 @@ export function AgentDetailsPanel({
   const [taskCron, setTaskCron] = useState('')
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [runRepoId, setRunRepoId] = useState('')
-  const [availableTools, setAvailableTools] = useState<Array<{ name: string; description?: string; enabled: boolean }>>([])
   const handledTaskPromptVersion = useRef(0)
-
-  const skillIds = agentSkillIds(agent, availableSkills)
-
-  useEffect(() => {
-    if (tab !== 'tools') return
-    let cancelled = false
-    const token = getAuthToken()
-    void fetch(`${getApiUrl()}/api/auth/settings/tools`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Could not load tools')
-        return response.json() as Promise<{ tools: Array<{ name: string; description?: string; enabled: boolean }> }>
-      })
-      .then((data) => { if (!cancelled) setAvailableTools(data.tools) })
-      .catch((error) => { if (!cancelled) toast.error(error instanceof Error ? error.message : 'Could not load tools') })
-    return () => { cancelled = true }
-  }, [tab, agent.id])
 
   const clearTaskForm = () => setTaskEditorAgentId(null)
   const openTaskEditor = (task?: PersonaTask, prompt = '') => {
@@ -244,7 +156,6 @@ export function AgentDetailsPanel({
       title: name ?? prompt.slice(0, 100),
       providerId: agent.providerId,
       model: agent.model ?? undefined,
-      skillIds,
       workingDirectory: repo?.localPath,
     })
     await agentsApi.startThread(thread.id, { message: agentTaskPrompt(agent, prompt, agents), displayContent: prompt })
@@ -276,7 +187,7 @@ export function AgentDetailsPanel({
         prompt: `Task: ${next.name}\n\n${agentTaskPrompt(nextAgent, next.prompt, agents)}`,
         provider: agent.providerId,
         model: agent.model ?? undefined,
-        payload: { personaAgentId: agent.id, skillIds },
+        payload: { personaAgentId: agent.id },
       }
       if (next.cron) {
         const job = previous?.jobId ? await jobsApi.updateJob(previous.jobId, jobData) : await jobsApi.createJob({ ...jobData, enabled: !agent.paused })
@@ -378,8 +289,6 @@ export function AgentDetailsPanel({
     const items: Array<readonly [AgentDetailTab, string, typeof ListChecks]> = [
       ['runs', 'Tasks & runs', ListChecks],
       ...(chatTabContent !== undefined ? [['chat', 'Chat', MessageSquare] as const] : []),
-      ['skills', 'Skills', Puzzle],
-      ['tools', 'Tools', Wrench],
       ['profile', 'Profile', Settings2],
     ]
     return items
@@ -491,48 +400,6 @@ export function AgentDetailsPanel({
                       </SelectContent>
                     </Select>
                   </label>
-                </div>
-              )}
-
-              {tab === 'skills' && (
-                <div className="space-y-5">
-                  <div>
-                    <h2 className="font-semibold">Skills</h2>
-                    <p className="text-sm text-muted-foreground">Skills teach the agent reusable workflows. Tasks are the work you ask it to do.</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {onPrepareBuilderChat && (
-                        <Button variant="secondary" size="sm" onClick={() => onPrepareBuilderChat('skill')}><Sparkles className="mr-2 h-4 w-4" />Create a skill with AI</Button>
-                      )}
-                      <Button variant="ghost" size="sm" onClick={onRefreshSkills}>Refresh installed skills</Button>
-                    </div>
-                  </div>
-                  <p className="text-sm text-muted-foreground">{skillIds.length} of {availableSkills.length} installed skills selected.</p>
-                  <AgentSkillsTable
-                    skills={availableSkills}
-                    selectedIds={skillIds}
-                    onChange={(nextSkillIds) => onChangeAgent({ skillIds: nextSkillIds, usesAllSkills: nextSkillIds.length === availableSkills.length })}
-                    onOpenStore={() => onOpenSettings('skills')}
-                  />
-                </div>
-              )}
-
-              {tab === 'tools' && (
-                <div className="space-y-4">
-                  <h2 className="ui-workspace-heading">Account tools</h2>
-                  <p className="text-sm text-muted-foreground">This agent can use the tools enabled for your account. You only need to change them if a tool is unavailable or you want to restrict access.</p>
-                  <Button variant="outline" onClick={() => onOpenSettings('tools')}>Manage account tools <ExternalLink className="ml-2 h-4 w-4" /></Button>
-                  <section aria-labelledby="agent-enabled-tools" className="border-t pt-3 text-sm">
-                    <h3 id="agent-enabled-tools" className="font-medium">{availableTools.filter((tool) => tool.enabled).length} enabled tools</h3>
-                    <div className="max-h-80 divide-y overflow-y-auto py-2">
-                      {availableTools.filter((tool) => tool.enabled).map((tool) => (
-                        <div key={tool.name} className="py-2">
-                          <strong>{tool.name}</strong>
-                          {tool.description && <p className="text-xs text-muted-foreground">{tool.description}</p>}
-                        </div>
-                      ))}
-                      {!availableTools.some((tool) => tool.enabled) && <p className="text-muted-foreground">No enabled tools found.</p>}
-                    </div>
-                  </section>
                 </div>
               )}
 

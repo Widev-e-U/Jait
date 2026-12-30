@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrateDatabase, openDatabase } from "../db/index.js";
+import { migrations } from "../db/migrations.js";
 import { ThreadService } from "../services/threads.js";
 import { createPersonaAgentTool, createPersonaAgentInspectTool } from "./persona-agent-tools.js";
 import { ToolRegistry } from "./registry.js";
@@ -21,8 +22,19 @@ describe("Agents-page tools", () => {
     registry.register(createPersonaAgentInspectTool(deps));
   });
   afterEach(() => opened.sqlite.close());
+  it("migrates existing selections without changing the owner or tasks", () => {
+    const tasks = [{ id: "briefing", prompt: "Prepare a briefing" }];
+    const legacy = { name: "Editor", tasks, skillIds: ["email"], usesAllSkills: false, allowedTools: ["todo"] };
+    opened.sqlite.prepare("INSERT INTO persona_agents (id,user_id,data,updated_at) VALUES (?,?,?,?)")
+      .run("editor", "owner", JSON.stringify(legacy), "2026-01-01");
+    migrations.find(m => m.name === "inherit_agent_settings")!.run(opened.sqlite);
+    expect(service.getPersonaAgent("editor", "owner")).toMatchObject({
+      name: "Editor", tasks, skillIds: [], usesAllSkills: true, allowedTools: [],
+    });
+    expect(service.getPersonaAgent("editor", "someone-else")).toBeNull();
+  });
   const create = async (r: ToolRegistry, name: string) => {
-    const result = await r.execute("agent.profiles", { action: "create", profile: { name, providerId: "codex", role: "Developer", skillIds: ["coding"] } }, owner);
+    const result = await r.execute("agent.profiles", { action: "create", profile: { name, providerId: "codex", role: "Developer", skillIds: ["coding"], usesAllSkills: false, allowedTools: ["todo"] } }, owner);
     expect(result.ok).toBe(true);
     return (result.data as any).agent;
   };
@@ -30,7 +42,7 @@ describe("Agents-page tools", () => {
     const agent = await create(registry, "Developer");
     const changed = await registry.execute("agent.profiles", { action: "update", id: agent.id, profile: { paused: true } }, owner);
     expect(changed.ok).toBe(true);
-    expect(service.getPersonaAgent(agent.id, "owner")).toMatchObject({ name: "Developer", role: "Developer", skillIds: ["coding"], paused: true });
+    expect(service.getPersonaAgent(agent.id, "owner")).toMatchObject({ name: "Developer", role: "Developer", skillIds: [], usesAllSkills: true, allowedTools: [], paused: true });
     const listed = await registry.execute("agent.profiles.inspect", { action: "list" }, owner);
     expect((listed.data as any).agents).toHaveLength(1);
   });

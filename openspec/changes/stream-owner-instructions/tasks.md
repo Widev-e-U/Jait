@@ -10,4 +10,4 @@
 ## 3. Check integration
 
 - [x] 3.1 Verify the prompt library, assets, matrix and separate migration checks. Record any blockers.
-- [ ] 3.2 Verify the gateway prompt contract and isolated owner instruction binary before requesting source credit.
+- [x] 3.2 Verify the gateway prompt contract and isolated owner instruction binary before requesting source credit.

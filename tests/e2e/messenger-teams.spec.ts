@@ -275,6 +275,23 @@ test('Teams channel groups thread replies under their post and keeps replies wit
   await expect(page.locator('[data-message-id="$unloaded"]')).toBeVisible()
 })
 
+test('a staged Messenger image can be inspected without sending or removing it', async ({ page }) => {
+  const calls = await mount(page)
+  const composer = page.locator('[data-conversation-composer]')
+  await composer.locator('input[type="file"]').setInputFiles({
+    name: 'preview.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'),
+  })
+  const trigger = composer.getByRole('button', { name: 'Expand image preview.png' })
+  await trigger.click()
+  await expect(page.getByRole('dialog', { name: 'preview.png' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await composer.getByRole('button', { name: 'Remove preview.png' }).click()
+  await expect(trigger).toHaveCount(0)
+  expect(calls.some(call => call.action === 'attachment')).toBe(false)
+})
+
 test('Messenger pastes an image inside the draft at the caret and sends it as an attachment', async ({ page }) => {
   const calls = await mount(page)
   const editor = page.locator('[data-conversation-composer] [contenteditable="true"]')

@@ -11,12 +11,12 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Run mounted and contract tests and inspect all local, delegated and paired call sites.
-- [ ] 3.2 Record results and remaining requirements in the compliance map.
+- [x] 3.1 Run mounted and contract tests and inspect all local, delegated and paired call sites.
+- [x] 3.2 Record results and remaining requirements in the compliance map.
 
 ## 4. Paired path binding
 
 - [x] 4.1 Inspect paired scope resolution and distinguish chat paths from workspace roots.
 - [x] 4.2 Strictly validate the added scenario before changing paired admission.
 - [x] 4.3 Bind the original paired chat path and check a sibling move and fresh admission.
-- [ ] 4.4 Verify paired execution and record remaining limits.
+- [x] 4.4 Verify paired execution and record remaining limits.

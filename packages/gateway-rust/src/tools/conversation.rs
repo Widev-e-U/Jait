@@ -12,7 +12,7 @@ use crate::{
     },
     tools::{core_io::HostError, memory_tools::MemoryToolResult},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -91,14 +91,14 @@ pub(crate) async fn execute_bound(
         if !authorize(&read, &owner, &session)? {
             return Err("Invalid history caller".into());
         }
-        read_snapshot(
-            &read,
-            name,
-            input,
-            owner,
-            session_only,
-            (!session_only).then_some(session),
-        )
+        let restrict_context = !session_only
+            && (SessionService::new(&read).isolated_context(&session)?
+                || crate::runtime::chat_store::fresh_context_pending(&read, &owner, &session)?);
+        if restrict_context {
+            restrict_to_session(&name, &mut input, &session)?;
+        }
+        let session_only = session_only || restrict_context;
+        read_snapshot(&read, name, input, owner, session_only, Some(session))
     })
     .await
     .map_err(|_| HostError::Error("Could not read conversation history".into()))
@@ -121,7 +121,7 @@ pub(crate) async fn execute_mounted(
         ConversationScope::CurrentChat(session) => {
             restrict_to_session(&name, &mut input, &session)
                 .map_err(|message| HostError::Error(message.into()))?;
-            (true, None)
+            (true, Some(session))
         }
         ConversationScope::OwnerHistory { current_chat } => (false, current_chat),
     };
@@ -164,6 +164,7 @@ fn read_snapshot(
                 options,
                 &context,
                 project.as_ref().map(|project| project.id.as_str()),
+                current_chat.as_deref(),
             )?;
             // The live registry uses JSON values and needs valid string boundaries.
             for row in &mut result.data.results {
@@ -177,6 +178,7 @@ fn read_snapshot(
             serde_json::from_value(input)?,
             &context,
             session_only,
+            current_chat.as_deref(),
         )?),
         _ => Err("Unknown conversation tool".into()),
     }
@@ -208,7 +210,7 @@ pub fn session_search(
     input: SessionSearchOptions,
     context: &ToolContext,
 ) -> rusqlite::Result<ToolResult<SearchData>> {
-    search_with_project(db, input, context, None)
+    search_with_project(db, input, context, None, None)
 }
 
 fn search_with_project(
@@ -216,9 +218,11 @@ fn search_with_project(
     mut input: SessionSearchOptions,
     context: &ToolContext,
     project_id: Option<&str>,
+    bound_session: Option<&str>,
 ) -> rusqlite::Result<ToolResult<SearchData>> {
     input.user_id = context.user_id.clone();
-    let results = SessionSearchService::new(db).search_prefer_project(&input, project_id)?;
+    let results =
+        SessionSearchService::new(db).search_prefer_project(&input, project_id, bound_session)?;
     let lines = results
         .iter()
         .map(|r| {
@@ -265,7 +269,7 @@ pub fn chat_traces(
     input: ChatTracesOptions,
     context: &ToolContext,
 ) -> rusqlite::Result<ToolResult<Value>> {
-    scoped_traces(db, input, context, false)
+    scoped_traces(db, input, context, false, None)
 }
 
 fn scoped_traces(
@@ -273,9 +277,23 @@ fn scoped_traces(
     mut input: ChatTracesOptions,
     context: &ToolContext,
     session_only: bool,
+    bound_session: Option<&str>,
 ) -> rusqlite::Result<ToolResult<Value>> {
     input.user_id = context.user_id.clone();
-    let result = ChatTracesService::new(db).scoped_traces(&input, session_only)?;
+    let private_source: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions s
+           WHERE s.isolated_context=1 AND (?2 IS NULL OR s.id<>?2)
+             AND (s.id=?1 OR EXISTS(
+               SELECT 1 FROM agent_threads t WHERE t.id=?1 AND t.session_id=s.id
+             )))",
+        params![input.chat_id, bound_session],
+        |row| row.get(0),
+    )?;
+    let result = if private_source {
+        json!({"found":false})
+    } else {
+        ChatTracesService::new(db).scoped_traces(&input, session_only)?
+    };
     if result["found"] != true {
         let suffix = if context.user_id.as_deref().is_some_and(|s| !s.is_empty()) {
             " accessible to this user"
