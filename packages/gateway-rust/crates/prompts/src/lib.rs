@@ -114,6 +114,12 @@ impl BuiltinPrompt {
         &self.data()["variants"][variant]
     }
 }
+fn gpt_minor(model: &str, version: &str) -> bool {
+    model
+        .strip_prefix(version)
+        .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+}
+
 impl AgentPrompt for BuiltinPrompt {
     fn name(&self) -> &str {
         &self.name
@@ -141,10 +147,13 @@ impl AgentPrompt for BuiltinPrompt {
             "gpt5" => {
                 (m.starts_with("gpt-5") || m.starts_with("o3") || m.starts_with("o4-"))
                     && !m.contains("codex")
+                    // Specific variants follow this resolver in the asset list.
+                    && !gpt_minor(&m, "gpt-5.1")
+                    && !gpt_minor(&m, "gpt-5.2")
             }
             "gpt5-codex" => m == "gpt-5-codex",
-            "gpt52" => m.starts_with("gpt-5.2"),
-            "gpt51" => m.starts_with("gpt-5.1") && !m.contains("codex"),
+            "gpt52" => gpt_minor(&m, "gpt-5.2"),
+            "gpt51" => gpt_minor(&m, "gpt-5.1") && !m.contains("codex"),
             _ => false,
         }
     }
@@ -227,6 +236,21 @@ impl PromptRegistry {
                 .unwrap_or_else(|| constant("reminder").into())
         })
     }
+    /// The gateway supplies the granted tool workflows and presentation guidance
+    /// itself. Avoid serializing the standalone host's instructions only to strip
+    /// them again. Both paths use the same model, mode, identity and safety text.
+    pub fn model_instructions(&self, mode: &str, endpoint: &ModelEndpoint) -> Option<String> {
+        let resolver = self.resolve(endpoint)?;
+        let mut instructions = if is_local_model_backend(endpoint.backend.as_deref()) {
+            String::new()
+        } else {
+            model_header(resolver, endpoint)
+        };
+        instructions.push_str(&resolver.system(mode, endpoint));
+        Some(instructions)
+    }
+
+    /// Standalone prompts include the bundled host workflows.
     pub fn build(
         &self,
         mode: &str,
@@ -245,13 +269,7 @@ impl PromptRegistry {
                 append(&mut prompt, &format!("\nProject: {root}"));
             }
         } else {
-            let identity = resolver
-                .identity(endpoint)
-                .unwrap_or_else(|| constant("identity").into());
-            let safety = resolver
-                .safety(endpoint)
-                .unwrap_or_else(|| constant("safety").into());
-            append(&mut prompt, &format!("{identity}\n\n{safety}\n\n"));
+            append(&mut prompt, &model_header(resolver, endpoint));
             if !resolver.internal() {
                 append(
                     &mut prompt,
@@ -386,6 +404,16 @@ impl PromptRegistry {
         Some(Utf16Text(prompt))
     }
 }
+fn model_header(resolver: &dyn AgentPrompt, endpoint: &ModelEndpoint) -> String {
+    let identity = resolver
+        .identity(endpoint)
+        .unwrap_or_else(|| default_identity().into());
+    let safety = resolver
+        .safety(endpoint)
+        .unwrap_or_else(|| default_safety().into());
+    format!("{identity}\n\n{safety}\n\n")
+}
+
 pub fn is_local_model_backend(backend: Option<&str>) -> bool {
     matches!(backend, Some("ollama" | "vllm"))
 }
@@ -656,6 +684,33 @@ mod tests {
     }
 
     #[test]
+    fn hosted_model_keeps_the_coding_and_mode_instructions_without_host_tutorials() {
+        let registry = PromptRegistry::builtin();
+        for (model, expected) in [
+            ("gpt-5", "gpt5"),
+            ("gpt-5-mini", "gpt5"),
+            ("gpt-5.1", "gpt51"),
+            ("gpt-5.1-mini", "gpt51"),
+            ("gpt-5.2", "gpt52"),
+            ("gpt-5.2-codex", "gpt52"),
+            ("gpt-5.20", "gpt5"),
+            ("gpt-5-codex", "gpt5-codex"),
+        ] {
+            let ep = ModelEndpoint {
+                model: model.into(),
+                ..Default::default()
+            };
+            assert_eq!(registry.resolve(&ep).unwrap().name(), expected, "{model}");
+            let text = registry.model_instructions("plan", &ep).unwrap();
+            assert!(text.contains(mode_instructions("plan")));
+            assert!(text.contains(default_safety()));
+            assert!(text.contains("coding agent"));
+            assert!(!text.contains("<openUI>") && !text.contains("<liveBrowserUpdates>"));
+            assert!(!text.contains("<jaitExternalProvider>"));
+        }
+    }
+
+    #[test]
     fn plain_language_block_is_unconditional_and_once() {
         let plain = shared("PLAIN_LANGUAGE_INSTRUCTIONS").expect("shared plain-language text");
         // External resolver: the full external section already carries the
@@ -683,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn live_browser_updates_block_is_unconditional() {
+    fn standalone_prompts_include_live_browser_updates() {
         let live = shared("LIVE_BROWSER_UPDATE_INSTRUCTIONS").expect("shared live-browser text");
         for ctx in [
             PromptContext::default(),

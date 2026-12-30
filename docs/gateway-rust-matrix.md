@@ -2,7 +2,7 @@
 
 **756 of 756 interfaces have mapped Rust tests.** 754 public mappings and 2 private exclusions. Exclusion tests verify that private events stay off the socket.
 
-**All-green goal · 44/1303 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 43/1303 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
 **334 of 545 live TypeScript files (61.28%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 545 files and marks 334 verified.
 
