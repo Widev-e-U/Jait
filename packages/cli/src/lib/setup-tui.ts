@@ -12,6 +12,7 @@ import {
   type Component,
   type Focusable,
 } from "@earendil-works/pi-tui";
+import { escapeFolderPath } from "./terminal-path.js";
 import { DynamicBorder, keyHint, renderJaitLogoLines, theme } from "./tui-theme.js";
 
 export interface TuiChoiceOption {
@@ -139,7 +140,7 @@ class ChoiceDialog extends Container {
 
     this.addChild(buildBrandHeader(options.subtitle));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.cyan));
+    this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
     this.addChild(new Text(theme.bold(theme.text(options.title)), 1, 0));
     if (options.note) {
@@ -155,7 +156,7 @@ class ChoiceDialog extends Container {
       0,
     ));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.cyan));
+    this.addChild(new DynamicBorder());
     this.renderItems();
   }
 
@@ -164,9 +165,9 @@ class ChoiceDialog extends Container {
     for (let index = 0; index < this.items.length; index++) {
       const item = this.items[index]!;
       const selected = index === this.selectedIndex;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const label = selected ? theme.bold(theme.accent(item.label)) : theme.text(item.label);
-      this.list.addChild(new Text(`${prefix}${label}`, 1, 0));
+      this.list.addChild(new Text(`${prefix}${label}`, 1, 0, selected ? theme.selectedBg : undefined));
       if (item.description) {
         this.list.addChild(new Text(`    ${theme.dim(item.description)}`, 1, 0));
       }
@@ -220,8 +221,8 @@ class MaskedSecretInput implements Component, Focusable {
     const masked = this.value.length > 0
       ? theme.text("•".repeat(this.value.length))
       : theme.dim(this.placeholder ?? "Enter secret…");
-    const cursor = this.focused ? theme.cyan("▌") : "";
-    return [` ${theme.cyan("›")} ${masked}${this.value.length > 0 ? cursor : ""}`];
+    const cursor = this.focused ? theme.accent("▌") : "";
+    return [` ${theme.accent("›")} ${masked}${this.value.length > 0 ? cursor : ""}`];
   }
 
   handleInput(data: string): void {
@@ -299,7 +300,7 @@ class InputDialog extends Container implements Focusable {
       });
     } else {
       const textInput = new Input({
-        prompt: `${theme.cyan("›")} `,
+        prompt: `${theme.accent("›")} `,
         placeholder: options.placeholder ?? (options.defaultValue ? `Default: ${options.defaultValue}` : undefined),
         placeholderStyle: theme.dim,
       });
@@ -313,7 +314,7 @@ class InputDialog extends Container implements Focusable {
 
     this.addChild(buildBrandHeader(options.subtitle));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.cyan));
+    this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
     this.addChild(new Text(theme.bold(theme.text(options.title)), 1, 0));
     if (options.hint) {
@@ -325,7 +326,7 @@ class InputDialog extends Container implements Focusable {
     this.addChild(new Spacer(1));
     this.addChild(new Text(`${keyHint("enter", "confirm")}  ${keyHint("esc", "cancel")}`, 1, 0));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.cyan));
+    this.addChild(new DynamicBorder());
   }
 
   handleInput(data: string): void {
@@ -369,8 +370,7 @@ export function createTerminalPrompts(): TerminalPromptUi {
       );
     },
     async trustFolder({ projectPath, gatewayLabel, signal }) {
-      const safePath = projectPath.replace(/[\p{Cc}\p{Bidi_Control}]/gu, (character) =>
-        `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`);
+      const safePath = escapeFolderPath(projectPath);
       const index = await runModalDialog<number>(
         (resolve, _reject, requestRender) => {
           const dialog = new ChoiceDialog(

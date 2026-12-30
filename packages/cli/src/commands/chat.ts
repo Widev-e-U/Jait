@@ -21,6 +21,9 @@ import {
   SessionSelectorComponent,
   type ProviderSelectionResult,
 } from "../lib/provider-selector.js";
+import { selectorHeight } from "../lib/selector-panel.js";
+import { SettingsSelectorComponent } from "../lib/settings-selector.js";
+import { escapeFolderPath, formatCwd } from "../lib/terminal-path.js";
 import { readConfig } from "../lib/storage.js";
 import { createDefaultConfig } from "../templates/config.js";
 
@@ -82,8 +85,8 @@ const commands = [
   ["/session", "", "Show the current session ID"],
   ["/skills", "", "List enabled Jait skills"],
   ["/skill", " <slug> [prompt]", "Invoke a skill, including one that shares a terminal command name"],
-  ["/settings", " [node background|session]", "Show or change how long the node stays connected"],
-  ["/trust", "", "Inspect or change saved trust for this folder"],
+  ["/settings", " [node [background|session]]", "Open chat, node and folder settings"],
+  ["/trust", "", "Toggle remembered trust for this folder"],
   ["/logout", "", "Clear saved sign-in session and exit"],
   ["/help", "", "Show terminal commands"],
   ["/exit", "", "Leave terminal chat"],
@@ -158,7 +161,10 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   };
 
   const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true && process.env.TERM !== "dumb";
-  const clean = (value: string) => plainTerminalText(value).replaceAll(token, "[redacted]");
+  const clean = (value: string) => {
+    const text = plainTerminalText(value).replaceAll(token, "[redacted]");
+    return context.nodeCredential ? text.replaceAll(context.nodeCredential, "[redacted]") : text;
+  };
 
   let ui: ChatTuiHandle | undefined;
   let stopped = false;
@@ -379,13 +385,77 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     if (readlineTerminal) lines?.prompt();
   };
 
+  const nodeSettings = async (next?: ChatNodeStatusSource["mode"]) => {
+    const node = context.nodeStatus;
+    if (!node) {
+      printStatus("Node settings are available after you choose Node in jait setup.");
+      return;
+    }
+    try {
+      if (next) await node.setMode(next);
+    } finally {
+      // A failed handover can restore a foreground connection. Reflect the live controller.
+      if (!stopped) ui?.updateContext({ nodeMode: node.mode, nodeState: node.state });
+    }
+    if (stopped) return;
+    const background = node.mode === "background";
+    const summary = background
+      ? "The node stays online after chat closes."
+      : "The node disconnects when chat closes.";
+    const hint = background
+      ? "Use /settings node session to disconnect on exit."
+      : "Use /settings node background to keep it online.";
+    printStatus(ui ? summary : `${summary} ${hint}`, next ? "success" : "muted");
+    if (background && context.trustControl && !context.trustControl.isRemembered()) {
+      const action = ui ? "Choose Folder access in /settings" : "Use /trust";
+      printStatus(`This folder is only shared until you leave. ${action} to remember it.`, "warning");
+    }
+  };
+
+  const setFolderTrust = async (remember: boolean) => {
+    const trust = context.trustControl;
+    if (!trust || trust.isRemembered() === remember) return;
+    await trust.setRemembered(remember);
+    if (!stopped) printStatus(
+      remember
+        ? "This folder is now remembered as trusted."
+        : "Removed remembered trust for this folder. Jait will ask again next time.",
+      remember ? "success" : "warning",
+    );
+  };
+
+  const openSettings = () => {
+    if (!ui) return;
+    const trust = context.trustControl;
+    ui.showSelector((done) => {
+      const selector = new SettingsSelectorComponent({
+        current: currentContext,
+        clean,
+        folder: trust && {
+          path: clean(escapeFolderPath(formatCwd(context.project?.projectPath ?? process.cwd()))),
+          isRemembered: () => trust.isRemembered(),
+        },
+        requestRender: () => ui!.tui.requestRender(),
+        availableRows: () => selectorHeight(ui!.tui),
+        apply: (choice) => choice === "session" || choice === "background"
+          ? nodeSettings(choice)
+          : setFolderTrust(choice === "remember"),
+        open: (picker) => {
+          done();
+          if (picker === "mode") openModeSelector();
+          else openProviderFlow(picker);
+        },
+        done,
+      });
+      return { component: selector, focus: selector, onClose: () => selector.close() };
+    });
+  };
+
   const unsubscribeNode = ui && context.nodeStatus
     ? context.nodeStatus.subscribe((event) => {
         ui?.updateContext({ nodeState: event.state });
         if (event.state === "disconnected") {
           ui?.status("Node connection dropped — reconnecting in the background…", "warning");
-        } else if (event.state === "connected") {
-          ui?.updateContext({ nodeState: "connected" });
         }
       })
     : undefined;
@@ -564,21 +634,15 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               break;
             }
             case "/settings": {
-              const node = context.nodeStatus;
-              if (!node) {
-                printStatus("Node settings are available after you choose Node in jait setup.");
-                break;
-              }
               const [setting, next] = args;
               if ((setting && setting !== "node") || args.length > 2 || (next && next !== "background" && next !== "session")) {
-                throw new Error("Usage: /settings node background|session");
+                throw new Error("Usage: /settings [node [background|session]]");
               }
-              if (next === "background" || next === "session") await node.setMode(next);
-              const message = node.mode === "background"
-                ? "The node stays online after chat closes. Use /settings node session to disconnect on exit."
-                : "The node disconnects when chat closes. Use /settings node background to keep it online.";
-              printStatus(message, next ? "success" : "muted");
-              ui?.updateContext({ nodeMode: node.mode });
+              if (ui && !next && (!setting || context.nodeStatus)) {
+                openSettings();
+                continue;
+              }
+              await nodeSettings(next === "background" || next === "session" ? next : undefined);
               break;
             }
             case "/trust": {
@@ -586,14 +650,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 printStatus("Folder trust persistence is only managed in interactive CLI sessions.");
                 break;
               }
-              const next = !context.trustControl.isRemembered();
-              await context.trustControl.setRemembered(next);
-              printStatus(
-                next
-                  ? "This folder is now remembered as trusted."
-                  : "Removed remembered trust for this folder. Jait will ask again next time.",
-                next ? "success" : "warning",
-              );
+              await setFolderTrust(!context.trustControl.isRemembered());
               break;
             }
             case "/logout": {

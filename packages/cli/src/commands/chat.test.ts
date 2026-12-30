@@ -62,6 +62,7 @@ test("routes slash commands through the terminal entry point with piped input", 
     child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
     child.stdin.end([
       "/help",
+      "/settings",
       "/skills",
       "/session",
       "/provider provider-a",
@@ -83,6 +84,7 @@ test("routes slash commands through the terminal entry point with piped input", 
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toBe("Answer 1\nAnswer 2\nAnswer 3\n");
     expect(stderr).toContain("/skills");
+    expect(stderr).toContain("Node settings are available after you choose Node in jait setup.");
     expect(stderr).toContain("Draft an outline");
     expect(stderr).not.toContain("A disabled skill");
     expect(stderr).toContain("session-1");

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { describe, expect, test, vi } from "vitest";
 import type { TUI } from "@earendil-works/pi-tui";
 import { ChatGateway, type ChatModelEntry, type ChatProviderEntry, type ChatSessionSummary } from "./chat-gateway.js";
@@ -8,8 +9,9 @@ import {
   type ProviderSelectionResult,
 } from "./provider-selector.js";
 
-function fakeTui(): TUI {
+function fakeTui(rows = 40): TUI {
   return {
+    terminal: { rows },
     requestRender: vi.fn(),
   } as unknown as TUI;
 }
@@ -301,5 +303,44 @@ describe("ModeSelectorComponent and SessionSelectorComponent", () => {
     for (const ch of "tui") selector.handleInput(ch);
     selector.handleInput("\r");
     expect(onSelect).toHaveBeenCalledWith(sessions[1]);
+  });
+});
+
+describe("compact pickers", () => {
+  test("keeps the active choice and supervised restriction visible, including the last row", () => {
+    const select = vi.fn();
+    const selector = new ModeSelectorComponent(fakeTui(14), "agent", "supervised", select, vi.fn(), true);
+    selector.handleInput("\x1b[A");
+    const rows = selector.render(32);
+    expect(rows.length).toBeLessThanOrEqual(11);
+    const screen = stripVTControlCharacters(rows.join("\n"));
+    expect(screen).toContain("Supervised");
+    expect(screen).toContain("→ Plan");
+    expect(screen).toContain("esc close");
+    expect(screen).not.toContain("Full access");
+    expect(screen).not.toContain("Swarm");
+    selector.handleInput("\r");
+    expect(select).toHaveBeenCalledWith({ mode: "plan", runtimeMode: "supervised" });
+  });
+
+  test("provider search and selection survive resizing", async () => {
+    const tui = fakeTui(12);
+    const selector = new ProviderModelFlowComponent({
+      tui,
+      initialStep: "provider",
+      loadProviders: async () => PROVIDERS,
+      loadModels: async () => [],
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    await flushMicrotasks();
+    for (const key of "codex") selector.handleInput(key);
+    const short = selector.render(32);
+    expect(short.length).toBeLessThanOrEqual(9);
+    expect(stripVTControlCharacters(short.join("\n"))).toContain("→ Codex");
+    expect(stripVTControlCharacters(short.join("\n"))).toContain("esc cancel");
+    Object.assign(tui.terminal, { rows: 35 });
+    expect(stripVTControlCharacters(selector.render(90).join("\n"))).toContain("→ Codex");
+    selector.close();
   });
 });

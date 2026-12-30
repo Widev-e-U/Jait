@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import {
   Container,
@@ -13,7 +13,7 @@ import {
   TuiAltScreen,
   VStack,
   matchesKey,
-  truncateToWidth,
+  sliceByColumn,
   visibleWidth,
   type AutocompleteItem,
   type Component,
@@ -26,10 +26,12 @@ import type {
   ChatRuntimeMode,
   ChatToolEvent,
 } from "./chat-gateway.js";
+import { escapeFolderPath, formatCwd } from "./terminal-path.js";
 import {
   DynamicBorder,
   createEditorTheme,
   createMarkdownTheme,
+  fitLine,
   keyHint,
   renderJaitLogoLines,
   theme,
@@ -89,17 +91,6 @@ export interface ChatTuiHandle {
   isSelectorOpen(): boolean;
 }
 
-function formatCwd(cwd: string): string {
-  const home = process.env.HOME || process.env.USERPROFILE;
-  if (!home) return cwd;
-  const resolvedCwd = resolve(cwd);
-  const resolvedHome = resolve(home);
-  const rel = relative(resolvedHome, resolvedCwd);
-  const insideHome = rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-  if (!insideHome) return cwd;
-  return rel === "" ? "~" : `~${sep}${rel}`;
-}
-
 function detectGitBranch(cwd: string): string | undefined {
   let current = resolve(cwd);
   for (let depth = 0; depth < 12; depth++) {
@@ -131,6 +122,59 @@ function formatTokenCount(count: number): string {
   if (count < 1_000_000) return `${Math.round(count / 1_000)}k`;
   if (count < 10_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
   return `${Math.round(count / 1_000_000)}M`;
+}
+
+export function renderChatHeader(width: number, context: ChatTuiContext): string[] {
+  const logo = renderJaitLogoLines();
+  const version = context.version ? `v${context.version}` : "terminal";
+  const title = theme.bold(theme.text("Jait")) + "  " + theme.dim(version);
+  const shortcuts = [
+    [
+      keyHint("/settings", context.nodeMode ? "node & folder" : "preferences"),
+      keyHint("/", "commands"),
+      keyHint("ctrl+p", "providers"),
+    ],
+    [
+      keyHint("ctrl+o", "help"),
+      keyHint("esc", "interrupt"),
+      keyHint("ctrl+c", "clear"),
+      keyHint("ctrl+d", "exit"),
+    ],
+  ];
+  const lines = [` ${logo[0]}  ${title}`];
+  for (const [index, hints] of shortcuts.entries()) {
+    let line = ` ${logo[index + 1]}  ${hints[0]}`;
+    for (const hint of hints.slice(1)) {
+      if (visibleWidth(line + hint) + 3 > width) break;
+      line += "   " + hint;
+    }
+    lines.push(line);
+  }
+  return lines.map((line) => fitLine(line, width));
+}
+
+// Reserve the node's state before fitting the path. Long paths keep their folder name.
+export function renderWorkspaceLine(width: number, context: ChatTuiContext, path: string, branch?: string): string {
+  let node = "";
+  if (context.role === "node") {
+    const state = context.nodeState;
+    const label = state === "disconnected" ? "reconnecting"
+      : state === "connecting" ? "connecting"
+      : state === "error" ? "node error"
+      : context.nodeMode === "background" ? "background node" : "session node";
+    const color = state === "error" ? theme.error : state === "disconnected" ? theme.warning
+      : state === "connected" ? theme.success : theme.accent;
+    node = `${color("●")} ${theme.muted(label)}`;
+  }
+  const available = width - (node ? visibleWidth(node) + 2 : 0);
+  if (available < 1) return fitLine(node, width);
+  const branchLabel = branch ? ` (${branch})` : "";
+  const suffix = available >= visibleWidth(branchLabel) + 16 ? theme.dim(branchLabel) : "";
+  const pathWidth = available - visibleWidth(suffix);
+  const length = visibleWidth(path);
+  const folder = length <= pathWidth ? path : "…" + sliceByColumn(path, length - pathWidth + 1, pathWidth - 1, true);
+  const left = theme.muted(folder) + suffix;
+  return node ? left + " ".repeat(width - visibleWidth(left + node)) + node : left;
 }
 
 class ToolEntryComponent extends Container {
@@ -168,7 +212,7 @@ class ToolEntryComponent extends Container {
 
   private sync(): void {
     if (this.phase === "start") {
-      this.lineText.setText(`${theme.cyan("▸")} ${theme.text(this.toolName)} ${theme.dim("running…")}`);
+      this.lineText.setText(`${theme.accent("▸")} ${theme.text(this.toolName)} ${theme.dim("running…")}`);
       this.detailText.setText("");
       return;
     }
@@ -232,7 +276,7 @@ export function createChatTui({
   const tui = new TuiAltScreen(terminal, true, undefined, {
     mouse: true,
     wheelScrollLines: "auto",
-    scrollToEndIndicator: () => theme.bold(theme.cyan(" ↓ Jump to bottom ")),
+    scrollToEndIndicator: () => theme.bold(theme.accent(" ↓ Jump to bottom ")),
   });
   const input = new Readable({ objectMode: true, read() {} });
   const markdownTheme = createMarkdownTheme();
@@ -253,10 +297,10 @@ export function createChatTui({
 
   const statusArea = new Container();
   const editorContainer = new Container();
-  const editor = new Editor(tui, createEditorTheme(theme.cyan), { paddingX: 1, autocompleteMaxVisible: 8 });
+  const editor = new Editor(tui, createEditorTheme(theme.accent), { paddingX: 1, autocompleteMaxVisible: 8 });
   editorContainer.addChild(editor);
 
-  const loader = new Loader(tui, theme.cyan, theme.muted, "Working…");
+  const loader = new Loader(tui, theme.accent, theme.muted, "Working…");
   loader.stop();
 
   let working = false;
@@ -274,26 +318,15 @@ export function createChatTui({
   let lastEmptyCtrlC = 0;
 
   const gitBranch = detectGitBranch(process.cwd());
-  const cwdLabel = formatCwd(process.cwd());
+  const cwdLabel = escapeFolderPath(formatCwd(process.cwd()));
 
   const renderHeader = () => {
     headerContainer.clear();
-    const [l1, l2, l3] = renderJaitLogoLines();
-    const versionTag = context.version ? theme.dim(`v${context.version}`) : theme.dim("terminal");
-    const compactHints = [
-      keyHint("escape", "interrupt"),
-      keyHint("ctrl+c/ctrl+d", "clear/exit"),
-      keyHint("/", "commands"),
-      keyHint("ctrl+p", "providers"),
-      keyHint("ctrl+o", "more"),
-    ].join(theme.dim(" · "));
-
     headerContainer.addChild(new Spacer(1));
-    headerContainer.addChild(new Text(` ${l1}  ${theme.bold(theme.text("Jait"))} ${versionTag}`, 0, 0));
-    headerContainer.addChild(new Text(` ${l2}  ${compactHints}`, 0, 0));
-    headerContainer.addChild(
-      new Text(` ${l3}  ${theme.dim("Press ctrl+o to show full startup help, connection details, and skills.")}`, 0, 0),
-    );
+    headerContainer.addChild({
+      invalidate() {},
+      render: (width) => renderChatHeader(width, context),
+    });
 
     if (expandedHelp) {
       headerContainer.addChild(new Spacer(1));
@@ -306,8 +339,8 @@ export function createChatTui({
         `  ${keyHint("/resume", "pick and resume an existing session")}`,
         `  ${keyHint("/new", "start a fresh chat session")}`,
         `  ${keyHint("/skills", "list enabled Jait skills")}`,
-        `  ${keyHint("/settings", "check or change the node connection mode")}`,
-        `  ${keyHint("/trust", "manage trust for this folder")}`,
+        `  ${keyHint("/settings", "open chat, node and folder settings")}`,
+        `  ${keyHint("/trust", "toggle remembered trust for this folder")}`,
         `  ${keyHint("/logout", "clear saved sign-in session")}`,
         `  ${keyHint("ctrl+t", "toggle thinking blocks")}  ·  ${keyHint("ctrl+o", "collapse help & tool details")}`,
         `  ${keyHint("pgup/pgdn", "scroll transcript")}  ·  ${keyHint("ctrl+f", "search transcript")}`,
@@ -319,7 +352,7 @@ export function createChatTui({
       }
       if (context.role) {
         const nodeDetail = context.role === "node"
-          ? `node (${context.nodeState ?? "connected"})`
+          ? `${context.nodeMode ?? "session"} node (${context.nodeState ?? "connecting"})`
           : "local gateway";
         connLines.push(`  Mode      ${theme.text(nodeDetail)}`);
       }
@@ -337,50 +370,27 @@ export function createChatTui({
 
   const updateEditorBorder = () => {
     const effort = context.reasoningEffort ?? context.resolvedEffort;
-    editor.borderColor = effort ? theme.effortColor(effort) : theme.cyan;
+    editor.borderColor = effort ? theme.effortColor(effort) : theme.accent;
   };
 
-  const formatRightModelSummary = (): string => {
-    const singleLine = (text: string) => clean(text).replace(/\s+/gu, " ").trim();
-    const activeProvider = context.providerLabel ?? context.provider ?? context.resolvedProvider;
-    const activeModel = context.modelLabel ?? context.model ?? context.resolvedModel;
-    const activeEffort = context.reasoningEffort ?? context.resolvedEffort;
+  const singleLine = (text: string) => clean(text).replace(/\s+/gu, " ").trim();
 
-    if (!activeProvider && !activeModel) {
-      return "gateway default";
-    }
-    const base = activeProvider && activeModel
-      ? `(${singleLine(activeProvider)}) ${singleLine(activeModel)}`
-      : singleLine(activeModel ?? activeProvider ?? "gateway default");
-    return activeEffort ? `${base} · ${singleLine(activeEffort)}` : base;
+  const formatRightModelSummary = (): string => {
+    const provider = context.providerLabel ?? context.provider ?? context.resolvedProvider;
+    const model = context.modelLabel ?? context.model ?? context.resolvedModel;
+    const effort = context.reasoningEffort ?? context.resolvedEffort;
+    const parts = [provider, model].filter((part): part is string => Boolean(part));
+    const summary = theme.muted(parts.map(singleLine).join(" · ") || "gateway default");
+    return effort ? summary + theme.dim(" · ") + theme.effortColor(effort)(singleLine(effort)) : summary;
   };
 
   const footer: Component = {
     invalidate() {},
     render(width: number) {
-      const safeWidth = Math.max(10, width);
-      const singleLine = (text: string) => clean(text).replace(/\s+/gu, " ").trim();
+      const safeWidth = Math.max(1, width);
+      const line1 = renderWorkspaceLine(safeWidth, context, singleLine(cwdLabel), gitBranch && singleLine(gitBranch));
 
-      // Line 1: ~/project (branch) · node
-      const branchPart = gitBranch ? ` (${gitBranch})` : "";
-      let nodePart = "";
-      if (context.role === "node") {
-        const dot = context.nodeState === "connected"
-          ? theme.success("●")
-          : context.nodeState === "error" || context.nodeState === "disconnected"
-            ? theme.warning("●")
-            : theme.cyan("●");
-        const label = context.nodeState === "disconnected"
-          ? "reconnecting"
-          : context.nodeState === "connecting"
-            ? "connecting"
-            : context.nodeMode === "background" ? "background node" : "session node";
-        nodePart = `  ${dot} ${theme.dim(label)}`;
-      }
-      const line1Raw = `${theme.dim(singleLine(cwdLabel + branchPart))}${nodePart}`;
-      const line1 = truncateToWidth(line1Raw, safeWidth);
-
-      // Line 2: left = context % + session + non-default modes; right = (provider) model · effort
+      // Line 2: left = context % + session + non-default modes; right = provider · model · effort
       const leftParts: string[] = [];
       if (context.contextUsage && context.contextUsage.limit > 0) {
         const pct = context.contextUsage.ratio * 100;
@@ -401,33 +411,28 @@ export function createChatTui({
       }
       const leftStr = leftParts.join(theme.dim(" · "));
 
-      const rightText = formatRightModelSummary();
-      const effort = context.reasoningEffort ?? context.resolvedEffort;
-      const rightStyled = effort
-        ? theme.dim(rightText.slice(0, rightText.lastIndexOf(" · "))) +
-          theme.dim(" · ") +
-          theme.effortColor(effort)(rightText.slice(rightText.lastIndexOf(" · ") + 3))
-        : theme.dim(rightText);
-
+      const rightStyled = formatRightModelSummary();
       const minGap = 2;
       const leftWidth = visibleWidth(leftStr);
       const maxRightWidth = Math.max(0, safeWidth - leftWidth - minGap);
-      const rightClamped = maxRightWidth > 0 ? truncateToWidth(rightStyled, maxRightWidth) : "";
+      const rightClamped = maxRightWidth > 0 ? fitLine(rightStyled, maxRightWidth) : "";
       const rightWidth = visibleWidth(rightClamped);
       const gap = Math.max(0, safeWidth - leftWidth - rightWidth);
       const line2 = rightWidth > 0
         ? `${leftStr}${" ".repeat(gap)}${rightClamped}`
-        : truncateToWidth(leftStr, safeWidth);
+        : fitLine(leftStr, safeWidth);
 
       return [line1, line2];
     },
   };
 
   const rootLayout = new VStack([
-    { component: scrollView, grow: 1, shrink: 1, minSize: 1 },
+    // Allocate the transcript the remaining space. Its full history must
+    // never participate in shrinking the active picker or its hints.
+    { component: scrollView, basis: 0, grow: 1, minSize: 1 },
     statusArea,
     editorContainer,
-    footer,
+    { component: footer, shrink: 0 },
   ]);
   tui.setLayoutRoot(rootLayout);
   tui.setFocus(editor);
@@ -562,7 +567,7 @@ export function createChatTui({
     tui,
     input,
     start() {
-      terminal.setTitle(`Jait — ${basename(process.cwd())}`);
+      terminal.setTitle(`Jait — ${clean(escapeFolderPath(basename(process.cwd())))}`);
       tui.start();
     },
     reportProgramStatus(status: Omit<ProgramStatus, "app">) {
@@ -582,7 +587,7 @@ export function createChatTui({
       tui.requestRender();
     },
     updateContext(patch) {
-      const headerNeedsRefresh = patch.skillCount !== undefined || patch.nodeState !== undefined || patch.version !== undefined;
+      const headerNeedsRefresh = patch.skillCount !== undefined || patch.nodeState !== undefined || patch.nodeMode !== undefined || patch.version !== undefined;
       context = { ...context, ...patch };
       updateEditorBorder();
       if (headerNeedsRefresh && expandedHelp) renderHeader();

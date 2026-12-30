@@ -1,76 +1,72 @@
-import type { Component, EditorTheme, MarkdownTheme, SelectListTheme } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, type Component, type EditorTheme, type MarkdownTheme, type SelectListTheme } from "@earendil-works/pi-tui";
 
 function noColor(): boolean {
   return process.env.NO_COLOR !== undefined;
 }
 
-function fgRgb(r: number, g: number, b: number): (text: string) => string {
-  return (text) => (noColor() ? text : `\x1b[38;2;${r};${g};${b}m${text}\x1b[39m`);
+type Style = (text: string) => string;
+
+// Mirror the web app's foreground, surface, primary and status colors.
+// Terminals that advertise a light background get the corresponding light palette.
+const light = ["7", "15"].includes(process.env.COLORFGBG?.split(";").at(-1) ?? "");
+
+function color(dark: number, onLight: number, background = false): Style {
+  const rgb = light ? onLight : dark;
+  const start = `\x1b[${background ? 48 : 38};2;${rgb >> 16};${(rgb >> 8) & 255};${rgb & 255}m`;
+  const end = background ? "\x1b[49m" : "\x1b[39m";
+  return (text) => noColor() ? text : start + text + end;
 }
 
-function bgRgb(r: number, g: number, b: number): (text: string) => string {
-  return (text) => (noColor() ? text : `\x1b[48;2;${r};${g};${b}m${text}\x1b[49m`);
-}
-
-function attr(on: string, off: string): (text: string) => string {
+function attr(on: string, off: string): Style {
   return (text) => (noColor() ? text : `\x1b[${on}m${text}\x1b[${off}m`);
 }
 
-/**
- * Pi-inspired calm dark terminal theme for Jait.
- * Palette mirrors Pi's dark theme (cyan accent borders, warm gold headings,
- * soft slate user message background, muted chrome) with NO_COLOR support.
- */
+const accent = color(0x5e99f7, 0x0a55cc);
+const text = color(0xf3f5f7, 0x0a0a0a);
+const effortColors = {
+  minimal: color(0x909bab, 0x5a6576),
+  low: color(0x81a8d1, 0x416688),
+  medium: accent,
+  high: color(0xa6a7fa, 0x4f46e5),
+  max: color(0xc4a2ff, 0x7538bc),
+};
+
 export const theme = {
-  accent: fgRgb(138, 190, 183),      // #8abeb7 — Pi accent teal-mint
-  cyan: fgRgb(0, 215, 255),          // #00d7ff — crisp active editor border
-  blue: fgRgb(95, 135, 255),         // #5f87ff — selector border
-  borderMuted: fgRgb(80, 80, 80),    // #505050 — subtle divider
-  success: fgRgb(181, 189, 104),     // #b5bd68 — green
-  error: fgRgb(204, 102, 102),       // #cc6666 — coral red
-  warning: fgRgb(240, 198, 116),     // #f0c674 — warm amber/gold
-  heading: fgRgb(240, 198, 116),     // #f0c674 — markdown headings
-  link: fgRgb(129, 162, 190),        // #81a2be — soft sky link
-  codeBlock: fgRgb(181, 189, 104),   // #b5bd68 — code blocks
-  text: fgRgb(212, 212, 212),        // #d4d4d4 — primary text
-  muted: fgRgb(128, 128, 128),       // #808080 — secondary text
-  dim: fgRgb(102, 102, 102),         // #666666 — footer & hints
-  thinking: fgRgb(136, 136, 150),    // subtle cool gray for thinking
-  userBg: bgRgb(52, 53, 65),         // #343541 — Pi user message bg
-  selectedBg: bgRgb(58, 58, 74),     // #3a3a4a — highlighted row bg
-  toolPendingBg: bgRgb(40, 40, 50),  // #282832
-  toolSuccessBg: bgRgb(40, 50, 40),  // #283228
-  toolErrorBg: bgRgb(60, 40, 40),    // #3c2828
+  accent,
+  text,
+  borderMuted: color(0x454e5e, 0xb9c2ce),
+  success: color(0x55cc81, 0x19753b),
+  error: color(0xf47d7d, 0xb91c1c),
+  warning: color(0xf6af34, 0x935100),
+  muted: color(0x9facbb, 0x555f6a),
+  dim: color(0x8c99ab, 0x616d7d),
+  thinking: color(0xa8b5c8, 0x505c6e),
+  codeBlock: color(0xc4d8f6, 0x244675),
+  userBg: color(0x22262b, 0xe4e9ef, true),
+  selectedBg: color(0x182940, 0xdce9fc, true),
   bold: attr("1", "22"),
   italic: attr("3", "23"),
   underline: attr("4", "24"),
   strikethrough: attr("9", "29"),
 
-  // Reasoning effort / thinking accent palette (matching Pi)
-  effortColor(effort?: string): (text: string) => string {
+  effortColor(effort?: string): Style {
     switch (effort?.toLowerCase()) {
-      case "minimal":
-        return fgRgb(110, 110, 110);
-      case "low":
-        return fgRgb(95, 135, 175);
-      case "medium":
-        return fgRgb(129, 162, 190);
-      case "high":
-        return fgRgb(198, 120, 221);
+      case "minimal": return effortColors.minimal;
+      case "low": return effortColors.low;
+      case "medium": return effortColors.medium;
+      case "high": return effortColors.high;
       case "xhigh":
       case "ultra":
-      case "max":
-        return fgRgb(224, 108, 255);
-      default:
-        return fgRgb(0, 215, 255);
+      case "max": return effortColors.max;
+      default: return accent;
     }
   },
 } as const;
 
 export function createMarkdownTheme(): MarkdownTheme {
   return {
-    heading: (t) => theme.bold(theme.heading(t)),
-    link: theme.link,
+    heading: (t) => theme.bold(theme.text(t)),
+    link: theme.accent,
     linkUrl: theme.dim,
     code: theme.accent,
     codeBlock: theme.codeBlock,
@@ -88,7 +84,7 @@ export function createMarkdownTheme(): MarkdownTheme {
 
 export function createSelectListTheme(): SelectListTheme {
   return {
-    selectedPrefix: theme.cyan,
+    selectedPrefix: theme.accent,
     selectedText: (t) => theme.bold(theme.accent(t)),
     description: theme.muted,
     scrollInfo: theme.dim,
@@ -96,42 +92,36 @@ export function createSelectListTheme(): SelectListTheme {
   };
 }
 
-export function createEditorTheme(borderColor: (text: string) => string = theme.cyan): EditorTheme {
+export function createEditorTheme(borderColor: (text: string) => string = theme.accent): EditorTheme {
   return {
     borderColor,
     selectList: createSelectListTheme(),
   };
 }
 
-/**
- * Full-width horizontal border line matching Pi's DynamicBorder.
- */
 export class DynamicBorder implements Component {
-  constructor(private readonly color: (str: string) => string = theme.blue) {}
+  constructor(private readonly color: (str: string) => string = theme.borderMuted) {}
   invalidate(): void {}
   render(width: number): string[] {
     return [this.color("─".repeat(Math.max(1, width)))];
   }
 }
 
-/**
- * Compact 3-line colorful pixel-block "J" emblem inspired by Pi's startup header.
- */
+/** Terminal rendition of the chevron and curved J in apps/web/public/icon.svg. */
 export function renderJaitLogoLines(): [string, string, string] {
-  if (noColor()) {
-    return ["  ████", "    ██", "██████"];
-  }
-  const coral = fgRgb(235, 111, 146);
-  const gold = fgRgb(246, 193, 119);
-  const cyan = fgRgb(0, 215, 255);
-  const sky = fgRgb(138, 190, 183);
   return [
-    `  ${gold("██")}${coral("██")}`,
-    `    ${cyan("██")}`,
-    `${sky("██")}${cyan("██")}${cyan("██")}`,
+    theme.text("   ╷"),
+    ` ${theme.bold(theme.accent("❯"))}${theme.text(" │")}`,
+    theme.text(" ╰─╯"),
   ];
 }
 
 export function keyHint(key: string, action: string): string {
-  return `${theme.dim(key)} ${theme.muted(action)}`;
+  return `${theme.text(key)} ${theme.muted(action)}`;
+}
+
+// Pi may append an ANSI reset when truncating even plain text.
+export function fitLine(line: string, width: number, pad = false): string {
+  const clipped = truncateToWidth(line, width, "…", pad);
+  return noColor() ? stripTerminalSequences(clipped) : clipped;
 }
