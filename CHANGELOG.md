@@ -4,6 +4,22 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.22](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.22) — 2026-12-30
+
+- Keep trusted terminal nodes online for web project chat — 2809111a5
+- fix(gateway): recover failed agent self-check decisions — 38c409fe8
+- Record verified gateway contract coverage — eb972245c
+- Give scheduled agents tools for their assigned projects — 1809f5feb
+- Recheck interrupted project work on gateway startup and expose agent decisions — d4367266a
+- Reassess restarted agent checks, inherit assignment grants and show recent outcomes in Runs — 87cb00fd3
+- Reuse incremental Rust builds and snapshot history across local deployments — e9f78fbe4
+- Notify only on errors for agent self-check threads — f0a18d41a
+- Use configured agent providers for private self-checks, log failures and extend gateway test fixtures — ad212cc79
+- Update gateway chat, voice tests, mobile scheduling, deployment tooling and specs — f75831905
+- Update gateway services, contract tests and incremental local deployments — 68a37e7fb
+
+Choose Run in the background to keep your paired device online after terminal chat closes. Continue from web chat in a remembered folder, or change the setting with jait settings.
+
 ## [v0.2.21](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.21) — 2026-12-29
 
 - chore: collect pending changes for v0.2.21 — 5c59979db
