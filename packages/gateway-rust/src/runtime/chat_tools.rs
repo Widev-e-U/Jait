@@ -1334,6 +1334,7 @@ pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], Stri
         ]
         .into_iter()
         .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
+        .chain(crate::tools::camera::DEFINITIONS.iter().cloned())
         .chain(messenger_definitions().cloned())
         .chain(calendar_definitions().iter().cloned())
         .chain(super::query_tools::definitions())
@@ -2039,6 +2040,16 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             definition["description"].as_str().unwrap_or_default(),
         )
     }));
+    for def in crate::tools::camera::DEFINITIONS.iter() {
+        let name = def["name"].as_str().expect("camera name");
+        let read = matches!(name, "camera.inspect" | "camera.plan" | "camera.stop");
+        permissions.push(permission(
+            name,
+            if read { ConsentLevel::None } else { ConsentLevel::Always },
+            if read { Risk::Low } else { Risk::High },
+            def["description"].as_str().unwrap_or_default(),
+        ));
+    }
     for def in super::query_tools::definitions() {
         let name = def["name"].as_str().expect("query name");
         let read = matches!(
@@ -2253,6 +2264,7 @@ fn build_project_tools(
     if query_tools.is_some() {
         turn_tools.extend(QUERY_DEFS.iter().map(|d| borrowed_turn_tool(d, "")));
     }
+    turn_tools.extend(crate::tools::camera::DEFINITIONS.iter().map(|d| borrowed_turn_tool(d, "")));
     if decision_db.is_some() {
         turn_tools.push(borrowed_turn_tool(
             decision::metadata(),
@@ -2725,6 +2737,29 @@ fn build_project_tools(
                     }
                 }
                 if let Some(tools)=query_tools{tools.register(&mut registry);}
+                for definition in crate::tools::camera::DEFINITIONS.iter() {
+                    let name = definition["name"].as_str().expect("camera name");
+                    registry.register(definition.clone(), Rc::new(move |_, input, ctx| {
+                        let execution = ctx.capabilities.execution();
+                        let owner = execution.user_id.clone();
+                        let session = execution.session_id.clone();
+                        let cancellation = execution.cancellation.clone();
+                        let input = input.value();
+                        Box::pin(async move {
+                            let result = tokio::select! {
+                                biased;
+                                _ = cancellation.wait_cancelled() => json!({"ok":false,"message":"Camera cancelled."}),
+                                result = crate::tools::camera::execute(name, owner, session, input) => result,
+                            };
+                            Ok(RegistryResult {
+                                ok: result["ok"].clone(),
+                                message: Utf16Text::from(result["message"].as_str().unwrap_or_default().to_owned()),
+                                data: result.get("data").cloned(),
+                                change_fields: None,
+                            })
+                        })
+                    }));
+                }
                 if let Some(database) = decision_db {
                     registry.register(
                         decision::metadata().clone(),

@@ -270,6 +270,7 @@ import { jaitLinkTool } from "./link-tools.js";
 import { createJaitCatalogTool } from "./catalog-tools.js";
 import { createSecurityWorkbenchTools } from "./security-workbench-tools.js";
 import { createSecurityTools } from "./security-tools.js";
+import { cameraTools } from "./camera.js";
 import { createNetworkScanTool } from "./network-tools.js";
 import { createEmailTools } from "./email-tools.js";
 import { createCalendarTools } from "./calendar-tools.js";
@@ -812,6 +813,7 @@ export function createToolRegistry(
   tools.register(createHomeAssistantCallServiceTool());
 
   // Network tools
+  for (const tool of cameraTools()) tools.register(tool);
   tools.register(createNetworkScanTool());
   for (const tool of createSecurityTools()) tools.register(tool);
   for (const tool of createSecurityWorkbenchTools(deps.scheduler)) tools.register(tool);

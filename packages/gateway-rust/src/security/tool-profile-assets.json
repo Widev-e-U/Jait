@@ -157,6 +157,42 @@
       "description": "Stop a running surface instance."
     },
     {
+      "toolName": "camera.inspect",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List gateway webcam candidates and runtime capabilities."
+    },
+    {
+      "toolName": "camera.plan",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Check public Ultralytics release metadata."
+    },
+    {
+      "toolName": "camera.install",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Download verified model weights."
+    },
+    {
+      "toolName": "camera.snapshot",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze one local camera frame."
+    },
+    {
+      "toolName": "camera.live",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze the selected camera for up to 30 seconds."
+    },
+    {
+      "toolName": "camera.stop",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Stop this chat's camera analysis."
+    },
+    {
       "toolName": "network.scan",
       "consentLevel": "none",
       "risk": "low",
@@ -428,6 +464,42 @@
       "description": "Stop a running surface instance."
     },
     {
+      "toolName": "camera.inspect",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List gateway webcam candidates and runtime capabilities."
+    },
+    {
+      "toolName": "camera.plan",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Check public Ultralytics release metadata."
+    },
+    {
+      "toolName": "camera.install",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Download verified model weights."
+    },
+    {
+      "toolName": "camera.snapshot",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze one local camera frame."
+    },
+    {
+      "toolName": "camera.live",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze the selected camera for up to 30 seconds."
+    },
+    {
+      "toolName": "camera.stop",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Stop this chat's camera analysis."
+    },
+    {
       "toolName": "network.scan",
       "consentLevel": "none",
       "risk": "low",
@@ -696,6 +768,42 @@
       "consentLevel": "none",
       "risk": "low",
       "description": "Stop a running surface instance."
+    },
+    {
+      "toolName": "camera.inspect",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List gateway webcam candidates and runtime capabilities."
+    },
+    {
+      "toolName": "camera.plan",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Check public Ultralytics release metadata."
+    },
+    {
+      "toolName": "camera.install",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Download verified model weights."
+    },
+    {
+      "toolName": "camera.snapshot",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze one local camera frame."
+    },
+    {
+      "toolName": "camera.live",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Analyze the selected camera for up to 30 seconds."
+    },
+    {
+      "toolName": "camera.stop",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Stop this chat's camera analysis."
     },
     {
       "toolName": "network.scan",

@@ -19,6 +19,18 @@
       ],
       "features": [
         {
+          "id": "camera",
+          "description": "Inspect local webcams, review YOLO setup, approve a snapshot or timed analysis and stop capture.",
+          "toolRefs": [
+            "camera.inspect",
+            "camera.plan",
+            "camera.install",
+            "camera.snapshot",
+            "camera.live",
+            "camera.stop"
+          ]
+        },
+        {
           "id": "diagrams",
           "description": "Render Mermaid diagrams directly in chat with preserved source and visible parse errors.",
           "toolRefs": [
@@ -119,6 +131,7 @@
         }
       ],
       "toolPrefixes": [
+        "camera.",
         "loop.",
         "chat.",
         "session.",

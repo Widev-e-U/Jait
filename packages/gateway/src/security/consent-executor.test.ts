@@ -574,3 +574,27 @@ describe("agent outgoing actions", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 });
+
+describe("gateway camera consent", () => {
+  it.each(["camera.live", "camera.snapshot", "camera.install"])("requires an individual decision for %s", async name => {
+    const execute = vi.fn(async () => ({ ok: true, message: "fixture" }));
+    const { consentManager, executor } = createExecutor([createMockTool(name, execute)]);
+    consentManager.enableApproveAllForSession(context.sessionId);
+    const chat = { ...context, userId: "owner", runtimeMode: "full-access" as const };
+    for (const allow of [false, true]) {
+      const input = { device: "fixture" };
+      const result = executor.execute(name, input, chat);
+      input.device = "different";
+      await vi.waitFor(() => expect(consentManager.pendingCount).toBe(1));
+      const [request] = consentManager.listPending();
+      expect(request).toMatchObject({ individualApproval: true, toolName: name });
+      expect(execute).not.toHaveBeenCalled();
+      if (allow) consentManager.approve(request!.id);
+      else consentManager.reject(request!.id);
+      expect((await result).ok).toBe(allow);
+    }
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]).toContainEqual({ device: "fixture" });
+    expect((await executor.execute(name, {}, { ...chat, requestedBy: "scheduler" }, { schedulerApproved: true })).ok).toBe(false);
+  });
+});

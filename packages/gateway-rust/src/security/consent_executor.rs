@@ -897,6 +897,14 @@ impl ConsentAwareExecutor {
         if device_request {
             irreversible.get_or_insert("Approve this action on the selected device only.");
         }
+        let camera = matches!(name, "camera.install" | "camera.snapshot" | "camera.live");
+        if camera {
+            irreversible = Some(if name == "camera.install" {
+                "Download verified Ultralytics weights to the gateway"
+            } else {
+                "Open the selected gateway camera once. Scene results including requested text enter chat"
+            });
+        }
         let outgoing_candidate =
             super::agent_outgoing::outgoing(name, input, self.external_tools.contains(name));
         let actor = if outgoing_candidate {
@@ -943,7 +951,7 @@ impl ConsentAwareExecutor {
         }
         // Explicit device targets and project-bound device actions both need
         // a decision for that specific operation.
-        let scoped_device_action = device_request || self.individual_tools.contains(&name);
+        let scoped_device_action = camera || device_request || self.individual_tools.contains(&name);
         let scoped_review = scoped_device_action
             || outgoing
             || web_request
@@ -2054,6 +2062,9 @@ mod tests {
                 None,
             ),
             ("extension.call", json!({"operation":"read"}), None),
+            ("camera.live", json!({"device":"test","seconds":5}), None),
+            ("camera.snapshot", json!({"device":"test"}), Some(DecisionVia::Auto)),
+            ("camera.install", json!({"model":"fixture"}), Some(DecisionVia::Click)),
         ] {
             context.action_id = uuid::Uuid::new_v4().to_string();
             let review = async {

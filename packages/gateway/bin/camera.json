@@ -1,0 +1,194 @@
+[
+  {
+    "name": "camera.inspect",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "List gateway Linux webcam candidates, hardware, local YOLO cache and optional capabilities without opening video. Optionally wait for hotplug.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "watchSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "camera.plan",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "Check official Ultralytics YOLO releases online and propose a compatible verified asset. No weights downloaded.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "enum": [
+            "detect",
+            "segment"
+          ]
+        },
+        "cpu": {
+          "type": "boolean",
+          "description": "Force CPU Nano for planning. Capture defaults to CPU. Set false for PyTorch GPU."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "camera.install",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "Download the approved official YOLO weights to the gateway user cache. Repeat exact plan options, size, release and model.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "enum": [
+            "detect",
+            "segment"
+          ]
+        },
+        "cpu": {
+          "type": "boolean",
+          "description": "Force CPU Nano for planning. Capture defaults to CPU. Set false for PyTorch GPU."
+        },
+        "model": {
+          "type": "string",
+          "description": "Exact SHA256/filename from camera.plan or camera.inspect"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "release": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "bytes",
+        "release"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "camera.snapshot",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "Approve one local camera frame for object detection or segmentation. Only results enter chat.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "description": "Exact camera.inspect device ID"
+        },
+        "model": {
+          "type": "string",
+          "description": "Exact SHA256/filename from camera.plan or camera.inspect"
+        },
+        "cpu": {
+          "type": "boolean",
+          "description": "Force CPU Nano for planning. Capture defaults to CPU. Set false for PyTorch GPU."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "description": "Optional local OWLv2 labels"
+        },
+        "ocr": {
+          "type": "boolean",
+          "description": "Include local text in chat"
+        },
+        "caption": {
+          "type": "boolean",
+          "description": "Include local BLIP caption in chat"
+        }
+      },
+      "required": [
+        "device",
+        "model"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "camera.live",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "Approve bounded local webcam tracking at up to 2 samples/sec. Returns final scene and changes. Cancel the call or use camera.stop.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "description": "Exact camera.inspect device ID"
+        },
+        "model": {
+          "type": "string",
+          "description": "Exact SHA256/filename from camera.plan or camera.inspect"
+        },
+        "cpu": {
+          "type": "boolean",
+          "description": "Force CPU Nano for planning. Capture defaults to CPU. Set false for PyTorch GPU."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "description": "Optional local OWLv2 labels"
+        },
+        "ocr": {
+          "type": "boolean",
+          "description": "Include local text in chat"
+        },
+        "caption": {
+          "type": "boolean",
+          "description": "Include local BLIP caption in chat"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "device",
+        "model",
+        "seconds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "camera.stop",
+    "tier": "standard",
+    "category": "os",
+    "source": "builtin",
+    "description": "Cancel an active camera snapshot or live call in this user and chat only.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  }
+]
