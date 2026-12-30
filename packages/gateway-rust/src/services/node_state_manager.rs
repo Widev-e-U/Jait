@@ -51,6 +51,9 @@ pub struct NodeCapabilities {
     pub voice: bool,
     pub preview: bool,
     pub interactive_terminal: bool,
+    /// A paired client that enforces terminal chat folder grants locally.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_chat: bool,
     pub gateway_update: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -63,6 +66,7 @@ pub struct CapabilityUpdate {
     pub voice: Option<bool>,
     pub preview: Option<bool>,
     pub interactive_terminal: Option<bool>,
+    pub terminal_chat: Option<bool>,
     pub gateway_update: Option<bool>,
 }
 impl CapabilityUpdate {
@@ -77,6 +81,7 @@ impl CapabilityUpdate {
             interactive_terminal: self
                 .interactive_terminal
                 .unwrap_or(previous.interactive_terminal),
+            terminal_chat: self.terminal_chat.unwrap_or(previous.terminal_chat),
             gateway_update: self.gateway_update.unwrap_or(previous.gateway_update),
         }
     }
@@ -373,13 +378,14 @@ mod tests {
         let mut registry = NodeStateManager::default();
         registry.upsert_node(input(
             "id",
-            json!({"appVersion":"1.2.3", "capabilities":{"gatewayUpdate":true,"voice":true}}),
+            json!({"appVersion":"1.2.3", "capabilities":{"gatewayUpdate":true,"voice":true,"terminalChat":true}}),
         ));
         let same = registry.upsert_node(input("id", json!({"capabilities":{"preview":true}})));
         assert_eq!(same.app_version.as_deref(), Some("1.2.3"));
         assert!(
             same.capabilities.gateway_update
                 && same.capabilities.voice
+                && same.capabilities.terminal_chat
                 && same.capabilities.preview
         );
         let replacement = registry.upsert_node(input("id", json!({"clientId":"replacement"})));

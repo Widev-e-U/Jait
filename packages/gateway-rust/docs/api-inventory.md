@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientPathCandidates": 301,
   "clientOnlyRoutes": 14,
   "rustOnlyRoutes": 65,
-  "clientRequestCalls": 469,
+  "clientRequestCalls": 468,
   "clientNonLiteralRequestCalls": 139,
   "clientReviewedRequestSites": 105,
   "backgroundServices": 41,
@@ -916,7 +916,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/security/monitors` — POST /api/security/monitors — packages/api-client/src/client.ts
 - `/api/security/scopes` — POST /api/security/scopes — apps/web/src/components/network/service-checks.tsx, packages/api-client/src/client.ts
 - `/api/security/workbench` — GET /api/security/workbench — packages/api-client/src/client.ts
-- `/api/sessions` — GET /api/sessions, POST /api/sessions — apps/web/src/components/manager/agents-page.tsx, apps/web/src/e2e-fixtures/project-selection-refresh.tsx, apps/web/src/e2e-fixtures/session-selector-show-more.tsx, apps/web/src/hooks/useProjects.ts, apps/web/src/hooks/useRecentChats.ts, apps/web/src/repro/use-chat-resume-repro.tsx, packages/cli/src/lib/chat-gateway.ts
+- `/api/sessions` — GET /api/sessions, POST /api/sessions — apps/web/src/e2e-fixtures/project-selection-refresh.tsx, apps/web/src/e2e-fixtures/session-selector-show-more.tsx, apps/web/src/hooks/useProjects.ts, apps/web/src/hooks/useRecentChats.ts, apps/web/src/repro/use-chat-resume-repro.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/sessions/:id/events` — GET /api/sessions/:sessionId/events — apps/web/src/lib/session-event-subscription.ts
 - `/api/sessions/:id/runtime` — GET /api/sessions/:sessionId/runtime — apps/web/src/lib/agent-activity-chip.ts, apps/web/src/lib/agent-activity-source.ts
 - `/api/sessions/{}` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/agent-chats, GET /api/sessions/last-active, GET /api/sessions/streaming, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/App.tsx, apps/web/src/components/chat/prompt-input.tsx, apps/web/src/hooks/usePersonalChatNode.ts, apps/web/src/hooks/useProjects.ts, packages/api-client/src/client.ts, packages/cli/src/lib/chat-gateway.ts

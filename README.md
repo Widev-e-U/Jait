@@ -46,7 +46,18 @@ jait
 
 On Linux with systemd, choose **Gateway** to run Jait on this machine and open terminal chat. Create the first account, sign in with an existing account, or paste a Jait access token. To connect a model provider or CLI engine, open **Settings → API** in the [local web app](http://127.0.0.1:8000/settings?tab=api).
 
-Choose **Node** to connect this computer to a gateway you already have. Jait remembers the gateway and your sign-in. After signing in, review the folder you launched Jait from and confirm that you trust it to open chat. Use `jait node` for a dedicated node connection or `jait setup` to choose again. On systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.
+Choose **Node** to connect this computer to a gateway you already have. Approve the device, then review the folder where you launched Jait. Jait saves the gateway, sign-in, and your choice of how long to stay connected.
+
+- **Single chat session** disconnects the node when you leave terminal chat. This is the default.
+- **Run in the background** keeps one connection open after you quit or close the terminal. Open the same project in web chat to continue working, or start a new chat there. The computer must be awake and online. The node reconnects after network interruptions.
+
+Run `jait settings` to change the choice, or use `/settings node background` and `/settings node session` inside terminal chat. Run `jait node status` to check the connection and automatic startup. Use `jait node stop` to turn off background access without removing the pairing. Signing out with `jait logout` also stops background access.
+
+Only folders you choose to remember stay available to project chat after the terminal closes. A one-time grant ends with that terminal. Use `/trust` to change the current folder's saved trust. Web project chat uses **Jait** or **Auto** with supervised tools. File changes and commands still require your approval. Device permissions in **Settings → Nodes** remain separate.
+
+Background startup runs as your user through Linux systemd, macOS LaunchAgents, or Windows sign-in. On Linux without a user service Jait uses desktop autostart when available. On a headless system without either, the node stays running after terminal exit but you need to run `jait` again after logout or restart.
+
+Use `jait node` for a dedicated node connection or `jait setup` to choose between Gateway and Node again. To host a gateway on systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.
 
 ### Option B — Desktop app
 
@@ -89,7 +100,7 @@ Use HTTPS for remote gateways. A bare hostname defaults to HTTPS. For a gateway 
 
 Find the connected device in **Network → Jait nodes**. Open **Settings → Nodes** to grant the capabilities you need and save your changes. New nodes start with all capabilities denied.
 
-Keep the command running while you need the node. Press Ctrl+C to disconnect. Run `jait node` again to reconnect with the saved gateway, device name, and node credential. Use `jait node --pair` to sign in again if that credential is revoked.
+Run `jait node --background` to keep the node connected without an open terminal. Use `jait node --foreground` to disable background startup and disconnect with Ctrl+C. Run `jait node` again to reuse the saved gateway, device name, and mode. Use `jait node --pair` if the device credential was revoked.
 
 For unattended pairing, pass the gateway URL as an argument or set `JAIT_PRIMARY_GATEWAY`. Supply a gateway access token through `JAIT_PRIMARY_TOKEN`. Later runs use the saved node credential.
 
@@ -200,7 +211,12 @@ jait                       Set up Jait or open terminal chat
 jait setup                 Choose Gateway or Node again
 jait start                 Install/start the supervised service (Linux systemd)
 jait start --foreground    Run directly for development or containers
-jait node [gateway-url]    Connect this machine to an existing gateway in the foreground
+jait settings              Choose how long a paired node stays connected
+jait node [gateway-url]    Connect this machine to an existing gateway
+jait node --background     Keep the node online after the terminal exits
+jait node --foreground     Disable background startup and connect until Ctrl+C
+jait node status           Check the node connection and startup mode
+jait node stop             Stop the background node and return to single sessions
 jait stop                  Stop the background gateway
 jait status                Check if the gateway is running
 jait doctor                Run local diagnostics

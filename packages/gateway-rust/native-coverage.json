@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 540,
+  "inventory_total": 544,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -141,6 +141,18 @@
       "remaining": "Saved terminal-chat approval checks, terminal-chat setup, and legacy browser probe fallback are still supplied by the JavaScript workflow."
     },
     {
+      "reference": "packages/gateway/bin/node-channel.mjs",
+      "reference_sha256": "a5d2f132b559e811db3fc2919eb5cf9a963d620938b9c3df2d94721736e25eb4",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New terminal client source. The native node command has no reviewed equivalent for this part of background operation.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native parity before awarding credit."
+    },
+    {
       "reference": "packages/gateway/bin/node-connect.mjs",
       "reference_sha256": "15d36c97dce0d23d9be15a5b6bc46e9eb6031cbba529b1eb5dd7fb3f3e835ee0",
       "status": "partial",
@@ -159,6 +171,42 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Exercise non-Linux consoles and packaged launchers and review state migration on every supported desktop OS."
+    },
+    {
+      "reference": "packages/gateway/bin/node-mode.mjs",
+      "reference_sha256": "406077c93ea55496b3365a7252c1c4960a17ffdce04707fcefb4fb168e73c3cb",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New terminal client source. The native node command has no reviewed equivalent for this part of background operation.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native parity before awarding credit."
+    },
+    {
+      "reference": "packages/gateway/bin/node-startup.mjs",
+      "reference_sha256": "cba590942796bac6903a22cd66da5677561db566c8d0a3a9c93523507145207a",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New terminal client source. The native node command has no reviewed equivalent for this part of background operation.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native parity before awarding credit."
+    },
+    {
+      "reference": "packages/gateway/bin/node-worker.mjs",
+      "reference_sha256": "d45aab0b6d5fcc47837db16ae220d4632f1ed571780dd01e3ed14e21ad1c29d0",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New terminal client source. The native node command has no reviewed equivalent for this part of background operation.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native parity before awarding credit."
     },
     {
       "reference": "packages/gateway/bin/safe-update.mjs",
@@ -11424,5 +11472,5 @@
       "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
     }
   ],
-  "updated_at": "2026-12-29T17:06:08.269Z"
+  "updated_at": "2026-12-30T11:16:01.034Z"
 }

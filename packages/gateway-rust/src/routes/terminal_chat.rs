@@ -24,7 +24,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -167,6 +167,40 @@ fn device_project(
         }))
 }
 
+/// Derive the target from the active, owned project, never a request field.
+pub(super) fn terminal_session_node(
+    db: &Connection,
+    session: &SessionRecord,
+    owner: &str,
+) -> rusqlite::Result<Option<String>> {
+    let Some(project_id) = session.project_id.as_deref().filter(|_| {
+        session.user_id.as_deref() == Some(owner) && session.status.as_deref() == Some("active")
+    }) else {
+        return Ok(None);
+    };
+    let Some(path) = session
+        .project_path
+        .as_deref()
+        .filter(|v| valid_project_root(v))
+    else {
+        return Ok(None);
+    };
+    let node: Option<String> = db
+        .query_row(
+            "SELECT p.node_id FROM projects p JOIN nodes n ON n.node_id=p.node_id
+         WHERE p.id=?1 AND p.root_path=?2 AND p.status='active'
+            AND p.node_id NOT IN ('','gateway') AND p.user_id=?3 AND n.user_id=?3",
+            params![project_id, path, owner],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(node.filter(|node| {
+        session
+            .execution_node_id()
+            .is_none_or(|bound| bound == *node)
+    }))
+}
+
 /// Check the live node binding of an owner's session at admission and dispatch.
 pub(crate) fn terminal_session_matches(
     db: &Connection,
@@ -174,29 +208,7 @@ pub(crate) fn terminal_session_matches(
     owner: &str,
     node: &str,
 ) -> rusqlite::Result<bool> {
-    let Some(project_id) = session.project_id.as_deref().filter(|_| {
-        session.user_id.as_deref() == Some(owner)
-            && session.status.as_deref() == Some("active")
-            && session
-                .execution_node_id()
-                .is_none_or(|bound| bound == node)
-    }) else {
-        return Ok(false);
-    };
-    let Some(path) = session
-        .project_path
-        .as_deref()
-        .filter(|v| valid_project_root(v))
-    else {
-        return Ok(false);
-    };
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects p JOIN nodes n ON n.node_id=p.node_id
-         WHERE p.id=?1 AND p.root_path=?2 AND p.status='active'
-            AND p.node_id=?3 AND p.user_id=?4 AND n.user_id=?4)",
-        params![project_id, path, node, owner],
-        |row| row.get(0),
-    )
+    Ok(terminal_session_node(db, session, owner)?.as_deref() == Some(node))
 }
 
 fn scoped_session(

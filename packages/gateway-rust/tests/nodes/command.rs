@@ -25,7 +25,7 @@ use tokio::{
 const LIMIT: Duration = Duration::from_secs(15);
 
 fn command(primary: &Gateway) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+    let mut command = Command::new(super::gateway_binary());
     command
         .env_clear()
         .env("HOME", &primary.directory)

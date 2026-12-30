@@ -81,8 +81,11 @@ function printHelp() {
 
 Commands:
   setup              Choose Gateway or Node in an interactive terminal
+  settings           Choose single-session or background node access
   logout             Clear the saved terminal sign-in session
   node [gateway-url] Connect this computer as a headless node
+  node status        Check background access and automatic startup
+  node stop          Disable background access and automatic startup
   start              Start the supervised daemon (Linux systemd)
   stop               Stop the background gateway
   status             Check if the gateway is running
@@ -1005,7 +1008,26 @@ if ((args.length === 0 && interactive) || chatOption || setup) {
   process.exit();
 }
 
+if (args[0] === "settings") {
+  try {
+    const { nodeSettings } = await import("./node-connect.mjs");
+    let prompts;
+    if (interactive && args.length <= 2 && (!args[1] || args[1] === "node")) {
+      const { canUseTerminalTui, createTerminalPrompts } = await import("../dist/terminal-chat.js");
+      if (canUseTerminalTui()) prompts = createTerminalPrompts();
+    }
+    await nodeSettings(args.slice(1), prompts);
+  } catch (error) {
+    if (error instanceof InputCancelled) process.exit(130);
+    console.error(`jait: ${error.message}`);
+    process.exitCode = 1;
+  }
+  process.exit();
+}
+
 if (args[0] === "logout") {
+  const { stopSavedNode } = await import("./node-connect.mjs");
+  if (await stopSavedNode()) console.log("Background node stopped.");
   const { clearSavedTerminalLogin } = await import("./terminal-setup.mjs");
   const cleared = await clearSavedTerminalLogin(join(JAIT_DIR, "terminal.json"));
   console.log(cleared ? "Cleared saved terminal sign-in." : "No saved terminal sign-in found.");

@@ -12,8 +12,8 @@
   "summary": {
     "test_files": 503,
     "test_declarations": 4463,
-    "runtime_source_files": 540,
-    "source_files_without_direct_test_import": 157,
+    "runtime_source_files": 544,
+    "source_files_without_direct_test_import": 161,
     "rust_verified_declarations": 1026,
     "retained_test_files": 2,
     "retained_test_declarations": 2
@@ -3747,7 +3747,7 @@
     },
     {
       "path": "packages/gateway/src/cli-onboarding.test.ts",
-      "fingerprint": "01571edc0fe174c5",
+      "fingerprint": "190c0efbe820fba3",
       "lane": "http-tools-config",
       "direct_source_imports": [],
       "declaration_count": 7,
@@ -79109,7 +79109,7 @@
     },
     {
       "path": "packages/gateway/bin/jait.mjs",
-      "fingerprint": "03c2fb8cf26af139",
+      "fingerprint": "0728da04211c3be4",
       "lane": "http-tools-config",
       "direct_test_references": [],
       "status": "pending",
@@ -79137,8 +79137,44 @@
       "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
+      "path": "packages/gateway/bin/node-channel.mjs",
+      "fingerprint": "bb1c8c9bde6fb638",
+      "lane": "native-integrations",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
       "path": "packages/gateway/bin/node-connect.mjs",
-      "fingerprint": "ce2427a7757fb49a",
+      "fingerprint": "461f85fd7c0e0c15",
+      "lane": "native-integrations",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
+      "path": "packages/gateway/bin/node-mode.mjs",
+      "fingerprint": "a2ce565911fca4dd",
+      "lane": "native-integrations",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
+      "path": "packages/gateway/bin/node-startup.mjs",
+      "fingerprint": "f32f3bb64fe18072",
+      "lane": "native-integrations",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
+      "path": "packages/gateway/bin/node-worker.mjs",
+      "fingerprint": "b4e5537fc2a426c3",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -79295,7 +79331,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-auth.mjs",
-      "fingerprint": "24c9b631ccda58d4",
+      "fingerprint": "b8e73dd6be103017",
       "lane": "security-execution",
       "direct_test_references": [],
       "status": "pending",
@@ -79304,7 +79340,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-setup.mjs",
-      "fingerprint": "f831356ca34d5204",
+      "fingerprint": "7a933801eb8ade01",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -79313,7 +79349,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-state.mjs",
-      "fingerprint": "5eb37935638e2129",
+      "fingerprint": "5453bb0f13e61b5c",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -81517,7 +81553,7 @@
     },
     {
       "path": "packages/gateway/src/node-runner.ts",
-      "fingerprint": "75bac65e2c2c258a",
+      "fingerprint": "7a7277cac9bde4a0",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -88818,7 +88854,7 @@
     },
     {
       "path": "packages/gateway/src/services/primary-link.ts",
-      "fingerprint": "d8b4fb2f739f897c",
+      "fingerprint": "d4ad7625075cf78b",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/primary-link-pairing.test.ts",

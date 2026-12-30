@@ -17,8 +17,8 @@ async fn approval_url(lines: &mut Lines<BufReader<ChildStderr>>, base: &str) -> 
         .unwrap()
         .unwrap()
         .unwrap();
-    let url = url::Url::parse(link.trim()).unwrap();
-    assert_eq!(url.origin(), url::Url::parse(base).unwrap().origin());
+    let url = reqwest::Url::parse(link.trim()).unwrap();
+    assert_eq!(url.origin(), reqwest::Url::parse(base).unwrap().origin());
     assert_eq!(url.path(), "/node-pairing");
     let hint = timeout(LIMIT, lines.next_line())
         .await

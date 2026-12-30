@@ -1,6 +1,10 @@
 use crate::{
     execution::command_timeout::MAX_COMMAND_TIMEOUT_MS,
-    routes::{auth::AuthState, chat::PrepareError, terminal_chat::terminal_session_matches},
+    routes::{
+        auth::AuthState,
+        chat::{PrepareError, TerminalNode},
+        terminal_chat::terminal_session_matches,
+    },
     runtime::{
         chat_tools::{
             borrowed_turn_tool, default_project_permissions, project_tool_definitions_cached,
@@ -39,6 +43,7 @@ struct TerminalProject {
     owner: String,
     node: String,
     session: String,
+    project_id: String,
     root: String,
 }
 
@@ -60,9 +65,12 @@ impl TerminalProject {
                         .get_disabled_tools(&project.owner)?
                         .into_iter()
                         .collect();
-                    Ok(live.project_path.as_deref() == Some(project.root.as_str())
-                        && terminal_session_matches(db, &live, &project.owner, &project.node)?
-                        && !remote_executor::disabled(&name, &disabled))
+                    Ok(
+                        live.project_id.as_deref() == Some(project.project_id.as_str())
+                            && live.project_path.as_deref() == Some(project.root.as_str())
+                            && terminal_session_matches(db, &live, &project.owner, &project.node)?
+                            && !remote_executor::disabled(&name, &disabled),
+                    )
                 })
                 .await
                 .unwrap_or(false)
@@ -77,11 +85,12 @@ pub(super) async fn prepare_tools(
     hub: Arc<WsHub>,
     session: &SessionRecord,
     owner: &str,
-    node: &str,
+    target: &TerminalNode,
     disabled_tools: &HashSet<String>,
     allowed_tools: Option<&HashSet<String>>,
     read_only: bool,
 ) -> Result<(Vec<TurnTool>, Arc<dyn TurnTools>), PrepareError> {
+    let node = target.id.as_str();
     let root = session
         .project_path
         .as_deref()
@@ -91,6 +100,10 @@ pub(super) async fn prepare_tools(
         owner: owner.to_owned(),
         node: node.to_owned(),
         session: session.id.clone(),
+        project_id: session
+            .project_id
+            .clone()
+            .ok_or("Missing terminal project")?,
         root: root.to_owned(),
     });
     let (filesystem, terminal) = {
@@ -131,6 +144,13 @@ pub(super) async fn prepare_tools(
         }
     }
 
+    // The browser must still be talking to the same folder-aware client
+    // after the asynchronous permission checks. Each review pins its socket.
+    if let Some(client) = &target.web_client
+        && !hub.supports_terminal_chat(node, client)
+    {
+        return Err(PrepareError::refused(503, "REMOTE_NODE_UNAVAILABLE"));
+    }
     let tools = project_tool_definitions_cached()?
         .iter()
         .filter_map(|definition| {

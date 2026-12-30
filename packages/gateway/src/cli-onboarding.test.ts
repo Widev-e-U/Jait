@@ -358,7 +358,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
       ["Selection [1]:", "2\r"],
       ["Gateway URL:", `${f.gatewayUrl}\r`],
       ...signIn,
-      trustFolder,
+      trustFolder, ["Selection [1]:", "\r"],
       ["you ›", "Hello Jait\r"],
       ["Hello from the test gateway", "/quit\r"],
     ]);
@@ -402,7 +402,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
       ["Gateway URL:", `${f.gatewayUrl}\r`],
       ["Selection [1]:", "2\r"],
       ["Jait access token (hidden):", "test-initial-token\r"],
-      trustFolder,
+      trustFolder, ["Selection [1]:", "1\r"],
       ["you ›", "/quit\r"],
     ]);
     expect(first.exitCode, first.output).toBe(0);
@@ -425,7 +425,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     const first = await f.run([
       ["Selection [1]:", "2\r"],
       ["Gateway URL:", `${f.gatewayUrl}\r`],
-      trustFolder,
+      trustFolder, ["Selection [1]:", "1\r"],
       ["you ›", "/quit\r"],
     ]);
     expect(first.exitCode, first.output).toBe(0);
@@ -488,7 +488,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     const standalone = await f.run([
       ["Selection [1]:", "2\r"],
       ["Jait access token (hidden):", "test-initial-token\r"],
-      ["Jait node connected", "\x03"],
+      ["Selection [1]:", "\r"], ["Jait node connected", "\x03"],
     ], ["node", f.gatewayUrl]);
     expect(standalone.exitCode, standalone.output).toBe(0);
     expect(standalone.output).not.toContain("Trust this folder?");

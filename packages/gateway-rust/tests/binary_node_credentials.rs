@@ -20,6 +20,12 @@ struct Gateway {
     base: String,
 }
 
+fn gateway_binary() -> &'static str {
+    option_env!("CARGO_BIN_EXE_gateway-native")
+        .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
+        .expect("gateway executable")
+}
+
 impl Gateway {
     fn start() -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -28,7 +34,7 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        let mut child = Command::new(gateway_binary())
             .env_clear()
             .env("HOME", &directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -1759,7 +1765,7 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
         node_ws_read(&mut observer).await["payload"]["authenticated"],
         true
     );
-    let child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+    let child = Command::new(gateway_binary())
         .env_clear()
         .env("HOME", &home)
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -1970,7 +1976,7 @@ async fn outbound_primary_link_enrolls_against_a_composed_rust_gateway() {
     let path = credential_path(&state, &primary.base);
     assert!(!path.exists());
     let _remote = Remote(
-        Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        Command::new(gateway_binary())
             .env_clear()
             .env("HOME", &primary.directory)
             .env("JAIT_STATE_DIR", &state)
@@ -2084,7 +2090,7 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("ws://{}", listener.local_addr().unwrap());
     let state = home.0.join("gateway-state");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+    let mut child = Command::new(gateway_binary())
         .env_clear()
         .env("HOME", &home.0)
         .env("JAIT_STATE_DIR", &state)
@@ -2198,13 +2204,82 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
     assert_eq!(next_message(&mut second).await["type"], "fs.register-node");
 }
 
+// Web Ask mode sends the account token and a client-generated message ID.
+// The paired socket must supply the file and only read tools may be offered.
+async fn assert_web_ask_reads_device(
+    request: reqwest::RequestBuilder,
+    session_id: &Value,
+    socket: &mut tokio::net::TcpStream,
+    requests: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+) {
+    let read = async {
+        let body = json!({
+            "sessionId":session_id, "content":"Read my paired note",
+            "clientMessageId":format!("user-{}", uuid::Uuid::new_v4()),
+            "mode":"ask", "model":"fixture-model", "runtimeMode":"supervised",
+        });
+        let response = request
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        response.text().await.unwrap()
+    };
+    let device = async {
+        let event = node_ws_read(socket).await;
+        assert_eq!(event["type"], "tool.op-request");
+        let payload = &event["payload"];
+        assert_eq!(payload["terminalChat"], true);
+        assert_eq!(payload["sessionId"], *session_id);
+        assert_eq!(payload["projectRoot"], "/home/approved/notes");
+        assert_eq!(payload["tool"], "file.read");
+        assert_eq!(payload["args"]["path"], "notes.txt");
+        let reply = json!({
+            "type":"tool.op-response", "payload":{
+                "requestId":payload["requestId"],
+                "result":{"ok":true,"message":"File read","data":{"content":"paired-marker"}}
+            }
+        });
+        node_ws_send(socket, reply).await;
+    };
+    let (stream, ()) = tokio::join!(read, device);
+    assert!(
+        stream.contains("Answer for the approved terminal"),
+        "{stream}"
+    );
+    assert!(stream.contains("\"type\":\"done\""), "{stream}");
+    let first = requests.try_recv().unwrap();
+    let tools: Vec<_> = first["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    assert!(tools.contains(&"file_read"));
+    for denied in ["file_write", "file_patch", "terminal_run"] {
+        assert!(!tools.contains(&denied));
+    }
+    assert!(!first["messages"].to_string().contains("paired-marker"));
+    let followup = requests.try_recv().unwrap();
+    assert!(
+        followup["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["role"] == "tool" && m["content"].to_string().contains("paired-marker"))
+    );
+}
+
 async fn assert_terminal_device_chat(
     gateway: &Gateway,
     client: &reqwest::Client,
     owner: &str,
     node_id: &str,
+    filesystem_node: Option<&mut tokio::net::TcpStream>,
     authorize: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-) {
+) -> String {
     use axum::{Json, Router, response::IntoResponse, routing::post};
     use reqwest::{Method, StatusCode};
 
@@ -2220,12 +2295,23 @@ async fn assert_terminal_device_chat(
                     )
                     .into_response();
                 }
+                let messages = body["messages"].as_array().unwrap();
+                let read = messages.iter().any(|m| {
+                    m["role"] == "user" && m["content"].to_string().contains("Read my paired note")
+                }) && !messages.iter().any(|m| m["role"] == "tool");
                 observed.send(body).unwrap();
-                let delta = json!({"choices":[{
-                    "index":0,
-                    "delta":{"content":"Answer for the approved terminal"},
-                    "finish_reason":"stop",
-                }]});
+                let delta = if read {
+                    json!({"choices":[{"index":0, "finish_reason":"tool_calls",
+                        "delta":{"tool_calls":[{"index":0,"id":"read-note","type":"function",
+                            "function":{"name":"file_read","arguments":r#"{"path":"notes.txt"}"#}}]}
+                    }]})
+                } else {
+                    json!({"choices":[{
+                        "index":0,
+                        "delta":{"content":"Answer for the approved terminal"},
+                        "finish_reason":"stop",
+                    }]})
+                };
                 (
                     [("content-type", "text/event-stream")],
                     format!("data: {delta}\n\ndata: [DONE]\n\n"),
@@ -2347,12 +2433,16 @@ async fn assert_terminal_device_chat(
     assert_ne!(other["projectId"], session["projectId"]);
     for (folder, limit, expected) in [("notes", 50, 2), ("notes", 1, 1), ("other", 50, 1)] {
         let path = format!("/home/approved/{folder}");
-        let result = scoped(Method::GET, "sessions")
-            .query(&[
+        let sessions_url = reqwest::Url::parse_with_params(
+            &format!("{}/api/terminal-chat/sessions", gateway.base),
+            [
                 ("status", "active"),
                 ("limit", &limit.to_string()),
                 ("projectPath", path.as_str()),
-            ])
+            ],
+        )
+        .unwrap();
+        let result = authorize(client.get(sessions_url))
             .send()
             .await
             .unwrap()
@@ -2414,7 +2504,143 @@ async fn assert_terminal_device_chat(
         .unwrap()
         .unwrap();
     assert_eq!(seen["model"], "fixture-model");
+
+    // The web app uses an ordinary account session, including for chats
+    // created in a project that was originally opened from a terminal.
+    let sessions_route = format!("{project_path}/sessions");
+    let web_session = api(Method::POST, &sessions_route)
+        .bearer_auth(owner)
+        .json(&json!({"name":"From the web"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(web_session["projectPath"], session["projectPath"]);
+    for (row, with_client_id) in [(&session, true), (&web_session, false)] {
+        let mut body = json!({
+            "sessionId":row["id"], "content":"Continue in the approved folder",
+            "model":"fixture-model", "runtimeMode":"supervised"
+        });
+        if with_client_id {
+            body["clientMessageId"] = json!(format!("user-{}", uuid::Uuid::new_v4()));
+        }
+        let reply = api(Method::POST, "chat")
+            .bearer_auth(owner)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = reply.status();
+        let stream = reply.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{stream}");
+        assert!(
+            stream.contains("Answer for the approved terminal"),
+            "{stream}"
+        );
+        let seen = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let messages = seen["messages"].to_string();
+        assert!(
+            messages.contains(node_id),
+            "web chat must use the paired node"
+        );
+        assert!(messages.contains("/home/approved/notes"));
+        if with_client_id {
+            let duplicate = api(Method::POST, "chat")
+                .bearer_auth(owner)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+            assert_eq!(
+                duplicate.json::<Value>().await.unwrap()["error"],
+                "MESSAGE_ID_ALREADY_EXISTS"
+            );
+        }
+    }
+
+    if let Some(socket) = filesystem_node {
+        assert_web_ask_reads_device(
+            api(Method::POST, "chat").bearer_auth(owner),
+            &web_session["id"],
+            socket,
+            &mut requests,
+        )
+        .await;
+    }
+
+    // A project is not proof of access to an arbitrary folder or device.
+    let mismatched = api(Method::POST, "sessions")
+        .bearer_auth(owner)
+        .json(&json!({"projectId":session["projectId"], "projectPath":"/home/approved/other"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let conflict = api(Method::POST, &sessions_route)
+        .bearer_auth(owner)
+        .json(&json!({"metadata":{"chat":{"nodeId":"different-device"}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    for invalid in [mismatched, conflict] {
+        assert_web_node_unavailable(gateway, client, owner, invalid["id"].as_str().unwrap()).await;
+    }
+    for option in [
+        json!({"runtimeMode":"full-access"}),
+        json!({"mode":"swarm"}),
+        json!({"provider":"acp"}),
+    ] {
+        let mut body = option;
+        body["sessionId"] = web_session["id"].clone();
+        body["content"] = json!("No escalation");
+        let reply = api(Method::POST, "chat")
+            .bearer_auth(owner)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    }
+    assert!(requests.try_recv().is_err());
     model_task.abort();
+    web_session["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_web_node_unavailable(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    token: &str,
+    session: &str,
+) {
+    let reply = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"sessionId":session,"content":"No local fallback"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        reply.json::<Value>().await.unwrap()["error"],
+        "REMOTE_NODE_UNAVAILABLE"
+    );
 }
 
 #[tokio::test]
@@ -2433,7 +2659,8 @@ async fn account_paired_terminal_chat_requires_active_matching_credentials() {
         true
     );
     let hello = json!({"type":"node.hello", "payload":{
-        "id":"bootstrap-node", "name":"Terminal", "platform":"linux", "role":"remote"
+        "id":"bootstrap-node", "name":"Terminal", "platform":"linux", "role":"remote",
+        "capabilities":{"terminalChat":true}
     }});
     let mut enroll = hello.clone();
     enroll["payload"]["pairCredential"] = json!(true);
@@ -2491,14 +2718,49 @@ async fn account_paired_terminal_chat_requires_active_matching_credentials() {
             reqwest::StatusCode::UNAUTHORIZED
         );
     }
-    assert_terminal_device_chat(
+    let web_id = assert_terminal_device_chat(
         &gateway,
         &client,
         owner_token,
         "bootstrap-node",
+        None,
         paired_chat,
     )
     .await;
+    let foreign_reply = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(foreign_token)
+        .json(&json!({"sessionId":web_id,"content":"Not my project"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_reply.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Replacing a paired connection must not transfer its folder-aware
+    // capability to another client, even one holding the same credential.
+    drop(node);
+    let mut legacy = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut legacy).await["payload"]["authenticated"],
+        true
+    );
+    node_ws_send(
+        &mut legacy,
+        json!({"type":"node.hello", "payload":{
+            "id":"bootstrap-node","name":"Terminal","platform":"linux","role":"remote",
+            "capabilities":{"interactiveTerminal":true}
+        }}),
+    )
+    .await;
+    node_ws_send(
+        &mut legacy,
+        json!({"type":"fs.register-node", "payload":{
+            "id":"bootstrap-node","name":"Terminal","platform":"linux","confirmRegistration":true
+        }}),
+    )
+    .await;
+    assert_eq!(node_ws_read(&mut legacy).await["payload"]["ok"], true);
+    assert_web_node_unavailable(&gateway, &client, owner_token, &web_id).await;
 
     client
         .delete(format!(
@@ -2515,6 +2777,7 @@ async fn account_paired_terminal_chat_requires_active_matching_credentials() {
         paired_chat(settings()).send().await.unwrap().status(),
         reqwest::StatusCode::UNAUTHORIZED
     );
+    assert_web_node_unavailable(&gateway, &client, owner_token, &web_id).await;
 }
 
 #[tokio::test]
@@ -2693,7 +2956,8 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         StatusCode::UNAUTHORIZED
     );
     let node_hello = json!({"type": "node.hello", "payload": {
-        "id": "terminal-device", "name": "terminal-device", "platform": "linux", "role": "remote"
+        "id": "terminal-device", "name": "terminal-device", "platform": "linux", "role": "remote",
+        "capabilities":{"terminalChat":true}
     }});
     let mut scoped_chat_socket = node_ws_connect(&gateway.base, Some(chat_token)).await;
     let rejection = node_ws_read(&mut scoped_chat_socket).await;
@@ -2718,11 +2982,12 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
     )
     .await;
     assert_eq!(node_ws_read(&mut node).await["payload"]["ok"], true);
-    assert_terminal_device_chat(
+    let web_id = assert_terminal_device_chat(
         &gateway,
         &client,
         owner["access_token"].as_str().unwrap(),
         "terminal-device",
+        Some(&mut node),
         |request| request.bearer_auth(chat_token),
     )
     .await;
@@ -2746,6 +3011,13 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         )
         .unwrap();
     assert_eq!(count, 0);
+    assert_web_node_unavailable(
+        &gateway,
+        &client,
+        owner["access_token"].as_str().unwrap(),
+        &web_id,
+    )
+    .await;
     assert_eq!(poll().send().await.unwrap().status(), StatusCode::NOT_FOUND);
     assert_eq!(
         client

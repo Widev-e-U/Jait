@@ -1067,7 +1067,7 @@ impl ChatFactory for SettingsChatFactory {
             {
                 return Err(PrepareError::refused(403, "TEAM_TOOL_SCOPE_INVALID"));
             }
-            let terminal_node = selection.terminal_node.as_deref();
+            let terminal_node = selection.terminal_node.as_ref();
             let explicit_native = selection.provider.as_deref() == Some("jait");
             if terminal_node.is_some() && !explicit_native {
                 return Err(PrepareError::refused(
@@ -1113,7 +1113,7 @@ impl ChatFactory for SettingsChatFactory {
                 let mut instructions = Instructions::default();
                 instructions.session = format!(
                     "Project folder on the paired node: {}. Use the available project tools to work in this folder.",
-                    json!({"node": node, "folder": session.project_path}),
+                    json!({"node": node.id, "folder": session.project_path}),
                 );
                 instructions
             } else if isolated {
@@ -1308,7 +1308,7 @@ impl ChatFactory for SettingsChatFactory {
                     .node_hub
                     .as_ref()
                     .and_then(|hub| hub.lock().ok()?.clone())
-                    .filter(|hub| hub.has_connected_paired_node(node))
+                    .filter(|hub| hub.has_connected_paired_node(&node.id))
                     .ok_or_else(|| PrepareError::refused(503, "REMOTE_NODE_UNAVAILABLE"))?;
                 terminal_node::prepare_tools(
                     &self.auth,

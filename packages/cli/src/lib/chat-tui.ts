@@ -49,6 +49,7 @@ export interface ChatTuiContext {
   runtimeMode: ChatRuntimeMode;
   gatewayUrl?: string;
   role?: "gateway" | "node";
+  nodeMode?: "background" | "session";
   nodeState?: "connecting" | "connected" | "disconnected" | "error";
   version?: string;
   skillCount?: number;
@@ -305,6 +306,7 @@ export function createChatTui({
         `  ${keyHint("/resume", "pick and resume an existing session")}`,
         `  ${keyHint("/new", "start a fresh chat session")}`,
         `  ${keyHint("/skills", "list enabled Jait skills")}`,
+        `  ${keyHint("/settings", "check or change the node connection mode")}`,
         `  ${keyHint("/trust", "manage trust for this folder")}`,
         `  ${keyHint("/logout", "clear saved sign-in session")}`,
         `  ${keyHint("ctrl+t", "toggle thinking blocks")}  ·  ${keyHint("ctrl+o", "collapse help & tool details")}`,
@@ -372,7 +374,7 @@ export function createChatTui({
           ? "reconnecting"
           : context.nodeState === "connecting"
             ? "connecting"
-            : "node";
+            : context.nodeMode === "background" ? "background node" : "session node";
         nodePart = `  ${dot} ${theme.dim(label)}`;
       }
       const line1Raw = `${theme.dim(singleLine(cwdLabel + branchPart))}${nodePart}`;

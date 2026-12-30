@@ -390,8 +390,8 @@ export class PrimaryLink {
   private readonly terminalSessions = new Map<string, TerminalSurface>();
   readonly nodeId: string;
   private bootstrapToken?: string;
-  private terminalChatScope?: PathGuard;
-  private readonly terminalChatCommands = new Map<string, AbortController>();
+  private readonly terminalChatScopes = new Map<string, PathGuard>();
+  private readonly terminalChatCommands = new Map<string, { root: string; controller: AbortController }>();
   private startup?: { ready: () => void; fail: (message: string) => void };
 
   private get credentialPath(): string {
@@ -431,14 +431,29 @@ export class PrimaryLink {
   }
 
   setTerminalChatProjectRoot(projectRoot?: string): void {
-    this.cancelTerminalChatCommands();
-    this.terminalChatScope = projectRoot === undefined
-      ? undefined
-      : new PathGuard({ projectRoot, deniedPaths: [getStateDirectory()] });
+    this.setTerminalChatProjectRoots(projectRoot === undefined ? [] : [projectRoot]);
   }
 
-  private cancelTerminalChatCommands(): void {
-    for (const command of this.terminalChatCommands.values()) command.abort();
+  /** Keep grants stable while other terminals join or leave the shared node. */
+  setTerminalChatProjectRoots(roots: readonly string[]): void {
+    const next = new Set(roots);
+    for (const root of this.terminalChatScopes.keys()) {
+      if (!next.has(root)) {
+        this.terminalChatScopes.delete(root);
+        this.cancelTerminalChatCommands(root);
+      }
+    }
+    for (const projectRoot of next) {
+      if (!this.terminalChatScopes.has(projectRoot)) {
+        this.terminalChatScopes.set(projectRoot, new PathGuard({ projectRoot, deniedPaths: [getStateDirectory(), join(homedir(), ".jait")] }));
+      }
+    }
+  }
+
+  private cancelTerminalChatCommands(root?: string): void {
+    for (const command of this.terminalChatCommands.values()) {
+      if (root === undefined || command.root === root) command.controller.abort();
+    }
   }
 
   startPaired(token?: string): Promise<void> {
@@ -532,7 +547,7 @@ export class PrimaryLink {
             providers,
             surfaces: ["filesystem", "terminal"],
             tools: [...NODE_TOOLS],
-            ...(paired ? { interactiveTerminal: true } : {}),
+            ...(paired ? { interactiveTerminal: true, terminalChat: true } : {}),
             screenShare: false,
             voice: false,
             preview: false,
@@ -743,7 +758,7 @@ export class PrimaryLink {
           ? payload["backgroundId"]
           : undefined;
         const terminalChat = payload["terminalChat"] === true;
-        const scope = terminalChat ? this.terminalChatScope : undefined;
+        const scope = terminalChat && projectRoot ? this.terminalChatScopes.get(projectRoot) : undefined;
         const socket = this.ws;
         let command: AbortController | undefined;
         const respond = (response: Record<string, unknown>) => {
@@ -752,17 +767,17 @@ export class PrimaryLink {
           }
         };
         try {
-          if (terminalChat && tool === "terminal.run") {
+          if (terminalChat && tool === "terminal.run" && scope) {
             if (!requestId || this.terminalChatCommands.has(requestId)) throw new Error("Invalid terminal chat command request ID.");
             command = new AbortController();
-            this.terminalChatCommands.set(requestId, command);
+            this.terminalChatCommands.set(requestId, { root: scope.projectRoot, controller: command });
           }
           const checkedArgs = terminalChat ? await this.terminalChatArgs(tool, args, projectRoot, scope) : args;
-          if (scope && scope !== this.terminalChatScope) throw new Error("Terminal chat has closed or changed trusted folders.");
+          if (scope && scope !== this.terminalChatScopes.get(scope.projectRoot)) throw new Error("Terminal chat has closed or changed trusted folders.");
           const result = command
             ? await runTerminalChatCommand(checkedArgs, command.signal)
             : await this.toolOp(tool, checkedArgs, projectRoot, backgroundId, scope);
-          if (scope && scope !== this.terminalChatScope) throw new Error("Terminal chat has closed or changed trusted folders.");
+          if (scope && scope !== this.terminalChatScopes.get(scope.projectRoot)) throw new Error("Terminal chat has closed or changed trusted folders.");
           respond({ result });
         } catch (err) {
           respond({ error: errMsg(err) });
@@ -773,7 +788,7 @@ export class PrimaryLink {
       }
       case "tool.op-cancel": {
         const requestId = payload["requestId"];
-        if (typeof requestId === "string") this.terminalChatCommands.get(requestId)?.abort();
+        if (typeof requestId === "string") this.terminalChatCommands.get(requestId)?.controller.abort();
         break;
       }
       case "terminal.op-request": {

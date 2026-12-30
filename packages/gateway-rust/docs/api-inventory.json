@@ -14,7 +14,7 @@
     "clientPathCandidates": 301,
     "clientOnlyRoutes": 14,
     "rustOnlyRoutes": 65,
-    "clientRequestCalls": 469,
+    "clientRequestCalls": 468,
     "clientNonLiteralRequestCalls": 139,
     "clientReviewedRequestSites": 105,
     "backgroundServices": 41,
@@ -9904,7 +9904,7 @@
         "packages/cli/src/lib/chat-gateway.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/terminal_chat.rs",
       "binaryTests": [
         {
@@ -15763,7 +15763,6 @@
     {
       "path": "/api/sessions",
       "files": [
-        "apps/web/src/components/manager/agents-page.tsx",
         "apps/web/src/e2e-fixtures/project-selection-refresh.tsx",
         "apps/web/src/e2e-fixtures/session-selector-show-more.tsx",
         "apps/web/src/hooks/useProjects.ts",

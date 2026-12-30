@@ -941,9 +941,10 @@ impl ConsentAwareExecutor {
         if workflow_change {
             irreversible.get_or_insert("Approve this workflow action only.");
         }
-        let scoped_device_action = self.individual_tools.contains(&name);
-        let scoped_review = device_request
-            || scoped_device_action
+        // Explicit device targets and project-bound device actions both need
+        // a decision for that specific operation.
+        let scoped_device_action = device_request || self.individual_tools.contains(&name);
+        let scoped_review = scoped_device_action
             || outgoing
             || web_request
             || graph_write

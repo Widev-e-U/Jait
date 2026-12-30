@@ -57,6 +57,7 @@ mod floorplan_tools;
 mod homeassistant;
 pub(crate) mod mail_tools;
 pub mod maintenance_mount;
+mod meeting_provider;
 pub mod mobile_mount;
 pub mod node_ws;
 pub mod paired_provider;
@@ -82,7 +83,6 @@ mod project_search_tool;
 mod project_watch;
 pub(crate) mod query_tools;
 mod repository_generation;
-mod meeting_provider;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
 mod session_title;
 pub mod session_waits_host;

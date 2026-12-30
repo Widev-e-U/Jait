@@ -207,6 +207,32 @@ impl WsHub {
             })
     }
 
+    /// Web chat has no terminal credential in the request. Require a live,
+    /// authenticated client which implements per-folder terminal chat grants.
+    pub(crate) async fn web_terminal_client(&self, owner: &str, node: &str) -> Option<String> {
+        let client = self.node_target(owner, node).await.ok()?;
+        if self.current_node(&client).await != Some(true) {
+            return None;
+        }
+        let inner = self.inner.lock().ok()?;
+        let socket = PairedNodeSocket {
+            user_id: owner.to_owned(),
+            node_id: node.to_owned(),
+            client_id: client.clone(),
+            generation: inner.clients.get(&client)?.generation,
+        };
+        (self.paired_socket_current(&inner, &socket) && self.supports_terminal_chat(node, &client))
+            .then_some(client)
+    }
+
+    pub(crate) fn supports_terminal_chat(&self, node: &str, client: &str) -> bool {
+        self.config
+            .nodes
+            .as_ref()
+            .and_then(|nodes| nodes.paired_node(node, client))
+            .is_some_and(|state| state.capabilities.terminal_chat)
+    }
+
     pub(crate) fn has_paired_provider(&self, node: &str, provider: &str) -> bool {
         let Some(nodes) = &self.config.nodes else {
             return false;

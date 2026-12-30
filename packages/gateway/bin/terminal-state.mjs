@@ -22,10 +22,14 @@ export async function readPrivateTerminalState(path) {
 }
 
 export async function writePrivateTerminalState(path, state) {
+  await writePrivateFile(path, `${JSON.stringify(state)}\n`);
+}
+
+export async function writePrivateFile(path, contents) {
   const temp = `${path}.${randomUUID()}.tmp`;
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   try {
-    await writeFile(temp, `${JSON.stringify(state)}\n`, { flag: "wx", mode: 0o600 });
+    await writeFile(temp, contents, { flag: "wx", mode: 0o600 });
     await rename(temp, path);
   } finally {
     await rm(temp, { force: true });

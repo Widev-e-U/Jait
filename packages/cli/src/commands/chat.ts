@@ -33,6 +33,8 @@ export interface SavedChatSelection {
 }
 
 export interface ChatNodeStatusSource {
+  readonly mode: "background" | "session";
+  setMode: (next: "background" | "session") => Promise<void>;
   state: "connecting" | "connected" | "disconnected" | "error";
   subscribe: (listener: (event: { state: "connecting" | "connected" | "disconnected" | "error"; message: string }) => void) => () => void;
 }
@@ -80,6 +82,7 @@ const commands = [
   ["/session", "", "Show the current session ID"],
   ["/skills", "", "List enabled Jait skills"],
   ["/skill", " <slug> [prompt]", "Invoke a skill, including one that shares a terminal command name"],
+  ["/settings", " [node background|session]", "Show or change how long the node stays connected"],
   ["/trust", "", "Inspect or change saved trust for this folder"],
   ["/logout", "", "Clear saved sign-in session and exit"],
   ["/help", "", "Show terminal commands"],
@@ -176,6 +179,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     gatewayUrl,
     role: context.role,
     nodeState: context.nodeStatus?.state,
+    nodeMode: context.nodeStatus?.mode,
     version: context.version,
     skillCount: skills.length,
   });
@@ -433,6 +437,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
             && command !== "/model"
             && command !== "/mode"
             && command !== "/effort"
+            && command !== "/settings"
             && args.length
           ) {
             throw new Error(`Usage: ${command}`);
@@ -556,6 +561,24 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 throw new Error("Usage: /mode [agent|ask|plan|swarm|supervised|full-access]");
               }
               printStatus(`Mode: ${mode} · ${runtimeMode}`, "success");
+              break;
+            }
+            case "/settings": {
+              const node = context.nodeStatus;
+              if (!node) {
+                printStatus("Node settings are available after you choose Node in jait setup.");
+                break;
+              }
+              const [setting, next] = args;
+              if ((setting && setting !== "node") || args.length > 2 || (next && next !== "background" && next !== "session")) {
+                throw new Error("Usage: /settings node background|session");
+              }
+              if (next === "background" || next === "session") await node.setMode(next);
+              const message = node.mode === "background"
+                ? "The node stays online after chat closes. Use /settings node session to disconnect on exit."
+                : "The node disconnects when chat closes. Use /settings node background to keep it online.";
+              printStatus(message, next ? "success" : "muted");
+              ui?.updateContext({ nodeMode: node.mode });
               break;
             }
             case "/trust": {

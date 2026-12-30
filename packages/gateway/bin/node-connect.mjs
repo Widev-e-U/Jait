@@ -6,9 +6,14 @@ import { readPrivateTerminalState, writePrivateTerminalState } from "./terminal-
 
 import { isBrowserCredential, requestBrowserApproval, savedBrowserApprovalIsActive } from "./node-browser-approval.mjs";
 
+import {
+  attachBackgroundNode, chooseNodeMode, nodeStatusMessage, savedNodeMode,
+  stopBackgroundNode, useSingleSession,
+} from "./node-mode.mjs";
+
 const CONNECTION_FILE = "node-connection.json";
 
-function gatewayUrl(input) {
+export function gatewayUrl(input) {
   const value = input.trim();
   const invalid = () => new Error("Enter a gateway URL without credentials, a query, or a fragment.");
   if (!value || /[?#\\\x00-\x1f\x7f]/u.test(value)) throw invalid();
@@ -32,7 +37,7 @@ function gatewayUrl(input) {
   return gateway;
 }
 
-function gatewayHttpUrl(gateway) {
+export function gatewayHttpUrl(gateway) {
   const base = new URL(gateway);
   base.protocol = gateway.protocol === "wss:" ? "https:" : "http:";
   base.pathname = gateway.pathname.replace(/\/ws$/u, "/");
@@ -43,7 +48,9 @@ function parseArgs(args) {
   const options = { pair: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--pair") {
+    if ((arg === "--background" || arg === "--foreground") && !options.mode) {
+      options.mode = arg === "--background" ? "background" : "session";
+    } else if (arg === "--pair") {
       options.pair = true;
     } else if (arg === "--name" && args[index + 1]?.trim() && !args[index + 1].startsWith("-")) {
       options.name = args[++index].trim();
@@ -75,15 +82,54 @@ async function supportsPairedChat(base, token, signal) {
   throw new Error(`The gateway could not check terminal chat support (HTTP ${response.status}).`);
 }
 
+export async function nodeSettings(args, prompts) {
+  const usage = "Usage: jait settings [node [background|session]]";
+  if (args[0] === "--help" || args[0] === "-h") {
+    console.log(usage + "\nChoose whether the paired node stays online after terminal chat closes.");
+    return;
+  }
+  if (args.length > 2 || (args.length && args[0] !== "node") ||
+      (args.length === 2 && !["background", "session"].includes(args[1]))) throw new Error(usage);
+  if (!args[1] && !prompts && !(process.stdin.isTTY && process.stderr.isTTY)) throw new Error(usage);
+  const { getStateDirectory, prepareNode } = await import("../dist/node-runner.js");
+  const dir = getStateDirectory();
+  const saved = await readSavedConnection(join(dir, CONNECTION_FILE));
+  if (!saved) throw new Error("Run 'jait' and choose Node to pair this computer first.");
+  const gateway = gatewayUrl(saved.gateway).href;
+  const runner = prepareNode({ gateway, quiet: true });
+  const target = { gateway, nodeId: runner.nodeId, nodeName: saved.nodeName };
+  const mode = args[1] ?? await chooseNodeMode(prompts, await savedNodeMode(dir, target));
+  if (mode === "background") {
+    if (!runner.hasCredential) throw new Error("Pair this node first with 'jait node --pair'.");
+    const attachment = await attachBackgroundNode(dir, target);
+    attachment.close();
+  } else {
+    await useSingleSession(dir, target);
+  }
+  console.log(await nodeStatusMessage(dir));
+}
+
+export async function stopSavedNode() {
+  const { getStateDirectory } = await import("../dist/node-runner.js");
+  return stopBackgroundNode(getStateDirectory());
+}
+
 export async function connectNode(args, { chat, prompts, quiet = false } = {}) {
   if (args.includes("--help") || args.includes("-h")) {
-    console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair]
+    console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair] [--background|--foreground]
+       jait node status
+       jait node stop
 
 Connect this computer to a Jait gateway. Enter the gateway URL at the prompt
 or pass it on the command line. Follow the approval link when prompted.
-Run jait node again to reconnect using the saved gateway. Press Ctrl+C to stop.
+Run jait node again to reconnect using the saved gateway. Press Ctrl+C to
+disconnect a foreground node. Use jait settings to change the saved mode.
 
 Options:
+  --background   Keep the node online after this command exits
+  --foreground   Disable background startup and stay connected until Ctrl+C
+  status         Show the saved mode and background connection status
+  stop           Stop the background node and switch to single sessions
   --name <name>  Name shown on the gateway (defaults to this computer's hostname)
   --pair         Request approval again. If the device is already approved,
                  revoke its approval in the gateway before pairing again.
@@ -97,11 +143,22 @@ Environment:
     return;
   }
 
+  if (!chat && args.length === 1 && args[0] === "stop") {
+    console.log(await stopSavedNode() ? "Background node stopped. Future chats use a single session." : "No background node is enabled.");
+    return;
+  }
+  if (!chat && args.length === 1 && args[0] === "status") {
+    const { getStateDirectory } = await import("../dist/node-runner.js");
+    console.log(await nodeStatusMessage(getStateDirectory()));
+    return;
+  }
+
   const options = parseArgs(args);
   const explicitGateway = options.gateway ?? process.env.JAIT_PRIMARY_GATEWAY?.trim();
   let gateway = explicitGateway ? gatewayUrl(explicitGateway) : undefined;
   const { getStateDirectory, prepareNode } = await import("../dist/node-runner.js");
-  const statePath = join(getStateDirectory(), CONNECTION_FILE);
+  const dir = getStateDirectory();
+  const statePath = join(dir, CONNECTION_FILE);
   const interactive = process.stdin.isTTY && process.stderr.isTTY;
   const stop = new AbortController();
   const shutdown = () => stop.abort();
@@ -113,6 +170,8 @@ Environment:
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   let runner;
+  let attachment;
+  let foreground;
   try {
     const saved = await readSavedConnection(statePath);
     if (!gateway) {
@@ -144,25 +203,13 @@ Environment:
 
     let currentNodeState = "connecting";
     const statusListeners = new Set();
-    const nodeStatus = {
-      get state() {
-        return currentNodeState;
-      },
-      subscribe(listener) {
-        statusListeners.add(listener);
-        return () => statusListeners.delete(listener);
-      },
+    const onStatus = (event) => {
+      currentNodeState = event.state;
+      for (const listener of statusListeners) listener(event);
     };
-
-    runner = prepareNode({
-      gateway: gateway.href,
-      nodeName,
-      quiet,
-      onStatus: (event) => {
-        currentNodeState = event.state;
-        for (const listener of statusListeners) listener(event);
-      },
-    });
+    const prepare = () => prepareNode({ gateway: gateway.href, nodeName, quiet, onStatus });
+    runner = prepare();
+    const target = { gateway: gateway.href, nodeName, nodeId: runner.nodeId };
     const base = gatewayHttpUrl(gateway);
     const hasSavedApproval = saved?.gateway === gateway.href && saved.nodeId === runner.nodeId &&
       isBrowserCredential(saved.credential, "jait-node-") &&
@@ -210,31 +257,98 @@ Environment:
       }
     }
     if (stop.signal.aborted) return;
-    await Promise.race([runner.start(token), stopped]);
+    const projectPath = await chat?.trustProject(chatSignIn, runner.nodeId);
+    if (chat && !projectPath) return;
+    const prior = await savedNodeMode(dir, target);
+    const promptMode = !options.mode && (chat || interactive) && (!prior || chat?.setup);
+    let mode = options.mode ?? (promptMode
+      ? await chooseNodeMode(prompts, prior, stop.signal, !chat)
+      : prior ?? "session");
     if (stop.signal.aborted) return;
+
+    // A one-time account token is used only by the foreground pairing. The
+    // service starts with the resulting gateway-specific device credential.
+    const needsPairing = options.pair || !runner.hasCredential ||
+      (approval && runner.terminalChatCredential() !== approval.credential);
+    if (mode === "session" || needsPairing) {
+      foreground = await useSingleSession(dir, target, {
+        connect: true, remember: Boolean(chat || options.mode || prior || promptMode),
+      });
+      await Promise.race([runner.start(token), stopped]);
+      if (stop.signal.aborted) return;
+    }
     if (!approval) await writePrivateTerminalState(statePath, { gateway: gateway.href, nodeName });
-    if (chat) {
-      // Let terminal chat handle interrupts, including cancellation of an active turn.
-      removeShutdownHandlers();
-      if (!quiet) {
-        console.error("Jait node connected.");
+    const attach = async () => {
+      runner.stop();
+      foreground?.close();
+      foreground = undefined;
+      attachment = await attachBackgroundNode(dir, target, {
+        root: projectPath, signal: stop.signal, onStatus, replace: Boolean(options.name && nodeName !== savedName),
+      });
+    };
+    if (mode === "background") await attach();
+    if (stop.signal.aborted) return;
+    if (!chat) {
+      if (mode === "background") {
+        console.log(await nodeStatusMessage(dir));
+        return;
       }
-      let auth = chatSignIn;
-      if (!approval && chatSignIn?.token && await supportsPairedChat(base, chatSignIn.token, stop.signal)) {
-        const nodeCredential = runner.terminalChatCredential();
-        if (!nodeCredential) throw new Error("Missing the paired device credential for terminal chat.");
-        auth = { ...chatSignIn, scopedNodeChat: true, nodeCredential };
-      }
-      const setProjectRoot = auth?.scopedNodeChat ? runner.setTerminalChatProjectRoot : undefined;
-      await chat.open(base, auth, runner.nodeId, nodeStatus, setProjectRoot);
+      console.log("Jait node connected. Press Ctrl+C to stop.");
+      await stopped;
       return;
     }
-    console.log("Jait node connected. Press Ctrl+C to stop.");
-    await stopped;
+
+    let auth = chatSignIn;
+    if (!approval && chatSignIn?.token && await supportsPairedChat(base, chatSignIn.token, stop.signal)) {
+      const nodeCredential = runner.terminalChatCredential();
+      if (!nodeCredential) throw new Error("Missing the paired device credential for terminal chat.");
+      auth = { ...chatSignIn, scopedNodeChat: true, nodeCredential };
+    }
+    const resumeSession = async () => {
+      attachment?.close();
+      attachment = undefined;
+      foreground = await useSingleSession(dir, target, { connect: true });
+      mode = "session";
+      runner = prepare();
+      await runner.start();
+      if (auth.scopedNodeChat) runner.setTerminalChatProjectRoot(projectPath);
+    };
+    const nodeStatus = {
+      get state() { return currentNodeState; },
+      get mode() { return mode; },
+      subscribe(listener) {
+        statusListeners.add(listener);
+        return () => statusListeners.delete(listener);
+      },
+      refreshTrust: () => attachment?.refresh(),
+      logout: () => useSingleSession(dir, target),
+      async setMode(next) {
+        if (next === mode && (mode === "session" || currentNodeState === "connected")) return;
+        if (next === "session") {
+          await resumeSession();
+          return;
+        }
+        try {
+          attachment?.close();
+          await attach();
+          mode = "background";
+        } catch (error) {
+          // A failed login-service installation should not break a live chat.
+          if (mode === "session") await resumeSession();
+          throw error;
+        }
+      },
+    };
+    if (mode === "session" && auth.scopedNodeChat) runner.setTerminalChatProjectRoot(projectPath);
+    removeShutdownHandlers();
+    if (!quiet) console.error(mode === "background" ? await nodeStatusMessage(dir) : "Jait node connected for this session.");
+    await chat.open(base, auth, runner.nodeId, projectPath, nodeStatus);
   } catch (error) {
     if (!stop.signal.aborted) throw error;
   } finally {
+    attachment?.close();
     runner?.stop();
+    foreground?.close();
     removeShutdownHandlers();
   }
 }

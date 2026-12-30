@@ -103,6 +103,14 @@ pub struct PreparedChat {
     pub provider: Arc<dyn TurnProvider>,
     pub tools: Arc<dyn TurnTools>,
 }
+
+/// Only terminal credentials or a checked web project can create this binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalNode {
+    pub id: String,
+    pub web_client: Option<String>,
+}
+
 /// The per-turn choices a web client sends with a message. Each field names something the owner
 /// has already configured (a registered provider, or a model and effort the owner's backend
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
@@ -128,7 +136,7 @@ pub struct TurnSelection {
     pub(crate) operator_acp: bool,
     /// Set only after validating a terminal session against its paired node.
     #[serde(skip)]
-    pub(crate) terminal_node: Option<String>,
+    pub(crate) terminal_node: Option<TerminalNode>,
     /// Resolved by Auto from the owner's model catalogue. Never taken from
     /// request JSON. Persist the backend so recovery cannot reroute the turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1629,26 +1637,12 @@ impl ChatRoutes {
             Ok(input) => input,
             Err(error) => return *error,
         };
-        if !matches!(
-            input.selection.provider.as_deref(),
-            None | Some("jait" | "auto")
-        ) {
-            return response(400, json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"}));
+        if let Err(error) = input.selection.bind_terminal(TerminalNode {
+            id: node,
+            web_client: None,
+        }) {
+            return *error;
         }
-        if input.selection.swarm_mode
-            || input.selection.runtime_mode
-                == Some(crate::providers::contracts::RuntimeMode::FullAccess)
-        {
-            return response(
-                400,
-                json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_TERMINAL_NODE"}),
-            );
-        }
-        input
-            .selection
-            .provider
-            .get_or_insert_with(|| "jait".into());
-        input.selection.terminal_node = Some(node);
         admit_chat_input(self, user, input).await
     }
 
@@ -1660,7 +1654,29 @@ impl ChatRoutes {
     }
 }
 
-async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -> Response {
+impl TurnSelection {
+    fn bind_terminal(&mut self, node: TerminalNode) -> Result<(), Box<Response>> {
+        if !matches!(self.provider.as_deref(), None | Some("jait" | "auto")) {
+            return Err(Box::new(response(
+                400,
+                json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"}),
+            )));
+        }
+        if self.swarm_mode
+            || self.runtime_mode == Some(crate::providers::contracts::RuntimeMode::FullAccess)
+        {
+            return Err(Box::new(response(
+                400,
+                json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_TERMINAL_NODE"}),
+            )));
+        }
+        self.provider.get_or_insert_with(|| "jait".into());
+        self.terminal_node = Some(node);
+        Ok(())
+    }
+}
+
+async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, mut input: ChatBody) -> Response {
     // A turn that carries hidden system text does not need a user message: the reference allows
     // exactly this so an internal continuation can start a turn with no user bubble.
     let carries_notification = input.system_notification.is_some();
@@ -1674,22 +1690,8 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
     let client_id = client_message_id(&input);
     let can_preload = input.selection.terminal_node.is_none()
         && input.queued_message_id.is_none()
-        && client_id.is_none()
         && input.loop_revision.is_none();
-    let preloaded = if can_preload {
-        match preload_chat_session(
-            state,
-            &user.id,
-            &input.session_id,
-            input.selection.handoff.is_none(),
-            &input.selection.persona,
-        )
-        .await
-        {
-            Ok(preloaded) => Some(preloaded),
-            Err(error) => return *error,
-        }
-    } else {
+    if !can_preload || client_id.is_some() {
         if let Err(error) = owned_session(state, &user.id, &input.session_id).await {
             return *error;
         }
@@ -1759,6 +1761,48 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
                 return response(202, json!({"ok": true, "skipped": "loop-changed"}));
             }
         }
+    }
+    let preloaded = if can_preload {
+        let session = match preload_chat_session(
+            state,
+            &user.id,
+            &input.session_id,
+            input.selection.handoff.is_none(),
+            &input.selection.persona,
+        )
+        .await
+        {
+            Ok(session) => session,
+            Err(error) => return *error,
+        };
+        if !session.local && !carries_notification {
+            let unavailable = || response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+            let Some(node) = session.paired_node else {
+                return unavailable();
+            };
+            let Some(hub) = state
+                .ws_hub
+                .as_ref()
+                .and_then(|slot| slot.lock().ok()?.clone())
+            else {
+                return unavailable();
+            };
+            let Some(client) = hub.web_terminal_client(&user.id, &node).await else {
+                return unavailable();
+            };
+            if let Err(error) = input.selection.bind_terminal(TerminalNode {
+                id: node,
+                web_client: Some(client),
+            }) {
+                return *error;
+            }
+            // Revalidate the session and project under the turn lease, just
+            // like a terminal send. Busy device sends cannot enter a local queue.
+            None
+        } else {
+            Some(session)
+        }
+    } else {
         None
     };
     let lease = match state.try_admit(&user.id, &input.session_id, false) {
@@ -2027,6 +2071,7 @@ async fn start_turn(
 struct PreloadedChatSession {
     session: SessionRecord,
     local: bool,
+    paired_node: Option<String>,
     saved_runtime_mode: Option<String>,
     resolved_persona: Option<Result<persona::Choice, (u16, Value)>>,
 }
@@ -2061,9 +2106,22 @@ async fn preload_chat_session(
             } else {
                 None
             };
+            let paired_node = if !local
+                && choice.omitted()
+                && let Some(node) =
+                    super::terminal_chat::terminal_session_node(db, &session_rec, &owner)?
+                && matches!(
+                    persona::resolve_on_db(db, &owner, &session_rec, &choice)?,
+                    Ok(persona::Choice::Inherit)
+                ) {
+                Some(node)
+            } else {
+                None
+            };
             Ok(Some(PreloadedChatSession {
                 session: session_rec,
                 local,
+                paired_node,
                 saved_runtime_mode,
                 resolved_persona,
             }))
@@ -2101,7 +2159,11 @@ async fn start_scoped_turn_inner(
 ) -> Response {
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
-    let terminal_node = input.selection.terminal_node.clone();
+    let terminal_node = input
+        .selection
+        .terminal_node
+        .as_ref()
+        .map(|target| target.id.clone());
     let (session, saved_runtime_mode, preloaded_persona) = if let Some(node) = terminal_node.clone()
     {
         let id = input.session_id.clone();

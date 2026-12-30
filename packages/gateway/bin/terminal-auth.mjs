@@ -83,8 +83,8 @@ export async function choose(label, choices, signal, { ui, subtitle, note, initi
     console.error(`  ${index + 1}. ${text}`);
   });
   for (;;) {
-    const answer = (await prompt("Selection [1]: ", signal)).trim();
-    if (!answer) return 0;
+    const answer = (await prompt(`Selection [${initialIndex + 1}]: `, signal)).trim();
+    if (!answer) return initialIndex;
     const index = choices.findIndex((_, idx) => answer === String(idx + 1));
     if (index >= 0) return index;
     console.error(`Enter a number from 1 to ${choices.length}.`);

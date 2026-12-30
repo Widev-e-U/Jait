@@ -21,6 +21,7 @@ export function prepareNode({
     terminalChatCredential: () => link.storedCredential(),
     start: (token?: string) => link.startPaired(token),
     setTerminalChatProjectRoot: (projectRoot?: string) => link.setTerminalChatProjectRoot(projectRoot),
+    setTerminalChatProjectRoots: (roots: readonly string[]) => link.setTerminalChatProjectRoots(roots),
     stop: () => link.stop(),
   };
 }
