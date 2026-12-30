@@ -1914,6 +1914,7 @@ impl Application {
         let mut projects =
             ProjectRoutes::new(auth.clone()).with_surfaces(terminals.registry().clone());
         projects.project_activity = Some(project_activity.clone());
+        projects.node_hub = Arc::downgrade(&ws_hub);
         let meeting_routes = crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
             auth.clone(),
             crate::services::user_secrets::UserSecretService::new(&secrets_key),

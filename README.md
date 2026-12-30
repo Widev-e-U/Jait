@@ -55,6 +55,8 @@ Run `jait settings` to change the choice, or use `/settings node background` and
 
 Only folders you choose to remember stay available to project chat after the terminal closes. A one-time grant ends with that terminal. Use `/trust` to change the current folder's saved trust. Web project chat uses **Jait** or **Auto** with supervised tools. File changes and commands still require your approval. Device permissions in **Settings → Nodes** remain separate.
 
+In a project chat, open **Files** to browse the paired folder and preview text. The panel is read-only. Ask Jait in chat to make changes and review each proposed write. If the folder becomes unavailable, run `jait node status` on that device and check `/trust` in the folder. Then open **Files** again.
+
 Background startup runs as your user through Linux systemd, macOS LaunchAgents, or Windows sign-in. On Linux without a user service Jait uses desktop autostart when available. On a headless system without either, the node stays running after terminal exit but you need to run `jait` again after logout or restart.
 
 Use `jait node` for a dedicated node connection or `jait setup` to choose between Gateway and Node again. To host a gateway on systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.

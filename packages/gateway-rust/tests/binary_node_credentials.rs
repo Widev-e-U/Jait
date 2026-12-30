@@ -2272,6 +2272,216 @@ async fn assert_web_ask_reads_device(
     );
 }
 
+// The browser opens the file panel separately from POST /api/chat. Verify the
+// actual device frame, including the scope which the terminal checks locally.
+async fn browser_file_request(
+    request: reqwest::RequestBuilder,
+    socket: &mut tokio::net::TcpStream,
+    session: &Value,
+    tool: &str,
+    path: &str,
+    result: Value,
+) -> reqwest::Response {
+    let response = request.send();
+    tokio::pin!(response);
+    let frame = tokio::select! {
+        event = node_ws_read(socket) => event,
+        reply = &mut response => {
+            let reply = reply.unwrap();
+            panic!("expected {tool} on the node, got HTTP {} {}", reply.status(), reply.text().await.unwrap());
+        }
+    };
+    assert_eq!(frame["type"], "tool.op-request");
+    let payload = &frame["payload"];
+    assert_eq!(payload["terminalChat"], true);
+    assert_eq!(payload["sessionId"], *session);
+    assert_eq!(payload["projectRoot"], "/home/approved/notes");
+    assert_eq!(payload["tool"], tool);
+    assert_eq!(payload["args"], json!({"path":path}));
+    let mut reply = json!({"requestId":payload["requestId"]});
+    if result.is_null() {
+        reply["error"] = json!("Open terminal chat in this trusted folder before using its tools.");
+    } else {
+        reply["result"] = json!({"ok":true,"message":"ok","data":result});
+    }
+    node_ws_send(socket, json!({"type":"tool.op-response","payload":reply})).await;
+    response.await.unwrap()
+}
+
+async fn assert_browser_project_files(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    owner: &str,
+    socket: &mut tokio::net::TcpStream,
+    terminal: &Value,
+    web: &Value,
+    node: &str,
+) {
+    let root = "/home/approved/notes";
+    let url = |route: &str| format!("{}/api/project/{route}", gateway.base);
+    let open = |session: &Value, path: &str, target: &str, show: bool| {
+        client.post(url("open")).bearer_auth(owner).json(&json!({
+            "path":path,"sessionId":session["id"],"nodeId":target,"openPanel":show
+        }))
+    };
+    let get = |route: &str, surface: &str, path: &str| {
+        client
+            .get(
+                reqwest::Url::parse_with_params(
+                    &url(route),
+                    [("surfaceId", surface), ("path", path)],
+                )
+                .unwrap(),
+            )
+            .bearer_auth(owner)
+    };
+    let stat = json!({"isDirectory":true,"size":4096});
+    let mut last = String::new();
+    for (session, show) in [(terminal, false), (web, true), (web, false)] {
+        let reply = browser_file_request(
+            open(session, root, node, show),
+            socket,
+            &session["id"],
+            "file.stat",
+            root,
+            stat.clone(),
+        )
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+        assert_eq!(reply["projectId"], web["projectId"]);
+        assert_eq!(reply["nodeId"], node);
+        assert_eq!(reply["panelOpen"], show);
+        assert_eq!(reply["readOnly"], true);
+        assert_eq!(reply["projectRoot"], root);
+        let id = reply["surfaceId"].as_str().unwrap();
+        if session == web && !show {
+            let stale = get("list", &last, root).send().await.unwrap();
+            assert_eq!(stale.status(), 404);
+        }
+        let listing = browser_file_request(
+            get("list", id, root),
+            socket,
+            &session["id"],
+            "file.list",
+            root,
+            json!([{"name":"notes.txt","type":"file"},{"name":"docs","type":"dir"}]),
+        )
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+        assert_eq!(listing["entries"], json!(["docs/", "notes.txt"]));
+        last = id.to_owned();
+    }
+    let file = "/home/approved/notes/notes.txt";
+    let read = browser_file_request(
+        get("read", &last, "notes.txt"),
+        socket,
+        &web["id"],
+        "file.read",
+        file,
+        json!({"content":"only on the node","size":16}),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(read["content"], "only on the node");
+    assert_eq!(read["path"], "notes.txt");
+    let metadata = browser_file_request(
+        get("stat", &last, file),
+        socket,
+        &web["id"],
+        "file.stat",
+        file,
+        json!({"isDirectory":false,"size":16,"modified":"2026-01-01T00:00:00Z"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(metadata["isFile"], true);
+    assert_eq!(metadata["size"], 16);
+    for invalid in [
+        open(web, "/home/approved/other", node, false),
+        open(web, root, "other-node", false),
+        client
+            .post(url("open"))
+            .bearer_auth(owner)
+            .json(&json!({"path":root,"sessionId":web["id"]})),
+        client
+            .post(url("open"))
+            .bearer_auth(owner)
+            .json(&json!({"path":root,"sessionId":web["id"],"nodeId":node,"projectId":"another"})),
+        open(web, gateway.directory.to_str().unwrap(), "gateway", false),
+        get("read", &last, "../other/notes.txt"),
+        get("read", &last, "/home/approved/notes-extra/notes.txt"),
+        get("download", &last, file),
+        get("search", &last, root),
+        client
+            .get(format!(
+                "{}?surfaceId={last}&path=picture.png&format=image",
+                url("read")
+            ))
+            .bearer_auth(owner),
+        client
+            .post(url("write"))
+            .bearer_auth(owner)
+            .json(&json!({"surfaceId":last,"path":file,"content":"unapproved"})),
+    ] {
+        let response = invalid.send().await.unwrap();
+        assert!(response.status().is_client_error(), "{response:?}");
+    }
+    // A grant can disappear while the socket remains connected. Never try the
+    // gateway, another trusted root or an unscoped filesystem message.
+    let denied = browser_file_request(
+        get("read", &last, file),
+        socket,
+        &web["id"],
+        "file.read",
+        file,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(denied.status(), 403);
+    let denied = browser_file_request(
+        open(web, root, node, true),
+        socket,
+        &web["id"],
+        "file.stat",
+        root,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(denied.status(), 403);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap()["error"],
+        "FOLDER_ACCESS_REQUIRED"
+    );
+    // A failed replacement leaves the old panel usable once trust is renewed.
+    browser_file_request(
+        get("list", &last, root),
+        socket,
+        &web["id"],
+        "file.list",
+        root,
+        json!([]),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+}
+
 async fn assert_terminal_device_chat(
     gateway: &Gateway,
     client: &reqwest::Client,
@@ -2567,6 +2777,16 @@ async fn assert_terminal_device_chat(
     }
 
     if let Some(socket) = filesystem_node {
+        assert_browser_project_files(
+            gateway,
+            client,
+            owner,
+            socket,
+            &session,
+            &web_session,
+            node_id,
+        )
+        .await;
         assert_web_ask_reads_device(
             api(Method::POST, "chat").bearer_auth(owner),
             &web_session["id"],
@@ -2789,17 +3009,7 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         .timeout(Duration::from_secs(8))
         .build()
         .unwrap();
-    let owner = client
-        .post(format!("{}/api/auth/register", gateway.base))
-        .json(&json!({"username": "terminal-owner", "password": "owner-pass-123"}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
+    let (owner, foreign) = register_node_users(&gateway, &client).await;
     let browser_cookie = format!("jait_token={}", owner["access_token"].as_str().unwrap());
     let pairing_api = format!("{}/api/nodes/pairing", gateway.base);
     let request_node = async |id: &str| {
@@ -2992,6 +3202,35 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
     )
     .await;
 
+    // Knowing a valid file connection ID cannot grant another user access.
+    let saved = client
+        .get(format!("{}/api/sessions/{web_id}/state", gateway.base))
+        .header("cookie", &browser_cookie)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let panel = &saved["project.panel"];
+    assert_eq!(panel["nodeId"], "terminal-device");
+    assert_eq!(panel["open"], false);
+    let list = || {
+        client.get(format!(
+            "{}/api/project/list?surfaceId={}",
+            gateway.base,
+            panel["surfaceId"].as_str().unwrap()
+        ))
+    };
+    let other = list()
+        .bearer_auth(foreign["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
+
     client
         .delete(format!(
             "{}/api/nodes/terminal-device/credential",
@@ -3011,6 +3250,12 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         )
         .unwrap();
     assert_eq!(count, 0);
+    let revoked = list()
+        .header("cookie", &browser_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(revoked.status().as_u16(), 403 | 404 | 503));
     assert_web_node_unavailable(
         &gateway,
         &client,

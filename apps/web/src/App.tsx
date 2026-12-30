@@ -147,7 +147,8 @@ import {
   mergeAttachmentsIntoSegments
 } from '@/lib/message-segment-builders'
 import { areAvailableFilesEqual, type AvailableFileForMention } from '@/lib/mention-files'
-import { activeProjectDuringSwitch, areActiveProjectsEqual, type ActiveProjectState } from '@/lib/active-project'
+import { activeProjectDuringSwitch, areActiveProjectsEqual, canReuseProjectSurface, type ActiveProjectState } from '@/lib/active-project'
+import { createProjectOpener } from '@/lib/project-open'
 import {
   areProjectUiValuesEqual,
   getProjectUiRestoreKey,
@@ -217,6 +218,12 @@ const ChatAgentSidePanel = lazyContent(() => import('@/components/manager/chat-a
 const DetachedTabView = lazyContent(() => import('@/components/project/detached-tab-view').then(({ DetachedTabView }) => ({ default: DetachedTabView })))
 
 const API_URL = getApiUrl()
+
+function showProjectOpenFailure(error: unknown, sessionId?: string | null) {
+  toast.error(error instanceof Error ? error.message : 'Failed to open project files.', {
+    id: `project-files-${sessionId ?? 'current'}`,
+  })
+}
 const EMPTY_AGENT_CHAT_INDEX: ReadonlyMap<string, AgentChatSummary> = new Map()
 
 type CliProviderId = ProviderId
@@ -333,6 +340,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const activeProjectRef = useRef(activeProject)
   activeProjectRef.current = activeProject
   const projectSwitchRequestRef = useRef(0)
+  const [openProjectSurface] = useState(() => createProjectOpener(API_URL))
   const [showDebugPanel, setShowDebugPanel] = useState(() => localStorage.getItem('showDebugPanel') === 'true')
   const [showArchitecture, setShowArchitecture] = useState(false)
   const [architectureRequest, setArchitectureRequest] = useState<{ key: number } | null>(null)
@@ -1728,40 +1736,23 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           setShowProject(wp.open === true)
           
           const currentProject = activeProjectRef.current
-          const currentNodeId = currentProject?.nodeId ?? 'gateway'
-          if (
-            currentProject?.projectRoot === restoredPath
-            && currentNodeId === requestedNodeId
-            && currentProject.surfaceId
-          ) {
+          if (canReuseProjectSurface(currentProject, restoredPath, requestedNodeId, activeSessionId)) {
             setActiveProjectIfChanged(currentProject)
           } else {
             try {
-              const response = activeSessionId
-                ? await fetch(`${API_URL}/api/project/open`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ path: restoredPath, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: wp.open, }),
-                  })
-                : null
-              if (response && !response.ok) throw new Error('Failed to open project')
-              const data = response
-                ? (( await response.json()) as { surfaceId: string; projectRoot: string; nodeId?: string })
-                : null
-              if (cancelled) return
-              setActiveProjectIfChanged({
-                surfaceId: data?.surfaceId ?? wp.surfaceId ?? '',
-                projectRoot: data?.projectRoot ?? restoredPath,
-                nodeId: data?.nodeId || requestedNodeId,
+              const data = await openProjectSurface({
+                path: restoredPath, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: wp.open,
               })
+              if (!cancelled) setActiveProjectIfChanged(data)
             } catch (error) {
               if (cancelled) return
-              console.error('Failed to restore project editor:', error)
-              setActiveProjectIfChanged({
-                surfaceId: wp.surfaceId ?? '',
-                projectRoot: restoredPath,
-                nodeId: requestedNodeId,
-              })
+              // Saved device surface IDs can belong to a prior session or connection.
+              if (requestedNodeId !== 'gateway') {
+                setActiveProjectIfChanged(null)
+                if (wp.open) showProjectOpenFailure(error, activeSessionId)
+              } else {
+                setActiveProjectIfChanged({ surfaceId: wp.surfaceId ?? '', projectRoot: restoredPath, nodeId: requestedNodeId })
+              }
             }
           }
         }
@@ -1838,36 +1829,23 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           const requestedNodeId = activeProjectRecordNodeId ?? wp.nodeId ?? 'gateway'
           suppressNextUiSync('project.panel')
           const currentProject = activeProjectRef.current
-          const currentNodeId = currentProject?.nodeId ?? 'gateway'
-          if (
-            currentProject?.projectRoot === restoredPath
-            && currentNodeId === requestedNodeId
-            && currentProject.surfaceId
-          ) {
+          if (canReuseProjectSurface(currentProject, restoredPath, requestedNodeId, activeSessionId)) {
             setActiveProjectIfChanged(currentProject)
           } else {
             try {
-              const response = await fetch(`${API_URL}/api/project/open`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ path: restoredPath, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: wp.open, }),
+              const data = await openProjectSurface({
+                path: restoredPath, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: wp.open,
               })
-              if (!response.ok) throw new Error('Failed to open project')
-              const data = ( await response.json()) as { surfaceId: string; projectRoot: string; nodeId?: string }
-              if (cancelled) return
-              setActiveProjectIfChanged({
-                surfaceId: data.surfaceId,
-                projectRoot: data.projectRoot,
-                nodeId: data.nodeId || requestedNodeId,
-              })
+              if (!cancelled) setActiveProjectIfChanged(data)
             } catch (error) {
               if (cancelled) return
-              console.error('Failed to restore project editor:', error)
-              setActiveProjectIfChanged({
-                surfaceId: wp.surfaceId ?? '',
-                projectRoot: restoredPath,
-                nodeId: requestedNodeId,
-              })
+              // Saved device surface IDs can belong to a prior session or connection.
+              if (requestedNodeId !== 'gateway') {
+                setActiveProjectIfChanged(null)
+                if (wp.open) showProjectOpenFailure(error, activeSessionId)
+              } else {
+                setActiveProjectIfChanged({ surfaceId: wp.surfaceId ?? '', projectRoot: restoredPath, nodeId: requestedNodeId })
+              }
             }
           }
         }
@@ -1916,22 +1894,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
     
     let cancelled = false
-    void fetch(`${API_URL}/api/project/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: projectRoot, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: true, }),
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Failed to open project')
-        return response.json() as Promise<{ surfaceId: string; projectRoot: string; nodeId?: string }>
-      })
-      .then((data) => {
-        if (cancelled) return
-                setActiveProjectIfChanged({
-          surfaceId: data.surfaceId,
-          projectRoot: data.projectRoot,
-          nodeId: data.nodeId || requestedNodeId,
-        })
+    void openProjectSurface({
+      path: projectRoot, sessionId: activeSessionId, nodeId: requestedNodeId, openPanel: true,
+    }).then((data) => {
+        if (!cancelled) setActiveProjectIfChanged(data)
       })
       .catch((error) => {
         if (!cancelled) {
@@ -2307,7 +2273,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }, [],),
     listeners: {
       'project.open': useCallback((data: ProjectOpenData) => {
-        setActiveProjectIfChanged({ surfaceId: data.surfaceId, projectRoot: data.projectRoot, nodeId: data.nodeId, })
+        setActiveProjectIfChanged(data)
       }, [setActiveProjectIfChanged],),
       'project.close': useCallback(() => {
         setActiveProjectIfChanged(null)
@@ -2834,15 +2800,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     strictNode?: boolean,
   ) => {
     const sessionId = sessionIdOverride ?? activeSessionId
-    const res = await fetch(`${API_URL}/api/project/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: dirPath, sessionId, nodeId: nodeId || 'gateway', openPanel, strictNode, }),
+    if (!sessionId) throw new Error('Select a chat to open project files.')
+    const data = await openProjectSurface({
+      path: dirPath, sessionId, nodeId: nodeId || 'gateway', openPanel, strictNode,
     })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Unknown error' }))
-      throw new Error((err as { message?: string }).message ?? 'Failed to open project')
-    }
+    if (activeSessionIdRef.current === sessionId) setActiveProjectIfChanged(data)
     if (token) {
       void updateSettings({
         project_picker_path: dirPath,
@@ -2851,9 +2813,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         // Best-effort persistence only; project open already succeeded.
       })
     }
-    // The gateway broadcasts `project.open` via WS and persists state.
-    // All clients (including this one) will receive it and hydrate automatically.
-  }, [activeSessionId, token, updateSettings],)
+    return data
+  }, [activeSessionId, openProjectSurface, setActiveProjectIfChanged, token, updateSettings],)
 
   const handleOpenMemorySource = useCallback((source: { sourceId?: string; sourceSurface?: string }) => {
     if (source.sourceSurface === 'chat' && source.sourceId) {
@@ -2978,33 +2939,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     // response rather than relying on the WS `project.open` event, which is
     // session-scoped and may arrive before the WS re-subscribes to the new session.
     if (project.rootPath && nextSessionId) {
+      const openPanel = resolveProjectPanelOpenAfterChatSelection({
+        isMobile,
+        focusChat: focusChatOnMobile,
+        requestedOpen: project.editorModeActive === true,
+      })
+      const nodeId = project.nodeId || 'gateway'
       try {
-        const openPanel = resolveProjectPanelOpenAfterChatSelection({
-          isMobile,
-          focusChat: focusChatOnMobile,
-          requestedOpen: project.editorModeActive === true,
-        })
-        const res = await fetch(`${API_URL}/api/project/open`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(20_000),
-          body: JSON.stringify({
-            path: project.rootPath,
-            sessionId: nextSessionId,
-            nodeId: project.nodeId || 'gateway',
-            openPanel,
-          }),
-        })
+        const data = await openProjectSurface({ path: project.rootPath, sessionId: nextSessionId, nodeId, openPanel })
         if (requestId !== projectSwitchRequestRef.current) return
-        if (!res.ok) {
-          setActiveProjectIfChanged(null)
-          toast.error('Failed to open project files.')
-          return
-        }
-        const data = ( await res.json()) as ProjectOpenData
-        if (requestId !== projectSwitchRequestRef.current) return
-        const resolvedNodeId = data.nodeId || project.nodeId || undefined
-        setActiveProjectIfChanged({ surfaceId: data.surfaceId, projectRoot: data.projectRoot, nodeId: resolvedNodeId, })
+        setActiveProjectIfChanged(data)
         const panelOpen = resolveProjectPanelOpenAfterChatSelection({
           isMobile,
           focusChat: focusChatOnMobile,
@@ -3015,13 +2959,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       } catch (e) {
         if (requestId !== projectSwitchRequestRef.current) return
         setActiveProjectIfChanged(null)
-        console.error('Failed to open project:', e)
-        toast.error(e instanceof Error && e.name === 'TimeoutError'
-          ? 'Opening project files timed out. Try again.'
-          : 'Failed to open project files.')
+        // Opening a conversation does not require the device to share files.
+        if (openPanel || nodeId === 'gateway') showProjectOpenFailure(e, nextSessionId)
       }
     }
-  }, [projects, loadProject, startChatDraft, switchProject, switchSession, isMobile, handleAvailableFilesForMentionChange, settings?.chat_provider, settings?.selected_model, suppressNextUiSync],)
+  }, [projects, openProjectSurface, loadProject, startChatDraft, switchProject, switchSession, isMobile, handleAvailableFilesForMentionChange, settings?.chat_provider, settings?.selected_model, suppressNextUiSync],)
 
   const handleSelectPersonalSession = useCallback(async (sessionId: string, isCurrent?: () => boolean) => {
     setPrimaryChatPanelHidden(false)
@@ -3100,7 +3042,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       // editor and architecture controls are available. Otherwise
       // selecting a chat of an already-active project looks like a plain
       // chat with no project controls.
-      if (!activeProjectRef.current) {
+      // A paired surface is authorized for one session, even within a project.
+      if (!activeProjectRef.current || (activeProjectRef.current.nodeId ?? 'gateway') !== 'gateway') {
         await handleSwitchProject(projectId, sessionId, true)
         return
       }
@@ -3469,7 +3412,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     sessionIdOverride?: string | null,
     options?: { mobileTarget?: 'background' | 'editor'; forceEditor?: boolean },
   ) => {
-    await openRemoteProjectOnGateway(path, nodeId ?? undefined, sessionIdOverride, true)
+    try {
+      await openRemoteProjectOnGateway(path, nodeId ?? undefined, sessionIdOverride, true)
+    } catch (error) {
+      showProjectOpenFailure(error, sessionIdOverride)
+      return false
+    }
     showProjectRef.current = true
     setShowProject(true)
     if (isMobile) {
@@ -3491,6 +3439,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       setShowProjectEditor(savedLayout.editor)
     }
     setSavedProject({ open: true, remotePath: path, nodeId: nodeId ?? undefined, })
+    return true
   }, [applyProjectLayout, isMobile, openRemoteProjectOnGateway, setSavedProject, showProjectEditorPanel],)
 
   const ensureProjectReadyForSidebarAction = useCallback(async () => {
@@ -3821,23 +3770,19 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       try {
         if (activeProject.surfaceId) {
           const res = await fetch(`${API_URL}/api/project/list?path=${encodeURIComponent(activeProject.projectRoot)}&surfaceId=${encodeURIComponent(activeProject.surfaceId)}`)
-          if (res.ok || cancelled) return // surface is alive
+          if (res.ok || cancelled) return
+          // Access denial, disconnection and timeouts cannot be repaired by
+          // repeatedly creating fresh surfaces. Only retry a missing one.
+          if ((activeProject.nodeId ?? 'gateway') !== 'gateway' && res.status !== 404) return
         }
-        // Surface is missing or stale — re-create it
-        const openRes = await fetch(`${API_URL}/api/project/open`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            path: activeProject.projectRoot,
-            sessionId: activeSessionId,
-            nodeId: activeProject.nodeId || 'gateway',
-            openPanel: showProjectRef.current,
-          }),
+        const data = await openProjectSurface({
+          path: activeProject.projectRoot,
+          sessionId: activeSessionId,
+          nodeId: activeProject.nodeId || 'gateway',
+          openPanel: showProjectRef.current,
         })
-        if (!openRes.ok || cancelled) return
-        const data = (await openRes.json()) as { surfaceId: string; projectRoot: string; nodeId?: string }
         if (cancelled) return
-        setActiveProjectIfChanged({ surfaceId: data.surfaceId, projectRoot: data.projectRoot, nodeId: data.nodeId, })
+        setActiveProjectIfChanged(data)
         const state = { open: showProjectRef.current, remotePath: data.projectRoot, surfaceId: data.surfaceId, nodeId: data.nodeId, }
         setSavedProject(state)
       } catch { /* network error — ignore, panel will show error naturally */ }
@@ -3961,7 +3906,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [themeMode, updateSettings],)
 
   const activeProjectRoot = activeProject?.projectRoot ?? activeProjectRecord?.rootPath ?? null
-  const gitCounts = useGitChangeCounts(activeProject?.nodeId, activeProjectRoot, sourceControlRefreshSignal)
+  const gitNodeId = activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? 'gateway'
+  const gitRoot = activeProject?.readOnly || (gitNodeId !== 'gateway' && !activeProject?.surfaceId) ? null : activeProjectRoot
+  const gitCounts = useGitChangeCounts(gitNodeId, gitRoot, sourceControlRefreshSignal)
   const composerGitStatus = gitCounts.status
   const changedFilesForComposer = useMemo(
     () => enrichChangedFilesWithDiffCounts(changedFiles, composerGitStatus, activeProjectRoot),
@@ -4094,7 +4041,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const record = activeProjectRecordRef.current
     if (record?.rootPath) {
       void reopenPersistedProject(record.rootPath, record.nodeId ?? 'gateway', activeSessionIdRef.current)
-        .then(() => {
+        .then((opened) => {
+          if (!opened) return
           applyProjectLayout({ tree: true, editor: false }, { immediateSync: true })
           setSidebarView('git')
           setShowSidebar(true)

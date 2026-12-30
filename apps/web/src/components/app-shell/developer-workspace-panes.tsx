@@ -141,7 +141,10 @@ export function DeveloperWorkspacePanes({
   const shouldShowProject = showDesktopProject && Boolean(activeProject)
   const shouldShowMobileProject = showMobileProjectFullscreen && Boolean(activeProject)
 
-  const renderProjectPanel = (mobile = false) => (
+  // Never mount a paired panel without the destination chat's surface.
+  const renderProjectPanel = (mobile = false) => activeProject?.opening && activeProject.nodeId !== 'gateway' ? (
+    <LoadingState label="Opening project…" variant="inline" />
+  ) : (
     <div className={mobile ? 'relative flex h-full min-h-0 flex-col' : 'relative flex min-h-0 flex-1 flex-col'}>
     {activeProject?.opening && (
       <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
@@ -159,11 +162,14 @@ export function DeveloperWorkspacePanes({
       resetKeys={[activeProject?.projectRoot, showProjectTree, showProjectEditor, mobileTreeTab]}
     >
       <ProjectPanel
-        key={activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
+        key={activeProject?.readOnly
+          ? activeProject.surfaceId
+          : activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
         ref={projectRef}
         autoOpenRemotePath={activeProject?.opening ? null : activeProject?.projectRoot ?? null}
         surfaceId={activeProject?.surfaceId || null}
         projectNodeId={activeProject?.nodeId ?? null}
+        readOnly={activeProject?.readOnly}
         files={projectFiles as any}
         activeFileId={activeProjectFileId}
         onActiveFileChange={onActiveProjectFileChange}
