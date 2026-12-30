@@ -73,6 +73,7 @@ export default defineConfig({
     'source-control-repository.spec.ts',
     'editor-panel.spec.ts',
     'paired-project-files.spec.ts',
+    'paired-chat-sync.spec.ts',
     'desktop-update.spec.ts',
     'threads-sidebar.spec.ts',
     'threads-after.spec.ts',

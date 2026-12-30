@@ -1611,7 +1611,7 @@ fn option_text(value: Option<Value>) -> Result<Option<String>, Box<Response>> {
 }
 
 /// The Node gateway's effort pattern: one alphanumeric character, then up to 63 of `[a-z0-9._-]`.
-fn valid_reasoning_effort(value: &str) -> bool {
+pub(super) fn valid_reasoning_effort(value: &str) -> bool {
     let bytes = value.as_bytes();
     (1..=64).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()

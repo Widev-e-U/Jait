@@ -133,6 +133,7 @@ interface DeveloperChatWorkspaceProps {
   pendingPlan: any
   promptBeforeProcessingQueuedMessage: boolean
   projectNodeId?: string | null
+  terminalChat?: boolean
   projectSuggestions: any[]
   projects: any[]
   projectsLoading: boolean
@@ -275,6 +276,7 @@ export function DeveloperChatWorkspace({
   pendingPlan,
   promptBeforeProcessingQueuedMessage,
   projectNodeId,
+  terminalChat,
   projectSuggestions,
   projects,
   projectsLoading,
@@ -539,6 +541,7 @@ export function DeveloperChatWorkspace({
     draftChatNodeId,
     onDraftChatNodeChange,
     projectNodeId: projectNodeId ?? undefined,
+    terminalChat,
     projectId: activeProjectId,
   }
 

@@ -76,6 +76,7 @@ export interface ParallelChatPanelProps {
   projectName?: string | null
   projectPath?: string | null
   projectNodeId?: string | null
+  terminalChat?: boolean
   isMobile: boolean
   onSearchFiles: (query: string, limit: number, signal?: AbortSignal) => Promise<ReferencedFile[]>
   showHideButton: boolean
@@ -135,6 +136,7 @@ export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, nex
     prev.projectName === next.projectName &&
     prev.projectPath === next.projectPath &&
     prev.projectNodeId === next.projectNodeId &&
+    prev.terminalChat === next.terminalChat &&
     prev.isMobile === next.isMobile &&
     prev.onSearchFiles === next.onSearchFiles &&
     prev.showHideButton === next.showHideButton &&
@@ -162,6 +164,7 @@ function ParallelChatPanelImpl({
   projectName,
   projectPath,
   projectNodeId,
+  terminalChat,
   isMobile,
   onSearchFiles,
   showHideButton,
@@ -201,10 +204,13 @@ function ParallelChatPanelImpl({
   // Composer selection is panel-local: it starts from whatever the originating
   // request used, then the user can change it here without affecting the main chat.
   const [panelMode, setPanelMode] = useState<ChatMode>('ask')
-  const [panelProvider, setPanelProvider] = useState<ProviderId>(provider)
-  const [panelRuntimeMode, setPanelRuntimeMode] = useState<RuntimeMode | undefined>(runtimeMode)
+  const [selectedProvider, setPanelProvider] = useState<ProviderId>(provider)
+  const panelProvider = terminalChat && selectedProvider !== 'auto' ? 'jait' : selectedProvider
+  const [selectedRuntimeMode, setPanelRuntimeMode] = useState<RuntimeMode | undefined>(runtimeMode)
+  const panelRuntimeMode = terminalChat ? 'supervised' : selectedRuntimeMode
   const [panelResponseStyle, setPanelResponseStyle] = useState<ResponseStyle>(responseStyle)
-  const [panelModel, setPanelModel] = useState<string | null>(model)
+  const [selectedModel, setPanelModel] = useState<string | null>(model)
+  const panelModel = panelProvider === selectedProvider ? selectedModel : null
   const [panelReasoningEffort, setPanelReasoningEffort] = useState<SessionReasoningEffort | null>(reasoningEffort)
   const selectionCustomizedRef = useRef(false)
 
@@ -422,6 +428,7 @@ function ParallelChatPanelImpl({
     projectName,
     projectPath,
     projectNodeId: projectNodeId ?? undefined,
+    terminalChat,
     projectId: session.projectId,
     chatId: session.id,
   }

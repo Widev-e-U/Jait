@@ -63,6 +63,25 @@ export interface ChatUserSettings {
   defaultChatRuntimeMode?: ChatRuntimeMode;
 }
 
+export interface PairedChatSelection {
+  provider: "jait" | "auto";
+  model: string | null;
+  reasoningEffort: string | null;
+  mode: Exclude<ChatMode, "swarm">;
+}
+
+export interface SelectionSnapshot {
+  selection: PairedChatSelection;
+  revision: string;
+}
+
+export interface SelectionPatch {
+  provider?: string | null;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  mode?: ChatMode;
+}
+
 export interface ChatSessionSummary {
   id: string;
   name: string;
@@ -241,20 +260,54 @@ export class ChatGateway {
     return session.id;
   }
 
-  async checkSessionAccess(sessionId: string): Promise<void> {
-    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
-    const response = await this.request(`api/sessions/${sessionId}`, AbortSignal.timeout(5_000));
-    if (this.project) await this.checkProjectScope(await readSmallJson(response));
-    else await response.body?.cancel();
+  private readSelection(sessionId: string, data: Record<string, unknown>): SelectionSnapshot | undefined {
+    if (!this.scopedNodeChat || (data.selection === undefined && data.revision === undefined)) return;
+    const { selection, revision } = data;
+    const invalid = () => new Error("Invalid paired chat selection");
+    if (data.id !== sessionId || !isJsonObject(selection) || typeof revision !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(revision)) throw invalid();
+    const { provider, model, reasoningEffort, mode } = selection;
+    if ((provider !== "jait" && provider !== "auto") ||
+      (mode !== "agent" && mode !== "ask" && mode !== "plan") ||
+      (model !== null && (typeof model !== "string" || !model.trim() || model.length > 256 ||
+        /[\p{Cc}\p{Bidi_Control}]/u.test(model) || this.renderSafe(model) !== model)) ||
+      (reasoningEffort !== null && (typeof reasoningEffort !== "string" ||
+        !/^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(reasoningEffort)))) throw invalid();
+    return { selection: { provider, model, reasoningEffort, mode }, revision };
   }
 
-  async updateSessionSelection(
-    sessionId: string,
-    selection: { provider?: string | null; model?: string | null; reasoningEffort?: string | null },
-  ): Promise<void> {
+  async checkSessionAccess(sessionId: string, signal?: AbortSignal): Promise<SelectionSnapshot | undefined> {
+    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
+    const timeout = AbortSignal.timeout(5_000);
+    const response = await this.request(`api/sessions/${sessionId}`, signal ? AbortSignal.any([signal, timeout]) : timeout);
+    if (!this.project && !this.scopedNodeChat) {
+      await response.body?.cancel();
+      return;
+    }
+    const session = await readSmallJson(response);
+    await this.checkProjectScope(session, signal);
+    return this.readSelection(sessionId, session);
+  }
+
+  async waitForSelection(sessionId: string, revision: string, signal: AbortSignal): Promise<boolean> {
+    if (!this.scopedNodeChat || !validChatSessionId(sessionId) || !/^[a-f0-9]{64}$/u.test(revision)) {
+      throw new Error("Invalid paired chat subscription");
+    }
+    const response = await this.request(`api/sessions/${sessionId}?after=${revision}`,
+      AbortSignal.any([signal, AbortSignal.timeout(25_000)]));
+    const { changed } = await readSmallJson(response);
+    if (typeof changed !== "boolean") throw new Error("Invalid paired chat notification");
+    return changed;
+  }
+
+  async updateSessionSelection(sessionId: string, selection: SelectionPatch): Promise<SelectionSnapshot | undefined> {
     if (!validChatSessionId(sessionId)) return;
     const response = await this.request(`api/sessions/${sessionId}`, AbortSignal.timeout(5_000), selection, "PATCH");
+    if (this.scopedNodeChat && response.status !== 204) {
+      return this.readSelection(sessionId, await readSmallJson(response));
+    }
     await response.body?.cancel().catch(() => undefined);
+    return;
   }
 
   async listSessions(limit = 20): Promise<ChatSessionSummary[]> {
@@ -406,11 +459,12 @@ export class ChatGateway {
     return models;
   }
 
-  private async checkProjectScope(session: Record<string, unknown>): Promise<void> {
+  private async checkProjectScope(session: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
     if (!this.project) return;
     const mismatch = () => new Error("This chat belongs to a different folder or device. Open Jait from that folder or start a new chat.");
     if (!validChatSessionId(session.projectId)) throw mismatch();
-    const response = await this.request(`api/projects/${session.projectId}`, AbortSignal.timeout(10_000));
+    const timeout = AbortSignal.timeout(10_000);
+    const response = await this.request(`api/projects/${session.projectId}`, signal ? AbortSignal.any([signal, timeout]) : timeout);
     const project = jsonObject(await readJson(response, 4 * MAX_JSON_BYTES));
     if (project.rootPath !== this.project.projectPath || project.nodeId !== this.project.nodeId) throw mismatch();
   }

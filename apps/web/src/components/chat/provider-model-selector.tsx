@@ -148,6 +148,7 @@ interface ProviderModelSelectorProps {
   onMoveToGateway?: () => void
   sessionInfo?: { isRemote: boolean; remoteNode?: { nodeName: string; platform: string } } | null
   projectNodeId?: string
+  terminalChat?: boolean
   projectId?: string | null
   reasoningEffort?: SessionReasoningEffort | null
   onReasoningEffortChange?: (reasoningEffort: SessionReasoningEffort | null) => void
@@ -386,6 +387,7 @@ export function ProviderModelSelector({
   onMoveToGateway,
   sessionInfo,
   projectNodeId,
+  terminalChat,
   projectId,
   reasoningEffort: controlledReasoningEffort,
   onReasoningEffortChange,
@@ -609,13 +611,13 @@ export function ProviderModelSelector({
   const connectedNodeIds = useMemo(() => remoteProviders.map((node) => node.nodeId), [remoteProviders])
 
   const { entries: scopedEntries, scopeNodeOffline, scopeNodeLabel } = useMemo(() => scopeProviders({
-    providers: allProviders,
+    providers: terminalChat ? allProviders.filter((entry) => entry.id === 'jait') : allProviders,
     scopeNodeId,
-    connectedNodeIds,
-    availableProviderIds: repoRuntime?.availableProviders,
+    connectedNodeIds: terminalChat ? [scopeNodeId] : connectedNodeIds,
+    availableProviderIds: terminalChat ? [] : repoRuntime?.availableProviders,
     scopeNodeLabel: repoRuntime?.locationLabel,
     loading: !providersLoaded || Boolean(repoRuntime?.loading),
-  }), [allProviders, connectedNodeIds, providersLoaded, repoRuntime?.availableProviders, repoRuntime?.loading, repoRuntime?.locationLabel, scopeNodeId])
+  }), [terminalChat, allProviders, connectedNodeIds, providersLoaded, repoRuntime?.availableProviders, repoRuntime?.loading, repoRuntime?.locationLabel, scopeNodeId])
 
   const providerEntries = useMemo(() => scopedEntries.map((entry) => ({
     value: entry.id,
@@ -701,7 +703,9 @@ export function ProviderModelSelector({
   }, [auto, catalogScope, provider, activeProviderNodeId, providerScopeResolved, isProviderLoading, modelReloadVersion])
 
   useEffect(() => {
-    if (!reconcileSelection || isProviderLoading) return
+    // A terminal can intentionally clear the model or use a fully qualified
+    // model ID that is absent from a partial browser catalog.
+    if (terminalChat || !reconcileSelection || isProviderLoading) return
     const nextModel = resolveProviderModelReconciliation({
       provider,
       activeScopeKey: activeModelScopeKey,
@@ -711,7 +715,7 @@ export function ProviderModelSelector({
       models,
     })
     if (nextModel !== undefined && nextModel !== model) onModelChange(nextModel)
-  }, [activeModelScopeKey, loadedModelScopeKey, provider, loadingModels, model, models, onModelChange, reconcileSelection, isProviderLoading])
+  }, [terminalChat, activeModelScopeKey, loadedModelScopeKey, provider, loadingModels, model, models, onModelChange, reconcileSelection, isProviderLoading])
 
   // Drop a selection the current scope cannot run — e.g. the project moved to a
   // device that does not host the selected provider. Only done once the

@@ -76,6 +76,10 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
       currentProject = { rootPath: session.projectPath, nodeId: session.nodeId };
       return reply({ id: "session-1", projectId: "project-1" }, 201);
     }
+    // Older gateways return the scoped session without a live selection.
+    if (request.url === "/api/terminal-chat/sessions/session-1" && request.method === "GET") {
+      return reply({ id: "session-1", projectId: "project-1" });
+    }
     if (request.url === "/api/terminal-chat/projects/project-1") return reply(currentProject);
     if (request.url === "/api/terminal-chat/skills") return reply([]);
     if (request.url === "/api/terminal-chat/chat") {

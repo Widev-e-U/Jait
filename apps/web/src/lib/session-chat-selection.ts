@@ -25,6 +25,24 @@ export function normalizeSessionReasoningEffort(value: unknown): SessionReasonin
   return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(normalized) ? normalized : undefined
 }
 
+export interface TerminalChatSelection extends SessionChatSelection {
+  provider: 'jait' | 'auto'
+  mode: 'agent' | 'ask' | 'plan'
+}
+
+/** A terminal snapshot is atomic. Never mix malformed fields with the previous chat. */
+export function parseTerminalChatSelection(value: unknown): TerminalChatSelection | null {
+  if (!value || typeof value !== 'object') return null
+  const { provider, model, reasoningEffort, mode } = value as Record<string, unknown>
+  if (provider !== 'jait' && provider !== 'auto') return null
+  if (mode !== 'ask' && mode !== 'agent' && mode !== 'plan') return null
+  if (model !== null && (typeof model !== 'string' || !model.trim() || model.length > 256
+    || /[\p{Cc}\p{Bidi_Control}]/u.test(model))) return null
+  const effort = normalizeSessionReasoningEffort(reasoningEffort)
+  if (effort === undefined) return null
+  return { provider, model, reasoningEffort: effort, mode }
+}
+
 function modelLabel(model: string): string {
   const withoutOrg = model.includes('/') ? model.split('/').pop()! : model
   const [baseName, version] = withoutOrg.split(':')

@@ -15,6 +15,7 @@ interface DeveloperComposerControlRowProps {
   model?: string | null
   compact: boolean
   disableSendTargetSelector: boolean
+  allowSwarm?: boolean
   remainingPrompts: number | null
   showDebugPanel?: boolean
   onToggleDebug?: () => void
@@ -37,6 +38,7 @@ export function DeveloperComposerControlRow({
   model,
   compact,
   disableSendTargetSelector,
+  allowSwarm,
   remainingPrompts,
   showDebugPanel = false,
   onToggleDebug,
@@ -82,6 +84,7 @@ export function DeveloperComposerControlRow({
             <div className="justify-self-center">
               <SendTargetSelector
                 target={sendTarget}
+                allowSwarm={allowSwarm}
                 onChange={onSendTargetChange}
                 disabled={disableSendTargetSelector}
               />
@@ -146,6 +149,7 @@ export function DeveloperComposerControlRow({
               <div className="shrink-0">
                 <SendTargetSelector
                   target={sendTarget}
+                  allowSwarm={allowSwarm}
                   onChange={onSendTargetChange}
                   disabled={disableSendTargetSelector}
                   compact

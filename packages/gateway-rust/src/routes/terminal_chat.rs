@@ -27,7 +27,9 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+
+pub(crate) mod selection;
 
 #[derive(Clone)]
 pub(crate) struct TerminalChatRoutes {
@@ -363,19 +365,61 @@ async fn session(
     State(state): State<Arc<TerminalChatRoutes>>,
     Extension(device): Extension<Device>,
     Path(id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    database_reply(
-        state
-            .auth
-            .with_read_database(move |db| {
-                Ok(
-                    scoped_session(db, &device, &id)?.map_or_else(missing, |session| {
-                        response(200, json!(SessionSummary::from(session)))
-                    }),
-                )
-            })
-            .await,
-    )
+    let after = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
+        .find(|(key, _)| key == "after")
+        .map(|(_, value)| value.into_owned());
+    if after.as_ref().is_some_and(|revision| {
+        revision.len() != 64 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) {
+        return response(400, json!({"error":"INVALID_TERMINAL_REVISION"}));
+    }
+    // Subscribe before reading so a change between the read and the wait is not lost.
+    // Only the invalidation crosses a wait. Reading the new snapshot requires
+    // fresh authentication and a new check of the session's project binding.
+    let mut changes = after.as_ref().and_then(|_| {
+        let slot = state.chat.as_ref()?.ws_hub.as_ref()?.lock().ok()?;
+        Some(slot.as_ref()?.chat_selection_changes.subscribe())
+    });
+    let target = id.clone();
+    let result = state
+        .auth
+        .with_read_database(move |db| {
+            let tx = db.unchecked_transaction()?;
+            let Some(session) = scoped_session(&tx, &device, &target)? else {
+                return Ok(None);
+            };
+            let (choice, _) = selection::Selection::read(&tx, &session)?;
+            tx.commit()?;
+            Ok(Some((session, choice)))
+        })
+        .await;
+    let (session, choice) = match result {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return missing(),
+        Err(error) => return auth::database_failure(&error),
+    };
+    let Some(after) = after else {
+        return response(200, choice.snapshot(session));
+    };
+    if after != choice.revision() {
+        return response(200, json!({"changed": true}));
+    }
+    let Some(ref mut changes) = changes else {
+        return response(503, json!({"error":"SESSION_EVENTS_UNAVAILABLE"}));
+    };
+    let changed = tokio::time::timeout(Duration::from_secs(20), async {
+        // A lagged receiver also refreshes. The bounded queue holds no settings.
+        while let Ok(changed_id) = changes.recv().await {
+            if changed_id == id {
+                break;
+            }
+        }
+    })
+    .await
+    .is_ok();
+    response(200, json!({"changed":changed}))
 }
 
 async fn update_selection(
@@ -384,18 +428,7 @@ async fn update_selection(
     Path(id): Path<String>,
     Json(selection): Json<Map<String, Value>>,
 ) -> Response {
-    if selection.iter().any(|(key, value)| {
-        let valid = match key.as_str() {
-            "provider" => value
-                .as_str()
-                .is_some_and(providers::is_terminal_chat_provider),
-            "model" | "reasoningEffort" => value
-                .as_str()
-                .is_some_and(|value| value.len() <= 256 && !value.chars().any(char::is_control)),
-            _ => return true,
-        };
-        !value.is_null() && !valid
-    }) {
+    if !selection::valid_patch(&selection) {
         return response(400, json!({"error":"INVALID_TERMINAL_SELECTION"}));
     }
     let sessions = state.sessions.clone();
@@ -403,17 +436,24 @@ async fn update_selection(
         state
             .auth
             .with_database(move |db| {
-                let Some(session) = scoped_session(db, &device, &id)? else {
+                let tx = db.unchecked_transaction()?;
+                let Some(session) = scoped_session(&tx, &device, &id)? else {
                     return Ok(missing());
                 };
-                let session = sessions::update_terminal_selection(
+                let choice =
+                    selection::Selection::update(&tx, &session, &device.user.id, &selection)?;
+                let updated = SessionService::new(&tx)
+                    .get(&id, Some(&device.user.id))?
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                tx.commit()?;
+                sessions::publish_terminal_selection(
                     &sessions,
                     db,
                     &device.user,
-                    session,
-                    &selection,
+                    &updated,
+                    json!(choice),
                 )?;
-                Ok(response(200, json!(SessionSummary::from(session))))
+                Ok(response(200, choice.snapshot(updated)))
             })
             .await,
     )

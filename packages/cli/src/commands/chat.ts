@@ -7,6 +7,7 @@ import {
   resolveReasoningEffortOptions,
   validChatSessionId,
   type ChatMode,
+  type PairedChatSelection,
   type ChatModelEntry,
   type ChatProject,
   type ChatProviderEntry,
@@ -14,6 +15,7 @@ import {
   type ChatRuntimeMode,
   type ChatSkill,
 } from "../lib/chat-gateway.js";
+import { ChatSelectionSync } from "../lib/chat-selection-sync.js";
 import type { ChatTuiHandle } from "../lib/chat-tui.js";
 import {
   ModeSelectorComponent,
@@ -117,14 +119,34 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     chatGatewayUrl(gatewayUrl), token, context.project, context.scopedNodeChat, context.nodeCredential,
   );
   let sessionId = options.session ?? await gateway.createSession();
-  if (options.session !== undefined) await gateway.checkSessionAccess(sessionId);
-
-  // Explicit CLI flags override remembered terminal selections; otherwise inherit remembered selection.
-  let provider = options.provider ?? context.savedSelection?.provider;
-  let model = options.model ?? (options.provider ? undefined : context.savedSelection?.model);
-  let reasoningEffort = options.effort ?? (options.provider || options.model ? undefined : context.savedSelection?.reasoningEffort);
-  let mode: ChatMode = options.mode && VALID_MODES.has(options.mode) ? options.mode : "agent";
+  const resumed = options.session !== undefined;
+  const initial = resumed || context.scopedNodeChat ? await gateway.checkSessionAccess(sessionId) : undefined;
+  const flags = options.provider !== undefined || options.model !== undefined || options.effort !== undefined || options.mode !== undefined;
+  // A remembered selection seeds new chats only. Explicit flags still win.
+  const stored = resumed && initial ? initial.selection : context.savedSelection;
+  let provider = options.provider ?? stored?.provider;
+  let model = options.model ?? (options.provider ? undefined : stored?.model ?? undefined);
+  let reasoningEffort = options.effort ?? (options.provider || options.model ? undefined : stored?.reasoningEffort ?? undefined);
+  let mode: ChatMode = options.mode && VALID_MODES.has(options.mode) ? options.mode : initial?.selection.mode ?? "agent";
   let runtimeMode: ChatRuntimeMode = "supervised";
+  let liveSelection = Boolean(initial);
+  if (context.scopedNodeChat) {
+    if (mode === "swarm" || (options.provider && !["auto", "jait"].includes(options.provider))) {
+      throw new Error("Paired chats support Jait or Auto with Agent, Ask or Plan in Supervised mode.");
+    }
+    if (provider && provider !== "auto" && provider !== "jait") {
+      provider = model = reasoningEffort = undefined;
+    }
+    if (!resumed && initial && !provider && !model && !reasoningEffort) {
+      const defaults = await gateway.getUserSettings().catch(() => undefined);
+      provider = defaults?.chatProvider === "auto" ? "auto" : "jait";
+      if (provider === "jait") {
+        model = defaults?.selectedModel ?? undefined;
+        reasoningEffort = defaults?.reasoningEffort ?? undefined;
+      }
+    }
+    if (initial) provider ??= "jait";
+  }
 
   let resolvedProvider: string | undefined;
   let resolvedModel: string | undefined;
@@ -190,15 +212,69 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     skillCount: skills.length,
   });
 
-  const persistSelection = async () => {
-    await Promise.allSettled([
-      context.onSaveSelection?.({ provider, model, reasoningEffort }),
-      gateway.updateSessionSelection(sessionId, {
-        provider: provider ?? null,
-        model: model ?? null,
-        reasoningEffort: reasoningEffort ?? null,
-      }),
-    ]);
+  let selectionVersion = 0;
+  let switchVersion = 0;
+  const resetResolved = () => {
+    selectionVersion++;
+    resolvedProvider = resolvedModel = resolvedEffort = undefined;
+  };
+
+  const applySelection = (choice: PairedChatSelection) => {
+    resetResolved();
+    provider = choice.provider;
+    providerLabel = cachedProviders?.find((entry) => entry.id === provider)?.name;
+    model = choice.model ?? undefined;
+    modelLabel = model ? gateway.modelDisplayName(model) : undefined;
+    reasoningEffort = choice.reasoningEffort ?? undefined;
+    activeModelEfforts = undefined;
+    mode = choice.mode;
+    // Do not call prompt() here: an incoming change can arrive while the
+    // editor has a draft, a selector is open or a turn is still running.
+    ui?.updateContext(currentContext());
+  };
+  const sync = new ChatSelectionSync(gateway, (choice) => {
+    if (choice.provider !== provider || choice.model !== (model ?? null)
+      || choice.reasoningEffort !== (reasoningEffort ?? null) || choice.mode !== mode) {
+      applySelection(choice);
+    }
+  }, (message) => printStatus(message, "warning"));
+
+  const persistSelection = async (change: "initial" | "selection" | "mode" | "effort" = "selection") => {
+    resetResolved();
+    // Send only the edited settings. The gateway merges these with any edits
+    // made in the web composer before this request arrives.
+    const patch = liveSelection && change === "mode" ? { mode }
+      : liveSelection && change === "effort" ? { reasoningEffort: reasoningEffort ?? null }
+      : {
+          provider: provider ?? null,
+          model: model ?? null,
+          reasoningEffort: reasoningEffort ?? null,
+          ...(liveSelection && change === "initial" ? { mode } : {}),
+        };
+    const update = sync.save(sessionId, patch);
+    if (change === "selection" || change === "effort") {
+      await context.onSaveSelection?.({ provider, model, reasoningEffort }).catch(() =>
+        printStatus("Could not remember the selection on this device.", "warning"));
+    }
+    await update;
+  };
+
+  const activateSession = async (id: string, created = false) => {
+    const request = ++switchVersion;
+    await sync.settled();
+    const snapshot = created && !context.scopedNodeChat ? undefined : await gateway.checkSessionAccess(id);
+    if (stopped || request !== switchVersion) return false;
+    sync.stop();
+    sessionId = id;
+    liveSelection = Boolean(snapshot);
+    ui?.clearTranscript();
+    if (created) {
+      if (snapshot || provider || model || reasoningEffort) await persistSelection("initial");
+    } else if (snapshot) {
+      applySelection(snapshot.selection);
+      sync.follow(id, snapshot);
+    }
+    return true;
   };
 
   const applySelectionResult = async (result: ProviderSelectionResult) => {
@@ -261,6 +337,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           done();
           printStatus(`Mode: ${mode} · ${runtimeMode}`, "success");
           ui?.prompt(currentContext());
+          if (liveSelection) void persistSelection("mode");
         },
         () => done(),
         context.scopedNodeChat,
@@ -279,9 +356,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
         async (selected) => {
           done();
           try {
-            await gateway.checkSessionAccess(selected.id);
-            sessionId = selected.id;
-            ui?.clearTranscript();
+            if (!await activateSession(selected.id)) return;
             printStatus(`Resumed session: ${selected.name} (${selected.id})`, "success");
             ui?.prompt(currentContext());
           } catch (error) {
@@ -300,6 +375,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     if (!activeModelEfforts && activeProv && activeMod) {
       try {
         const models = await loadModels(activeProv);
+        if (activeProv !== (provider ?? resolvedProvider) || activeMod !== (model ?? resolvedModel)) return;
         const found = models.find((m) => m.id === activeMod);
         activeModelEfforts = resolveReasoningEffortOptions(found) ?? undefined;
       } catch {
@@ -315,11 +391,12 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     reasoningEffort = levels[(currentIdx + 1) % levels.length];
     printStatus(`Reasoning mode: ${reasoningEffort ?? "default"}`, "success");
     ui?.prompt(currentContext());
-    await persistSelection();
+    await persistSelection("effort");
   };
 
   const exitChat = () => {
     stopped = true;
+    sync.stop();
     ui?.close();
     lines?.close();
   };
@@ -371,9 +448,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
 
   const skillsReady = ui ? refreshSkills().catch(() => undefined) : undefined;
   const readlineTerminal = !ui && process.stdin.isTTY === true && process.stderr.isTTY === true;
-  const lines = ui ? undefined : createInterface({
-    input: process.stdin, output: process.stderr, terminal: readlineTerminal, prompt: "you › ", crlfDelay: Infinity,
-  });
+  let lines: ReturnType<typeof createInterface> | undefined;
 
   const printStatus = (value: string, kind: "muted" | "success" | "warning" | "error" = "muted") => {
     if (ui) ui.status(clean(value), kind);
@@ -463,11 +538,11 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   // Hydrate display defaults from the gateway best-effort (only in TUI mode so piped tests stay minimal).
   if (ui) {
     void Promise.all([
-      gateway.getUserSettings().catch(() => undefined),
+      liveSelection ? undefined : gateway.getUserSettings().catch(() => undefined),
       loadProviders(false).catch(() => undefined),
     ]).then(([settings, providers]) => {
       if (stopped) return;
-      if (settings) {
+      if (settings && !liveSelection && selectionVersion === 0) {
         resolvedProvider = settings.chatProvider ?? undefined;
         resolvedModel = settings.selectedModel ?? undefined;
         resolvedEffort = settings.reasoningEffort ?? undefined;
@@ -482,13 +557,22 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   }
 
   process.on("SIGINT", interrupt);
-  lines?.on("SIGINT", interrupt);
   try {
+    if (initial) {
+      if (!resumed || flags) await persistSelection("initial");
+      else sync.follow(sessionId, initial);
+    }
+    if (stopped) return;
     if (ui) {
       prompt();
       ui.start();
       ui.reportProgramStatus({ state: "idle" });
     } else {
+      // Attach readline after startup I/O so piped input cannot be lost.
+      lines = createInterface({
+        input: process.stdin, output: process.stderr, terminal: readlineTerminal, prompt: "you › ", crlfDelay: Infinity,
+      });
+      lines.on("SIGINT", interrupt);
       printStatus(`Session ${sessionId}`);
       prompt();
     }
@@ -525,15 +609,8 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               }).join("\n") : "No enabled skills.");
               break;
             case "/new":
-              sessionId = await gateway.createSession();
-              ui?.clearTranscript();
-              printStatus(`Started new session ${sessionId}`, "success");
-              if (provider || model || reasoningEffort) {
-                void gateway.updateSessionSelection(sessionId, {
-                  provider: provider ?? null,
-                  model: model ?? null,
-                  reasoningEffort: reasoningEffort ?? null,
-                }).catch(() => undefined);
+              if (await activateSession(await gateway.createSession(), true)) {
+                printStatus(`Started new session ${sessionId}`, "success");
               }
               break;
             case "/resume":
@@ -542,10 +619,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 continue;
               }
               if (args.length !== 1 || !validChatSessionId(args[0])) throw new Error("Usage: /resume [session-id]");
-              await gateway.checkSessionAccess(args[0]);
-              sessionId = args[0];
-              ui?.clearTranscript();
-              printStatus(`Session ${sessionId}`, "success");
+              if (await activateSession(args[0])) printStatus(`Session ${sessionId}`, "success");
               break;
             case "/session":
               printStatus(`Session ${sessionId}`);
@@ -565,7 +639,10 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 continue;
               }
               if (args.length > 1) throw new Error("Usage: /provider [id|--default]");
-              const id = args[0] === "--default" ? undefined : args[0];
+              const id = args[0] === "--default" ? (liveSelection ? "jait" : undefined) : args[0];
+              if (context.scopedNodeChat && id && id !== "jait" && id !== "auto") {
+                throw new Error("A paired chat supports Jait and Auto.");
+              }
               if (args.length && provider !== id) {
                 provider = id;
                 providerLabel = id;
@@ -573,7 +650,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 modelLabel = undefined;
                 reasoningEffort = undefined;
                 activeModelEfforts = undefined;
-                if (ui) void persistSelection();
+                if (ui || liveSelection) await persistSelection();
               }
               printStatus(`Provider ${provider ?? "(gateway default)"}`);
               break;
@@ -590,7 +667,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 modelLabel = id ? gateway.modelDisplayName(id) : undefined;
                 reasoningEffort = undefined;
                 activeModelEfforts = undefined;
-                if (ui) void persistSelection();
+                if (ui || liveSelection) await persistSelection();
               }
               printStatus(`Model ${modelLabel ?? "(gateway default)"}`);
               break;
@@ -604,7 +681,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               const value = args[0] === "--default" ? undefined : args[0];
               if (args.length) {
                 reasoningEffort = value;
-                if (ui) void persistSelection();
+                if (ui || liveSelection) await persistSelection("effort");
               }
               printStatus(`Reasoning effort ${reasoningEffort ?? "(provider default)"}`);
               break;
@@ -625,6 +702,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               }
               if (VALID_MODES.has(arg as ChatMode)) {
                 mode = arg as ChatMode;
+                if (liveSelection) await persistSelection("mode");
               } else if (VALID_RUNTIMES.has(arg as ChatRuntimeMode)) {
                 runtimeMode = arg as ChatRuntimeMode;
               } else {
@@ -695,6 +773,8 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
       turn = current;
       const deadline = AbortSignal.timeout(10 * 60_000);
       try {
+        await sync.settled();
+        const sentVersion = selectionVersion;
         const result = await gateway.send(sessionId, message, {
           provider,
           model,
@@ -705,6 +785,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           onAdmitted: () => { current.admitted = true; },
           onContent: ui?.preview,
           onRequest: (info) => {
+            if (sentVersion !== selectionVersion) return;
             resolvedProvider = info.provider;
             if (info.model) resolvedModel = info.model;
             ui?.updateContext(currentContext());
@@ -751,9 +832,12 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
       prompt();
     }
   } finally {
+    sync.stop();
     unsubscribeNode?.();
     if (!stopped) ui?.close();
+    stopped = true;
     lines?.close();
+    await sync.settled();
     process.off("SIGINT", interrupt);
   }
 }

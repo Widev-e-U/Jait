@@ -16,6 +16,7 @@ interface ProviderRuntimeSelectorProps {
   value: RuntimeMode
   onChange: (mode: RuntimeMode) => void
   disabled?: boolean
+  terminalChat?: boolean
   className?: string
   compact?: boolean
 }
@@ -33,7 +34,7 @@ const MODE_LABELS: Record<RuntimeMode, { label: string; description: string; ico
   },
 }
 
-export function ProviderRuntimeSelector({ provider, value, onChange, disabled, className, compact = false }: ProviderRuntimeSelectorProps) {
+export function ProviderRuntimeSelector({ provider, value, onChange, disabled, terminalChat, className, compact = false }: ProviderRuntimeSelectorProps) {
   const { providers } = useProviders()
 
   const supportedModes = useMemo<RuntimeMode[]>(() => {
@@ -42,6 +43,17 @@ export function ProviderRuntimeSelector({ provider, value, onChange, disabled, c
     return modes as RuntimeMode[]
   }, [provider, providers])
 
+  if (terminalChat) {
+    return (
+      <TooltipHint side="bottom" content="Paired terminal chats require Supervised access">
+        <span className={cn('flex h-8 items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground', className)}
+          role="img" aria-label="Supervised access required for this paired terminal">
+          <Eye className="size-icon-md" aria-hidden />
+          {!compact && <span>Supervised</span>}
+        </span>
+      </TooltipHint>
+    )
+  }
   if (supportedModes.length <= 1) return null
 
   const activeMode = supportedModes.includes(value) ? value : supportedModes[0]

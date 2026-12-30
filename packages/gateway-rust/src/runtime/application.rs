@@ -905,6 +905,22 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
         }
     }
 
+    fn selection_changed(&self, user: &str, session: &str, selection: Option<serde_json::Value>) {
+        if let Ok(slot) = self.hub.lock()
+            && let Some(hub) = slot.as_ref()
+        {
+            let _ = hub.chat_selection_changes.send(session.to_owned());
+            if let Some(value) = selection {
+                hub.broadcast_to_user_session(
+                    user,
+                    session,
+                    "ui.state-sync",
+                    serde_json::json!({"key":"chat.selection", "value":value}),
+                );
+            }
+        }
+    }
+
     fn provider_state_sync(&self, user: &str, session: &str, _now: &str) {
         if let Ok(slot) = self.hub.lock()
             && let Some(hub) = slot.as_ref()

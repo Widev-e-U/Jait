@@ -9,9 +9,21 @@ import {
   normalizeSessionReasoningEffort,
   parseSessionChatError,
   parseSessionChatSelection,
+  parseTerminalChatSelection,
 } from './session-chat-selection'
 
 describe('session chat selection', () => {
+  it('accepts a complete paired selection, including default resets and exact model IDs', () => {
+    const selection = { provider: 'jait', model: 'jait://api/instance/Model%2Fversion', reasoningEffort: 'high', mode: 'plan' }
+    expect(parseTerminalChatSelection(selection)).toEqual(selection)
+    const reset = { provider: 'auto', model: null, reasoningEffort: null, mode: 'agent' }
+    expect(parseTerminalChatSelection(reset)).toEqual(reset)
+    for (const invalid of [{ provider: 'acp' }, { mode: 'swarm' }, { reasoningEffort: 'not valid' }, { model: {} }]) {
+      expect(parseTerminalChatSelection({ ...selection, ...invalid })).toBeNull()
+    }
+    expect(parseTerminalChatSelection({ provider: 'jait' })).toBeNull()
+  })
+
   it('keeps persistence deduplication scoped to the active chat', () => {
     expect(getSessionSelectionSyncKey('chat-a', 'codex')).not.toBe(
       getSessionSelectionSyncKey('chat-b', 'codex'),

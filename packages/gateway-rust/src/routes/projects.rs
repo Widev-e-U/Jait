@@ -152,6 +152,36 @@ async fn resolve_remote_project_roots(
     // The hub also applies global and node limits across requests. Keep this
     // batch within one read budget even if the collection contains slow nodes.
     let deadline = tokio::time::Instant::now() + PROJECT_ROOT_PROBE_BUDGET;
+    // A node can have several folders. Resolve its chat capability once, with
+    // the same owner and live-socket checks used at turn admission. A slow or
+    // denied filesystem probe must not hide a connected terminal.
+    let mut devices: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for ((node, _), indices) in &targets {
+        devices
+            .entry(node.clone())
+            .or_default()
+            .extend(indices.iter().copied());
+    }
+    let mut capabilities = stream::iter(devices)
+        .map(|(node, indices)| {
+            let hub = &hub;
+            async move {
+                (
+                    indices,
+                    hub.web_terminal_client(user, &node).await.is_some(),
+                )
+            }
+        })
+        .buffer_unordered(PROJECT_ROOT_PROBE_CONCURRENCY);
+    while let Ok(Some((indices, supported))) =
+        tokio::time::timeout_at(deadline, capabilities.next()).await
+    {
+        if supported {
+            for index in indices {
+                projects[index]["terminalChat"] = json!(true);
+            }
+        }
+    }
     let mut probes = stream::iter(targets)
         .map(|((node, root), indices)| {
             let hub = &hub;

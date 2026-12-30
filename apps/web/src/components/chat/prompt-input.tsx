@@ -34,7 +34,7 @@ import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
 import type { SessionInfo, ChatAttachment } from '@/hooks/useChat'
 import { FileIcon, FolderIcon, fileIconUrl, folderIconUrl } from '@/components/icons/file-icons'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
+import { formatSessionChatSelectionLabel, type SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { cn } from '@/lib/utils'
 import { alternateStreamingAction, resolvePromptSubmitAction, type DefaultStreamingAction } from '@/lib/prompt-submit-routing'
 import { JAIT_TERMINAL_REF_MIME, JAIT_PROJECT_REF_MIME, JAIT_CHAT_REF_MIME, JAIT_TEAM_REF_MIME } from '@/lib/jait-dnd'
@@ -205,6 +205,7 @@ interface PromptInputProps {
   sessionInfo?: SessionInfo | null
   /** Node ID of the open project (scopes CLI providers to that device). */
   projectNodeId?: string
+  terminalChat?: boolean
   /** Project ID used to restore project-scoped model preferences. */
   projectId?: string | null
   /** Active chat/thread id — surfaced via a subtle copy button for quick handoff. */
@@ -926,7 +927,7 @@ function appendSegmentNodes(
 /** Workspace context shared by the send composer and queued-message editor. */
 export type PromptInputContextProps = Pick<PromptInputProps,
   | 'availableFiles' | 'onSearchFiles' | 'availableSkills' | 'projectOpen'
-  | 'projectName' | 'projectPath' | 'projectNodeId' | 'projectId' | 'chatId'
+  | 'projectName' | 'projectPath' | 'projectNodeId' | 'terminalChat' | 'projectId' | 'chatId'
 >
 
 export interface PromptInputHandle {
@@ -1181,6 +1182,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   onMoveToGateway,
   sessionInfo,
   projectNodeId,
+  terminalChat,
   projectId,
   projectName,
   projectPath,
@@ -1326,8 +1328,15 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     }
   }, [provider, providerLoading, providerPickerOpen])
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
-  const showAutoProvider = showProviderModelSelector && provider === 'auto' && reconcileProviderModelSelection
+  const showAutoProvider = showProviderModelSelector && provider === 'auto' && (terminalChat || reconcileProviderModelSelection)
   const autoProviderLabel = showAutoProvider ? sessionInfo?.autoProviderLabel : undefined
+  // Compact selectors use the same icon for Jait and Auto. Keep the current
+  // selection visible in the existing space opposite the project name.
+  const pairedLabel = terminalChat && compactFooterControls && showProviderModelSelector && !providerLoading
+    ? provider === 'auto' ? 'Auto' : formatSessionChatSelectionLabel({
+        provider: 'jait', model: cliModel ?? null, reasoningEffort: reasoningEffort ?? null,
+      })
+    : null
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
   const hasFooterLeftContent = hasFooterControls
@@ -3081,10 +3090,12 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
-      {showAutoProvider && (
+      {(showAutoProvider || pairedLabel) && (
         <p role="status" className={cn('pointer-events-none absolute left-4 top-2 z-10 truncate text-[10px] leading-none text-muted-foreground sm:left-5',
           projectDisplayName ? 'max-w-[44%]' : 'max-w-[calc(100%-2rem)]')}>
-          {autoProviderLabel && <><span className="font-semibold text-foreground/60">AUTO</span>{' · '}{autoProviderLabel}</>}
+          {autoProviderLabel
+            ? <><span className="font-semibold text-foreground/60">AUTO</span>{' · '}{autoProviderLabel}</>
+            : pairedLabel}
         </p>
       )}
       {contextLabel && <div className="pointer-events-none absolute right-3 top-2 z-10 text-[10px] leading-none text-muted-foreground">
@@ -3093,7 +3104,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       {projectDisplayName && (
         <TooltipHint side="bottom" content={projectPath?.trim() || projectDisplayName}>
         <div
-          className={cn('absolute top-2 right-3 z-10 flex items-center gap-1 text-[10px] leading-none text-muted-foreground', showAutoProvider && 'max-w-[44%]')}
+          className={cn('absolute top-2 right-3 z-10 flex items-center gap-1 text-[10px] leading-none text-muted-foreground', (showAutoProvider || pairedLabel) && 'max-w-[44%]')}
         >
           <span className="block truncate max-w-[180px] pointer-events-none">
             <span className="font-semibold text-foreground/60">PROJECT</span>{' '}
@@ -3387,7 +3398,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                               onProviderChange={onProviderChange!}
                               onModelChange={onCliModelChange!}
                               onOpenChange={setProviderPickerOpen}
-                              allowAuto={reconcileProviderModelSelection === true}
+                              allowAuto={terminalChat || reconcileProviderModelSelection === true}
+                              terminalChat={terminalChat}
                               reconcileSelection={reconcileProviderModelSelection}
                               disabled={selectorsDisabled}
                               loading={providerLoading}
@@ -3407,6 +3419,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                             <ProviderRuntimeSelector
                               provider={provider!}
                               value={providerRuntimeMode!}
+                              terminalChat={terminalChat}
                               onChange={onProviderRuntimeModeChange!}
                               disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
                               compact={compactFooterControls}
@@ -3423,6 +3436,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                     <div className="mt-1.5">
                       <SendTargetSelector
                         target={sendTarget!}
+                        allowSwarm={!terminalChat}
                         onChange={onSendTargetChange!}
                         disabled={selectorsDisabled}
                         compact={compactFooterControls}

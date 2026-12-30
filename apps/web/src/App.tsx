@@ -167,7 +167,7 @@ import {
   writeProjectModelSelections
 } from '@/lib/project-model-cache'
 import { isResponseStyle } from '@/lib/response-style'
-import { getSessionSelectionSyncKey, normalizeSessionReasoningEffort, type SessionReasoningEffort } from '@/lib/session-chat-selection'
+import { getSessionSelectionSyncKey, normalizeSessionReasoningEffort, parseSessionChatSelection, parseTerminalChatSelection, type SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { getNonEmptyMessage } from '@/lib/values'
 import {
   getDeveloperChatProviderLoading,
@@ -354,7 +354,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     developer: 'jait',
     manager: 'jait',
   })
-  const chatProvider = providerSelection.developer
   const managerProvider = providerSelection.manager
   const setChatProvider = useCallback((provider: ProviderId) => {
     setProviderSelection((current) => updateModeProviderSelection(current, 'developer', provider))
@@ -371,11 +370,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [cliModelsByProvider, setCliModelsByProvider] = useState<Partial<Record<CliProviderId, string | null>>>(
     () => loadLegacyCliModelsByProvider('jait')
   )
-  const cliModel = cliModelsByProvider[chatProvider] ?? null
   const managerCliModel = cliModelsByProvider[managerProvider] ?? null
   const viewMode: ViewMode = currentView === 'threads' || currentView === 'agents' ? 'manager' : 'developer'
-  const threadProvider = viewMode === 'manager' ? managerProvider : chatProvider
-  const threadCliModel = viewMode === 'manager' ? managerCliModel : cliModel
   const threadReasoningEffort = viewMode === 'manager' ? managerReasoningEffort : chatReasoningEffort
   // Per-thread provider/model/effort picks made in a stopped
   // thread's composer for its next message. Keyed by thread id; an absent
@@ -706,6 +702,17 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     selectChatDraft(projectId)
   }, [loadDraftSettings, selectChatDraft])
 
+  const activeProjectRecord = useMemo(
+    () => projects.find((project) => project.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
+  )
+  const terminalChat = activeProjectRecord?.terminalChat === true
+  // Unsuitable defaults can come from the account, an old chat or another
+  // project's cache before the picker has finished loading its provider list.
+  const chatProvider = terminalChat && providerSelection.developer !== 'auto' ? 'jait' : providerSelection.developer
+  const cliModel = cliModelsByProvider[chatProvider] ?? null
+  const threadProvider = viewMode === 'manager' ? managerProvider : chatProvider
+  const threadCliModel = viewMode === 'manager' ? managerCliModel : cliModel
   const defaultChatRuntimeMode = settings.default_chat_runtime_mode === 'full-access' ? 'full-access' : 'supervised'
   const defaultAgentSandbox = settings.default_agent_sandbox === true
   const draftSettingsStatus = activeSessionId ? null : authLoading ? 'loading'
@@ -713,7 +720,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     : isAuthenticated && !settingsLoaded ? 'error' : null
   const [savedProviderRuntimeMode, setSavedProviderRuntimeMode, loadingProviderRuntimeMode, applySavedProviderRuntimeMode] =
     useBackendState<RuntimeMode>('sessions', activeSessionId, 'chat.providerRuntimeMode', token, { preferFresh: true })
-  const chatProviderRuntimeMode = activeSessionId
+  // Paired terminal tools always require approval. Preserve the saved preference
+  // so moving to a local project restores its normal controls.
+  const chatProviderRuntimeMode: RuntimeMode = terminalChat ? 'supervised' : activeSessionId
     ? (savedProviderRuntimeMode === 'full-access' ? 'full-access' : 'supervised')
     : draftRuntimeMode ?? defaultChatRuntimeMode
   // Local read receipts and list mutations must also refresh the badge when the
@@ -789,10 +798,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const secretInput = useSecretInputPrompt({ token, sessionId: activeSessionId, })
 
-  const activeProjectRecord = useMemo(
-    () => projects.find((project) => project.id === activeProjectId) ?? null,
-    [projects, activeProjectId]
-  )
   const tokenRef = useRef(token)
   tokenRef.current = token
   const { skills: availableSkills, refresh: refreshSkills } = useSkills(token)
@@ -839,7 +844,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [openAgentPanelId, setOpenAgentPanelId] = useState<string | null>(null)
   const chatPersonaAgentId = activeChatAgent?.id
   const composerRuntimeMode: RuntimeMode = activeChatAgent ? 'full-access' : chatProviderRuntimeMode
-  const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
+  const sendTarget = activeChatAgent || (terminalChat && selectedSendTarget === 'swarm') ? 'agent' : selectedSendTarget
   // In an agent's own chat, the composer's provider/model ARE the saved
   // agent profile (same as the Agents page), not the global chat selection:
   // the gateway runs persona turns on the profile, so showing or saving
@@ -1225,6 +1230,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const chatSelectionEditedKeyRef = useRef<string | null>(null)
   const developerChatProviderLoadingRef = useRef(false)
   const suppressedUiSyncKeysRef = useRef<Set<string>>(new Set())
+  const prevCliModelsPayloadRef = useRef<string | null>(null)
+  const prevChatProviderPayloadRef = useRef<string | null>(null)
+  const prevChatReasoningEffortPayloadRef = useRef<string | null>(null)
+  const prevChatSelectionPayloadRef = useRef<string | null>(null)
 
   // Project-scoped state delivered by WS full-state push that depends on
   // activeProjectRecord (loaded async from REST). Stashed here by
@@ -1247,6 +1256,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // Reset the flag on session switch so the next full-state push takes effect
   useEffect(() => {
     wsFullStateReceivedRef.current = false
+    suppressedUiSyncKeysRef.current.clear()
     chatSelectionEditedKeyRef.current = null
     setHydratedChatSelectionKey((current) => (current === activeFullStateKey ? current : null))
     setHydratedFullStateKey((current) => (current === activeFullStateKey ? current : null))
@@ -1494,7 +1504,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [, setSavedScreenShare] = useBackendState<{ open: boolean }>('sessions',
     activeSessionId, 'screen-share.panel', token
   )
-  const [, setSavedChatMode, loadingChatMode] = useBackendState<ChatMode>('sessions',
+  const [, setSavedChatMode, loadingChatMode, applySavedChatMode] = useBackendState<ChatMode>('sessions',
     activeSessionId, 'chat.mode', token
   )
   const [, setSavedChatResponseStyle, loadingChatResponseStyle] = useBackendState<ResponseStyle>('sessions',
@@ -1924,6 +1934,31 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   // ── Cross-client state sync handler ───────────────────────────────
   const handleStateSync = useCallback((key: string, value: unknown) => {
+    if (key === 'chat.selection') {
+      const selection = parseTerminalChatSelection(value)
+      if (!activeSessionId || !selection) return
+      const { provider, model, reasoningEffort, mode } = selection
+      chatSelectionEditedKeyRef.current = activeFullStateKey
+      const models = { ...cliModelsByProvider, [provider]: model }
+      // This transaction already updated both the saved UI and the chat list.
+      // Refresh each local cache without echoing four writes back to the device.
+      prevCliModelsPayloadRef.current = getSessionSelectionSyncKey(activeSessionId, models)
+      prevChatProviderPayloadRef.current = getSessionSelectionSyncKey(activeSessionId, provider)
+      prevChatReasoningEffortPayloadRef.current = getSessionSelectionSyncKey(activeSessionId, reasoningEffort)
+      prevChatSelectionPayloadRef.current = JSON.stringify({ sessionId: activeSessionId, provider, model, reasoningEffort })
+      for (const field of ['chat.provider', 'chat.cliModels', 'chat.reasoningEffort']) consumeSuppressedUiSync(field)
+      if (mode !== chatMode) suppressNextUiSync('chat.mode')
+      applySavedChatProvider(provider)
+      applySavedCliModels(models)
+      applySavedChatReasoningEffort(reasoningEffort)
+      applySavedChatMode(mode)
+      setChatProvider(provider)
+      setCliModelsByProvider(models)
+      setChatReasoningEffort(reasoningEffort)
+      setChatMode(mode)
+      setHydratedChatSelectionKey(activeFullStateKey)
+      return
+    }
     if (activeSessionId && token) {
       primeStateValue('sessions', activeSessionId, token, key, value ?? null)
     }
@@ -2045,18 +2080,30 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         break
       }
     }
-  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
+  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeFullStateKey, cliModelsByProvider, chatMode, setChatProvider, consumeSuppressedUiSync, applySavedChatMode, applySavedChatProvider, applySavedCliModels, applySavedChatReasoningEffort, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
 
   const restoreChatSelection = useCallback((
     savedProvider: ProviderId | null,
     savedEffort: SessionReasoningEffort | null | undefined,
     sessionModels: Partial<Record<CliProviderId, string | null>> | null,
   ) => {
-    const restoredChatProvider = savedProvider ?? chatProvider
+    // Older paired clients wrote the session summary only. Once the composer
+    // has saved any of these fields, its explicit resets must take precedence.
+    if (terminalChat && !savedProvider && !sessionModels && savedEffort === undefined) {
+      const legacy = parseTerminalChatSelection({ ...parseSessionChatSelection(activeSessionRecord?.metadata), mode: 'agent' })
+      if (legacy) {
+        savedProvider = legacy.provider
+        sessionModels = { [legacy.provider]: legacy.model }
+        savedEffort = legacy.reasoningEffort
+      }
+    }
+    const restoredChatProvider = terminalChat && savedProvider && savedProvider !== 'auto'
+      ? 'jait' : savedProvider ?? chatProvider
     setChatProvider(restoredChatProvider)
     const fallbackReasoningEffort = readProjectReasoningEffortSelection(activeProjectId, restoredChatProvider)
       ?? (restoredChatProvider === 'jait' ? settings.reasoning_effort ?? null : null)
-    setChatReasoningEffort(savedEffort !== undefined ? savedEffort : fallbackReasoningEffort)
+    const pinned = terminalChat && savedProvider != null
+    setChatReasoningEffort(savedEffort !== undefined ? savedEffort : pinned ? null : fallbackReasoningEffort)
 
     const cachedProjectModels = readProjectModelSelections(activeProjectId)
     if (sessionModels && Object.keys(sessionModels).length > 0) {
@@ -2083,7 +2130,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       writeProjectModelSelections(activeProjectId, migrated)
     }
     setHydratedChatSelectionKey(activeFullStateKey)
-  }, [activeFullStateKey, activeProjectId, chatProvider, setChatProvider, settings.reasoning_effort])
+  }, [activeFullStateKey, activeProjectId, activeSessionRecord?.metadata, chatProvider, setChatProvider, settings.reasoning_effort, terminalChat])
 
   // REST already fetches these preferences. Restore from it when the session
   // WebSocket is delayed so the picker can become usable independently.
@@ -2135,10 +2182,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
 
     const cm = state['chat.mode']
-    if (cm === 'swarm') {
-      setChatMode('agent')
-    } else if (cm === 'ask' || cm === 'agent' || cm === 'plan') {
-      setChatMode(cm)
+    if (!terminalChat || !keepEditedChatSelection) {
+      if (cm === 'ask' || cm === 'agent' || cm === 'plan') {
+        setChatMode(cm)
+      } else if (cm === 'swarm' || terminalChat) {
+        setChatMode('agent')
+      }
     }
 
     const crs = state['chat.responseStyle']
@@ -2208,7 +2257,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (wsEnvelope?.id && wsEnvelope.state && token) {
       primeStateCache('projects', wsEnvelope.id, token, wsEnvelope.state)
     }
-  }, [activeFullStateKey, activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, isLoading, restoreChatSelection, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
+  }, [activeFullStateKey, activeSessionId, token, activeProjectId, terminalChat, setTodoList, setChangedFiles, setMessageQueueState, isLoading, restoreChatSelection, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
 
   const { sendUIState, deviceNameSetup, submitDeviceName } = useUICommands({
     screenShareDeviceId: screenShare.signalingDeviceId,
@@ -2497,7 +2546,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
-    if (activeChatAgent) return
+    if (activeChatAgent || terminalChat) return
     if (!activeSessionId) {
       setDraftRuntimeMode(runtimeMode)
       return
@@ -2513,7 +2562,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }).then((response) => {
       if (!response.ok) throw new Error('Could not clear previous approvals')
     }).catch(() => toast.error('Could not clear previous approvals for this chat.'))
-  }, [activeChatAgent, activeSessionId, sendUIState, setSavedProviderRuntimeMode, token])
+  }, [activeChatAgent, activeSessionId, terminalChat, sendUIState, setSavedProviderRuntimeMode, token])
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     if (developerChatProviderLoadingRef.current) return
@@ -2587,7 +2636,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     handleManagerReasoningEffortChange(reasoningEffort)
   }, [automation.selectedThread, handleManagerReasoningEffortChange, updateThreadSelectionOverride])
 
-  const prevCliModelsPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (activeSessionId && token && (loadingCliModels || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
     // Persist a model selection for every provider the user has picked one
@@ -2597,7 +2645,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     // cursor, deepagents never made it onto the original jait/codex/claude-code list).
     const nextModels: Partial<Record<CliProviderId, string | null>> = {}
     for (const [providerId, value] of Object.entries(cliModelsByProvider)) {
-      if (typeof value === 'string' && value.trim()) {
+      if ((typeof value === 'string' && value.trim()) || (terminalChat && value === null)) {
         nextModels[providerId as CliProviderId] = value
       }
     }
@@ -2614,13 +2662,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
     localStorage.removeItem('cliModelsByProvider')
     localStorage.removeItem('cliModel')
-  }, [activeFullStateKey, activeProjectId, cliModelsByProvider, activeSessionId, loadingCliModels, sendUIState, setSavedCliModels, token, consumeSuppressedUiSync])
+  }, [terminalChat, activeFullStateKey, activeProjectId, cliModelsByProvider, activeSessionId, loadingCliModels, sendUIState, setSavedCliModels, token, consumeSuppressedUiSync])
 
   // ── Pin the chosen provider to this chat ──────────────────────────
   // Mirrors the chat.cliModels persistence above: each session remembers its
   // own last-picked provider, so switching between chats never leaks the
   // provider selected in a different chat.
-  const prevChatProviderPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId) return
     if (token && (loadingChatProvider || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
@@ -2632,7 +2679,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     sendUIState('chat.provider', chatProvider, activeSessionId)
   }, [activeFullStateKey, chatProvider, activeSessionId, loadingChatProvider, sendUIState, setSavedChatProvider, token, consumeSuppressedUiSync])
 
-  const prevChatReasoningEffortPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId) return
     if (token && (loadingChatReasoningEffort || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
@@ -2647,7 +2693,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   useEffect(() => {
     if (
-      chatProvider !== 'jait'
+      terminalChat
+      || chatProvider !== 'jait'
       || !activeSessionId
       || !token
       || authLoading
@@ -2663,14 +2710,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         : null
     if (settings?.reasoning_effort === nativeReasoningEffort) return
     void updateSettings({ reasoning_effort: nativeReasoningEffort })
-  }, [activeSessionId, authLoading, chatProvider, chatReasoningEffort, loadingChatReasoningEffort, settings?.reasoning_effort, token, updateSettings])
+  }, [terminalChat, activeSessionId, authLoading, chatProvider, chatReasoningEffort, loadingChatReasoningEffort, settings?.reasoning_effort, token, updateSettings])
 
   // ── Denormalize the chat's provider/model/mode onto the session row ──
   // The session-state sync above only restores the *currently open* chat's
   // provider. The chat/project list needs to show a provider icon for every
   // chat, including ones that aren't open — so also stash a summary on the
   // session's `metadata.chat`, fetched for free with the session list.
-  const prevChatSelectionPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId || !token) return
     if (loadingChatProvider || loadingCliModels || loadingChatReasoningEffort) return
@@ -2699,6 +2745,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (!activeSessionId || !token || authLoading) return
     if (loadingCliModels) return
     const currentJaitModel = cliModelsByProvider['jait']
+    if (terminalChat && (currentJaitModel === null || savedCliModels?.jait === null)) return
     if (typeof currentJaitModel === 'string' && currentJaitModel.trim()) return
     const savedModel = settings?.selected_model
     if (typeof savedModel !== 'string' || !savedModel.trim()) return
@@ -4485,7 +4532,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         mode: nextItem.mode,
         provider: nextItem.provider,
         personaAgentId: nextItem.personaAgentId,
-        runtimeMode: nextItem.runtimeMode,
+        runtimeMode: terminalChat ? 'supervised' : nextItem.runtimeMode,
         responseStyle: nextItem.responseStyle,
         model: nextItem.model,
         reasoningEffort: nextItem.reasoningEffort,
@@ -4529,7 +4576,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       .finally(() => {
         chatQueueProcessingRef.current = false
       })
-  }, [activeSessionId, dequeueMessage, enqueueMessage, allowQueuedMessageAfterInterruptedExit, drainableQueue, hitMaxRounds, isLoading, isLoadingHistory, sendMessage, sendTarget, token])
+  }, [activeSessionId, terminalChat, dequeueMessage, enqueueMessage, allowQueuedMessageAfterInterruptedExit, drainableQueue, hitMaxRounds, isLoading, isLoadingHistory, sendMessage, sendTarget, token])
 
   const handleContinueChat = useCallback(
     (options: { token: string | null; sessionId: string | null }) => {
@@ -4643,7 +4690,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             attachments: item.attachments,
           },
           provider: (item.provider as ProviderId | undefined) ?? chatProvider,
-          runtimeMode: item.runtimeMode ?? chatProviderRuntimeMode,
+          runtimeMode: terminalChat ? 'supervised' : item.runtimeMode ?? chatProviderRuntimeMode,
           responseStyle: item.responseStyle ?? chatResponseStyle,
           model: item.model ?? cliModel,
           reasoningEffort: item.reasoningEffort ?? chatReasoningEffort,
@@ -4652,7 +4699,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to open question branch'))
       })
     },
-    [activeSessionId, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, dequeueMessage, forkSession, messageQueue, openSecondaryChatPanel, parallelChats.length],
+    [activeSessionId, terminalChat, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, dequeueMessage, forkSession, messageQueue, openSecondaryChatPanel, parallelChats.length],
   )
 
   const enqueueManagerMessage = useCallback((threadId: string, item: ManagerQueuedMessage) => {
@@ -5465,6 +5512,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           provider={chatProvider}
           model={cliModel}
           compact={compactDeveloperComposer}
+          allowSwarm={!terminalChat}
           disableSendTargetSelector={Boolean(chatPersonaAgentId) || developerChatUiState.disableSendTargetSelector}
           remainingPrompts={remainingPrompts}
           showDebugPanel={showDebugPanel}
@@ -5484,6 +5532,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       ) : null,
     [
       viewMode,
+      terminalChat,
       chatPersonaAgentId,
       token,
       showDebugPanel,
@@ -5527,6 +5576,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       onProviderChange: handleChatProviderChange,
       responseStyle: chatResponseStyle,
       onResponseStyleChange: handleChatResponseStyleChange,
+      terminalChat,
       providerRuntimeMode: composerRuntimeMode,
       onProviderRuntimeModeChange: activeChatAgent ? undefined : handleChatProviderRuntimeModeChange,
       cliModel: effectiveCliModel,
@@ -5540,7 +5590,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       projectNodeId: activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? undefined,
       projectId: activeProjectId,
     }),
-    [handleVoiceInput, voiceInputTargetId, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, cancelTranscription, cancelVoiceInput, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
+    [handleVoiceInput, voiceInputTargetId, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, cancelTranscription, cancelVoiceInput, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, terminalChat, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
   )
 
   const activityEvents: ActivityEvent[] = [
@@ -6227,6 +6277,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         chatCollapsed={primaryChatPanelCollapsed}
                         chatMode={chatMode}
                         chatProvider={effectiveChatProvider}
+                        terminalChat={terminalChat}
                         chatProviderRuntimeMode={composerRuntimeMode}
                         chatResponseStyle={chatResponseStyle}
                         cliModel={effectiveCliModel}
@@ -6364,6 +6415,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                               projectName={panelProject?.title}
                               projectPath={panelProject?.rootPath ?? parallelChat.session.projectPath}
                               projectNodeId={panelProject?.nodeId}
+                              terminalChat={panelProject?.terminalChat}
                               isMobile={isMobile}
                               onSearchFiles={handleSearchFiles}
                               showHideButton={showChatPanelHideButtons}

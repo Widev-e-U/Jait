@@ -58,6 +58,7 @@ pub trait SessionRuntime: Send + Sync {
     }
     fn broadcast(&self, _user: &str, _event: Value) {}
     fn provider_state_sync(&self, _user: &str, _session: &str, _now: &str) {}
+    fn selection_changed(&self, _owner: &str, _session: &str, _selection: Option<Value>) {}
     fn project_supports_provider<'a>(
         &'a self,
         _user: &'a str,
@@ -868,26 +869,24 @@ pub(super) fn create_session(
     Ok((axum::http::StatusCode::CREATED, axum::Json(s)).into_response())
 }
 
-pub(super) fn update_terminal_selection(
+pub(super) fn publish_terminal_selection(
     state: &SessionRoutes,
     db: &rusqlite::Connection,
     user: &AuthUser,
-    session: SessionRecord,
-    selection: &Map<String, Value>,
-) -> Result<SessionRecord, Error> {
+    session: &SessionRecord,
+    choice: Value,
+) -> Result<(), Error> {
     let now = now(db, state)?;
-    let sessions = SessionService::with_time(db, &now);
-    sessions.update_chat_selection(&session.id, selection, Some(&user.id))?;
-    let updated = sessions
-        .get(&session.id, Some(&user.id))?
-        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    state
+        .runtime
+        .selection_changed(&user.id, &session.id, Some(choice));
     state.event(
         &user.id,
         "chat.updated",
-        json!({"projectId":session.project_id,"session":updated}),
+        json!({"projectId":session.project_id,"session":session}),
         &now,
     );
-    Ok(updated)
+    Ok(())
 }
 
 fn dispatch(
@@ -1232,6 +1231,12 @@ fn dispatch(
             entries.remove(CONSUMED_QUEUE_IDS_KEY);
             let service = SessionStateService::with_time(db, &now);
             service.set(&id, &entries)?;
+            if entries
+                .keys()
+                .any(|key| super::terminal_chat::selection::affects_selection(key))
+            {
+                state.runtime.selection_changed(&user.id, &id, None);
+            }
             if entries.contains_key("queued_messages") {
                 let mut stored = service.get(&id, Some(&["queued_messages".into()]))?;
                 state.runtime.sync_queue(

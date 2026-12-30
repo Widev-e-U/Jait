@@ -58,6 +58,8 @@ export interface ProjectRecord {
   title: string | null
   rootPath: string | null
   nodeId: string | null
+  /** The paired device accepts supervised terminal chats for this project. */
+  terminalChat?: boolean
   /** Parent folder id, or null at the root of the tree. */
   parentId: string | null
   /** 'workspace' = folder on disk; 'folder' = pure chat category. */
@@ -1466,7 +1468,12 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         const project = payload.project as ProjectRecord | undefined
         if (!project) break
         setProjects((prev) => prev.map((p) => (
-          p.id === project.id ? { ...project, sessions: project.sessions ?? p.sessions } : p
+          p.id === project.id ? {
+            ...project,
+            // Rename and activity events don't probe the current connection.
+            terminalChat: project.terminalChat ?? (project.nodeId === p.nodeId ? p.terminalChat : undefined),
+            sessions: project.sessions ?? p.sessions,
+          } : p
         )))
         break
       }

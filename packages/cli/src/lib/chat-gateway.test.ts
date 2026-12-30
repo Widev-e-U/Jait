@@ -31,6 +31,60 @@ function assertRequest(url: URL, init: RequestInit, path: string, body: object) 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("terminal chat", () => {
+  test("refreshes only the authorized chat on the same folder and device", async () => {
+    const project = { projectPath: "/sample/evn", nodeId: "devbox" };
+    const proof = "jait-node-" + "A".repeat(43);
+    const revision = "a".repeat(64);
+    const selection = { provider: "jait", model: "jait://api/account/model%2Fversion", reasoningEffort: "high", mode: "plan" };
+    const session = { id: sessionId, projectId: "project", projectPath: project.projectPath, revision, selection };
+    const scope = { nodeId: project.nodeId, rootPath: project.projectPath };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json(scope))
+      .mockResolvedValueOnce(Response.json({ changed: true }))
+      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json({ ...scope, nodeId: "other" }))
+      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json({ ...scope, rootPath: "/sample/private" }))
+      .mockResolvedValueOnce(Response.json({ ...session, selection: { ...selection, mode: "swarm" } }))
+      .mockResolvedValueOnce(Response.json(scope))
+      .mockResolvedValueOnce(Response.json({ ...session, selection: { ...selection, model: "\x1b[31munsafe" } }))
+      .mockResolvedValueOnce(Response.json(scope))
+      .mockResolvedValueOnce(Response.json({ id: sessionId, projectId: "project" }))
+      .mockResolvedValueOnce(Response.json(scope));
+    vi.stubGlobal("fetch", fetch);
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token, project, true, proof);
+    await expect(gateway.checkSessionAccess(sessionId)).resolves.toEqual({ selection, revision });
+    const signal = new AbortController().signal;
+    await expect(gateway.waitForSelection(sessionId, revision, signal)).resolves.toBe(true);
+    expect(fetch.mock.calls[2]![0].toString()).toBe(`${origin}/api/terminal-chat/sessions/${sessionId}?after=${revision}`);
+    await expect(gateway.checkSessionAccess(sessionId)).rejects.toThrow("different folder or device");
+    await expect(gateway.checkSessionAccess(sessionId)).rejects.toThrow("different folder or device");
+    await expect(gateway.checkSessionAccess(sessionId)).rejects.toThrow("Invalid paired chat selection");
+    await expect(gateway.checkSessionAccess(sessionId)).rejects.toThrow("Invalid paired chat selection");
+    await expect(gateway.checkSessionAccess(sessionId)).resolves.toBeUndefined(); // older gateway
+    await expect(gateway.waitForSelection(sessionId, "?bad", signal)).rejects.toThrow("Invalid paired");
+    expect(fetch).toHaveBeenCalledTimes(13);
+    for (const [url, init] of fetch.mock.calls) {
+      expect(url.pathname.startsWith("/api/terminal-chat/")).toBe(true);
+      expect(init.headers["X-Jait-Node-Credential"]).toBe(proof);
+      expect(init.redirect).toBe("error");
+    }
+  });
+
+  test("preserves explicit clears in a scoped save without sending access preferences", async () => {
+    const selection = { provider: "auto", model: null, reasoningEffort: null, mode: "ask" } as const;
+    const revision = "b".repeat(64);
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: sessionId, revision, selection }));
+    vi.stubGlobal("fetch", fetch);
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token, undefined, true);
+    await expect(gateway.updateSessionSelection(sessionId, selection)).resolves.toEqual({ revision, selection });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url.pathname).toBe(`/api/terminal-chat/sessions/${sessionId}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual(selection);
+  });
+
   test("creates a session and interprets bounded supervised turns with terminal-safe text", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ id: sessionId }, { status: 201 }))

@@ -716,6 +716,8 @@ function hasImageAttachment(context: ChatHttpErrorContext): boolean {
 export function formatChatHttpError(status: number, context: ChatHttpErrorContext = {}): string {
   if (status === 400) {
     switch (context.code) {
+      case 'CHAT_OPTION_UNSUPPORTED_FOR_TERMINAL_NODE':
+        return 'Paired terminal chats require Supervised access. Choose Agent, Ask or Plan and try again.'
       case 'CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER':
         return 'This provider cannot use the selected chat mode. Choose a compatible provider or a native Jait model.'
       case 'MODEL_NOT_CONFIGURED':
@@ -725,6 +727,9 @@ export function formatChatHttpError(status: number, context: ChatHttpErrorContex
       case 'AUTO_SELECTION_FAILED':
         return 'Auto could not select a compatible model. Choose a configured model and retry.'
     }
+  }
+  if (status === 503 && context.code === 'REMOTE_NODE_UNAVAILABLE') {
+    return 'This chat can’t reach the paired device. Check that Jait is running there and still has access to this folder.'
   }
   if (status === 413) {
     if (context.provider && providerTypeFromId(context.provider) === 'codex' && hasImageAttachment(context)) {
@@ -2137,7 +2142,7 @@ export function useChat(
       }
 
       if (!response.ok && response.status !== 202) {
-        const refusal = response.status === 400 ? await response.json().catch(() => null) : null
+        const refusal = response.status === 400 || response.status === 503 ? await response.json().catch(() => null) : null
         throw new Error(formatChatHttpError(response.status, {
           code: refusal?.error,
           provider: options.provider,

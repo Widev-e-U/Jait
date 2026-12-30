@@ -2482,6 +2482,210 @@ async fn assert_browser_project_files(
     .unwrap();
 }
 
+async fn assert_terminal_selection_sync(
+    gateway: &Gateway,
+    owner: &str,
+    id: &str,
+    api: &impl Fn(reqwest::Method, &str) -> reqwest::RequestBuilder,
+    scoped: &impl Fn(reqwest::Method, &str) -> reqwest::RequestBuilder,
+) {
+    use reqwest::{Method, StatusCode};
+    // The active web composer and the terminal need one selection. A paired
+    // device must never be able to read or change arbitrary browser state.
+    let session_route = format!("sessions/{id}");
+    let state_route = format!("{session_route}/state");
+    let browser_state = || api(Method::GET, &state_route).bearer_auth(owner);
+    let read_terminal = || scoped(Method::GET, &session_route);
+    api(Method::PATCH, &state_route)
+        .bearer_auth(owner)
+        .json(&json!({
+            "chat.providerRuntimeMode":"full-access",
+            "chat.provider":"jait",
+            "chat.cliModels":{"jait":"from-web","other":"retain-me"},
+            "chat.reasoningEffort":"high",
+            "chat.mode":"ask",
+            "private.only":"never-expose"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let initial = read_terminal()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        initial["selection"],
+        json!({
+            "provider":"jait","model":"from-web","reasoningEffort":"high","mode":"ask"
+        })
+    );
+    assert!(!initial.to_string().contains("never-expose"));
+    assert!(!initial.to_string().contains("retain-me"));
+    assert!(!initial.to_string().contains("full-access"));
+    let mut browser = node_ws_connect(&gateway.base, Some(owner)).await;
+    assert_eq!(
+        node_ws_read(&mut browser).await["payload"]["authenticated"],
+        true
+    );
+    node_ws_send(&mut browser, json!({"type":"subscribe","sessionId":id})).await;
+    let read_event = |mut browser: tokio::net::TcpStream, kind: &'static str| async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = node_ws_read(&mut browser).await;
+                if frame["type"] == kind && frame["sessionId"] == id {
+                    break frame;
+                }
+            }
+        })
+        .await
+        .map(|frame| (browser, frame))
+        .expect("subscribed web event")
+    };
+    let (browser, _) = read_event(browser, "ui.full-state").await;
+    for invalid in [
+        json!({"runtimeMode":"full-access"}),
+        json!({"mode":"swarm"}),
+        json!({"provider":"acp"}),
+        json!({"reasoningEffort":"bad value"}),
+        json!({"model":"unsafe\u{202e}label"}),
+        json!({"unknown":null}),
+    ] {
+        assert_eq!(
+            scoped(Method::PATCH, &session_route)
+                .json(&invalid)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let choice =
+        json!({"provider":"jait","model":"fixture-model","reasoningEffort":null,"mode":"plan"});
+    let updated = scoped(Method::PATCH, &session_route)
+        .json(&choice)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(updated["selection"], choice);
+    assert_ne!(updated["revision"], initial["revision"]);
+    let (mut browser, event) = read_event(browser, "ui.state-sync").await;
+    assert_eq!(
+        event["payload"],
+        json!({"key":"chat.selection","value":choice})
+    );
+    let state = browser_state()
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(state["chat.provider"], "jait");
+    assert_eq!(
+        state["chat.cliModels"],
+        json!({"jait":"fixture-model","other":"retain-me"})
+    );
+    assert!(state.get("chat.reasoningEffort").is_none());
+    assert_eq!(state["chat.mode"], "plan");
+    assert_eq!(state["private.only"], "never-expose");
+    let saved = api(Method::GET, &session_route)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let summary: Value = serde_json::from_str(saved["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(summary["chat"]["model"], "fixture-model");
+    assert_eq!(summary["chat"]["reasoningEffort"], Value::Null);
+    let revision = updated["revision"].as_str().unwrap();
+    let pending = read_terminal().query(&[("after", revision)]).send();
+    let edit = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        node_ws_send(
+            &mut browser,
+            json!({"type":"ui.state","payload":{
+                "sessionId":id,"key":"chat.provider","value":"auto"
+            }}),
+        )
+        .await;
+    };
+    let (signal, _) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(pending, edit)
+    })
+    .await
+    .expect("web edit must wake a terminal before the wait expires");
+    let signal = signal.unwrap();
+    assert_eq!(
+        signal
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!({"changed": true})
+    );
+    let latest = read_terminal()
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(latest["selection"]["provider"], "auto");
+    assert_eq!(latest["selection"]["model"], Value::Null);
+    assert_ne!(latest["revision"], updated["revision"]);
+    // A mode change must preserve a concurrent provider pick from the browser.
+    let partial = scoped(Method::PATCH, &session_route)
+        .json(&json!({"mode":"ask"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(partial["selection"]["provider"], "auto");
+    assert_eq!(partial["selection"]["mode"], "ask");
+    let cleared = scoped(Method::PATCH, &session_route)
+        .json(&json!({"provider":"jait","model":null,"reasoningEffort":null,"mode":"agent"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(cleared["selection"]["model"], Value::Null);
+    assert_eq!(cleared["selection"]["mode"], "agent");
+    assert_eq!(
+        browser_state()
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["chat.cliModels"]["other"],
+        "retain-me"
+    );
+}
+
 async fn assert_terminal_device_chat(
     gateway: &Gateway,
     client: &reqwest::Client,
@@ -2533,8 +2737,8 @@ async fn assert_terminal_device_chat(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
     let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let api = |method, route| client.request(method, format!("{}/api/{route}", gateway.base));
-    let scoped = |method, route| {
+    let api = |method, route: &str| client.request(method, format!("{}/api/{route}", gateway.base));
+    let scoped = |method, route: &str| {
         authorize(client.request(
             method,
             format!("{}/api/terminal-chat/{route}", gateway.base),
@@ -2613,6 +2817,24 @@ async fn assert_terminal_device_chat(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        scoped(Method::GET, &private_session_path)
+            .query(&[("after", "a".repeat(64))])
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        scoped(Method::PATCH, &private_session_path)
+            .json(&json!({"mode":"ask"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
 
     let create = || scoped(Method::POST, "sessions").json(&session_body(node_id));
     let response = create().send().await.unwrap();
@@ -2692,6 +2914,49 @@ async fn assert_terminal_device_chat(
         .unwrap();
     assert_eq!(project["nodeId"], node_id);
     assert_eq!(project["rootPath"], "/home/approved/notes");
+
+    assert_terminal_selection_sync(
+        gateway,
+        owner,
+        session["id"].as_str().unwrap(),
+        &api,
+        &scoped,
+    )
+    .await;
+    if filesystem_node.is_none() {
+        let detail = api(Method::GET, &project_path)
+            .bearer_auth(owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(detail["terminalChat"], true);
+        let index = api(Method::GET, "projects?status=active&limit=5")
+            .bearer_auth(owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let projects = index["projects"].as_array().unwrap();
+        assert!(
+            projects
+                .iter()
+                .any(|row| row["id"] == session["projectId"] && row["terminalChat"] == true)
+        );
+        assert!(
+            projects
+                .iter()
+                .all(|row| row["nodeId"] == node_id || row["terminalChat"] != true)
+        );
+    }
 
     let response = scoped(Method::POST, "chat")
         .json(&json!({
@@ -2837,6 +3102,15 @@ async fn assert_terminal_device_chat(
             .await
             .unwrap();
         assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+        let code = reply.json::<Value>().await.unwrap();
+        assert_eq!(
+            code["error"],
+            if body.get("provider").is_some() {
+                "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"
+            } else {
+                "CHAT_OPTION_UNSUPPORTED_FOR_TERMINAL_NODE"
+            }
+        );
     }
     assert!(requests.try_recv().is_err());
     model_task.abort();

@@ -224,9 +224,11 @@ function writeCollapsedIds(storageKey: string, ids: Set<string>) {
   }
 }
 
-function isNodeOffline(nodeId: string | null, onlineNodeIds: Set<string>): boolean {
-  if (!nodeId || nodeId === 'gateway') return false
-  return !onlineNodeIds.has(nodeId)
+function isNodeOffline(project: ProjectRecord, onlineNodeIds: Set<string>): boolean {
+  // The desktop list omits paired terminals. The project response checks
+  // their authenticated connection separately.
+  const { nodeId, terminalChat } = project
+  return Boolean(nodeId && nodeId !== 'gateway' && !terminalChat && !onlineNodeIds.has(nodeId))
 }
 
 /** Which internal sidebar drag is active, if any. Data payloads are unreadable
@@ -511,7 +513,7 @@ export function SessionSelector({
   }, [displayedProjects, expandedProjectId, nodes, normalizedSearchQuery, onSearch, repositories, statusFilter, matchesStatus])
 
   const offlineProjectIds = useMemo(
-    () => new Set(projects.filter((project) => isNodeOffline(project.nodeId, onlineNodeIds)).map((project) => project.id)),
+    () => new Set(projects.filter((project) => isNodeOffline(project, onlineNodeIds)).map((project) => project.id)),
     [onlineNodeIds, projects]
   )
 
@@ -1159,7 +1161,7 @@ export function SessionSelector({
                   const remoteNode = project.nodeId && project.nodeId !== 'gateway'
                     ? nodes.find((n) => n.id === project.nodeId)
                     : null
-                  const offline = isNodeOffline(project.nodeId, onlineNodeIds)
+                  const offline = isNodeOffline(project, onlineNodeIds)
                   const pathMissing = project.rootPathStatus === 'missing'
                   // The folder colour tints the leading icon instead of adding a
                   // dot, so coloured and plain rows keep their titles aligned.

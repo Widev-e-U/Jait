@@ -145,6 +145,11 @@ export function useBackendState<T>(
   }, [scope, id, key, token, requestKey])
 
   const applyRemoteValue = useCallback((next: T | null) => {
+    // A delayed write for the previous value must not undo the newer snapshot.
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
     updateValue(next)
     setLoading(false)
   }, [updateValue])

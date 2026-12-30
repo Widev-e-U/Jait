@@ -8,6 +8,7 @@ interface SendTargetSelectorProps {
   target: SendTarget
   onChange: (target: SendTarget) => void
   disabled?: boolean
+  allowSwarm?: boolean
   className?: string
   compact?: boolean
   /** Which side the option tooltips open on. Defaults to "bottom" (composer footer). */
@@ -35,13 +36,15 @@ const TARGETS: Array<SegmentedOption<SendTarget>> = [
   },
 ]
 
-export function SendTargetSelector({ target, onChange, disabled, className, compact = false, tooltipSide = 'bottom' }: SendTargetSelectorProps) {
+const SINGLE_AGENT_TARGETS = TARGETS.filter(({ value }) => value !== 'swarm')
+
+export function SendTargetSelector({ target, onChange, disabled, allowSwarm = true, className, compact = false, tooltipSide = 'bottom' }: SendTargetSelectorProps) {
   const isMobile = useIsMobile()
 
   return (
     <SegmentedControl
       value={target}
-      options={TARGETS}
+      options={allowSwarm ? TARGETS : SINGLE_AGENT_TARGETS}
       onChange={onChange}
       ariaLabel="Send target"
       disabled={disabled}

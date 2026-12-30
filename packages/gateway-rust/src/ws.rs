@@ -1399,6 +1399,8 @@ pub struct WsHub {
     config: WsHubConfig,
     inner: Mutex<HubInner>,
     shutdown: broadcast::Sender<String>,
+    /// Session IDs only. Subscribers reauthorize before fetching any values.
+    pub(crate) chat_selection_changes: broadcast::Sender<String>,
     attachment_reads: tokio::sync::Semaphore,
     pub(crate) consent_order: tokio::sync::Mutex<()>,
     next_client_id: AtomicU64,
@@ -1525,6 +1527,7 @@ impl WsHub {
             config,
             inner: Mutex::new(HubInner::default()),
             shutdown,
+            chat_selection_changes: broadcast::channel(64).0,
             attachment_reads: tokio::sync::Semaphore::new(
                 filesystem_requests::MAX_ATTACHMENT_READS,
             ),
@@ -4492,6 +4495,9 @@ async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
         .await
     {
         Ok(Some(stored)) => {
+            if crate::routes::terminal_chat::selection::affects_selection(key) {
+                let _ = hub.chat_selection_changes.send(session_id.clone());
+            }
             hub.broadcast_to_session_excluding(
                 &session_id,
                 "ui.state-sync",
