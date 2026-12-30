@@ -12,3 +12,9 @@ Jait SHALL require individual approval and discard frames after analysis.
 #### Scenario: Disconnect
 - **WHEN** a selected camera disappears
 - **THEN** stop and release it without switching devices
+
+### Requirement: Embedded camera inputs
+The Rust binary test runner SHALL track the embedded camera worker and its tool definitions.
+#### Scenario: An embedded camera file changes
+- **WHEN** the worker or the definitions change after the runner records its inputs
+- **THEN** the runner rejects the mismatched inputs

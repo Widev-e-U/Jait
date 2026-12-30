@@ -26,6 +26,8 @@ INPUT_TREES = (GATEWAY / "src", GATEWAY / "crates", GATEWAY / "tests", SKILL)
 # Literal include_str!/include_bytes! inputs outside the trees above.
 EMBEDDED_INPUTS = (
     Path("packages/gateway/package.json"),
+    Path("packages/gateway/bin/camera.json"),
+    Path("packages/gateway/bin/camera.py"),
     Path("packages/gateway/src/services/agent-work.json"),
     Path("packages/gateway/src/services/core-skill-routing.json"),
     Path("packages/gateway/skills/dependency-review/SKILL.md"),
