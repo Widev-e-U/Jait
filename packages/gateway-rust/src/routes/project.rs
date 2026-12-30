@@ -1,10 +1,10 @@
 //! Port of `packages/gateway/src/routes/project.ts`.
 //!
-//! Project filesystem surface. Every handler resolves the owning project
-//! through `ProjectService`, then applies an operation confined to the
-//! project root. TS served these from a `FileSystemSurface` instance; the
-//! native `SurfaceRegistry` is not yet wired into a router, so operations
-//! are executed directly against the filesystem with an equivalent guard.
+//! A project path belongs to its execution node. Local operations are confined
+//! to the gateway project root. Paired terminal surfaces carry their own
+//! owner, session and folder grant and never resolve paths on the gateway.
+
+mod paired;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -211,6 +211,7 @@ pub struct ProjectRoutes {
     scoped: crate::services::project_search::scoped::ScopedProjectSearch,
     surfaces: crate::surfaces::registry::SurfaceRegistry,
     open_locks: OpenLocks,
+    pub(crate) node_hub: paired::HubSlot,
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 
@@ -299,6 +300,7 @@ impl ProjectRoutes {
             root: std::sync::Arc::new(PathBuf::new()),
             filesystem,
             open_locks: OpenLocks::default(),
+            node_hub: paired::HubSlot::new(),
             project_activity: None,
         }
     }
@@ -435,15 +437,22 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
         let owned = state
             .auth
             .with_database(move |db| {
-                let owned = SessionService::new(db)
-                    .get(&lookup_id, Some(&owner_id))?
-                    .is_some();
-                Ok((owned, open_guard))
+                let Some(session) = SessionService::new(db).get(&lookup_id, Some(&owner_id))?
+                else {
+                    return Ok((None, open_guard));
+                };
+                let local = session.allows_local_execution(db, &owner_id)?;
+                let paired_node = if local {
+                    None
+                } else {
+                    super::terminal_chat::terminal_session_node(db, &session, &owner_id)?
+                };
+                Ok((Some((session, local, paired_node)), open_guard))
             })
             .await;
-        let open_guard = match owned {
-            Ok((true, guard)) => guard,
-            Ok((false, _)) => return fail(404, "NOT_FOUND", "Session not found"),
+        let ((session, local, paired_node), open_guard) = match owned {
+            Ok((Some(target), guard)) => (target, guard),
+            Ok((None, _)) => return fail(404, "NOT_FOUND", "Session not found"),
             Err(error) => return auth::database_failure(&error),
         };
         // Reject malformed node identifiers before inspecting a local path.
@@ -454,13 +463,37 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             Some(Value::String(node)) => node.as_str(),
             Some(_) => return fail(400, "VALIDATION_ERROR", "nodeId must be a string"),
         };
-        // No remote filesystem transport exists in this gateway yet. Refuse before
-        // any stat, so a remote path is never checked against gateway-local files.
+        let explicit_panel_open = body.get("openPanel").and_then(Value::as_bool);
+        // Requiring the persisted target also prevents a missing or forged
+        // nodeId from turning a remote session into a local filesystem grant.
+        if !local {
+            if paired_node.as_deref() != Some(node)
+                || session.project_path.as_deref() != Some(project_path.as_str())
+                || body
+                    .get("projectId")
+                    .is_some_and(|id| id.as_str() != session.project_id.as_deref())
+            {
+                return paired::changed();
+            }
+            let folder = match paired::Folder::verify(&state, &uid, &session, node).await {
+                Ok(folder) => folder,
+                Err(response) => return *response,
+            };
+            return open_session_path(
+                &state,
+                &uid,
+                &session_id,
+                &project_path,
+                explicit_panel_open,
+                Some(folder),
+            )
+            .await;
+        }
         if !node.is_empty() && node != "gateway" {
             return fail(
                 501,
                 "NOT_IMPLEMENTED",
-                "Remote filesystem surfaces are unavailable on this gateway",
+                "Only the project's paired device can open a remote folder",
             );
         }
         let stat_path = PathBuf::from(&project_path);
@@ -482,7 +515,6 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             }
             Err(_) => return fail(503, "FILESYSTEM_UNAVAILABLE", "Filesystem is unavailable"),
         };
-        let explicit_panel_open = body.get("openPanel").and_then(Value::as_bool);
         // The session lock is held until the surface lifecycle has finished.
         return open_session_path(
             &state,
@@ -490,6 +522,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             &session_id,
             &project_path,
             explicit_panel_open,
+            None,
         )
         .await;
     }
@@ -503,6 +536,14 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
         .cloned()
         .or_else(|| js_text(body.get("surfaceId")))
         .filter(|id| !id.is_empty());
+    // A remote surface is never a source of local filesystem authority.
+    if !matches!(route, "info" | "open")
+        && let Some(id) = surface_id.as_deref()
+        && let Some((surface, _)) = state.surfaces.surface_with_owner(id)
+        && surface.kind() == "remote-filesystem"
+    {
+        return paired::dispatch(&state, &uid, surface, route, method.as_str(), &query).await;
+    }
     let ctx = match surface_id.as_deref() {
         Some(id) if !matches!(route, "info" | "search" | "open") => {
             match owned_surface_root(&state, &uid, id).await {
@@ -519,8 +560,8 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
         },
     };
 
-    // A remote root is meaningful only on its owning node. Until remote
-    // filesystem dispatch is available, never interpret it on the gateway.
+    // A project ID alone cannot authorize remote access. The paired route
+    // above requires a running surface for the owner's exact chat.
     // Explicit surface searches have their own owner and node checks; they do
     // not operate on the project root selected above.
     let surface_search =
@@ -976,24 +1017,38 @@ fn restore_backup(backups: &Backups, owner: &str, target: &Path) -> std::io::Res
     Ok(true)
 }
 
-/// Starts the session's gateway-local filesystem surface for a path, following
-/// the TS `doProjectOpen`: the surface replaces the session's running filesystem
-/// surfaces, the panel state is recorded for the session, and the owning
-/// project's UI state is refreshed. The caller holds the session's open lock.
+/// Replace the session's filesystem surface and persist its panel preferences.
+/// The caller holds the session open lock through validation and publication.
 async fn open_session_path(
     state: &ProjectRoutes,
     uid: &str,
     session_id: &str,
     project_path: &str,
     explicit_panel_open: Option<bool>,
+    folder: Option<std::sync::Arc<paired::Folder>>,
 ) -> Response {
+    let remote = folder.as_ref().map(|folder| folder.project.clone());
+    let node = remote
+        .as_ref()
+        .map_or("gateway", |target| target.node.as_str());
+    let expected = remote.clone();
     let (lookup_id, owner_id) = (session_id.to_owned(), uid.to_owned());
     let context = state
         .auth
         .with_database(move |db| {
-            let project_id = SessionService::new(db)
-                .get(&lookup_id, Some(&owner_id))?
-                .and_then(|session| session.project_id);
+            // The folder probe can take several seconds. A chat may have been
+            // moved or removed in the meantime, independently of its open lock.
+            let Some(session) = SessionService::new(db).get(&lookup_id, Some(&owner_id))? else {
+                return Ok(None);
+            };
+            let valid = match expected {
+                Some(target) => target.matches_session(db, &session)?,
+                None => session.allows_local_execution(db, &owner_id)?,
+            };
+            if !valid {
+                return Ok(None);
+            }
+            let project_id = session.project_id;
             let saved_open = match project_id.as_deref() {
                 Some(project) => ProjectStateService::new(db)
                     .get(project, Some(&["project.ui".to_owned()]))?
@@ -1003,11 +1058,12 @@ async fn open_session_path(
                     .and_then(Value::as_bool),
                 None => None,
             };
-            Ok((project_id, saved_open))
+            Ok(Some((project_id, saved_open)))
         })
         .await;
     let (project_id, saved_open) = match context {
-        Ok(context) => context,
+        Ok(Some(context)) => context,
+        Ok(None) => return paired::changed(),
         Err(error) => return auth::database_failure(&error),
     };
     // An explicit request wins, then the saved preference; the default is closed.
@@ -1039,7 +1095,7 @@ async fn open_session_path(
     let mut input = SurfaceStartInput {
         session_id: session_id.to_owned(),
         project_root: project_path.to_owned(),
-        node_id: None,
+        node_id: remote.as_ref().map(|target| target.node.clone()),
         properties: Map::new(),
     };
     input
@@ -1049,12 +1105,15 @@ async fn open_session_path(
     input
         .properties
         .insert("userId".into(), Value::String(uid.to_owned()));
-    if state
-        .surfaces
-        .start_surface("filesystem", &surface_id, input)
-        .await
-        .is_err()
-    {
+    let started = match folder {
+        Some(folder) => folder.start(state, &surface_id, input),
+        None => state
+            .surfaces
+            .start_surface("filesystem", &surface_id, input)
+            .await
+            .is_ok(),
+    };
+    if !started {
         return fail(
             500,
             "SURFACE_START_FAILED",
@@ -1066,20 +1125,32 @@ async fn open_session_path(
         "open": panel_open,
         "remotePath": project_path,
         "surfaceId": surface_id,
-        "nodeId": "gateway",
+        "nodeId": node,
     });
     let (lookup_id, owner_id) = (session_id.to_owned(), uid.to_owned());
     let (update_path, project_for_db) = (project_path.to_owned(), project_id.clone());
     let panel_for_db = panel_state;
+    let expected = remote.clone();
     let activity = state.project_activity.clone();
     let persisted = state
         .auth
         .with_database(move |db| {
+            if let Some(target) = &expected {
+                let Some(live) = SessionService::new(db).get(&lookup_id, Some(&owner_id))? else {
+                    return Ok(false);
+                };
+                if !target.matches_session(db, &live)? {
+                    return Ok(false);
+                }
+            }
             if let Some(project) = project_for_db.as_deref() {
-                // Best effort, as in TS: the surface is already running.
-                let patch =
-                    Map::from_iter([("projectPath".to_owned(), Value::String(update_path))]);
-                let _ = SessionService::new(db).update(&lookup_id, &patch, Some(&owner_id));
+                // The device folder is already bound. Opening files must never
+                // rewrite a remote session's project path from request data.
+                if expected.is_none() {
+                    let patch =
+                        Map::from_iter([("projectPath".to_owned(), Value::String(update_path))]);
+                    let _ = SessionService::new(db).update(&lookup_id, &patch, Some(&owner_id));
+                }
                 let _ = ProjectService::new(db).touch_and_publish(project, activity.as_ref());
             }
             SessionStateService::new(db).set(
@@ -1108,18 +1179,26 @@ async fn open_session_path(
                 });
                 store.set(project, &Map::from_iter([("project.ui".to_owned(), ui)]))?;
             }
-            Ok(())
+            Ok(true)
         })
         .await;
-    if let Err(error) = persisted {
-        return auth::database_failure(&error);
+    if !matches!(persisted, Ok(true)) {
+        let _ = state
+            .surfaces
+            .stop_surface(&surface_id, Some("project open failed".into()))
+            .await;
+        return match persisted {
+            Err(error) => auth::database_failure(&error),
+            Ok(_) => paired::changed(),
+        };
     }
     response(
         200,
         json!({
             "surfaceId": surface_id,
             "projectRoot": project_path,
-            "nodeId": "gateway",
+            "nodeId": node,
+            "readOnly": remote.is_some(),
             "projectId": project_id,
             "panelOpen": panel_open,
         }),
@@ -1147,9 +1226,10 @@ async fn owned_surface_root(state: &ProjectRoutes, uid: &str, surface_id: &str) 
     match state
         .auth
         .with_database(move |db| {
-            Ok(SessionService::new(db)
-                .get(&session_id, Some(&owner_id))?
-                .is_some())
+            let Some(session) = SessionService::new(db).get(&session_id, Some(&owner_id))? else {
+                return Ok(false);
+            };
+            Ok(session.allows_local_execution(db, &owner_id)?)
         })
         .await
     {

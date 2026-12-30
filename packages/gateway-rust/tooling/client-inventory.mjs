@@ -166,7 +166,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/components/project/project-panel.tsx|(top level)", count: 1, reason: "url is ${API_URL}/api/project/search, built in the same callback" },
   { key: "apps/web/src/components/project/project-panel.tsx|fetchRemoteDirEntries", count: 1, reason: "url is ${API_URL}/api/project/list, built in the same function" },
   { key: "apps/web/src/components/project/project-panel.tsx|remoteReadBackup", count: 1, reason: "url is ${API_URL}/api/project/backup, built in the same function" },
-  { key: "apps/web/src/components/project/project-panel.tsx|remoteReadFile.read", count: 1, reason: "url is ${API_URL}/api/project/read, built in the same function" },
+  { key: "apps/web/src/components/project/project-panel.tsx|remoteReadFile", count: 1, expression: "url", reason: "GET /api/project/read uses the encoded file path, optional image format and selected surface ID without an unscoped retry" },
   { key: "apps/web/src/components/project/project-panel.tsx|remoteStatFile", count: 1, reason: "url is ${API_URL}/api/project/stat, built in the same function" },
   { key: "apps/web/src/components/prompts/input-prompts.tsx|subscribePendingRequests", count: 1, reason: "shared stream reader for pending secret requests and pending user questions" },
   { key: "apps/web/src/components/settings/SkillProposalReview.tsx|ProjectProposals", count: 2, reason: "loads the list and selected proposal under /api/projects/{}/skill-proposals" },

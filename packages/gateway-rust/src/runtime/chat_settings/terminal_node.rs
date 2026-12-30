@@ -38,17 +38,50 @@ const WRITE_TOOLS: &[&str] = &["file.write", "file.patch"];
 const TERMINAL_TOOL: &str = "terminal.run";
 const DEVICE_WRITES: &[&str] = &["file.write", "file.patch", TERMINAL_TOOL];
 
-struct TerminalProject {
+pub(crate) struct TerminalProject {
     auth: AuthState,
-    owner: String,
-    node: String,
-    session: String,
+    pub(crate) owner: String,
+    pub(crate) node: String,
+    pub(crate) session: String,
     project_id: String,
-    root: String,
+    pub(crate) root: String,
 }
 
 impl TerminalProject {
-    fn dispatch_check(self: &Arc<Self>, name: &str) -> ProviderDispatchCheck {
+    pub(crate) fn new(
+        auth: &AuthState,
+        owner: &str,
+        node: &str,
+        session: &SessionRecord,
+    ) -> Result<Arc<Self>, &'static str> {
+        Ok(Arc::new(Self {
+            auth: auth.clone(),
+            owner: owner.to_owned(),
+            node: node.to_owned(),
+            session: session.id.clone(),
+            project_id: session
+                .project_id
+                .clone()
+                .ok_or("Missing terminal project")?,
+            root: session
+                .project_path
+                .clone()
+                .ok_or("The terminal node has no project root")?,
+        }))
+    }
+
+    pub(crate) fn matches_session(
+        &self,
+        db: &rusqlite::Connection,
+        session: &SessionRecord,
+    ) -> rusqlite::Result<bool> {
+        Ok(session.id == self.session
+            && session.project_id.as_deref() == Some(self.project_id.as_str())
+            && session.project_path.as_deref() == Some(self.root.as_str())
+            && terminal_session_matches(db, session, &self.owner, &self.node)?)
+    }
+
+    pub(crate) fn dispatch_check(self: &Arc<Self>, name: &str) -> ProviderDispatchCheck {
         let project = self.clone();
         let name = name.to_owned();
         Arc::new(move || {
@@ -65,12 +98,8 @@ impl TerminalProject {
                         .get_disabled_tools(&project.owner)?
                         .into_iter()
                         .collect();
-                    Ok(
-                        live.project_id.as_deref() == Some(project.project_id.as_str())
-                            && live.project_path.as_deref() == Some(project.root.as_str())
-                            && terminal_session_matches(db, &live, &project.owner, &project.node)?
-                            && !remote_executor::disabled(&name, &disabled),
-                    )
+                    Ok(project.matches_session(db, &live)?
+                        && !remote_executor::disabled(&name, &disabled))
                 })
                 .await
                 .unwrap_or(false)
@@ -91,21 +120,7 @@ pub(super) async fn prepare_tools(
     read_only: bool,
 ) -> Result<(Vec<TurnTool>, Arc<dyn TurnTools>), PrepareError> {
     let node = target.id.as_str();
-    let root = session
-        .project_path
-        .as_deref()
-        .ok_or("The terminal node has no project root")?;
-    let project = Arc::new(TerminalProject {
-        auth: auth.clone(),
-        owner: owner.to_owned(),
-        node: node.to_owned(),
-        session: session.id.clone(),
-        project_id: session
-            .project_id
-            .clone()
-            .ok_or("Missing terminal project")?,
-        root: root.to_owned(),
-    });
+    let project = TerminalProject::new(auth, owner, node, session)?;
     let (filesystem, terminal) = {
         let node = node.to_owned();
         auth.with_read_database(move |db| {

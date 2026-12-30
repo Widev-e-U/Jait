@@ -62008,20 +62008,20 @@
     },
     {
       "path": "packages/shared/src/types/message.ts",
-      "fingerprint": "3a2119957e408780",
+      "fingerprint": "cccf5fdc9b2e504a",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/shared/src/types/message.ts#schema:10215",
-        "packages/shared/src/types/message.ts#schema:10278",
-        "packages/shared/src/types/message.ts#schema:10401",
-        "packages/shared/src/types/message.ts#schema:10764",
-        "packages/shared/src/types/message.ts#schema:11182",
-        "packages/shared/src/types/message.ts#schema:11329",
-        "packages/shared/src/types/message.ts#schema:11463",
-        "packages/shared/src/types/message.ts#schema:11792",
+        "packages/shared/src/types/message.ts#schema:10237",
+        "packages/shared/src/types/message.ts#schema:10300",
+        "packages/shared/src/types/message.ts#schema:10423",
+        "packages/shared/src/types/message.ts#schema:10786",
+        "packages/shared/src/types/message.ts#schema:11204",
+        "packages/shared/src/types/message.ts#schema:11351",
+        "packages/shared/src/types/message.ts#schema:11485",
+        "packages/shared/src/types/message.ts#schema:11814",
         "packages/shared/src/types/message.ts#schema:119",
         "packages/shared/src/types/message.ts#schema:1729",
         "packages/shared/src/types/message.ts#schema:1849",
@@ -62033,17 +62033,17 @@
         "packages/shared/src/types/message.ts#schema:6742",
         "packages/shared/src/types/message.ts#schema:7070",
         "packages/shared/src/types/message.ts#schema:7175",
-        "packages/shared/src/types/message.ts#schema:7299",
-        "packages/shared/src/types/message.ts#schema:7359",
-        "packages/shared/src/types/message.ts#schema:7649",
-        "packages/shared/src/types/message.ts#schema:7815",
-        "packages/shared/src/types/message.ts#schema:7890",
-        "packages/shared/src/types/message.ts#schema:8426",
-        "packages/shared/src/types/message.ts#schema:8791",
-        "packages/shared/src/types/message.ts#schema:8864",
-        "packages/shared/src/types/message.ts#schema:8962",
-        "packages/shared/src/types/message.ts#schema:9051",
-        "packages/shared/src/types/message.ts#schema:9591",
+        "packages/shared/src/types/message.ts#schema:7321",
+        "packages/shared/src/types/message.ts#schema:7381",
+        "packages/shared/src/types/message.ts#schema:7671",
+        "packages/shared/src/types/message.ts#schema:7837",
+        "packages/shared/src/types/message.ts#schema:7912",
+        "packages/shared/src/types/message.ts#schema:8448",
+        "packages/shared/src/types/message.ts#schema:8813",
+        "packages/shared/src/types/message.ts#schema:8886",
+        "packages/shared/src/types/message.ts#schema:8984",
+        "packages/shared/src/types/message.ts#schema:9073",
+        "packages/shared/src/types/message.ts#schema:9613",
         "packages/shared/src/types/message.ts#ws_event:3287",
         "packages/shared/src/types/message.ts#ws_event:3311",
         "packages/shared/src/types/message.ts#ws_event:3335",
@@ -62131,14 +62131,14 @@
         "packages/shared/src/types/message.ts#ws_event:6459",
         "packages/shared/src/types/message.ts#ws_event:6478"
       ],
-      "claims_fingerprint": "89333081d12e4cb5",
+      "claims_fingerprint": "aa3d6616de7e23a8",
       "claims": [
         {
-          "id": "packages/shared/src/types/message.ts#schema:10215",
+          "id": "packages/shared/src/types/message.ts#schema:10237",
           "kind": "schema",
           "name": "FsChangeType",
-          "start": 10215,
-          "end": 10276,
+          "start": 10237,
+          "end": 10298,
           "fingerprint": "285e00cc565d5132",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62149,11 +62149,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:10278",
+          "id": "packages/shared/src/types/message.ts#schema:10300",
           "kind": "schema",
           "name": "FsChangeEvent",
-          "start": 10278,
-          "end": 10399,
+          "start": 10300,
+          "end": 10421,
           "fingerprint": "4fcea204a8ce08dc",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62164,11 +62164,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:10401",
+          "id": "packages/shared/src/types/message.ts#schema:10423",
           "kind": "schema",
           "name": "FsChangesPayload",
-          "start": 10401,
-          "end": 10487,
+          "start": 10423,
+          "end": 10509,
           "fingerprint": "5e1aa986177de447",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62179,11 +62179,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:10764",
+          "id": "packages/shared/src/types/message.ts#schema:10786",
           "kind": "schema",
           "name": "UIStateKey",
-          "start": 10764,
-          "end": 11180,
+          "start": 10786,
+          "end": 11202,
           "fingerprint": "37cd2ba605267f19",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62194,11 +62194,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:11182",
+          "id": "packages/shared/src/types/message.ts#schema:11204",
           "kind": "schema",
           "name": "ResponseStyle",
-          "start": 11182,
-          "end": 11260,
+          "start": 11204,
+          "end": 11282,
           "fingerprint": "5ded979b90b9ee63",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62209,11 +62209,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:11329",
+          "id": "packages/shared/src/types/message.ts#schema:11351",
           "kind": "schema",
           "name": "UIStateUpdate",
-          "start": 11329,
-          "end": 11461,
+          "start": 11351,
+          "end": 11483,
           "fingerprint": "377dc75e22034692",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62224,11 +62224,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:11463",
+          "id": "packages/shared/src/types/message.ts#schema:11485",
           "kind": "schema",
           "name": "DevPreviewPanelState",
-          "start": 11463,
-          "end": 11662,
+          "start": 11485,
+          "end": 11684,
           "fingerprint": "28025e82c35948b4",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62239,11 +62239,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:11792",
+          "id": "packages/shared/src/types/message.ts#schema:11814",
           "kind": "schema",
           "name": "ProjectUIState",
-          "start": 11792,
-          "end": 12552,
+          "start": 11814,
+          "end": 12574,
           "fingerprint": "18406f7ba0366ac2",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62408,22 +62408,22 @@
           "kind": "schema",
           "name": "ProjectOpenData",
           "start": 7175,
-          "end": 7297,
-          "fingerprint": "5a8600cc5c1114fe",
+          "end": 7319,
+          "fingerprint": "017120df27c6c754",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export interface ProjectOpenData {\n  surfaceId: string;\n  projectRoot: string;\n  nodeId?: string;\n  panelOpen?: boolean;\n}"
+            "definition": "export interface ProjectOpenData {\n  surfaceId: string;\n  readOnly?: boolean;\n  projectRoot: string;\n  nodeId?: string;\n  panelOpen?: boolean;\n}"
           },
           "status": "pending",
           "required_test_ids": [],
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:7299",
+          "id": "packages/shared/src/types/message.ts#schema:7321",
           "kind": "schema",
           "name": "ProjectCloseData",
-          "start": 7299,
-          "end": 7357,
+          "start": 7321,
+          "end": 7379,
           "fingerprint": "a74c7098a5ccd96f",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62434,11 +62434,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:7359",
+          "id": "packages/shared/src/types/message.ts#schema:7381",
           "kind": "schema",
           "name": "ProjectEditorOpenData",
-          "start": 7359,
-          "end": 7425,
+          "start": 7381,
+          "end": 7447,
           "fingerprint": "8371a782fc7c5eec",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62449,11 +62449,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:7649",
+          "id": "packages/shared/src/types/message.ts#schema:7671",
           "kind": "schema",
           "name": "SessionStreamingData",
-          "start": 7649,
-          "end": 7733,
+          "start": 7671,
+          "end": 7755,
           "fingerprint": "189d89f8ee1888b2",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62464,11 +62464,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:7815",
+          "id": "packages/shared/src/types/message.ts#schema:7837",
           "kind": "schema",
           "name": "SessionStreamingSnapshotData",
-          "start": 7815,
-          "end": 7888,
+          "start": 7837,
+          "end": 7910,
           "fingerprint": "c45fcea76a1f241c",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62479,11 +62479,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:7890",
+          "id": "packages/shared/src/types/message.ts#schema:7912",
           "kind": "schema",
           "name": "TerminalFocusData",
-          "start": 7890,
-          "end": 8020,
+          "start": 7912,
+          "end": 8042,
           "fingerprint": "d3c40bc3cdb96c6b",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62494,11 +62494,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:8426",
+          "id": "packages/shared/src/types/message.ts#schema:8448",
           "kind": "schema",
           "name": "TerminalExecutionPayload",
-          "start": 8426,
-          "end": 8736,
+          "start": 8448,
+          "end": 8758,
           "fingerprint": "0de371f08c6b3797",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62509,11 +62509,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:8791",
+          "id": "packages/shared/src/types/message.ts#schema:8813",
           "kind": "schema",
           "name": "FileHighlightData",
-          "start": 8791,
-          "end": 8862,
+          "start": 8813,
+          "end": 8884,
           "fingerprint": "a34317a4bb547bde",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62524,11 +62524,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:8864",
+          "id": "packages/shared/src/types/message.ts#schema:8886",
           "kind": "schema",
           "name": "DevPreviewOpenData",
-          "start": 8864,
-          "end": 8960,
+          "start": 8886,
+          "end": 8982,
           "fingerprint": "4d4ae27894b84f7b",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62539,11 +62539,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:8962",
+          "id": "packages/shared/src/types/message.ts#schema:8984",
           "kind": "schema",
           "name": "ScreenShareOpenData",
-          "start": 8962,
-          "end": 9049,
+          "start": 8984,
+          "end": 9071,
           "fingerprint": "b0002a06614a7536",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62554,11 +62554,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:9051",
+          "id": "packages/shared/src/types/message.ts#schema:9073",
           "kind": "schema",
           "name": "ArchitectureUpdateData",
-          "start": 9051,
-          "end": 9403,
+          "start": 9073,
+          "end": 9425,
           "fingerprint": "255995607d49be55",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -62569,11 +62569,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/message.ts#schema:9591",
+          "id": "packages/shared/src/types/message.ts#schema:9613",
           "kind": "schema",
           "name": "EmailControlData",
-          "start": 9591,
-          "end": 10091,
+          "start": 9613,
+          "end": 10113,
           "fingerprint": "c19dc1067f227cec",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",

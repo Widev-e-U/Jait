@@ -94,6 +94,8 @@ interface ProjectPanelProps {
   surfaceId?: string | null
   /** Node that owns the project; Git operations must execute on this exact node. */
   projectNodeId?: string | null
+  /** A paired terminal exposes file browsing without unattended writes. */
+  readOnly?: boolean
   /** Mobile mode — renders stacked tabs instead of side-by-side panes */
   isMobile?: boolean
   /** Control visibility of the directory tree pane (default: true) */
@@ -156,7 +158,7 @@ export interface ProjectPanelHandle {
   /** Open a remote (server-side) project by root path. Uses /api/project/* endpoints. */
   openRemoteProject: (rootPath: string) => Promise<void>
   /** Expand ancestor folders and open a file directly from the tree. */
-  openFileByPath: (path: string) => Promise<boolean>
+  openFileByPath: (path: string, expectedSurfaceId?: string) => Promise<boolean>
   /** Read a file from the lazy tree by path and return a ProjectFile, or null. */
   readFileByPath: (path: string) => Promise<ProjectFile | null>
   /** Read a file or expand a folder reference into multiple project files. */
@@ -308,6 +310,7 @@ function pathsMatchProjectFile(candidatePath: string, filePath: string, rootPath
 /*  Remote (server-backed) project helpers                           */
 /* ------------------------------------------------------------------ */
 import { getApiUrl } from '@/lib/gateway-url'
+import { projectOpenMessage } from '@/lib/project-open'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const API_URL = getApiUrl()
@@ -354,7 +357,10 @@ async function fetchRemoteDirEntries(dirPath: string, surfaceId?: string | null)
   let url = `${API_URL}/api/project/list?path=${encodeURIComponent(dirPath)}`
   if (surfaceId) url += `&surfaceId=${encodeURIComponent(surfaceId)}`
   const res = await fetch(url)
-  if (!res.ok) throw new Error(`Failed to list directory: ${res.statusText}`)
+  if (!res.ok) {
+    const reason = await res.json().catch(() => null)
+    throw new Error(projectOpenMessage(reason?.error, false))
+  }
   const data = (await res.json()) as { entries: string[] }
 
   const dirs: RemoteDirEntry[] = []
@@ -407,16 +413,10 @@ async function remoteScanDir(
 }
 
 async function remoteReadFile(filePath: string, surfaceId?: string | null): Promise<string> {
-  const read = async (targetSurfaceId?: string | null) => {
-    let url = `${API_URL}/api/project/read?path=${encodeURIComponent(filePath)}`
-    if (isProjectBinaryPreview(filePath)) url += '&format=image'
-    if (targetSurfaceId) url += `&surfaceId=${encodeURIComponent(targetSurfaceId)}`
-    return fetch(url)
-  }
-  let res = await read(surfaceId)
-  if (!res.ok && surfaceId) {
-    res = await read()
-  }
+  let url = `${API_URL}/api/project/read?path=${encodeURIComponent(filePath)}`
+  if (isProjectBinaryPreview(filePath)) url += '&format=image'
+  if (surfaceId) url += `&surfaceId=${encodeURIComponent(surfaceId)}`
+  const res = await fetch(url)
   if (!res.ok) throw new Error(`Failed to read file: ${res.statusText}`)
   const data = (await res.json()) as { content: string; size: number }
   if (!isProjectBinaryPreview(filePath) && data.size > 2 * 1024 * 1024) return '// File too large to preview'
@@ -1241,6 +1241,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   autoOpenRemotePath,
   surfaceId,
   projectNodeId,
+  readOnly = false,
   isMobile,
   showTree: showTreeProp = true,
   showEditor: showEditorProp = true,
@@ -1357,7 +1358,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const [tabMaximized, setTabMaximized] = useState(false)
 
   // ── Git status state ──
-  const gitCounts = useGitChangeCounts(projectNodeId, remoteRoot)
+  const gitCounts = useGitChangeCounts(projectNodeId, readOnly ? null : remoteRoot)
   const gitStatus = gitCounts.status
   const [gitStatusLoading, setGitStatusLoading] = useState(false)
   const [workingTreeDiffEntries, setWorkingTreeDiffEntries] = useState<FileDiffEntry[]>([])
@@ -1379,7 +1380,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const normStatusMap = useMemo(() => buildNormalisedStatusMap(gitStatusMap), [gitStatusMap])
   /** Tree pane active tab */
   const [treeTabInternal, setTreeTabInternal] = useState<'files' | 'git'>('files')
-  const treeTab = treeTabProp ?? treeTabInternal
+  const treeTab = readOnly ? 'files' : (treeTabProp ?? treeTabInternal)
   const setTreeTab = useCallback((tab: 'files' | 'git') => {
     setTreeTabInternal(tab)
     onTreeTabChange?.(tab)
@@ -1426,7 +1427,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       .catch(() => {})
     return () => { cancelled = true }
   }, [activeTab?.path, activeTab?.type, remoteRoot, projectNodeId, gitStatus, fsWatcherVersion])
-  const activeTabEditable = isEditableProjectTab(activeTab)
+  const activeTabEditable = !readOnly && isEditableProjectTab(activeTab)
   const canMaximizeActiveTab = Boolean(activeTab)
   const tabSizeLabel = tabMaximized ? 'Restore tab size' : 'Expand active tab'
   const effectiveShowTree = showTreeProp && !tabMaximized && !panel.collapsed && !tree.collapsed
@@ -1608,7 +1609,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [tabContextMenu])
 
   const fetchGitStatus = useCallback(async () => {
-    if (!remoteRoot) return
+    if (readOnly || !remoteRoot) return
     setGitStatusLoading(true)
     setWorkingTreeDiffEntries([])
     try {
@@ -1616,7 +1617,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     } finally {
       setGitStatusLoading(false)
     }
-  }, [projectNodeId, remoteRoot])
+  }, [projectNodeId, readOnly, remoteRoot])
 
   useEffect(() => { setWorkingTreeDiffEntries([]) }, [gitStatus, remoteRoot, projectNodeId])
 
@@ -1653,7 +1654,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [sourceControlRefreshSignal, remoteRoot, fetchGitStatus])
 
   useEffect(() => {
-    if (!remoteRoot || gitAutoFetchMode === false) return
+    if (readOnly || !remoteRoot || gitAutoFetchMode === false) return
 
     let cancelled = false
     let timer: number | null = null
@@ -1692,7 +1693,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         window.clearTimeout(timer)
       }
     }
-  }, [remoteRoot, gitAutoFetchMode, gitAutoFetchPeriodSeconds, fetchGitStatus])
+  }, [projectNodeId, readOnly, remoteRoot, gitAutoFetchMode, gitAutoFetchPeriodSeconds, fetchGitStatus])
 
   // Bump the file tree when new agent-modified paths appear
   const prevChangedPathsRef = useRef<Set<string>>(new Set())
@@ -1971,13 +1972,13 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const loadTabReviewBaseline = useCallback(async (tabId: string, filePath: string) => {
     if (isProjectBinaryPreview(filePath)) return
     const gitOriginalContent = findWorkingTreeDiffEntry(filePath)?.original ?? null
-    if (!surfaceId) {
+    if (!surfaceId || readOnly) {
       setTabOriginalContent(tabId, gitOriginalContent)
       return
     }
     const backup = await remoteReadBackup(filePath, surfaceId).catch(() => null)
     setTabOriginalContent(tabId, backup ?? gitOriginalContent)
-  }, [findWorkingTreeDiffEntry, setTabOriginalContent, surfaceId])
+  }, [findWorkingTreeDiffEntry, readOnly, setTabOriginalContent, surfaceId])
 
   useEffect(() => {
     if (activeTab?.type !== 'file' || isProjectBinaryPreview(activeTab.path)) return
@@ -1988,6 +1989,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [activeTab, findWorkingTreeDiffEntry, setTabOriginalContent])
 
   const handleTabContentChange = useCallback((tabId: string, nextContent: string | undefined) => {
+    if (readOnly) return
     setOpenTabs((prev) => prev.map((tab) => {
       if (tab.id !== tabId || !isEditableProjectTab(tab)) return tab
       const content = nextContent ?? ''
@@ -2003,9 +2005,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     if (activeTabId === tabId && activeNativePath) {
       setPreviewContent(nextContent ?? '')
     }
-  }, [activeNativePath, activeTabId])
+  }, [activeNativePath, activeTabId, readOnly])
 
   const handleSaveTab = useCallback(async (tabId: string) => {
+    if (readOnly) return
     const tab = openTabs.find((entry) => entry.id === tabId)
     if (!tab || !isEditableProjectTab(tab)) return
     const nextContent = tab.content ?? ''
@@ -2041,9 +2044,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         entry.id === tabId ? { ...entry, isSaving: false, saveError: message } : entry
       )))
     }
-  }, [activeTabId, bumpTree, fetchGitStatus, findLazyFileNode, openTabs, remoteRoot, surfaceId])
+  }, [activeTabId, bumpTree, fetchGitStatus, findLazyFileNode, openTabs, readOnly, remoteRoot, surfaceId])
 
   const handleRevertTab = useCallback(async (tabId: string) => {
+    if (readOnly) return
     const tab = openTabs.find((entry) => entry.id === tabId)
     if (!tab || !isEditableProjectTab(tab)) return
 
@@ -2117,7 +2121,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     } finally {
       setGitActionBusy(false)
     }
-  }, [activeTabId, bumpTree, confirm, fetchGitStatus, findWorkingTreeDiffEntry, gitActionBusy, openTabs, projectNodeId, remoteRoot, surfaceId])
+  }, [activeTabId, bumpTree, confirm, fetchGitStatus, findWorkingTreeDiffEntry, gitActionBusy, openTabs, projectNodeId, readOnly, remoteRoot, surfaceId])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2172,13 +2176,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     setRemoteTreeLoading(true)
     setRemoteTreeError(null)
     try {
-      let children: LazyNode[]
-      try {
-        children = await remoteScanDir(rootPath, surfaceId, { force: true })
-      } catch (err) {
-        if (!surfaceId) throw err
-        children = await remoteScanDir(rootPath, null, { force: true })
+      if (projectNodeId && projectNodeId !== 'gateway' && !surfaceId) {
+        throw new Error('Reopen the project to connect to the paired device.')
       }
+      const children = await remoteScanDir(rootPath, surfaceId, { force: true })
+      if (lastRemoteOpenKeyRef.current !== openKey) return
       rootDirHandle.current = null // no local handle in remote mode
       setRemoteRoot(rootPath)
       setLazyTree(children)
@@ -2186,14 +2188,15 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       setActiveNativePath(null)
       setPreviewContent(null)
     } catch (err) {
+      if (lastRemoteOpenKeyRef.current !== openKey) return
       console.error('Failed to open remote project:', err)
       setRemoteRoot(rootPath)
       setLazyTree([])
       setRemoteTreeError(err instanceof Error ? err.message : 'Failed to open project')
     } finally {
-      setRemoteTreeLoading(false)
+      if (lastRemoteOpenKeyRef.current === openKey) setRemoteTreeLoading(false)
     }
-  }, [surfaceId])
+  }, [projectNodeId, surfaceId])
 
   // Auto-open remote project when prop changes
   useEffect(() => {
@@ -2205,12 +2208,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       setRemoteTreeError(null)
       return
     }
-    // Re-open if the root changed, or if we have the right root but the tree is empty (failed/stale load)
-    if (remoteRoot === autoOpenRemotePath && lazyTree.length > 0) return
+    // The same path on another surface must get a fresh directory listing.
     const openKey = `${autoOpenRemotePath}::${surfaceId ?? ''}`
-    if (lastRemoteOpenKeyRef.current === openKey && (remoteTreeLoading || remoteRoot === autoOpenRemotePath)) return
-    handleOpenRemoteProject(autoOpenRemotePath)
-  }, [autoOpenRemotePath, handleOpenRemoteProject, lazyTree.length, remoteRoot, remoteTreeLoading, surfaceId])
+    if (lastRemoteOpenKeyRef.current !== openKey) void handleOpenRemoteProject(autoOpenRemotePath)
+  }, [autoOpenRemotePath, handleOpenRemoteProject, remoteRoot, surfaceId])
 
   /* ---- Read file by path (for @ mention selection) ---- */
   const handleReadFileByPath = useCallback(async (path: string): Promise<ProjectFile | null> => {
@@ -2434,7 +2435,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     return searchProjectContent(root as never, query, limit, signal, SKIP_DIRS)
   }, [remoteRoot])
 
-  const handleOpenFileByPath = useCallback(async (path: string): Promise<boolean> => {
+  const handleOpenFileByPath = useCallback(async (path: string, expectedSurfaceId?: string): Promise<boolean> => {
+    // A link may be clicked while the previous chat's panel is still mounted.
+    if (expectedSurfaceId && expectedSurfaceId !== surfaceId) return false
     explicitFileOpensRef.current += 1
     const targetPath = normalizePath(path)
     ensureEditorVisible()
@@ -2524,6 +2527,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         key={`md:${tab.id}`}
         content={tab.content ?? ''}
         editor={editor}
+        readOnly={readOnly}
         onOpenPath={(target) => {
           const normalized = target.replace(/\\/g, '/')
           const joined = /^(?:[A-Za-z]:)?\//.test(normalized) ? normalized : `${baseDir}/${normalized}`
@@ -2663,7 +2667,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [fileContextMenu])
 
   const handleMoveTreeNode = useCallback(async (srcPath: string, destDir: string) => {
-    if (!remoteRoot) return
+    if (readOnly || !remoteRoot) return
     const normalizedSrc = normalizePath(srcPath)
     const normalizedDest = normalizePath(destDir)
     const normalizedRoot = normalizePath(remoteRoot)
@@ -2714,7 +2718,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     } catch {
       /* ignore */
     }
-  }, [remoteRoot, surfaceId, lazyTree, expandedDirs, bumpTree, fetchGitStatus])
+  }, [readOnly, remoteRoot, surfaceId, lazyTree, expandedDirs, bumpTree, fetchGitStatus])
 
   const handleMobileTreePointerStart = useCallback((node: LazyNode, event: React.PointerEvent<HTMLDivElement>) => {
     if (!isMobile || !remoteRoot || event.pointerType === 'mouse') return
@@ -3038,8 +3042,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const canRevealInExplorer = useMemo(() => {
     // Supported whenever we have a real path to reveal: on Desktop (native IPC)
     // or when a gateway/remote surface is backing the project.
-    return isDesktopShell || !!remoteRoot
-  }, [isDesktopShell, remoteRoot])
+    return !readOnly && (isDesktopShell || !!remoteRoot)
+  }, [isDesktopShell, readOnly, remoteRoot])
 
   const handleRevealInExplorer = useCallback((node: LazyNode) => {
     void revealInExplorer(node.path, surfaceId)
@@ -3549,7 +3553,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const handleDetachTab = useCallback(async (tabId: string) => {
     const tab = openTabs.find((entry) => entry.id === tabId) ?? null
     if (!tab) return false
-    if (!canDetachTab(tab.type)) return false
+    // Detached tabs persist a copy in browser storage and offer writable editors.
+    if (readOnly || !canDetachTab(tab.type)) return false
 
     const detachedId = `detached-${tab.id}-${Date.now()}`
     const payload: DetachedProjectTabPayload = {
@@ -3599,7 +3604,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     if (!opened) return false
     handleCloseTab(tabId)
     return true
-  }, [handleCloseTab, openTabs, remoteRoot, resolvedTheme, surfaceId])
+  }, [handleCloseTab, openTabs, readOnly, remoteRoot, resolvedTheme, surfaceId])
 
   const handleDetachedTabDragEnd = useCallback((event: React.DragEvent<HTMLDivElement>, tabId: string) => {
     setDraggingTabId(null)
@@ -4291,7 +4296,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     />
   ) : null
 
-  const fileSearch = (
+  const fileSearch = !readOnly && (
     <div className="flex shrink-0 items-center gap-1 px-2 py-2">
       <div className="ui-inset-surface flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input ps-2.5 pe-1 focus-within:ring-2 focus-within:ring-ring [@media(pointer:fine)]:h-8">
         <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
@@ -4330,20 +4335,24 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           <span className="truncate text-compact-label font-medium">{remoteRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? remoteRoot}</span>
         </TooltipHint>
       </div>
-      <div className="flex shrink-0 items-center">
-        <TooltipHint content="New file in project root">
-          <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
-            aria-label="New file in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'file' }) }}>
-            <FilePlus aria-hidden="true" />
-          </Button>
-        </TooltipHint>
-        <TooltipHint content="New folder in project root">
-          <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
-            aria-label="New folder in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'dir' }) }}>
-            <FolderPlus aria-hidden="true" />
-          </Button>
-        </TooltipHint>
-      </div>
+      {readOnly ? (
+        <span className="shrink-0 py-2 pe-2 text-compact-label text-muted-foreground">Read only</span>
+      ) : (
+        <div className="flex shrink-0 items-center">
+          <TooltipHint content="New file in project root">
+            <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
+              aria-label="New file in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'file' }) }}>
+              <FilePlus aria-hidden="true" />
+            </Button>
+          </TooltipHint>
+          <TooltipHint content="New folder in project root">
+            <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
+              aria-label="New folder in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'dir' }) }}>
+              <FolderPlus aria-hidden="true" />
+            </Button>
+          </TooltipHint>
+        </div>
+      )}
     </div>
   )
   const filesEmptyState = remoteTreeLoading ? (
@@ -4352,7 +4361,15 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
       <FolderOpen className="size-6 text-muted-foreground" aria-hidden="true" />
       {remoteTreeError ? (
-        <p role="status" className="break-words text-compact-label text-destructive">{`Could not load files: ${remoteTreeError}`}</p>
+        <>
+          <p role="status" className="break-words text-compact-label text-foreground">{remoteTreeError}</p>
+          {readOnly && remoteRoot && surfaceId && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void handleOpenRemoteProject(remoteRoot)}>
+              <RefreshCw aria-hidden="true" />
+              Try again
+            </Button>
+          )}
+        </>
       ) : (
         <>
           <p className="text-sm font-medium">{remoteRoot ? 'This folder is empty' : 'No project files'}</p>
@@ -4383,7 +4400,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   if (isMobile) {
     // Auto-correct tab when its panel is hidden
     const effectiveMobileTab = (mobileTab === 'files' || mobileTab === 'git') && !showTreeProp ? 'editor'
-      : mobileTab === 'editor' && !showEditorProp ? 'files'
+      : (mobileTab === 'editor' && !showEditorProp) || (readOnly && mobileTab === 'git') ? 'files'
       : mobileTab
     const selectMobileTab = (nextTab: 'files' | 'git' | 'editor') => {
       setMobileTab(nextTab)
@@ -4807,7 +4824,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                   originalContent={activeTab.originalContent}
                   searchHighlight={editorSearchHighlight && pathsMatchProjectFile(editorSearchHighlight.path, activeTab.path, remoteRoot) ? editorSearchHighlight : null}
                   theme={monacoThemeName}
-                  readOnly={!isEditableProjectTab(activeTab)}
+                  readOnly={!activeTabEditable}
                   onChange={(value) => handleTabContentChange(activeTab.id, value)}
                   onReferenceSelection={(selection, startLine, endLine) => handleEditorSelectionReference({
                     id: activeTab.id,
@@ -4871,6 +4888,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                   Open
                 </button>
               )}
+              {!readOnly && <>
               <div className="my-1 h-px bg-border" />
               <button
                 className="ui-menu-item"
@@ -4922,6 +4940,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 <Trash2 className="h-3 w-3" />
                 Delete
               </button>
+              </>}
               <div className="my-1 h-px bg-border" />
               <button
                 className="ui-menu-item"
@@ -5063,7 +5082,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             </Button>
           </TooltipHint>
         }>
-          {treeTabProp ? (
+          {treeTabProp || readOnly ? (
             <h2 className="flex min-w-0 items-center gap-2">
               {treeTab === 'git' ? <GitBranch className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" /> : <FolderTree className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />}
               <span className="truncate">
@@ -5353,7 +5372,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             {openTabs.map((tab) => {
               const isActive = tab.id === activeTabId
               const gitStatus4tab = tab.type === 'diff' && tab.diffMode === 'git' && tab.diffEntry ? tab.diffEntry.status : undefined
-              const isDetachableTab = canDetachTab(tab.type)
+              const isDetachableTab = !readOnly && canDetachTab(tab.type)
               return (
                 <TooltipHint key={tab.id} content={tab.path}>
                 <div
@@ -5579,7 +5598,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             originalContent={activeTab.originalContent}
             searchHighlight={editorSearchHighlight && pathsMatchProjectFile(editorSearchHighlight.path, activeTab.path, remoteRoot) ? editorSearchHighlight : null}
             theme={monacoThemeName}
-            readOnly={!isEditableProjectTab(activeTab)}
+            readOnly={!activeTabEditable}
             onChange={(value) => handleTabContentChange(activeTab.id, value)}
             onReferenceSelection={(selection, startLine, endLine) => handleEditorSelectionReference({
               id: activeTab.id,
@@ -5667,13 +5686,15 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         >
           Close
         </button>
-        <button
-          className="ui-menu-item"
-          disabled={(() => { const t = openTabs.find((tab) => tab.id === tabContextMenu.tabId)?.type; return t === 'todos' })()}
-          onClick={() => { void handleDetachTab(tabContextMenu.tabId) }}
-        >
-          Move to New Window
-        </button>
+        {!readOnly && (
+          <button
+            className="ui-menu-item"
+            disabled={openTabs.find((tab) => tab.id === tabContextMenu.tabId)?.type === 'todos'}
+            onClick={() => { void handleDetachTab(tabContextMenu.tabId) }}
+          >
+            Move to New Window
+          </button>
+        )}
         <button
           className="ui-menu-item"
           disabled={openTabs.length <= 1}
@@ -5734,6 +5755,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 Open
               </button>
             )}
+            {!readOnly && <>
             <div className="my-1 h-px bg-border" />
             <button
               className="ui-menu-item"
@@ -5785,6 +5807,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               <Trash2 className="h-3 w-3" />
               Delete
             </button>
+            </>}
             <div className="my-1 h-px bg-border" />
             <button
               className="ui-menu-item"
@@ -5856,6 +5879,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               Open
             </button>
           )}
+          {!readOnly && <>
           <div className="my-1 h-px bg-border" />
           <button
             className="ui-menu-item"
@@ -5907,6 +5931,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             <Trash2 className="h-3 w-3" />
             Delete
           </button>
+          </>}
           <div className="my-1 h-px bg-border" />
           <button
             className="ui-menu-item"

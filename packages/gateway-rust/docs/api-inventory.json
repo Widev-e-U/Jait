@@ -14,7 +14,7 @@
     "clientPathCandidates": 301,
     "clientOnlyRoutes": 14,
     "rustOnlyRoutes": 65,
-    "clientRequestCalls": 468,
+    "clientRequestCalls": 463,
     "clientNonLiteralRequestCalls": 139,
     "clientReviewedRequestSites": 105,
     "backgroundServices": 41,
@@ -14932,7 +14932,7 @@
     {
       "path": "/api/project/open",
       "files": [
-        "apps/web/src/App.tsx"
+        "apps/web/src/lib/project-open.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16665,9 +16665,10 @@
       "reason": "url is ${API_URL}/api/project/backup, built in the same function"
     },
     {
-      "key": "apps/web/src/components/project/project-panel.tsx|remoteReadFile.read",
+      "key": "apps/web/src/components/project/project-panel.tsx|remoteReadFile",
       "count": 1,
-      "reason": "url is ${API_URL}/api/project/read, built in the same function"
+      "expression": "url",
+      "reason": "GET /api/project/read uses the encoded file path, optional image format and selected surface ID without an unscoped retry"
     },
     {
       "key": "apps/web/src/components/project/project-panel.tsx|remoteStatFile",

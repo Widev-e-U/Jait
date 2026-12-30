@@ -8,7 +8,7 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
-mod terminal_node;
+pub(crate) mod terminal_node;
 
 use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_instructions::{self, Instructions};

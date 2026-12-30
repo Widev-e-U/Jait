@@ -1,3 +1,5 @@
+import type { ProjectOpenData } from '@jait/shared'
+import { canReuseProjectSurface, type ActiveProjectState } from '@/lib/active-project'
 import type { ConfirmDialogOptions } from '@/components/ui/confirm-dialog'
 import { useCallback, type RefObject } from 'react'
 import { toast } from 'sonner'
@@ -15,11 +17,11 @@ const API_URL = getApiUrl()
 
 interface UseProjectFileActionsOptions {
   acceptFile: (filePath: string) => void
-  activeProject: any
-  activeProjectRecord: { rootPath?: string | null } | null | undefined
+  activeProject: ActiveProjectState
+  activeProjectRecord: { rootPath?: string | null; nodeId?: string | null } | null | undefined
   activeSessionId: string | null
   confirm: (options: ConfirmDialogOptions) => Promise<boolean>
-  openRemoteProjectOnGateway: (dirPath: string, nodeId?: string, sessionIdOverride?: string | null, openPanel?: boolean, strictNode?: boolean) => Promise<void>
+  openRemoteProjectOnGateway: (dirPath: string, nodeId?: string, sessionIdOverride?: string | null, openPanel?: boolean, strictNode?: boolean) => Promise<ProjectOpenData>
   projectFiles: ProjectFile[]
   projectRef: RefObject<ProjectPanelHandle | null>
   setActiveProjectFileId: (fileId: string | null | ((prev: string | null) => string | null)) => void
@@ -72,6 +74,28 @@ export function useProjectFileActions({
     return null
   }, [activeProject?.projectRoot, activeProjectRecord?.rootPath])
 
+  const projectNodeId = activeProject?.nodeId || activeProjectRecord?.nodeId || 'gateway'
+  // React may not have applied the newly opened project yet. Use the actual
+  // response for this click so a device path never goes to the default root.
+  const surfaceForFile = useCallback(async (root: string): Promise<ProjectOpenData> => {
+    if (canReuseProjectSurface(activeProject, root, projectNodeId, activeSessionId)) return activeProject
+    return openRemoteProjectOnGateway(root, projectNodeId, activeSessionId)
+  }, [activeProject, activeSessionId, openRemoteProjectOnGateway, projectNodeId])
+
+  const openPairedFile = useCallback(async (path: string, surfaceId: string) => {
+    showProjectRef.current = true
+    setShowProject(true)
+    showProjectEditorPanel()
+    if (!projectRef.current) await loadProjectPanel()
+    // The tree may still be mounting. Never pass a paired path to a different
+    // panel or fall back to a file with the same name in another chat.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (await projectRef.current?.openFileByPath(path, surfaceId)) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 150))
+    }
+    toast('Could not open this file on the paired device. Try opening it from Files.')
+  }, [projectRef, setShowProject, showProjectEditorPanel, showProjectRef])
+
   const handleChangedFileClick = useCallback(async (filePath: string) => {
     try {
       const targetProjectRoot = resolveKnownProjectRootForFile(filePath)
@@ -81,15 +105,11 @@ export function useProjectFileActions({
         return
       }
 
-      if (targetProjectRoot && (!activeProject || activeProject.projectRoot !== targetProjectRoot)) {
-        await openRemoteProjectOnGateway(targetProjectRoot, activeProject?.nodeId, activeSessionId)
-      }
-
+      const surface = await surfaceForFile(targetProjectRoot)
+      if (surface.readOnly) return await openPairedFile(filePath, surface.surfaceId)
       const headers: Record<string, string> = {}
       if (token) headers.Authorization = `Bearer ${token}`
-      const surfaceQuery = activeProject?.surfaceId && targetProjectRoot === activeProject.projectRoot
-        ? `&surfaceId=${encodeURIComponent(activeProject.surfaceId)}`
-        : ''
+      const surfaceQuery = `&surfaceId=${encodeURIComponent(surface.surfaceId)}`
       const name = filePath.split(/[/\\]/).pop() ?? filePath
       const language = projectLanguageForPath(name)
 
@@ -122,7 +142,7 @@ export function useProjectFileActions({
       const openGitDiffFallback = async (path: string, currentContent: string): Promise<boolean> => {
         if (!targetProjectRoot) return false
         try {
-          const diffs = await gitApi.fileDiffs(targetProjectRoot)
+          const diffs = await gitApi.fileDiffs(targetProjectRoot, undefined, undefined, surface.nodeId)
           const normalizedPath = path.replace(/\\/g, '/');
           const entry = diffs.find((diff) => diff.path === normalizedPath)
             ?? diffs.find((diff) => normalizedPath.endsWith(`/${diff.path}`))
@@ -156,16 +176,16 @@ export function useProjectFileActions({
     } catch {
       // silently ignore
     }
-  }, [activeSessionId, activeProject, openRemoteProjectOnGateway, resolveKnownProjectRootForFile, token, showProject, showProjectEditorPanel, projectRef, setShowProject, showProjectRef])
+  }, [openPairedFile, surfaceForFile, resolveKnownProjectRootForFile, token, showProject, showProjectEditorPanel, projectRef, setShowProject, showProjectRef])
 
   /**
    * The project file whose path ends with `relative`, via the gateway's file
    * search (the panel's own tree only knows directories that were expanded).
    */
-  const findProjectFileBySuffix = useCallback(async (relative: string, projectRoot: string): Promise<string | null> => {
+  const findProjectFileBySuffix = useCallback(async (relative: string, projectRoot: string, surfaceId: string): Promise<string | null> => {
     const baseName = relative.split('/').pop() ?? relative
     const query = new URLSearchParams({ query: baseName, mode: 'files', limit: '50' })
-    if (activeProject?.surfaceId && projectRoot === activeProject.projectRoot) query.set('surfaceId', activeProject.surfaceId)
+    query.set('surfaceId', surfaceId)
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
     try {
@@ -181,7 +201,7 @@ export function useProjectFileActions({
     } catch {
       return null
     }
-  }, [activeProject?.projectRoot, activeProject?.surfaceId, token])
+  }, [token])
 
   const handleOpenMessagePath = useCallback(async (rawPath: string, line?: number) => {
     try {
@@ -192,7 +212,7 @@ export function useProjectFileActions({
       }
       const filePath = resolveProjectPath(rawPath, projectRoot)
       let targetProjectRoot = resolveKnownProjectRootForFile(filePath)
-      let openedOutsideDirectory = false
+      let outsideSurface: ProjectOpenData | undefined
 
       if (!targetProjectRoot) {
         const existing = projectFiles.find((file) => file.path === filePath)
@@ -217,28 +237,27 @@ export function useProjectFileActions({
           toast('Cannot open this file path.')
           return
         }
-        const node = activeProject?.nodeId || 'gateway'
+        if (activeProject?.readOnly) {
+          toast('Open this folder on the paired device to browse it.')
+          return
+        }
+        const node = projectNodeId
         if (!await confirm({
           title: `Open ${filePath} on ${node}?`,
           description: `This opens its directory as the project and grants access to ${directory}.`,
           confirmLabel: 'Open directory',
         })) return
-        await openRemoteProjectOnGateway(directory, node, activeSessionId, true, true)
+        outsideSurface = await openRemoteProjectOnGateway(directory, node, activeSessionId, true, true)
         targetProjectRoot = directory
-        openedOutsideDirectory = true
       }
 
-      if (!openedOutsideDirectory && /\.html?$/i.test(filePath) && line == null) {
+      if (!outsideSurface && /\.html?$/i.test(filePath) && line == null) {
         await openHtmlPresentation(filePath, async () => {
-          if (!activeProject || activeProject.projectRoot !== targetProjectRoot) {
-            await openRemoteProjectOnGateway(targetProjectRoot, activeProject?.nodeId, activeSessionId)
-          }
+          const surface = await surfaceForFile(targetProjectRoot)
           const headers: Record<string, string> = {}
           if (token) headers.Authorization = `Bearer ${token}`
           const query = new URLSearchParams({ path: filePath })
-          if (activeProject?.surfaceId && targetProjectRoot === activeProject.projectRoot) {
-            query.set('surfaceId', activeProject.surfaceId)
-          }
+          query.set('surfaceId', surface.surfaceId)
           const response = await fetch(`${API_URL}/api/project/read?${query}`, { headers })
           if (!response.ok) throw new Error(`Failed to open presentation: ${response.status}`)
           return (await response.json() as { content: string }).content
@@ -246,9 +265,8 @@ export function useProjectFileActions({
         return
       }
 
-      if (!openedOutsideDirectory && targetProjectRoot && (!activeProject || activeProject.projectRoot !== targetProjectRoot)) {
-        await openRemoteProjectOnGateway(targetProjectRoot, activeProject?.nodeId, activeSessionId)
-      }
+      const surface = outsideSurface ?? await surfaceForFile(targetProjectRoot)
+      if (surface.readOnly) return await openPairedFile(filePath, surface.surfaceId)
 
       // On mobile the project panel only exists while it is shown, and a freshly
       // opened project still has to load its file tree — so show it first and
@@ -273,7 +291,7 @@ export function useProjectFileActions({
         }
         if (panel && relative && checkSuffix && attempt >= 2) {
           checkSuffix = false
-          const hit = await findProjectFileBySuffix(relative, targetProjectRoot)
+          const hit = await findProjectFileBySuffix(relative, targetProjectRoot, surface.surfaceId)
           if (hit && await panel.openFileByPath(hit)) {
             showProjectEditorPanel()
             return
@@ -282,7 +300,7 @@ export function useProjectFileActions({
         await new Promise<void>((resolve) => setTimeout(resolve, 150))
       }
 
-      if (openedOutsideDirectory) throw new Error('The directory opened, but the document could not be loaded. Try opening it from the project panel.')
+      if (outsideSurface) throw new Error('The directory opened, but the document could not be loaded. Try opening it from the project panel.')
       const existing = projectFiles.find((file) => file.path === filePath)
       if (existing) {
         mergeProjectFiles([existing])
@@ -293,7 +311,7 @@ export function useProjectFileActions({
         const headers: Record<string, string> = {}
         if (token) headers.Authorization = `Bearer ${token}`
         const query = new URLSearchParams({ path: filePath })
-        if (activeProject?.surfaceId && targetProjectRoot === activeProject.projectRoot) query.set('surfaceId', activeProject.surfaceId)
+        query.set('surfaceId', surface.surfaceId)
         const readRes = await fetch(`${API_URL}/api/project/read?${query}`, { headers })
         if (!readRes.ok) throw new Error(`Failed to open file: ${readRes.status}`)
 
@@ -318,22 +336,27 @@ export function useProjectFileActions({
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to open linked file')
     }
-  }, [activeSessionId, activeProject, activeProjectRecord?.rootPath, confirm, findProjectFileBySuffix, mergeProjectFiles, openRemoteProjectOnGateway, resolveKnownProjectRootForFile, showProject, showProjectEditorPanel, token, projectFiles, projectRef, setActiveProjectFileId, setShowProject, showProjectRef])
+  }, [activeSessionId, activeProject, activeProjectRecord?.rootPath, confirm, findProjectFileBySuffix, mergeProjectFiles, openPairedFile, openRemoteProjectOnGateway, projectNodeId, resolveKnownProjectRootForFile, surfaceForFile, showProject, showProjectEditorPanel, token, projectFiles, projectRef, setActiveProjectFileId, setShowProject, showProjectRef])
 
   const handleApplyProjectDiff = useCallback(async (filePath: string, resultContent: string) => {
+    if (activeProject?.readOnly || (projectNodeId !== 'gateway' && !activeProject?.surfaceId)) {
+      toast('This device only supports browsing project files.')
+      return
+    }
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (token) headers.Authorization = `Bearer ${token}`
-      await fetch(`${API_URL}/api/project/apply-diff`, {
+      const response = await fetch(`${API_URL}/api/project/apply-diff`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ path: filePath, content: resultContent }),
+        body: JSON.stringify({ path: filePath, content: resultContent, surfaceId: activeProject?.surfaceId }),
       })
+      if (!response.ok) throw new Error()
+      acceptFile(filePath)
     } catch {
-      // ignore
+      toast('Could not apply the file changes.')
     }
-    acceptFile(filePath)
-  }, [token, acceptFile])
+  }, [token, acceptFile, activeProject, projectNodeId])
 
   const handleFileDrop = useCallback(async (dropped: FileList | File[]) => {
     const list = Array.from(dropped)

@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientPathCandidates": 301,
   "clientOnlyRoutes": 14,
   "rustOnlyRoutes": 65,
-  "clientRequestCalls": 468,
+  "clientRequestCalls": 463,
   "clientNonLiteralRequestCalls": 139,
   "clientReviewedRequestSites": 105,
   "backgroundServices": 41,
@@ -840,7 +840,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/project/download` — GET /api/project/download — apps/web/src/components/ui/file-download-link.tsx, apps/web/src/e2e-fixtures/message-links.tsx
 - `/api/project/list` — GET /api/project/list — apps/web/src/App.tsx, apps/web/src/components/project/project-panel.tsx
 - `/api/project/move` — POST /api/project/move — apps/web/src/components/project/project-panel.tsx
-- `/api/project/open` — POST /api/project/open — apps/web/src/App.tsx
+- `/api/project/open` — POST /api/project/open — apps/web/src/lib/project-open.ts
 - `/api/project/read` — GET /api/project/read — apps/web/src/components/project/project-panel.tsx, apps/web/src/hooks/useProjectFileActions.ts
 - `/api/project/rename` — POST /api/project/rename — apps/web/src/components/project/project-panel.tsx
 - `/api/project/reveal` — POST /api/project/reveal — apps/web/src/components/project/project-panel.tsx
@@ -1018,7 +1018,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/components/project/project-panel.tsx|(top level)` (1) — url is ${API_URL}/api/project/search, built in the same callback
 - `apps/web/src/components/project/project-panel.tsx|fetchRemoteDirEntries` (1) — url is ${API_URL}/api/project/list, built in the same function
 - `apps/web/src/components/project/project-panel.tsx|remoteReadBackup` (1) — url is ${API_URL}/api/project/backup, built in the same function
-- `apps/web/src/components/project/project-panel.tsx|remoteReadFile.read` (1) — url is ${API_URL}/api/project/read, built in the same function
+- `apps/web/src/components/project/project-panel.tsx|remoteReadFile` (1) — GET /api/project/read uses the encoded file path, optional image format and selected surface ID without an unscoped retry
 - `apps/web/src/components/project/project-panel.tsx|remoteStatFile` (1) — url is ${API_URL}/api/project/stat, built in the same function
 - `apps/web/src/components/prompts/input-prompts.tsx|subscribePendingRequests` (1) — shared stream reader for pending secret requests and pending user questions
 - `apps/web/src/components/settings/SkillProposalReview.tsx|ProjectProposals` (2) — loads the list and selected proposal under /api/projects/{}/skill-proposals

@@ -231,6 +231,7 @@ export interface UICommandPayload<T = Record<string, unknown>> {
 
 export interface ProjectOpenData {
   surfaceId: string;
+  readOnly?: boolean;
   projectRoot: string;
   nodeId?: string;
   panelOpen?: boolean;

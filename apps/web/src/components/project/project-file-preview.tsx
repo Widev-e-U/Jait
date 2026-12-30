@@ -283,10 +283,12 @@ export function ProjectPdfViewer({ src, path }: { src: string | Blob; path: stri
 export function ProjectMarkdownView({
   content,
   editor,
+  readOnly = false,
   onOpenPath,
 }: {
   content: string
   editor: ReactNode
+  readOnly?: boolean
   onOpenPath?: OnOpenPath
 }) {
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
@@ -294,7 +296,7 @@ export function ProjectMarkdownView({
     <div className="flex h-full min-h-0 flex-col" data-testid="project-markdown-view">
       <div className="flex shrink-0 items-center gap-1 border-b p-1.5">
         <Button variant={mode === 'preview' ? 'secondary' : 'ghost'} size="sm" onClick={() => setMode('preview')}>Preview</Button>
-        <Button variant={mode === 'edit' ? 'secondary' : 'ghost'} size="sm" onClick={() => setMode('edit')}>Edit</Button>
+        <Button variant={mode === 'edit' ? 'secondary' : 'ghost'} size="sm" onClick={() => setMode('edit')}>{readOnly ? 'Source' : 'Edit'}</Button>
       </div>
       <div className="min-h-0 flex-1">
         {mode === 'preview' ? (
