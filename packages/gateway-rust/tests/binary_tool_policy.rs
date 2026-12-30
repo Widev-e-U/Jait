@@ -3665,7 +3665,7 @@ async fn native_chat_continues_across_tool_round_checkpoints() {
             .iter()
             .filter(|message| message["role"] == "system" && message["content"] == reminder)
             .count();
-        assert_eq!(reminders, usize::from(round >= 4), "round {round}");
+        assert_eq!(reminders, usize::from(round == 4), "round {round}");
         assert!(!stream.contains(&reminder));
         let checkpoints: Vec<_> = messages
             .iter()

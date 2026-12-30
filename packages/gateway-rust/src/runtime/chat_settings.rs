@@ -1551,7 +1551,9 @@ impl ChatFactory for SettingsChatFactory {
                 && allowed_tools.is_none()
                 && tools.iter().any(|tool| tool.name == "tools.search")
             {
-                Some(super::chat_tools::initial_chat_tool_names()?)
+                Some(super::chat_tools::initial_chat_tool_names(
+                    instructions.goal.is_some(),
+                )?)
             } else {
                 None
             };

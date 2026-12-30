@@ -4,5 +4,5 @@
 - [x] 1.3 Run the Rust inventory audit and strict specification validation.
 
 ## 2. Check approval transport
-- [ ] 2.1 Separate the internal callback and test same-name socket sends.
-- [ ] 2.2 Verify inventory and matrix changes against the prior rows.
+- [x] 2.1 Separate the internal callback and test same-name socket sends.
+- [x] 2.2 Verify inventory and matrix changes against the prior rows.

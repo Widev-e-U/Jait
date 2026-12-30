@@ -1599,14 +1599,15 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     Ok(project_tool_definitions_cached()?.to_vec())
 }
 
-/// Start with the shared core taxonomy and the common local chat controls.
-pub(super) fn initial_chat_tool_names() -> Result<HashSet<String>, String> {
+/// Only callers with tool discovery use this menu. Prefer a targeted edit over
+/// advertising an optional navigation card on every programming request.
+pub(super) fn initial_chat_tool_names(has_goal: bool) -> Result<HashSet<String>, String> {
     static INITIAL: std::sync::LazyLock<Result<HashSet<String>, String>> =
         std::sync::LazyLock::new(|| {
             let core = project_tool_definitions()?
                 .into_iter()
                 .filter_map(|definition| {
-                    (definition["tier"] == "core")
+                    (definition["tier"] == "core" && definition["name"] != "jait.link")
                         .then(|| definition["name"].as_str().map(str::to_owned))
                         .flatten()
                 });
@@ -1615,6 +1616,7 @@ pub(super) fn initial_chat_tool_names() -> Result<HashSet<String>, String> {
                     [
                         "file.read",
                         "file.write",
+                        "file.patch",
                         "terminal.run",
                         "terminal.execution",
                         "tools.search",
@@ -1625,17 +1627,17 @@ pub(super) fn initial_chat_tool_names() -> Result<HashSet<String>, String> {
                         "todo",
                         "loop.goal",
                         "loop.status",
-                        "loop.progress",
-                        "loop.pause",
-                        "loop.resume",
-                        "loop.check",
                     ]
                     .into_iter()
                     .map(str::to_owned),
                 )
                 .collect())
         });
-    INITIAL.clone()
+    let mut names = INITIAL.clone()?;
+    if has_goal {
+        names.extend(crate::tools::loop_tools::MANAGEMENT.map(str::to_owned));
+    }
+    Ok(names)
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.

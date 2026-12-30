@@ -295,6 +295,12 @@ pub enum TurnRounds {
     Continuous { checkpoint_every: usize },
 }
 
+impl TurnRounds {
+    fn reminder_due(self, request: usize) -> bool {
+        matches!(self, Self::Continuous { .. }) && request > 1 && (request - 1).is_multiple_of(4)
+    }
+}
+
 /// Runs `agent`/`agent.spawn` delegation for one turn. Implemented by the
 /// chat runtime with the turn's provider, tool executor and swarm mailbox.
 pub trait SpawnHost: Send + Sync {
@@ -632,16 +638,37 @@ fn wire_tool_schema(tool: &TurnTool) -> Value {
 fn activate_discovered_tools(
     schemas: &mut Vec<Value>,
     available: &HashMap<String, &TurnTool>,
+    source: &str,
     result: &ToolResult,
 ) {
-    let Some(matches) = result
-        .data
-        .as_ref()
-        .and_then(|data| data["matches"].as_array())
-    else {
+    if !result.ok {
         return;
-    };
-    for name in matches.iter().filter_map(|item| item["name"].as_str()) {
+    }
+    match source {
+        // Loop tools are mounted separately from the project search registry.
+        // Discovering an existing goal or creating one should be sufficient.
+        "loop.goal" | "loop.status" => {
+            activate_tools(schemas, available, crate::tools::loop_tools::MANAGEMENT);
+        }
+        "tools.search" | "jait.catalog" => {
+            if let Some(matches) = result.data.as_ref().and_then(|d| d["matches"].as_array()) {
+                activate_tools(
+                    schemas,
+                    available,
+                    matches.iter().filter_map(|item| item["name"].as_str()),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn activate_tools<'a>(
+    schemas: &mut Vec<Value>,
+    available: &HashMap<String, &TurnTool>,
+    names: impl IntoIterator<Item = &'a str>,
+) {
+    for name in names {
         if schemas.len() == MAX_ADVERTISED_TOOLS {
             break;
         }
@@ -927,12 +954,11 @@ impl TurnCoordinator<'_> {
             };
             // The reference refreshes one model-only reminder every four
             // completed rounds. Keep it out of history and compaction.
-            let reminder =
-                if round > 4 && matches!(self.config.rounds, TurnRounds::Continuous { .. }) {
-                    self.provider.periodic_reminder()
-                } else {
-                    None
-                };
+            let reminder = if self.config.rounds.reminder_due(round) {
+                self.provider.periodic_reminder()
+            } else {
+                None
+            };
             let prepended = usize::from(live_view.is_some()) + usize::from(reminder.is_some());
             let prompt_positions = RequestPromptPositions {
                 current: current_prompt + prepended,
@@ -1624,12 +1650,9 @@ impl TurnCoordinator<'_> {
                 {
                     ledger.record(&name, input, &result, round);
                 }
-                if self.config.initial_tool_names.is_some()
-                    && result.ok
-                    && matches!(name.as_str(), "tools.search" | "jait.catalog")
-                {
+                if self.config.initial_tool_names.is_some() {
                     let before_len = schemas.len();
-                    activate_discovered_tools(&mut schemas, &tools, &result);
+                    activate_discovered_tools(&mut schemas, &tools, &name, &result);
                     if schemas.len() != before_len {
                         schemas_bytes =
                             json_encoded_len(&schemas).map_err(|_| TurnError::HistoryLimit)?;
@@ -3043,6 +3066,45 @@ mod tests {
                 {"role":"user", "content":"Read again"},
             ])
         );
+    }
+
+    #[test]
+    fn reminder_follows_four_completed_rounds_only_in_continuous_turns() {
+        let continuous = TurnRounds::Continuous {
+            checkpoint_every: 2,
+        };
+        assert_eq!(
+            (1..=20)
+                .filter(|&n| continuous.reminder_due(n))
+                .collect::<Vec<_>>(),
+            [5, 9, 13, 17]
+        );
+        assert!(!(1..=20).any(|n| TurnRounds::Bounded(20).reminder_due(n)));
+    }
+
+    #[test]
+    fn goal_activation_respects_the_mounted_menu_and_skips_failed_results() {
+        let mut settings = config();
+        let mut check = settings.tools[0].clone();
+        check.name = "loop.check".into();
+        settings.tools.push(check.clone());
+        check.name = "loop.resume".into();
+        check.compatibility_only = true;
+        settings.tools.push(check);
+        let available = settings.tools().unwrap();
+        let mut schemas = vec![];
+        let failure = ToolResult::message(false, "not allowed");
+        let success = ToolResult::message(true, "ok");
+        activate_discovered_tools(&mut schemas, &available, "loop.goal", &failure);
+        activate_discovered_tools(&mut schemas, &available, "file.read", &success);
+        assert!(schemas.is_empty());
+        for source in ["loop.status", "loop.goal"] {
+            activate_discovered_tools(&mut schemas, &available, source, &success);
+            assert_eq!(
+                wire_tool_names(&schemas).collect::<Vec<_>>(),
+                ["loop_check"]
+            );
+        }
     }
 
     #[test]

@@ -4,11 +4,13 @@ use crate::services::chat_loops::{ChatLoop, ChatLoopService};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::LazyLock;
+/// These controls operate on a goal. Creation and inspection remain available
+/// before a goal exists and can bring these schemas into the current request.
+pub(crate) const MANAGEMENT: [&str; 4] =
+    ["loop.check", "loop.progress", "loop.pause", "loop.resume"];
+
 pub(crate) fn is_loop_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "loop.goal" | "loop.progress" | "loop.status" | "loop.check" | "loop.pause" | "loop.resume"
-    )
+    matches!(name, "loop.goal" | "loop.status") || MANAGEMENT.contains(&name)
 }
 
 pub(crate) fn definitions() -> impl Iterator<Item = &'static Value> {

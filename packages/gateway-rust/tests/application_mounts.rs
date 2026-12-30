@@ -1440,6 +1440,20 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
             .iter()
             .any(|tool| tool["function"]["name"] == "loop_goal")
     );
+    let has = |request: &Value, name: &str| {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == name)
+    };
+    assert!(has(&calls[0], "loop_status"));
+    assert!(has(&calls[0], "file_patch"));
+    assert!(!has(&calls[0], "jait_link"));
+    for control in ["loop_check", "loop_progress", "loop_pause", "loop_resume"] {
+        assert!(!has(&calls[0], control), "premature {control}");
+        assert!(has(&calls[1], control), "missing {control} after creation");
+    }
     let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
     let saved: String = db
         .query_row(
