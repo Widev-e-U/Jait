@@ -58,6 +58,7 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
   };
 
   let pairings = 0;
+  const turns: string[] = [];
   let currentProject: { rootPath: string; nodeId: string };
   const server = createServer(async (request, response) => {
     const reply = (data: unknown, status = 200) =>
@@ -77,6 +78,14 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
     }
     if (request.url === "/api/terminal-chat/projects/project-1") return reply(currentProject);
     if (request.url === "/api/terminal-chat/skills") return reply([]);
+    if (request.url === "/api/terminal-chat/chat") {
+      turns.push(JSON.parse(Buffer.concat(chunks).toString("utf8")).content);
+      const content = "A paragraph of chat history.\n\n".repeat(80) + "End of sample conversation.";
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(
+        `data: ${JSON.stringify({ type: "token", content })}\n\ndata: {"type":"done"}\n\n`,
+      );
+      return;
+    }
     return reply({});
   });
   const ws = new WebSocketServer({ server, path: "/ws" });
@@ -162,7 +171,7 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
     expect(active()).toEqual([worker]);
     const onceOnly = open(temporary, "xterm-256color");
     await onceOnly.answer("Yes, trust for this session only", "\x1b[B\r");
-    await onceOnly.answer("Press ctrl+o", "");
+    await onceOnly.answer("background node", "");
     expect(await read(temporary)).toMatchObject({ result: { data: { content: "one visit" } } });
     // Even two active grants cannot be used to cross folders via a symlink.
     await symlink(temporary, join(project, "other-grant"), "dir");
@@ -215,6 +224,61 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
     await foreground.answer("node disconnects", "/quit\r");
     expect(await foreground.done()).not.toContain("How long should this node");
     await expect.poll(() => active().length).toBe(0);
+    // The full-screen picker must own these keys, use the same controller
+    // as direct commands, and never turn one-time access into saved trust.
+    const interactive = open(temporary, "xterm-256color");
+    await interactive.answer("Yes, trust for this session only", "\x1b[B\r");
+    await interactive.answer("session node", "Show some history\r");
+    await interactive.answer("End of sample conversation.", "/settings\r");
+    // A long transcript must not squeeze the controls below the viewport.
+    await interactive.answer("esc close", "\x1b[B");
+    await interactive.answer("one-time access", "\x03");
+    expect(await cli("node", "status")).toContain("Single chat session");
+    await writeFile(systemctl, '#!/bin/sh\nif [ "$2" = enable ]; then exit 1; fi\nexit 0\n');
+    interactive.write("/settings\r");
+    await interactive.answer("Run in the background", "\x1b[B\r");
+    await interactive.answer("The background node could not connect", "");
+    expect(await cli("node", "status")).toContain("Single chat session");
+    expect(await read(temporary)).toHaveProperty("result");
+    await writeFile(systemctl, "#!/bin/sh\nexit 1\n");
+    interactive.write("\r");
+    await interactive.answer("The node stays online", "");
+    await interactive.answer("background node", "\x04");
+    await interactive.done();
+    expect(await cli("node", "status")).toContain("Background node connected");
+    await expect.poll(() => read(temporary)).toHaveProperty("error");
+    expect(await read(project)).toHaveProperty("result");
+
+    // Remembering is a separate choice. Verify both transitions on the
+    // running worker, including the grant held by the still-open terminal.
+    const sharing = open(temporary, "xterm-256color");
+    await sharing.answer("Yes, trust for this session only", "\x1b[B\r");
+    await sharing.answer("background node", "/settings\r");
+    await sharing.answer("Folder access", "\x1b[B\r");
+    await sharing.answer("Remember this folder", "\x1b[B\r");
+    await sharing.answer("This folder is now remembered", "\x04");
+    await sharing.done();
+    await expect.poll(() => read(temporary)).toHaveProperty("result");
+    const revoke = open(temporary, "xterm-256color");
+    await revoke.answer("background node", "/settings\r");
+    await revoke.answer("Folder access", "\x1b[B\r");
+    await revoke.answer("Remember this folder", "\x1b[A\r");
+    await revoke.answer("Removed remembered trust", "");
+    expect(await read(temporary)).toHaveProperty("result");
+    revoke.write("\x04");
+    await revoke.done();
+    await expect.poll(() => read(temporary)).toHaveProperty("error");
+    expect(await read(project)).toHaveProperty("result");
+
+    const attached = open(project, "xterm-256color");
+    await attached.answer("background node", "/settings node\r");
+    await attached.answer("Run in the background", "\x1b[A\r");
+    await attached.answer("The node disconnects", "");
+    await attached.answer("session node", "\x04");
+    await attached.done();
+    await expect.poll(() => active().length).toBe(0);
+    expect(await cli("node", "status")).toContain("Single chat session");
+
     const change = open(project, "xterm-256color", ["settings"]);
     await change.answer("Run in the background", "\x1b[B\r");
     expect(await change.done()).toContain("Background node connected");
@@ -253,6 +317,7 @@ test.skipIf(process.platform !== "linux")("a trusted project survives a terminal
     await expect.poll(() => active().length).toBe(0);
     expect(await cli("node", "status")).toContain("Single chat session");
     expect(pairings).toBe(1);
+    expect(turns).toEqual(["Show some history"]);
   } finally {
     if (loginWorker?.exitCode === null) loginWorker.kill();
     for (const terminal of terminals) terminal.kill();

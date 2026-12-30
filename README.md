@@ -51,7 +51,9 @@ Choose **Node** to connect this computer to a gateway you already have. Approve 
 - **Single chat session** disconnects the node when you leave terminal chat. This is the default.
 - **Run in the background** keeps one connection open after you quit or close the terminal. Open the same project in web chat to continue working, or start a new chat there. The computer must be awake and online. The node reconnects after network interruptions.
 
-Run `jait settings` to change the choice, or use `/settings node background` and `/settings node session` inside terminal chat. Run `jait node status` to check the connection and automatic startup. Use `jait node stop` to turn off background access without removing the pairing. Signing out with `jait logout` also stops background access.
+Type `/settings` in terminal chat to change how long the node stays connected. Use ↑ and ↓ to highlight a choice, Enter to apply it, or Esc to close. The check mark shows the saved choice. **Folder access** lets you remember this folder or limit it to the current session. You can also choose a provider, model, reasoning effort and chat mode here.
+
+Use `/settings node background` or `/settings node session` for a direct switch. Outside chat, run `jait settings` to choose a mode or `jait node status` to check the connection and automatic startup. Use `jait node stop` to turn off background access without removing the pairing. Signing out with `jait logout` also stops background access.
 
 Only folders you choose to remember stay available to project chat after the terminal closes. A one-time grant ends with that terminal. Use `/trust` to change the current folder's saved trust. Web project chat uses **Jait** or **Auto** with supervised tools. File changes and commands still require your approval. Device permissions in **Settings → Nodes** remain separate.
 

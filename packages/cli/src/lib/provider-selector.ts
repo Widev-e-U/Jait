@@ -18,6 +18,7 @@ import {
   type ChatRuntimeMode,
   type ChatSessionSummary,
 } from "./chat-gateway.js";
+import { SelectorPanel } from "./selector-panel.js";
 import { DynamicBorder, keyHint, theme } from "./tui-theme.js";
 
 export interface ProviderSelectionResult {
@@ -81,7 +82,7 @@ const MAX_VISIBLE_ROWS = 10;
  *
  * Uses fuzzy search, keyboard navigation, and Esc to step back or close.
  */
-export class ProviderModelFlowComponent extends Container implements Focusable {
+export class ProviderModelFlowComponent extends SelectorPanel implements Focusable {
   capturesViewportInput = true;
   private _focused = false;
   private step: FlowStep;
@@ -89,7 +90,6 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
   private readonly subtitleText = new Text("", 1, 0);
   private readonly searchContainer = new Container();
   private readonly searchInput: Input;
-  private readonly listContainer = new Container();
   private readonly footerHintText = new Text("", 1, 0);
 
   private providers: ProviderListItem[] = [];
@@ -123,7 +123,7 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
     super();
     this.step = options.initialStep;
     this.searchInput = new Input({
-      prompt: `${theme.cyan("›")} `,
+      prompt: `${theme.accent("›")} `,
       placeholder: "Type to filter…",
       placeholderStyle: theme.dim,
     });
@@ -131,7 +131,7 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
       this.searchInput.setValue(options.initialQuery);
     }
 
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
     this.addChild(this.breadcrumbText);
     this.addChild(this.subtitleText);
@@ -141,9 +141,18 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
     this.addChild(new Spacer(1));
     this.addChild(this.footerHintText);
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
 
     void this.initialize();
+  }
+
+  override render(width: number): readonly string[] {
+    return this.renderPanel(width, this.options.tui, {
+      title: this.step === "provider" ? "1. Provider" : this.step === "model" ? "2. Model" : "3. Reasoning mode",
+      action: this.step === "provider" ? "next" : "select",
+      escape: this.step === "provider" ? "cancel" : "back",
+      search: this.step === "effort" ? undefined : this.searchInput,
+    });
   }
 
   close(): void {
@@ -494,16 +503,16 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
       const isCurrent = item.kind === "default"
         ? !this.options.currentProvider
         : this.options.currentProvider === item.id;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const badge = item.badge ? ` ${theme.dim(`[${item.badge}]`)}` : "";
       const check = isCurrent ? theme.success(" ✓") : "";
       if (!item.available) {
         const reason = item.unavailableReason ? ` — ${item.unavailableReason}` : " — unavailable";
-        this.listContainer.addChild(new Text(`${prefix}${theme.dim(`${item.name}${reason}`)}${badge}`, 1, 0));
+        this.addChoice(`${prefix}${theme.dim(`${item.name}${reason}`)}${badge}`, selected);
       } else {
         const label = selected ? theme.bold(theme.accent(item.name)) : theme.text(item.name);
         const idTag = item.kind === "provider" && item.id !== item.name ? ` ${theme.dim(`(${item.id})`)}` : "";
-        this.listContainer.addChild(new Text(`${prefix}${label}${idTag}${badge}${check}`, 1, 0));
+        this.addChoice(`${prefix}${label}${idTag}${badge}${check}`, selected);
       }
     }
     if (start > 0 || end < items.length) {
@@ -535,13 +544,13 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
       const isCurrent = item.kind === "default"
         ? this.options.currentProvider === this.selectedProvider?.id && !this.options.currentModel
         : this.options.currentProvider === this.selectedProvider?.id && this.options.currentModel === item.id;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const label = selected ? theme.bold(theme.accent(item.name)) : theme.text(item.name);
       const groupBadge = item.group ? ` ${theme.dim(`[${item.group}]`)}` : "";
       const defaultTag = item.isDefault ? ` ${theme.muted("(default)")}` : "";
-      const effortTag = item.supportsEffort ? ` ${theme.blue("· mode")}` : "";
+      const effortTag = item.supportsEffort ? ` ${theme.accent("· mode")}` : "";
       const check = isCurrent ? theme.success(" ✓") : "";
-      this.listContainer.addChild(new Text(`${prefix}${label}${groupBadge}${defaultTag}${effortTag}${check}`, 1, 0));
+      this.addChoice(`${prefix}${label}${groupBadge}${defaultTag}${effortTag}${check}`, selected);
     }
     if (start > 0 || end < items.length) {
       this.listContainer.addChild(new Text(theme.dim(`  (${this.selectedIndex + 1}/${items.length})`), 1, 0));
@@ -560,12 +569,12 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
       const isCurrent = item.kind === "default"
         ? !this.options.currentReasoningEffort
         : this.options.currentReasoningEffort === item.value;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const color = item.value ? theme.effortColor(item.value) : theme.accent;
       const label = selected ? theme.bold(color(item.label)) : theme.text(item.label);
       const desc = theme.muted(` — ${item.description}`);
       const check = isCurrent ? theme.success(" ✓") : "";
-      this.listContainer.addChild(new Text(`${prefix}${label}${desc}${check}`, 1, 0));
+      this.addChoice(`${prefix}${label}${desc}${check}`, selected);
     }
   }
 
@@ -737,10 +746,9 @@ const MODE_OPTIONS: ModeOption[] = [
   { section: "runtime", value: "full-access", label: "Full access", description: "Run without approval prompts when supported" },
 ];
 
-export class ModeSelectorComponent extends Container {
+export class ModeSelectorComponent extends SelectorPanel {
   capturesViewportInput = true;
   private selectedIndex = 0;
-  private readonly listContainer = new Container();
   private readonly options: ModeOption[];
 
   constructor(
@@ -749,7 +757,7 @@ export class ModeSelectorComponent extends Container {
     private currentRuntimeMode: ChatRuntimeMode,
     private readonly onSelect: (next: { mode: ChatMode; runtimeMode: ChatRuntimeMode }) => void,
     private readonly onCancel: () => void,
-    scopedNodeChat = false,
+    private readonly scopedNodeChat = false,
   ) {
     super();
     this.options = scopedNodeChat
@@ -758,7 +766,7 @@ export class ModeSelectorComponent extends Container {
     const initial = this.options.findIndex((item) => item.section === "chat" && item.value === currentMode);
     this.selectedIndex = initial >= 0 ? initial : 0;
 
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
     this.addChild(new Text(theme.bold(theme.accent(scopedNodeChat ? "Chat Mode" : "Chat & Runtime Mode")), 1, 0));
     this.addChild(new Text(theme.muted(scopedNodeChat ? "This paired node uses supervised tools." : "Select a chat mode or runtime permission level."), 1, 0));
@@ -767,8 +775,16 @@ export class ModeSelectorComponent extends Container {
     this.addChild(new Spacer(1));
     this.addChild(new Text(`${keyHint("↑↓", "navigate")}  ${keyHint("enter", "apply")}  ${keyHint("esc", "close")}`, 1, 0));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
     this.updateList();
+  }
+
+  override render(width: number): readonly string[] {
+    return this.renderPanel(width, this.tui, {
+      title: this.scopedNodeChat ? "Chat Mode · Supervised" : "Chat & Runtime Mode",
+      action: "apply",
+      escape: "close",
+    });
   }
 
   private updateList(): void {
@@ -789,10 +805,10 @@ export class ModeSelectorComponent extends Container {
       const active = option.section === "chat"
         ? option.value === this.currentMode
         : option.value === this.currentRuntimeMode;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const label = selected ? theme.bold(theme.accent(option.label)) : theme.text(option.label);
       const check = active ? theme.success(" ✓") : "";
-      this.listContainer.addChild(new Text(`${prefix}${label}${theme.muted(` — ${option.description}`)}${check}`, 1, 0));
+      this.addChoice(`${prefix}${label}${theme.muted(` — ${option.description}`)}${check}`, selected);
     }
     this.tui.requestRender();
   }
@@ -816,11 +832,10 @@ export class ModeSelectorComponent extends Container {
   }
 }
 
-export class SessionSelectorComponent extends Container implements Focusable {
+export class SessionSelectorComponent extends SelectorPanel implements Focusable {
   capturesViewportInput = true;
   private _focused = false;
   private readonly searchInput: Input;
-  private readonly listContainer = new Container();
   private sessions: ChatSessionSummary[] = [];
   private filtered: ChatSessionSummary[] = [];
   private selectedIndex = 0;
@@ -846,11 +861,11 @@ export class SessionSelectorComponent extends Container implements Focusable {
   ) {
     super();
     this.searchInput = new Input({
-      prompt: `${theme.cyan("›")} `,
+      prompt: `${theme.accent("›")} `,
       placeholder: "Filter sessions…",
       placeholderStyle: theme.dim,
     });
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
     this.addChild(new Text(theme.bold(theme.accent("Resume Session")), 1, 0));
     this.addChild(new Text(theme.muted("Pick an existing session in this workspace."), 1, 0));
@@ -861,7 +876,7 @@ export class SessionSelectorComponent extends Container implements Focusable {
     this.addChild(new Spacer(1));
     this.addChild(new Text(`${keyHint("↑↓", "navigate")}  ${keyHint("enter", "resume")}  ${keyHint("esc", "cancel")}`, 1, 0));
     this.addChild(new Spacer(1));
-    this.addChild(new DynamicBorder(theme.blue));
+    this.addChild(new DynamicBorder());
 
     this.updateList();
     void this.fetch();
@@ -869,6 +884,12 @@ export class SessionSelectorComponent extends Container implements Focusable {
 
   close(): void {
     this.closed = true;
+  }
+
+  override render(width: number): readonly string[] {
+    return this.renderPanel(width, this.tui, {
+      title: "Resume Session", action: "resume", escape: "cancel", search: this.searchInput,
+    });
   }
 
   private async fetch(): Promise<void> {
@@ -911,11 +932,11 @@ export class SessionSelectorComponent extends Container implements Focusable {
       const item = this.filtered[i]!;
       const selected = i === this.selectedIndex;
       const current = item.id === this.currentSessionId;
-      const prefix = selected ? theme.cyan("→ ") : "  ";
+      const prefix = selected ? theme.accent("→ ") : "  ";
       const title = selected ? theme.bold(theme.accent(item.name)) : theme.text(item.name);
       const id = theme.dim(` ${item.id.slice(0, 12)}`);
       const check = current ? theme.success(" ✓") : "";
-      this.listContainer.addChild(new Text(`${prefix}${title}${id}${check}`, 1, 0));
+      this.addChoice(`${prefix}${title}${id}${check}`, selected);
     }
     this.tui.requestRender();
   }
