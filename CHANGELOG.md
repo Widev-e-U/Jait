@@ -4,6 +4,28 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.23](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.23) — 2026-12-31
+
+- fix(gateway): close Chromium cleanly and retry test fixture cleanup — db7369010
+- fix(gateway): repair native release failures in routing, Messenger, CLI and browser handling — bfdc17929
+- ci: verify releases with Rust and make historical gateway comparisons manual — f3680f7e7
+- test(gateway): track the paired terminal selection subscription — e6565bc8c
+- feat(wear): refresh Agents, add voice calls and fix recording startup — 848019ba9
+- Fix paired web sends and sync chat settings with the terminal — 61762fa06
+- fix(deploy): rebuild terminal chat and paired node clients from frozen sources — 95a391218
+- Apply skill invocation rules and load optional guidance for the current request — e732f69fa
+- Keep programming instructions and model selection consistent in the native gateway — 1f6e6b3aa
+- Keep inactive goal controls out of the default programming tool menu — 362dc9671
+- Track embedded camera definitions and worker in Rust binary verification — 7dac9b0f7
+- Integrate pending gateway, desktop, web client and deployment work — fbddcd4a0
+- fix: open trusted terminal project files in web chat — f97ce80df
+- feat(cli): configure paired nodes in the Jait terminal settings — 2f17b0367
+- Cover migration 103 recovery and refresh persona-tools parity fingerprint — 3b924eb25
+- Register local camera tools and enforce per-call approval in Rust gateway — b65a18071
+- Document local camera setup, stopping and accuracy checks — 74b026c77
+- Require individual approval for gateway camera access and downloads — c973b1ee2
+- Add offline camera analysis with verified Ultralytics setup — 9ca8d83ac
+
 ## [v0.2.22](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.22) — 2026-12-30
 
 - Keep trusted terminal nodes online for web project chat — 2809111a5
