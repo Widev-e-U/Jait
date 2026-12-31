@@ -8,7 +8,8 @@ pub(super) fn decrypt_attachment(ciphertext: &mut [u8], file: &Value) -> Option<
 #[cfg(test)]
 mod tests {
     use super::super::{
-        NativeMessengerService, PersistedSession, SyncReadiness, decrypt_room_events,
+        NativeMatrixCryptoStore, NativeMessengerService, PersistedSession, SyncReadiness,
+        decrypt_room_events,
     };
     use super::*;
     use axum::{
@@ -200,46 +201,24 @@ mod tests {
 
     #[tokio::test]
     async fn encrypted_attachment_shares_room_key_before_send_and_only_once() {
-        use crate::services::messenger_matrix_runtime::{
-            NativeMatrixCryptoStore, olm_decrypt_message,
-        };
-        fn x25519_pub(seed: &[u8; 32]) -> String {
-            use aws_lc_rs::agreement;
-            let private =
-                agreement::PrivateKey::from_private_key(&agreement::X25519, seed).unwrap();
-            base64::engine::general_purpose::STANDARD_NO_PAD
-                .encode(private.compute_public_key().unwrap().as_ref())
-        }
-        let bob_identity_seed = [5u8; 32];
-        let bob_otk_seed = [7u8; 32];
-        let bob_curve_pub = x25519_pub(&bob_identity_seed);
-        let bob_otk_pub = x25519_pub(&bob_otk_seed);
+        let bob_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut bob_store = NativeMatrixCryptoStore::open(&bob_dir, Some("BOBDEV")).unwrap();
+        let upload = bob_store
+            .device_keys_upload_body("@bob:example.org")
+            .unwrap();
+        let bob_device = upload["device_keys"].clone();
+        let bob_otk = upload["one_time_keys"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone();
         let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         let shares = Arc::new(Mutex::new(None));
         let sends = Arc::new(Mutex::new(None));
         let (ord1, ord2) = (order.clone(), order.clone());
         let (share_slot, send_slot) = (shares.clone(), sends.clone());
-        use ed25519_dalek::{Signer, SigningKey};
-        let signer = SigningKey::from_bytes(&[9; 32]);
-        let encode = base64::engine::general_purpose::STANDARD_NO_PAD;
-        let sign = |mut body: Value| {
-            body.sort_all_objects();
-            encode.encode(signer.sign(body.to_string().as_bytes()).to_bytes())
-        };
-        let mut bob_device = json!({
-            "user_id": "@bob:example.org",
-            "device_id": "BOBDEV",
-            "keys": {
-                "curve25519:BOBDEV": bob_curve_pub,
-                "ed25519:BOBDEV": encode.encode(signer.verifying_key().to_bytes())
-            }
-        });
-        let device_signature = sign(bob_device.clone());
-        bob_device["signatures"] =
-            json!({"@bob:example.org": {"ed25519:BOBDEV": device_signature}});
-        let mut bob_otk = json!({"key": bob_otk_pub});
-        let otk_signature = sign(bob_otk.clone());
-        bob_otk["signatures"] = json!({"@bob:example.org": {"ed25519:BOBDEV": otk_signature}});
         let claim_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let router = Router::new()
             .route(
@@ -278,7 +257,7 @@ mod tests {
                     let mut bob_otk = bob_otk.clone();
                     if claim_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
                         // A substituted key with the original signature must not be used.
-                        bob_otk["key"] = json!(x25519_pub(&[8; 32]));
+                        bob_otk["key"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
                     }
                     async move {
                         assert_eq!(
@@ -292,7 +271,7 @@ mod tests {
                 }),
             )
             .route(
-                "/_matrix/client/v3/sendToDevice/m.room_key/{txn}",
+                "/_matrix/client/v3/sendToDevice/m.room.encrypted/{txn}",
                 routing::put(move |Json(body): Json<Value>| {
                     let (ord, slot) = (ord1.clone(), share_slot.clone());
                     async move {
@@ -358,38 +337,18 @@ mod tests {
         assert_eq!(second.unwrap(), "$shared-attachment");
         assert_eq!(order, ["share", "send", "send"]);
         let message = &shared_body["messages"]["@bob:example.org"]["BOBDEV"];
-        assert_eq!(message["type"], "m.room_key");
-        let content = &message["content"];
-        let plaintext = olm_decrypt_message(
-            &bob_otk_seed,
-            content["sender_key"].as_str().unwrap(),
-            content["ciphertext"].as_str().unwrap(),
-        )
-        .unwrap();
-        let room_key: Value = serde_json::from_slice(&plaintext).unwrap();
-        assert_eq!(room_key["room_id"], "!room:local");
-        assert_eq!(room_key["algorithm"], "m.megolm.v1.aes-sha2");
-        assert!(
-            room_key["session_key"]
-                .as_str()
-                .is_some_and(|k| !k.is_empty())
+        assert_eq!(message["algorithm"], "m.olm.v1.curve25519-aes-sha2");
+        let event = json!({"type":"m.room.encrypted","sender":"@me:local","content":message});
+        assert_eq!(
+            bob_store
+                .receive_matrix_room_key("@bob:example.org", &event)
+                .as_deref(),
+            Some("!room:local")
         );
-        assert!(
-            room_key["session_id"]
-                .as_str()
-                .is_some_and(|k| !k.is_empty())
-        );
-
-        // Bob can decrypt the room event with the shared session key alone.
-        let bob_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        let mut bob_store = NativeMatrixCryptoStore::open(&bob_dir, Some("BOBDEV")).unwrap();
-        bob_store
-            .import_inbound_session("!room:local", room_key["session_key"].as_str().unwrap())
-            .unwrap();
         let clear = decrypt_room_events(
             Some(&bob_store),
             "!room:local",
-            [json!({"type":"m.room.encrypted", "content": sent_body})],
+            [json!({"type":"m.room.encrypted","sender":"@me:local", "content": sent_body})],
         );
         std::fs::remove_dir_all(bob_dir).unwrap();
         assert_eq!(clear[0]["type"], "m.room.message");

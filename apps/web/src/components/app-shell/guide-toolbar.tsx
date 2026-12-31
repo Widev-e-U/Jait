@@ -1,4 +1,6 @@
-import { ArrowLeftRight, ChevronDown, Crosshair, MessageSquare, Minimize2, Pin, PinOff } from 'lucide-react'
+import { GuideGrip } from './guide-grip'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
+import { ArrowLeft, Crosshair, MessageSquare, Minimize2, Pin, PinOff } from 'lucide-react'
 import { JAIT_PAGES } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -12,7 +14,7 @@ interface GuideToolbarProps {
   mini: boolean
   hint: string
   onNavigate: (view: AppView) => void
-  onMove: () => void
+  onDragStart: () => void
   onPin: () => void
   onMinimize: () => void
   onPause: () => void
@@ -20,7 +22,7 @@ interface GuideToolbarProps {
 }
 
 export function GuideToolbar({
-  page, paired, paused, pinned, mini, hint, onNavigate, onMove, onPin, onMinimize, onPause, onClose,
+  page, paired, paused, pinned, mini, hint, onNavigate, onDragStart, onPin, onMinimize, onPause, onClose,
 }: GuideToolbarProps) {
   const floating = page !== 'chat'
   const SizeIcon = mini ? MessageSquare : Minimize2
@@ -28,30 +30,28 @@ export function GuideToolbar({
   return (
     <div className="guide-bar" data-floating={floating} role="group" aria-label="Jait guidance">
       <div className="guide-controls">
-        <strong className="shrink-0 text-xs">{paused ? 'Paused' : 'Jait'}</strong>
-        <label className="guide-picker">
-          <select
-            value={page}
-            aria-label="Page beside chat"
-            onChange={event => {
-              const view = APP_VIEWS.find(id => id === event.target.value)
-              if (view) onNavigate(view)
-            }}
-          >
+        <GuideGrip key={String(floating)} pinned={pinned} onStart={onDragStart} />
+        <Select value={page} onValueChange={value => {
+          const view = APP_VIEWS.find(id => id === value)
+          if (view) onNavigate(view)
+        }}>
+          <SelectTrigger aria-label="Page beside chat" className="guide-picker">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent collisionPadding={8} className="max-h-[min(24rem,var(--radix-select-content-available-height))]">
             {APP_VIEWS.map(id => (
-              <option key={id} value={id}>
+              <SelectItem key={id} value={id}>
                 {id === 'chat' ? (floating ? 'Return to chat' : 'Open beside chat') : JAIT_PAGES[id].title}
-              </option>
+              </SelectItem>
             ))}
-          </select>
-          <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 size-icon-sm" />
-        </label>
+          </SelectContent>
+        </Select>
         {floating && <>
-          {!mini && <TooltipHint content="Move chat to the other side">
-            <Button type="button" className="guide-move" variant="ghost" size="panel-icon" aria-label="Move" onClick={onMove}>
-              <ArrowLeftRight aria-hidden="true" />
+          <TooltipHint content="Return to chat">
+            <Button type="button" variant="ghost" size="panel-icon" aria-label="Return to chat" onClick={() => onNavigate('chat')}>
+              <ArrowLeft aria-hidden="true" />
             </Button>
-          </TooltipHint>}
+          </TooltipHint>
           {!mini && <TooltipHint content={pinned ? 'Unpin chat' : 'Pin chat here'}>
             <Button type="button" variant="ghost" size="panel-icon" aria-pressed={pinned} aria-label={pinned ? 'Unpin' : 'Pin'} onClick={onPin}>
               <PinIcon aria-hidden="true" />

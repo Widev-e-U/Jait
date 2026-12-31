@@ -1711,13 +1711,18 @@ struct PersistedRoomCrypto {
     room_id: Option<String>,
     /// Outbound session the room key was last shared with member devices for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "olm_v1_shared_session_id")]
     shared_session_id: Option<String>,
     /// Sorted `user_id/device_id` list the room key was last shared with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_devices: Vec<String>,
-    /// Session ids a room-key request was already sent for in this room.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    requested_sessions: Vec<String>,
+    /// Bind recovery replies to the original sender and Curve25519 device.
+    #[serde(
+        default,
+        rename = "matrix_requested_sessions",
+        skip_serializing_if = "HashMap::is_empty"
+    )]
+    requested_sessions: HashMap<String, (String, String)>,
 }
 
 /// Persistent native Matrix E2EE runtime state backed by `RustSdkCryptoStorageProvider`.
@@ -2074,8 +2079,58 @@ impl NativeMatrixCryptoStore {
         Ok(())
     }
 
-    // Reconstruct only the Olm receiving account from the existing device.
+    // Use the existing device identity in both directions.
     // The pinned vodozemac pickle layout is covered by the interoperability test.
+    /// Build Matrix to-device content after verifying both signatures on the claim.
+    pub fn matrix_key_delivery(
+        &mut self,
+        sender: &str,
+        recipient: &str,
+        device_id: &str,
+        device: &Value,
+        claim: &Value,
+        content: &Value,
+    ) -> Option<Value> {
+        use vodozemac::{
+            Curve25519PublicKey,
+            olm::{Account, SessionConfig},
+        };
+        let otk = verified_claimed_curve_key(claim, recipient, device_id, device)?;
+        let peer = device["keys"][format!("curve25519:{device_id}")].as_str()?;
+        let signing = device["keys"][format!("ed25519:{device_id}")].as_str()?;
+        let mut pickle = serde_json::to_value(Account::new().pickle()).ok()?;
+        pickle["diffie_hellman_key"] = json!(self.identity.curve25519_seed);
+        let account = Account::from_pickle(serde_json::from_value(pickle).ok()?);
+        let mut session = account
+            .create_outbound_session(
+                SessionConfig::version_1(),
+                Curve25519PublicKey::from_base64(peer).ok()?,
+                Curve25519PublicKey::from_base64(otk).ok()?,
+            )
+            .ok()?;
+        let envelope = json!({
+            "sender":sender, "sender_device":self.device_id()?,
+            "keys":{"ed25519":self.device_ed25519_key()},
+            "recipient":recipient,"recipient_keys":{"ed25519":signing},
+            "type":"m.room_key","content":content
+        });
+        let message = session.encrypt(envelope.to_string()).ok()?;
+        let sessions = self
+            .identity
+            .olm_sessions
+            .entry(peer.to_owned())
+            .or_default();
+        sessions.insert(0, serde_json::to_value(session.pickle()).ok()?);
+        sessions.truncate(5);
+        Some(json!({"algorithm":"m.olm.v1.curve25519-aes-sha2",
+            "sender_key":account.curve25519_key().to_base64(),
+            "ciphertext":{(peer):message}}))
+    }
+
+    pub fn save_delivery_sessions(&mut self) -> Result<(), String> {
+        self.persist_identity()
+    }
+
     fn receive_olm(&mut self, peer: &str, payload: &Value) -> Option<Value> {
         use vodozemac::{
             Curve25519PublicKey,
@@ -2138,8 +2193,7 @@ impl NativeMatrixCryptoStore {
         let payload = c["ciphertext"].get(self.device_curve25519_key().ok()?)?;
         let envelope = self.receive_olm(peer, payload)?;
         let content = &envelope["content"];
-        if envelope["type"] != "m.room_key"
-            || envelope["sender"] != sender
+        if envelope["sender"] != sender
             || envelope["recipient"] != user
             || envelope["recipient_keys"]["ed25519"] != self.device_ed25519_key()
             || content["algorithm"] != MEGOLM_ALGORITHM
@@ -2153,8 +2207,31 @@ impl NativeMatrixCryptoStore {
             return None;
         }
         let key = content["session_key"].as_str()?;
-        let signed = vodozemac::megolm::SessionKey::from_base64(key).ok()?;
-        let mut inbound = MegolmInboundSession::from_session_key(&signed.to_base64()).ok()?;
+        let mut inbound = match envelope["type"].as_str()? {
+            "m.room_key" => {
+                let signed = vodozemac::megolm::SessionKey::from_base64(key).ok()?;
+                MegolmInboundSession::from_session_key(&signed.to_base64()).ok()?
+            }
+            "m.forwarded_room_key" => {
+                let expected = self
+                    .load_room(room)
+                    .requested_sessions
+                    .get(content["session_id"].as_str()?)?;
+                if expected.0 != sender
+                    || expected.1 != peer
+                    || content["sender_key"] != peer
+                    || content["sender_claimed_ed25519_key"] != signing
+                    || !content["forwarding_curve25519_key_chain"]
+                        .as_array()?
+                        .is_empty()
+                {
+                    return None;
+                }
+                let exported = vodozemac::megolm::ExportedSessionKey::from_base64(key).ok()?;
+                MegolmInboundSession::from_session_key(&exported.to_base64()).ok()?
+            }
+            _ => return None,
+        };
         if content["session_id"] != inbound.session_id() {
             return None;
         }
@@ -2216,18 +2293,22 @@ impl NativeMatrixCryptoStore {
         let requested = &self.load_room(room_id).requested_sessions;
         session_ids
             .iter()
-            .filter(|id| !requested.contains(id))
+            .filter(|id| !requested.contains_key(*id))
             .cloned()
             .collect()
     }
 
-    pub fn mark_key_requested(&mut self, room_id: &str, session_id: &str) -> Result<(), String> {
-        let room = self.load_room(room_id);
-        if !room.requested_sessions.iter().any(|id| id == session_id) {
-            room.requested_sessions.push(session_id.to_owned());
-            self.persist_room(room_id)?;
-        }
-        Ok(())
+    pub fn mark_key_requested(
+        &mut self,
+        room_id: &str,
+        session_id: &str,
+        sender: &str,
+        peer: &str,
+    ) -> Result<(), String> {
+        self.load_room(room_id)
+            .requested_sessions
+            .insert(session_id.to_owned(), (sender.to_owned(), peer.to_owned()));
+        self.persist_room(room_id)
     }
 
     fn sender_key_signatures(&self, sender_pub: &[u8; 32]) -> Value {
@@ -2589,6 +2670,51 @@ mod e2ee_tests {
     use super::*;
 
     #[test]
+    fn matrix_delivery_unlocks_first_message_after_legacy_share() {
+        use vodozemac::megolm::{InboundGroupSession, MegolmMessage, SessionConfig, SessionKey};
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut alice = NativeMatrixCryptoStore::open(dir.join("a"), Some("A")).unwrap();
+        let mut bob = NativeMatrixCryptoStore::open(dir.join("b"), Some("B")).unwrap();
+        let room = "!room:local";
+        let upload = bob.device_keys_upload_body("@bob:local").unwrap();
+        let device = &upload["device_keys"];
+        let (id, key) = upload["one_time_keys"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap();
+        let claim = json!({"one_time_keys":{"@bob:local":{"B":{(id):key}}}});
+        let content = alice.room_key_to_device_content(room).unwrap();
+        let legacy: PersistedRoomCrypto = serde_json::from_value(
+            json!({"shared_session_id":content["session_id"],"requested_sessions":["old"]}),
+        )
+        .unwrap();
+        assert!(legacy.shared_session_id.is_none() && legacy.requested_sessions.is_empty());
+        let delivery = alice
+            .matrix_key_delivery("@alice:local", "@bob:local", "B", device, &claim, &content)
+            .unwrap();
+        alice.save_delivery_sessions().unwrap();
+        let event = json!({"sender":"@alice:local","type":"m.room.encrypted","content":delivery});
+        assert_eq!(
+            bob.receive_matrix_room_key("@bob:local", &event).as_deref(),
+            Some(room)
+        );
+        let key = SessionKey::from_base64(content["session_key"].as_str().unwrap()).unwrap();
+        let mut receiver = InboundGroupSession::new(&key, SessionConfig::version_1());
+        for body in ["first", "second"] {
+            let sent = alice
+                .encrypt_room_event(room, "m.room.message", &json!({"body":body}), "A")
+                .unwrap();
+            let msg = MegolmMessage::from_base64(sent["ciphertext"].as_str().unwrap()).unwrap();
+            let clear: Value =
+                serde_json::from_slice(&receiver.decrypt(&msg).unwrap().plaintext).unwrap();
+            assert_eq!(clear["content"]["body"], body);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn standard_matrix_keys_survive_reopen_and_validate_recipients() {
         use vodozemac::{
             Curve25519PublicKey,
@@ -2653,6 +2779,38 @@ mod e2ee_tests {
         assert_eq!(
             machines.decrypt_event(room, &raw).unwrap()["content"]["body"],
             "hello"
+        );
+        let original = MegolmInboundSession::from_session_key(&key).unwrap();
+        let mut forwarded = || {
+            let envelope = json!({"sender":"@bob:local","recipient":"@me:local","recipient_keys":{"ed25519":ed},
+                "keys":{"ed25519":bob.ed25519_key().to_base64()},"type":"m.forwarded_room_key",
+                "content":{"room_id":room,"session_id":group.session_id(),"algorithm":MEGOLM_ALGORITHM,
+                "sender_key":peer,"sender_claimed_ed25519_key":bob.ed25519_key().to_base64(),
+                "forwarding_curve25519_key_chain":[],"session_key":original.export_session_key()}});
+            json!({"sender":"@bob:local","type":"m.room.encrypted","content":{"algorithm":"m.olm.v1.curve25519-aes-sha2",
+                "sender_key":peer,"ciphertext":{curve.clone():olm.encrypt(envelope.to_string()).unwrap()}}})
+        };
+        assert!(
+            store
+                .receive_matrix_room_key("@me:local", &forwarded())
+                .is_none()
+        );
+        store
+            .mark_key_requested(room, &group.session_id(), "@bob:local", "wrong")
+            .unwrap();
+        assert!(
+            store
+                .receive_matrix_room_key("@me:local", &forwarded())
+                .is_none()
+        );
+        store
+            .mark_key_requested(room, &group.session_id(), "@bob:local", &peer)
+            .unwrap();
+        assert_eq!(
+            store
+                .receive_matrix_room_key("@me:local", &forwarded())
+                .as_deref(),
+            Some(room)
         );
         raw["sender"] = json!("@other:local");
         assert!(machines.decrypt_event(room, &raw).is_err());
@@ -2838,7 +2996,9 @@ mod e2ee_tests {
             store.pending_key_requests("!room:local", &["s1".into(), "s2".into()]),
             vec!["s1".to_string(), "s2".to_string()]
         );
-        store.mark_key_requested("!room:local", "s1").unwrap();
+        store
+            .mark_key_requested("!room:local", "s1", "@bob:local", "peer")
+            .unwrap();
         assert_eq!(
             store.pending_key_requests("!room:local", &["s1".into(), "s2".into()]),
             vec!["s2".to_string()]

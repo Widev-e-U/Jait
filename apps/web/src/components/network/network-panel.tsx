@@ -93,7 +93,7 @@ interface TopologyMeshNode {
 type TopologyNode = TopologyGateway | TopologyDevice | TopologyHost | TopologyMeshNode | NetworkResource
 
 interface TopologyResponse {
-  gateway: TopologyGateway
+  gateway: TopologyGateway | null
   devices: TopologyDevice[]
   hosts: TopologyHost[]
   meshNodes: TopologyMeshNode[]
@@ -756,36 +756,38 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
   const graphData = useMemo(() => {
     if (!topology) return { nodes: [] as GraphNode[], links: [] as GraphLink[] }
 
+    const { gateway } = topology
     const nodes: GraphNode[] = []
     const links: GraphLink[] = []
 
     // Gateway (center)
-    nodes.push({ id: topology.gateway.id, data: topology.gateway })
+    if (gateway) nodes.push({ id: gateway.id, data: gateway })
 
     // Connected devices
     for (const d of topology.devices) {
       nodes.push({ id: d.id, data: d })
-      links.push({ source: d.id, target: 'gateway', type: 'connected' })
+      if (gateway) links.push({ source: d.id, target: gateway.id, type: 'connected' })
     }
 
     // Mesh nodes
     for (const m of topology.meshNodes) {
       nodes.push({ id: m.id, data: m })
-      links.push({ source: m.id, target: 'gateway', type: 'connected' })
+      if (gateway) links.push({ source: m.id, target: gateway.id, type: 'connected' })
     }
 
     // Scanned hosts (skip if the host IP matches the gateway IP)
     for (const h of topology.hosts) {
-      if (h.ip === topology.gateway.ip) continue
+      if (h.ip === gateway?.ip) continue
       nodes.push({ id: h.id, data: h })
-      links.push({ source: h.id, target: 'gateway', type: 'scanned' })
+      if (gateway) links.push({ source: h.id, target: gateway.id, type: 'scanned' })
     }
 
     for (const resource of groupNetworkResources(topology.resources ?? [], sandboxesExpanded)) {
       nodes.push({ id: resource.id, data: resource })
       links.push({ source: resource.id, target: resource.parentId, type: 'connected' })
     }
-    return { nodes: assignInitialPositions(nodes), links }
+    const nodeIds = new Set(nodes.map(node => node.id))
+    return { nodes: assignInitialPositions(nodes), links: links.filter(link => nodeIds.has(link.target)) }
   }, [topology, sandboxesExpanded])
 
   useEffect(() => {

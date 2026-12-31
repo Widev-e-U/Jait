@@ -75,34 +75,65 @@ try {
   await expect(page.getByText('Pause', { exact: true })).toBeVisible()
   await call('tui', 'inspect', undefined, true)
   await mkdir(shots, { recursive: true })
-  // Inspect the browser's real snapshots, including the first shrink at 1/10 speed.
+  // Pause the first live resize so we can sample the same message at two widths.
   await page.evaluate(() => {
     window.guideFrames = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args)
+      if (this.matches('.guide-panel') && !window.shrink) {
+        animation.pause()
+        window.shrink = animation
+      }
+      return animation
+    }
     const start = document.startViewTransition.bind(document)
     document.startViewTransition = update => {
       const transition = start(update)
       transition.ready.then(() => {
         const animations = document.getAnimations().filter(a => a.effect.pseudoElement?.includes('view-transition'))
-        const group = animations.find(a => a.effect.pseudoElement === '::view-transition-group(guide-chat)')
         window.guideFrames.push(animations.map(a => a.effect.pseudoElement))
-        if (group && window.guideFrames.length === 1) {
-          animations.forEach(a => { a.playbackRate = 0.1 })
-          window.shrink = group
-        }
       }, () => {})
       return transition
     }
   })
   const opening = call('web', 'navigate', 'calendar')
-  await page.waitForFunction(() => window.shrink?.currentTime >= 75, undefined, { timeout: 2500 })
-  const fits = await page.evaluate(() => ['old', 'new'].map(state =>
-    getComputedStyle(document.documentElement, `::view-transition-${state}(guide-chat)`).objectFit))
-  assert.deepEqual(fits, ['none', 'none'], 'Resizing the panel must not stretch either chat snapshot')
+  await page.waitForFunction(() => window.shrink)
+  const sample = time => page.evaluate(t => {
+    window.shrink.currentTime = t
+    const panel = document.querySelector('.guide-panel')
+    const message = panel.querySelector('section > p:last-of-type')
+    const style = getComputedStyle(message)
+    return {
+      width: panel.offsetWidth, height: message.offsetHeight, font: style.fontSize,
+      opacity: getComputedStyle(panel).opacity, transform: getComputedStyle(panel).transform,
+    }
+  }, time)
+  const early = await sample(45)
   await page.screenshot({ path: path.join(shots, 'mcp-guide-shrink.png') })
-  await page.waitForFunction(() => window.shrink.currentTime >= 245)
+  const reads = () => page.evaluate(() => performance.getEntriesByName('guide-history-read').length)
+  const initialReads = await reads()
+  for (const t of [75, 100, 125, 150, 175]) {
+    await sample(t)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  const late = await sample(220)
+  assert.ok(late.height > early.height)
+  assert.equal(early.font, late.font)
+  for (const frame of [early, late]) {
+    assert.equal(frame.opacity, '1')
+    assert.equal(frame.transform, 'none')
+  }
   await page.screenshot({ path: path.join(shots, 'mcp-guide-arrival.png') })
-  await page.evaluate(() => document.getAnimations().forEach(a => { a.playbackRate = 1 }))
+  const resizeReads = await reads()
+  await page.evaluate(() => window.shrink.play())
   await opening
+  const settled = await page.locator('.guide-panel').evaluate(el => el.offsetWidth)
+  assert.ok(early.width > late.width && late.width > settled)
+  assert.ok(initialReads > 0)
+  assert.equal(resizeReads, initialReads, 'recomputed offscreen history during resize')
+  await expect.poll(reads).toBeGreaterThan(resizeReads)
+  assert.equal(await page.locator('.guide-surface').evaluate(el => el.style.getPropertyValue('--guide-height')), '')
   const next = page.getByRole('button', { name: 'Next month' })
   await expect(next).toBeVisible()
   const before = await call('web', 'inspect')
@@ -116,7 +147,7 @@ try {
   }), true)
   await page.screenshot({ path: path.join(shots, 'mcp-guide-calendar.png') })
   assert.equal((await call('web', 'move', 'left')).side, 'left')
-  assert.ok(await page.evaluate(() => window.guideFrames.at(-1).every(name => !name.includes('guide-page'))))
+  assert.equal(await page.evaluate(() => window.guideFrames.length), 0)
   assert.equal((await call('web', 'move', 'minimize')).minimized, true)
   await expect(draft).toBeHidden()
   assert.equal((await call('web', 'move', 'restore')).minimized, false)
@@ -160,9 +191,12 @@ try {
   await moving
   await page.getByText('Resume', { exact: true }).click()
   await call('web', 'navigate', 'chat')
+  await page.evaluate(() => { window.shrink = null })
+  const transitions = await page.evaluate(() => window.guideFrames.length)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await call('web', 'navigate', 'calendar')
-  assert.ok(await page.evaluate(() => window.guideFrames.at(-1).every(name => name.endsWith('(root)'))))
+  assert.equal(await page.evaluate(() => window.guideFrames.length), transitions)
+  assert.equal(await page.evaluate(() => window.shrink), null)
   await page.getByText('Pause', { exact: true }).click()
   await call('web', 'activate', 'previous', true)
   await page.getByText('Resume', { exact: true }).click()

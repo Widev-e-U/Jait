@@ -1,0 +1,3 @@
+- [x] 1. Deliver signed room keys using Olm
+- [x] 2. Request missing keys for new and cached events
+- [x] 3. Verify with interoperability tests

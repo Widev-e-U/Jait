@@ -1,8 +1,8 @@
 # Jait gateway migration matrix
 
-**756 of 756 interfaces have mapped Rust tests.** 754 public mappings and 2 private exclusions. Exclusion tests verify that private events stay off the socket.
+**757 of 757 interfaces have mapped Rust tests.** 755 public mappings and 2 private exclusions. Exclusion tests verify that private events stay off the socket.
 
-**All-green goal · 122/1304 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 85/1305 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
 **334 of 545 live TypeScript files (61.28%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 545 files and marks 334 verified.
 
@@ -12,10 +12,10 @@ Test mappings and source reviews measure different things. Neither proves tests 
 
 | Surface | TS entries | Public mappings | Private exclusions | Reference only | Missing or incomplete | Mapped % |
 |---|---:|---:|---:|---:|---:|---:|
-| HTTP | 552 | 552 | 0 | 0 | 0 | 100.00 |
+| HTTP | 553 | 553 | 0 | 0 | 0 | 100.00 |
 | WebSocket | 163 | 161 | 2 | 0 | 0 | 100.00 |
 | Services | 41 | 41 | 0 | 0 | 0 | 100.00 |
-| **Total** | 756 | 754 | 2 | 0 | 0 | 100.00 |
+| **Total** | 757 | 755 | 2 | 0 | 0 | 100.00 |
 
 Each [inventory entry](../packages/gateway-rust/docs/api-inventory.md) has equal weight. WebSocket candidates are included. Rust-only scanner hits receive no credit.
 
@@ -5677,6 +5677,106 @@ review matched the tested files and passed the freshness check
 (18c147e4). The separate coverage audit passed its inventory checks
 (9c9d2639). The strict parity gate found 3,786 pending requirements
 (e3d1f5e5). Saving external tool connections remains disabled in Rust.
+
+### Cycle 593. Keep dismissed Floor Plan findings out of caches
+
+Rust sends `Cache-Control: private, no-store` on GET and HEAD for
+populated and empty dismissal lists, missing project queries and anonymous
+requests. The binary checked response status, authorized bodies and empty
+HEAD bodies. The isolated TypeScript handler omitted the header on all
+eight responses. Its source and fixture hashes matched the recorded run
+(03a98b02). Credit covers cache policy only.
+
+Strict OpenSpec validation (512bbc42), focused formatting (3ac7dd4b),
+native preflight (e248ac15), inventory (b517110f) and all 58 mapping tests
+(d4f14ca0) passed. The guarded batch passed all 32 cases with unchanged
+inputs (42bb69ae, matrix-batch-dd0wkbpb), including both private-event
+exclusions and denial of saving external tool connections after owner
+consent. The separate coverage audit passed (df64e1f6). Strict migration
+parity still has 3,786 pending requirements (6ee2d818).
+
+The regenerated matrix passed its freshness check (13c4f9c7) at 68 of
+1,305 green, with 755 public mappings and both private-event exclusions.
+The merge changed inputs for 55 earlier comparisons. Their records remain
+in the ledger and their green credit requires fresh review.
+
+The Floor Plan export comparison was renewed after exact comparison
+with the archived Rust inputs (eba3b293) and the passing export case
+(42bb69ae). The intervening route and regression changes affect only
+the dismissed-list endpoint. The original offline TypeScript export
+fixture and result hashes matched (1416bd51). The renewed export row
+preserves the comparison about current Health counts and private reasons.
+
+Two pinned TypeScript runs reproduced the saved-flow, concurrent refresh,
+copied-HTML timestamp and nested Next Pages differences (700415cc,
+d2f4cdb2). The nested-pages scanner inputs were checked against their
+historical hashes before replay. Six comparisons were renewed after
+matching the archived Rust inputs and every live input to the passing
+binary batch (42bb69ae). This restored four interface rows and two
+source rows.
+
+
+### Reverify the question HTTP ownership comparisons
+
+The offline TypeScript replay (d3b26d3e-3652-4b18-899e-fefb2f0f12c2) listed an unowned request in
+both public query forms and accepted cancellation and submission, emitting a
+resolution event in each case. The replay input and output checksums are in
+`.jait/artifacts/gateway-rust/question-http-replay.MSD3l2/`.
+
+The 32-case frozen Rust run (42bb69ae-f85b-40af-9e38-bff4d6dc6f69) passed the public owner-only
+question regression and both private-event exclusions. The reviewed Rust
+files match that run, and the sole drift in these four reviews was the
+answer normalizer's visibility. The public list, cancellation, submission
+and route-source reviews retain their ownership comparison. Native preflight
+and the separate coverage audit passed. Strict parity still reports 3,786
+pending requirements.
+
+### Reverify the question reconnect snapshot comparison
+
+The isolated TypeScript replay (8aab2e40-080c-4a49-970b-6052c70a97f0)
+returned both pending questions on reconnect and still allowed internal
+cancellation. It ran with networking disabled against the current
+inputs. The input and output checksums are in
+`.jait/artifacts/gateway-rust/question-reconnect-replay.cupyci/`.
+
+The frozen Rust binary test (42bb69ae-f85b-40af-9e38-bff4d6dc6f69)
+returned only the signed-in user's pending question and preserved the
+internal request for service cancellation. All four Rust inputs matched
+the tested source. The runtime application and WebSocket module were
+the two changed inputs. This renews the Question Service source
+comparison.
+
+### Reverify the project activity membership comparisons
+
+The offline TypeScript replay (58ed5ea7-9eaf-411d-ab5c-5588964cd497)
+sent two activity events to the owner with a stored membership and one
+to the current member. The outsider and revoked member received no
+activity. The input and result checksums are in
+`.jait/artifacts/gateway-rust/project-activity-replay.lR1iTR/`.
+
+The frozen Rust run (42bb69ae-f85b-40af-9e38-bff4d6dc6f69) delivered
+one event each to the owner and member, excluded the outsider, and
+stopped delivery after revocation. The runtime application and
+WebSocket files changed since the previous reviews. All four Rust
+inputs matched the passing binary run, and all three TypeScript inputs
+matched the offline replay. This restores the activity recipient
+comparison, the public WebSocket event row, and the Project Service
+source row.
+
+### Reverify the archived project HTTP listing
+
+The offline TypeScript HTTP replay (d4f5d04e-abbd-41fd-add8-bbad01126393)
+returned the archived project to the owner and current member, hid it
+from the outsider and returned 401 to the anonymous caller. The input
+and result checksums are in
+`.jait/artifacts/gateway-rust/archive-http-replay.wckWiF/`.
+
+The frozen Rust run (42bb69ae-f85b-40af-9e38-bff4d6dc6f69) preserved
+the owner's archived listing and omitted the archived project from the
+member's successful response. The Rust project route file was the
+only changed review input. All three Rust inputs matched the passing
+binary case and both TypeScript inputs matched the HTTP replay. This
+restores the public project list and project route source comparisons.
 
 The [all-green counter](../packages/gateway-rust/docs/matrix-green.json) tracks tested advantages. The [mapping counter](../packages/gateway-rust/docs/matrix-progress.json) tracks interface test mappings. Run from the repository root. Regenerate after reviewed changes and use `--check` to detect a stale page. Keep failed gates visible in the log. Follow the [replacement gates](gateway-rust-replacement-board.md#coverage-claim-gate) before claiming coverage.
 

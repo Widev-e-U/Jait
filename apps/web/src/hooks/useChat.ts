@@ -850,6 +850,7 @@ export function useChat(
   projectSurfaceId?: string | null,
   sessionLastActiveAt?: string | null,
   sharedReadOnly = false,
+  settingsEvent?: React.RefObject<((session: string, event: Record<string, unknown>) => void) | null>,
 ) {
   const sessionLastActiveAtRef = useRef(sessionLastActiveAt)
   sessionLastActiveAtRef.current = sessionLastActiveAt
@@ -1243,6 +1244,11 @@ export function useChat(
       if (!isReplay) {
         pushSSEDebugEvent(String(data.type ?? 'unknown'), JSON.stringify(data))
       }
+
+      if (!isReplay && !sharedReadOnly && sessionId && (
+        data.type === 'tool_result' || data.type === 'done' || data.type === 'error'
+        || (data.type === 'tool_start' && data.tool === 'settings.update')
+      )) settingsEvent?.current?.(sessionId, data)
 
       if (data.type === 'invited_reply') {
         const persona = parseChatPersona(data.persona)

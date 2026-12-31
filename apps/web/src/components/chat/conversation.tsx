@@ -750,12 +750,29 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
       const nextWidth = Math.round(width)
       if (nextWidth > 0) setContainerWidth(nextWidth)
     }
+    // Visible rows still measure themselves. Avoid rebuilding the entire
+    // history's estimates for each intermediate width of the floating chat.
+    const root = el.ownerDocument.documentElement
+    let pendingWidth = 0
+    const settled = new MutationObserver(() => {
+      if (root.dataset.guideMotion === 'move') return
+      settled.disconnect()
+      updateWidth(pendingWidth)
+    })
     updateWidth(el.clientWidth)
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) updateWidth(entry.contentRect.width)
+    const ro = new ResizeObserver(([entry]) => {
+      pendingWidth = entry.contentRect.width
+      if (root.dataset.guideMotion === 'move' && el.closest('.guide-panel, [data-guide-home]')) {
+        settled.observe(root, { attributes: true, attributeFilter: ['data-guide-motion'] })
+      } else {
+        updateWidth(pendingWidth)
+      }
     })
     ro.observe(el)
-    return () => ro.disconnect()
+    return () => {
+      settled.disconnect()
+      ro.disconnect()
+    }
   }, [loading])
 
   // Keep messageContents in a ref so estimateSize stays stable.

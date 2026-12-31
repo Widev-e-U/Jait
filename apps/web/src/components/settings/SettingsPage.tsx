@@ -2107,7 +2107,7 @@ const providerAccountsCard = (
           {showThemeSection && (
             <Card className="space-y-4 p-5">
               <div>
-                <h2 className="text-base font-medium">{highlight('Editor theme')}</h2>
+                <h2 id="account-theme" className="text-base font-medium">{highlight('Editor theme')}</h2>
                 <p className="text-sm text-muted-foreground">
                   Import a VS Code theme JSON file and apply its Monaco token colors plus a mapped shell palette.
                 </p>

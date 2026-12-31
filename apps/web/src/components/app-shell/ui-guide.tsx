@@ -5,6 +5,7 @@ import { APP_VIEWS, type AppView } from '@/lib/app-view'
 import { exposed, overlaps, useGuideMotion } from './guide-motion'
 import { guideControls, guideLinkDestination, type GuideTarget } from './guide-targets'
 import { GuideToolbar } from './guide-toolbar'
+import { preferenceChange, type SettingsEvent } from './settings-follow'
 import './ui-guide.css'
 
 const approval = () => document.querySelector('[aria-label="Tool approval"], [data-testid="background-secret-prompt"], [data-testid="browser-handoff-prompt"]')
@@ -17,7 +18,7 @@ function protectedView() {
 const narrow = () => matchMedia('(max-width: 640px)').matches
 const interrupted = 'Guidance interrupted. Inspect before continuing.'
 
-export function useUiGuide(session: string | null) {
+export function useUiGuide(session: string | null, refresh?: (signal: AbortSignal) => Promise<object | null>) {
   const [mode, setMode] = useState<'off' | 'manual' | 'paired'>('off')
   const [page, setPage] = useState<AppView>('chat')
   const [settingsTab, setSettingsTab] = useState<string>()
@@ -25,6 +26,9 @@ export function useUiGuide(session: string | null) {
   const [left, setLeft] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [mini, setMini] = useState(false)
+  const pending = useRef<{ id: string; change: NonNullable<ReturnType<typeof preferenceChange>>; dismissed: boolean } | null>(null)
+  const readback = useRef<AbortController | null>(null)
+  const [spotlight, setSpotlight] = useState('')
   const [hint, setHint] = useState('')
   const panel = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
@@ -32,13 +36,14 @@ export function useUiGuide(session: string | null) {
   const marked = useRef<GuideTarget | null>(null)
   const dirty = useRef(false)
   const revision = useRef(0)
-  const { motion, transition, cancel } = useGuideMotion(panel, surface)
+  const { motion, transition, cancel } = useGuideMotion(panel)
   const active = mode !== 'off'
   const paired = mode === 'paired'
   const floating = active && page !== 'chat'
   const controls = () => guideControls(page === 'chat' ? panel.current : surface.current, page)
 
   function clear(message = '') {
+    setSpotlight('')
     marked.current?.element.removeAttribute('data-pointed')
     marked.current = null
     setHint(message)
@@ -50,7 +55,13 @@ export function useUiGuide(session: string | null) {
     clear()
   }
 
+  function dismissFollow() {
+    if (pending.current) pending.current.dismissed = true
+    setSpotlight('')
+  }
+
   function pause() {
+    dismissFollow()
     interrupt()
     if (paired) setPaused(true)
   }
@@ -90,6 +101,7 @@ export function useUiGuide(session: string | null) {
   }
 
   function close() {
+    dismissFollow()
     if (paired || socket.current) return disconnect()
     if (!canLeave()) return
     interrupt()
@@ -123,6 +135,74 @@ export function useUiGuide(session: string | null) {
     revision.current++
     void transition(change, 'panel').then(() => latest.current.check()).catch(() => {})
   }
+
+  const followSettings: SettingsEvent = (source, event) => {
+    if (!session || source !== session || !refresh) return
+    if (event.type === 'tool_start') {
+      const change = preferenceChange(event.args)
+      if (!change || typeof event.call_id !== 'string' || pending.current?.id === event.call_id) return
+      pending.current = { id: event.call_id, change, dismissed: false }
+    }
+    const request = pending.current
+    if (!request) return
+    if (event.type === 'done' || event.type === 'error') {
+      pending.current = null
+      if (!request.dismissed && spotlight) setHint('Could not confirm the change')
+      return
+    }
+    if (request.id !== event.call_id) return
+    const { change } = request
+    const blocked = paired || socket.current || dirty.current || pinned || document.hidden
+      || (floating && !spotlight) || (protectedView() && !approval())
+    if (blocked) request.dismissed = true
+    const show = !request.dismissed && !approval()
+    const result = event.type === 'tool_result'
+    if (show && (!result || event.ok === true || spotlight)) {
+      if (!spotlight || settingsTab !== change.tab) {
+        interrupt()
+        void transition(() => {
+          setMode('manual')
+          open('settings', change.tab)
+          setMini(true)
+          setSpotlight(change.id)
+        }).catch(() => {})
+      }
+      setHint(!result ? 'Updating ' + change.label : event.ok === true
+        ? 'Checking ' + change.label : change.label + ' was not updated')
+    }
+    if (!result) return
+    pending.current = null
+    if (event.ok !== true) return
+    readback.current?.abort()
+    const controller = new AbortController()
+    readback.current = controller
+    const version = revision.current
+    void refresh(controller.signal).then(saved => {
+      if (!show || controller.signal.aborted || revision.current !== version) return
+      setHint(change.matches(saved) ? 'Saved · ' + change.label : 'Could not verify ' + change.label)
+    })
+  }
+
+  useLayoutEffect(() => {
+    const root = surface.current
+    if (!root || !spotlight) return
+    let target: HTMLElement | null = null
+    const reveal = () => {
+      const next = root.querySelector<HTMLElement>('#' + spotlight)
+      if (!next || next === target) return
+      target?.removeAttribute('data-pointed')
+      target = next
+      target.dataset.pointed = ''
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    }
+    const observer = new MutationObserver(reveal)
+    observer.observe(root, { subtree: true, childList: true })
+    reveal()
+    return () => {
+      observer.disconnect()
+      target?.removeAttribute('data-pointed')
+    }
+  }, [spotlight])
 
   function snapshot() {
     const blocked = protectedView() || document.hidden
@@ -276,7 +356,7 @@ export function useUiGuide(session: string | null) {
     function keyboard(event: KeyboardEvent) {
       if (!event.isTrusted || event.defaultPrevented || event.repeat) return
       if (event.key === 'Escape' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-          && !event.isComposing && (latest.current.active || socket.current) && !protectedView()) {
+          && !event.isComposing && (latest.current.active || socket.current) && !protectedView() && !document.querySelector('[role=listbox][data-state=open]')) {
         event.preventDefault()
         // The same Escape must not also clear a search or dismiss an unfinished editor.
         event.stopPropagation()
@@ -316,6 +396,8 @@ export function useUiGuide(session: string | null) {
     }
     window.addEventListener('keydown', keyboard, true)
     return () => {
+      pending.current = null
+      readback.current?.abort()
       window.removeEventListener('keydown', keyboard, true)
       latest.current.disconnect(true)
     }
@@ -329,7 +411,11 @@ export function useUiGuide(session: string | null) {
     const background = Array.from(chat.parentElement?.children ?? [])
       .filter((child): child is HTMLElement => child instanceof HTMLElement && child !== chat && child !== view && !child.inert)
     background.forEach(child => { child.inert = true })
-    const measure = () => view.style.setProperty('--guide-height', chat.offsetHeight + 'px')
+    // Only the mobile surface reserves space for the panel. Updating an
+    // inherited property on desktop invalidates the page on every frame.
+    const measure = () => {
+      if (narrow()) view.style.setProperty('--guide-height', chat.offsetHeight + 'px')
+    }
     measure()
     const size = new ResizeObserver(measure)
     size.observe(chat)
@@ -366,14 +452,14 @@ export function useUiGuide(session: string | null) {
   const toolbar = active && <GuideToolbar
     page={page} paired={paired} paused={paused} pinned={pinned} mini={mini} hint={hint}
     onNavigate={navigate}
-    onMove={() => adjust(() => setLeft(value => !value))}
+    onDragStart={pause}
     onPin={() => { revision.current++; cancel(); setPinned(!pinned) }}
     onMinimize={() => adjust(() => setMini(value => !value))}
     onPause={() => { if (paused) { clear(); setPaused(false) } else pause() }}
     onClose={close}
   />
   return {
-    active, page, floating, toolbar, navigate, canLeave, links,
+    active, page, floating, toolbar, navigate, canLeave, links, followSettings,
     focusChat: (focus: () => void) => {
       if (floating && mini) void transition(() => setMini(false), 'panel').then(focus).catch(() => {})
       else focus()

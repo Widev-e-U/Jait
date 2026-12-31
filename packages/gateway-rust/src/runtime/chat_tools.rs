@@ -2334,7 +2334,7 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {
             "messenger.connect" => (ConsentLevel::None, Risk::Low),
-            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            "messenger.open" | "messenger.recover" => (ConsentLevel::Always, Risk::Medium),
             "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
             _ => (ConsentLevel::Once, Risk::Low),
         };
@@ -2407,7 +2407,7 @@ fn permission_map(messenger_definitions: Vec<Value>) -> HashMap<String, ToolPerm
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {
             "messenger.connect" => (ConsentLevel::None, Risk::Low),
-            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            "messenger.open" | "messenger.recover" => (ConsentLevel::Always, Risk::Medium),
             "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
             _ => (ConsentLevel::Once, Risk::Low),
         };

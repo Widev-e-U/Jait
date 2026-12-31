@@ -838,6 +838,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.connect",
             "messenger.messages",
             "messenger.open",
+            "messenger.recover",
             "messenger.rooms",
             "messenger.search",
             "messenger.status",

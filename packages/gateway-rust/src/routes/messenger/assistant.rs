@@ -63,6 +63,74 @@ impl NativeMessengerService {
             session.generation == generation && session.assistant_access && !cancelled()
         };
         let action = command["action"].as_str().unwrap_or_default();
+        if action == "recover" {
+            use crate::services::messenger_history::{
+                BACKUP_ALGORITHM, BackupClient, BackupRequest, VERSION_PATH,
+            };
+            let ready =
+                |s: &PersistedSession| authorized(s) && s.sync_readiness == SyncReadiness::Ready;
+            let (client, device) = {
+                let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(s) = sessions.get(owner).filter(|s| ready(s)) else {
+                    return deny(DENIED);
+                };
+                (
+                    super::MatrixBackupHttpClient::new(
+                        &s.homeserver,
+                        &s.access_token,
+                        65536,
+                        std::time::Duration::from_secs(4),
+                    ),
+                    s.device_id.clone(),
+                )
+            };
+            let backup = match client {
+                Ok(client) => match client.get(BackupRequest::new(VERSION_PATH)).await {
+                    Ok(v) if v["version"].is_string() && v["algorithm"] == BACKUP_ALGORITHM => {
+                        json!({"status":"available","sessions":v["count"].as_u64()})
+                    }
+                    Ok(v) if v["algorithm"].is_string() && v["algorithm"] != BACKUP_ALGORITHM => {
+                        json!({"status":"unsupported"})
+                    }
+                    Err(e) if e.starts_with("M_NOT_FOUND:") => json!({"status":"absent"}),
+                    _ => json!({"status":"unknown"}),
+                },
+                Err(_) => json!({"status":"unknown"}),
+            };
+            if cancelled() {
+                return deny(DENIED);
+            }
+            let Ok(store) = self.open_crypto_store(owner, &device) else {
+                return deny("Matrix key storage unavailable.");
+            };
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = sessions.get_mut(owner).filter(|s| ready(s)) else {
+                return deny(DENIED);
+            };
+            let unreadable = |s: &PersistedSession| {
+                s.rooms
+                    .iter()
+                    .filter(|r| r.joined)
+                    .flat_map(|r| r.events.iter())
+                    .filter(|e| e.event_type.as_deref() == Some("m.room.encrypted"))
+                    .count()
+            };
+            let before = unreadable(s);
+            if super::retry_cached_messages(&mut s.rooms, &store) {
+                self.session_updated(s);
+            }
+            let remaining = unreadable(s);
+            s.retried_events.clear();
+            return MessengerToolResponse {
+                ok: true,
+                message: "Retried loaded Matrix history. Sync will retry missing ciphertext."
+                    .into(),
+                data: Some(
+                    json!({"backup":backup,"recovered":before.saturating_sub(remaining),
+                    "remaining":remaining,"keysRestored":s.keys_restored}),
+                ),
+            };
+        }
         if action == "open" {
             let Some(target_user) = command["userId"].as_str() else {
                 return deny("Invalid or cancelled Messenger command.");
@@ -482,6 +550,43 @@ mod tests {
             panic!("expected prompt")
         };
         assert!(request.batch_eligible.is_none());
+    }
+
+    #[tokio::test]
+    async fn messenger_recovery_respects_access_and_handles_offline_backup() {
+        use crate::services::messenger_bridge::parse_messenger_command;
+        let command = json!({"action":"recover"});
+        assert!(parse_messenger_command(&command).is_some());
+        assert!(
+            parse_messenger_command(&json!({"action":"recover","recoveryKey":"secret"})).is_none()
+        );
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let service = NativeMessengerService::new(dir.clone(), Default::default());
+        let mut s: PersistedSession = serde_json::from_value(json!({
+            "owner_id":"alice","homeserver":"http://127.0.0.1:0","user_id":"@alice:local",
+            "device_id":"ALICE","access_token":"secret","assistant_access":false,
+            "rooms":[{"id":"!room:local","name":"Private","joined":true,"events":[
+                {"id":"$old","body":"private","sender":"@bob:local","timestamp":1,"event_type":"m.room.encrypted"}
+            ]}]
+        })).unwrap();
+        s.sync_readiness = SyncReadiness::Ready;
+        service.sessions.lock().unwrap().insert("alice".into(), s);
+        assert!(!service.assistant_command("alice", &command, None).await.ok);
+        service
+            .sessions
+            .lock()
+            .unwrap()
+            .get_mut("alice")
+            .unwrap()
+            .assistant_access = true;
+        let response = service.assistant_command("alice", &command, None).await;
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(response.ok);
+        let data = response.data.unwrap();
+        assert_eq!(data["remaining"], 1);
+        assert_eq!(data["backup"]["status"], "unknown");
+        assert!(!data.to_string().contains("secret"));
+        assert!(!data.to_string().contains("private"));
     }
 
     #[tokio::test]

@@ -26,6 +26,7 @@ async function openChat(page: Page, baseURL: string, messengerConnected = false)
     { role: 'assistant', content: 'Let’s start in [Agents](/agents). I’ll point out where to add a teammate, then show you how to search your mail and move to next month.' },
   ].map((m, i) => ({ ...m, id: String(i + 1), createdAt: now }))
   const writes: string[] = []
+  let action = 'steer'
   const errors: string[] = []
   page.on('pageerror', err => errors.push(err.message))
   await page.addInitScript(({ token, legacy }) => {
@@ -37,7 +38,9 @@ async function openChat(page: Page, baseURL: string, messengerConnected = false)
     localStorage.setItem('jait.personaAgentDrafts', JSON.stringify([{ ...legacy, id: 'legacy' }]))
     const original = window.fetch
     window.fetch = (url, options) => String(url).includes('/sessions/tour/events')
-      ? Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(': open\n\n')) } }), {
+      ? Promise.resolve(new Response(new ReadableStream({ start(c) {
+          Object.assign(window, { emitGuideEvent: (data: unknown) => c.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(data) + '\n\n')) })
+          c.enqueue(new TextEncoder().encode(': open\n\n')) } }), {
           headers: { 'Content-Type': 'text/event-stream' },
         }))
       : original(url, options)
@@ -49,6 +52,7 @@ async function openChat(page: Page, baseURL: string, messengerConnected = false)
     if (!p.startsWith('/api/') && !p.includes('health')) return route.continue()
     if (!['GET', 'HEAD'].includes(req.method())) writes.push(p)
     const json = p.endsWith('/auth/refresh') ? { access_token: token }
+      : p.endsWith('/auth/settings') ? { theme: 'system', api_keys: {}, chat_streaming_action: action }
       : p.endsWith('/auth/me') ? { id: 'demo', username: 'Alex' }
       : p.includes('health') ? { status: 'ok', ok: true }
       : p.endsWith('/last-active') ? { project, session }
@@ -125,7 +129,7 @@ async function openChat(page: Page, baseURL: string, messengerConnected = false)
     await expect(page.locator('.guide-bar')).toBeVisible()
     expect(socket).toBeDefined()
   }
-  return { input, home, errors, writes, call, pair, connected: () => !!socket, disconnect: () => socket!.close() }
+  return { input, home, errors, writes, call, pair, saveQueue: () => { action = 'queue' }, connected: () => !!socket, disconnect: () => socket!.close() }
 }
 
 test.describe.configure({ timeout: 95_000 })
@@ -275,7 +279,7 @@ test.describe('phone with a connected mailbox and Messenger', () => {
     const { connected, errors } = await openChat(page, baseURL!, true)
     await page.getByRole('button', { name: 'Open menu' }).tap()
     await page.getByRole('button', { name: 'Keep chat open' }).tap()
-    await page.getByRole('combobox', { name: 'Page beside chat' }).selectOption('messenger')
+    await choosePage(page, 'Messenger')
     const field = page.locator('.guide-surface').getByRole('search')
     const input = field.getByRole('textbox')
     await expect(input).toBeVisible({ timeout: 12_000 })
@@ -362,13 +366,26 @@ for (const width of [1280, 390, 320]) {
     if (width >= 640 && !await keep.isVisible()) await page.getByRole('button', { name: 'More workspace tools' }).click()
     await keep.click()
     const picker = page.getByRole('combobox', { name: 'Page beside chat' })
+    const grip = page.getByRole('button', { name: 'Drag chat' })
+    const box = (await grip.boundingBox())!
+    await page.mouse.move(box.x + 12, box.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(width === 1280 ? 32 : box.x + 12, box.y + 92)
+    await page.mouse.up()
+    expect((await grip.boundingBox())!.y).toBeGreaterThan(box.y + 60)
+    if (width === 390) {
+      await picker.click()
+      await expect(page.getByRole('option', { name: 'Calendar' })).toBeVisible()
+      await page.screenshot({ path: path.join(shots, 'guide-picker-mobile.png') })
+      await page.keyboard.press('Escape')
+    }
     if (width === 1280) await page.getByRole('link', { name: 'Agents', exact: true }).click()
-    else await picker.selectOption('agents')
+    else await choosePage(page, 'Agents')
     await expect(page.locator('[data-guide="graph"]')).toBeVisible({ timeout: 12_000 })
     await expect(page.locator('.guide-panel')).toHaveAttribute('data-mini', String(width < 640))
     if (width === 1280) await page.keyboard.press('Alt+5')
-    else await picker.selectOption('calendar')
-    await expect(picker).toHaveValue('calendar')
+    else await choosePage(page, 'Calendar')
+    await expect(picker).toHaveText('Calendar')
     await expect(page.locator('[data-guide=next]')).toBeVisible()
     const panel = page.locator('.guide-panel')
     if (width < 640) await panel.getByRole('button', { name: 'Chat', exact: true }).click()
@@ -377,15 +394,15 @@ for (const width of [1280, 390, 320]) {
     await page.screenshot({ path: path.join(shots, 'guide-manual-' + width + '.png') })
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     if (width === 1280) {
-      await picker.selectOption('email')
+      await choosePage(page, 'Email')
       await page.locator('.guide-surface').getByRole('link', { name: 'Email settings' }).click()
-      await expect(picker).toHaveValue('settings')
+      await expect(picker).toHaveText('Settings')
       await expect(page.locator('.guide-surface [data-guide=email]')).toHaveAttribute('aria-selected', 'true')
       expect(page.url()).toBe(home)
       expect(await page.evaluate(() => localStorage.getItem('jait.settings.activeTab'))).toBe('browser')
       await page.keyboard.press('Alt+1')
-    } else await picker.selectOption('chat')
-    await expect(picker).toHaveValue('chat')
+    } else await panel.getByRole('button', { name: 'Return to chat' }).click()
+    await expect(picker).toHaveText('Open beside chat')
     await expect(page.locator('.guide-surface')).toHaveCount(0)
     await expect(input).toHaveAttribute('data-original-composer', 'yes')
     await expect(input).toHaveText(draft)
@@ -396,3 +413,41 @@ for (const width of [1280, 390, 320]) {
     expect(errors).toEqual([])
   })
 }
+
+async function choosePage(page: Page, name: string) {
+  await page.getByRole('combobox', { name: 'Page beside chat' }).click()
+  await page.getByRole('option', { name, exact: true }).click()
+}
+
+test('live settings follow verifies the saved preference and returns to the draft', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  const { input, errors, writes, saveQueue } = await openChat(page, baseURL!)
+  const emit = (event: object) => page.evaluate(data => {
+    (window as Window & typeof globalThis & { emitGuideEvent: (event: object) => void }).emitGuideEvent(data)
+  }, event)
+  const start = { type: 'tool_start', call_id: 'setting', tool: 'settings.update', args: { chatStreamingAction: 'queue' } }
+  await emit({ ...start, replay: true })
+  await emit({ ...start, args: { credential: 'private' }, call_id: 'skip' })
+  await expect(page.locator('.guide-panel')).toHaveCount(0)
+  await emit(start)
+  const field = page.locator('#chat-streaming-action[data-pointed]')
+  await expect(field).toBeInViewport({ timeout: 12000 })
+  await expect(field).toContainText('Steer')
+  await expect(page.locator('.guide-panel')).toHaveAttribute('data-mini', 'true')
+  saveQueue()
+  await emit({ type: 'tool_result', call_id: 'setting', ok: true, message: 'Updated' })
+  await expect(field).toContainText('Queue')
+  await expect(page.locator('.guide-hint')).toContainText('Saved')
+  await page.screenshot({ path: path.join(shots, 'guide-settings-mobile.png') })
+  const back = page.getByRole('button', { name: 'Return to chat' })
+  await back.click()
+  await expect(input).toHaveText(draft)
+  await emit({ ...start, call_id: 'second' })
+  await expect(field).toBeVisible()
+  await back.click()
+  await emit({ type: 'tool_result', call_id: 'second', ok: true, message: 'Updated' })
+  await expect(page.locator('.guide-panel')).toHaveCount(0)
+  expect(writes).not.toContain('/api/auth/settings')
+  expect(errors).toEqual([])
+})

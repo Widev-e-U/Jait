@@ -23,7 +23,7 @@ use crate::{
     services::messenger_history::{MatrixBackupHttpClient, MessengerHistory, NoCancellation},
     services::messenger_matrix_runtime::{
         CryptoBackend, NativeBackupCrypto, NativeHistoryMachines, NativeMatrixCryptoStore,
-        decrypt_messenger_event, encrypt_media, verified_claimed_curve_key,
+        decrypt_messenger_event, encrypt_media,
     },
     services::messenger_service::{
         MessageAttachment, PresenceEntry, encode_uri_component, matrix_display_presence,
@@ -782,6 +782,47 @@ struct RoomMemberDevice {
     signed_keys: Value,
 }
 
+struct MissingSession {
+    room: String,
+    session: String,
+    sender: String,
+    sender_key: String,
+}
+
+fn pending_sessions(rooms: &[LoadedRoom]) -> Vec<MissingSession> {
+    let mut pending = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for room in rooms.iter().filter(|room| room.joined) {
+        for event in room.events.iter().rev() {
+            if room.redacted_event_ids.contains(&event.id) {
+                continue;
+            }
+            let Some(raw) = &event.pending_encrypted else {
+                continue;
+            };
+            let content = &raw["content"];
+            if content["algorithm"] != "m.megolm.v1.aes-sha2" {
+                continue;
+            }
+            let (Some(session), Some(sender_key)) = (
+                content["session_id"].as_str(),
+                content["sender_key"].as_str(),
+            ) else {
+                continue;
+            };
+            if seen.insert((&room.id, session)) {
+                pending.push(MissingSession {
+                    room: room.id.clone(),
+                    session: session.to_owned(),
+                    sender: event.sender.clone(),
+                    sender_key: sender_key.to_owned(),
+                });
+            }
+        }
+    }
+    pending
+}
+
 pub struct NativeMessengerService {
     state_dir: PathBuf,
     sessions: Mutex<HashMap<String, PersistedSession>>,
@@ -1087,34 +1128,28 @@ impl NativeMessengerService {
             return Err(());
         }
         let content = store.room_key_to_device_content(room_id).map_err(|_| ())?;
-        let sender_key = content["sender_key"].as_str().ok_or(())?.to_owned();
-        let plaintext = serde_json::to_string(&content).map_err(|_| ())?;
         let mut messages = serde_json::Map::new();
         for device in &devices {
-            let user_id = &device.user_id;
-            let peer_key =
-                verified_claimed_curve_key(&body, user_id, &device.device_id, &device.signed_keys)
-                    .ok_or(())?;
-            let ciphertext = store
-                .encrypt_olm_for_device(peer_key, &plaintext)
-                .map_err(|_| ())?;
-            if !messages.contains_key(user_id) {
-                messages.insert(user_id.clone(), json!({}));
-            }
-            if let Some(object) = messages.get_mut(user_id).and_then(Value::as_object_mut) {
-                object.insert(
-                    device.device_id.clone(),
-                    json!({
-                        "type": "m.room_key",
-                        "content": {"ciphertext": ciphertext, "sender_key": sender_key},
-                    }),
-                );
-            }
+            let delivery = store
+                .matrix_key_delivery(
+                    own_user_id,
+                    &device.user_id,
+                    &device.device_id,
+                    &device.signed_keys,
+                    &body,
+                    &content,
+                )
+                .ok_or(())?;
+            let targets = messages
+                .entry(device.user_id.clone())
+                .or_insert_with(|| json!({}));
+            targets[&device.device_id] = delivery;
         }
+        store.save_delivery_sessions().map_err(|_| ())?;
         let response = self
             .http
             .put(format!(
-                "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key/{}",
+                "{homeserver}/_matrix/client/v3/sendToDevice/m.room.encrypted/{}",
                 uuid::Uuid::new_v4()
             ))
             .bearer_auth(token)
@@ -1439,6 +1474,13 @@ impl NativeMessengerService {
             since,
         ) in snapshot
         {
+            // Sync and sends both persist the device and room ratchets.
+            let Ok((current, _command)) = self.lock_command(&owner_id).await else {
+                continue;
+            };
+            if current != generation {
+                continue;
+            }
             let mut crypto = self.open_crypto_store(&owner_id, &device_id).ok();
             let update = self
                 .fetch_sync(
@@ -1449,6 +1491,26 @@ impl NativeMessengerService {
                     since.as_deref(),
                 )
                 .await;
+            if let Ok(delta) = &update
+                && let Some(store) = crypto.as_mut()
+            {
+                let mut pending = {
+                    let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .get(&owner_id)
+                        .filter(|s| s.generation == generation)
+                        .map(|s| pending_sessions(&s.rooms))
+                        .unwrap_or_default()
+                };
+                pending.retain(|key| !delta.departed_rooms.contains(&key.room));
+                // Bound recovery work so a slow server cannot hold up sends.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    self.request_missing_keys(&homeserver, &access_token, &user_id, store, pending),
+                )
+                .await;
+            }
+            drop(_command);
             let recovered = if update.is_ok() && crypto.is_some() {
                 self.missing_ciphertext(&owner_id, generation, &homeserver, &access_token)
                     .await
@@ -1839,7 +1901,6 @@ impl NativeMessengerService {
         let invites = body.pointer("/rooms/invite").and_then(Value::as_object);
         let departed = body.pointer("/rooms/leave").and_then(Value::as_object);
         let mut rooms = Vec::new();
-        let mut unknown_sessions: Vec<(String, String)> = Vec::new();
         let mut typing = HashMap::new();
         let mut teams_invites = TeamsInvites::default();
         for (joined, room_path, state_path) in [
@@ -1884,18 +1945,6 @@ impl NativeMessengerService {
                 let (mut events, redacted_event_ids) =
                     parse_timeline_events(decrypted_timeline.iter(), room_avatar.as_deref());
                 events.retain(|event| !redacted_event_ids.contains(&event.id));
-                if joined {
-                    for event in &events {
-                        if let Some(session_id) = event
-                            .pending_encrypted
-                            .as_ref()
-                            .and_then(|raw| raw.pointer("/content/session_id"))
-                            .and_then(Value::as_str)
-                        {
-                            unknown_sessions.push((room_id.clone(), session_id.to_owned()));
-                        }
-                    }
-                }
                 if events.len() > MAX_TIMELINE_EVENTS {
                     events.drain(..events.len() - MAX_TIMELINE_EVENTS);
                 }
@@ -1948,96 +1997,18 @@ impl NativeMessengerService {
             .into_iter()
             .flat_map(|rooms| rooms.keys().cloned())
             .collect();
-        // Ask room members for keys of sessions we still cannot decrypt,
-        // once per session. Best effort: failures leave the events pending
-        // for a later retry (history restore or a future share).
-        let mut missing_by_room: HashMap<String, Vec<String>> = HashMap::new();
-        for (room_id, session_id) in unknown_sessions {
-            let sessions = missing_by_room.entry(room_id).or_default();
-            if !sessions.contains(&session_id) {
-                sessions.push(session_id);
-            }
-        }
-        for (room_id, session_ids) in &missing_by_room {
-            let Some(store) = crypto.as_deref_mut() else {
-                break;
-            };
-            let pending = store.pending_key_requests(room_id, session_ids);
-            if pending.is_empty() {
-                continue;
-            }
-            let Some(own_device) = store.device_id() else {
-                continue;
-            };
-            let Ok(devices) = self
-                .room_member_devices(homeserver, access_token, room_id, user_id, &own_device)
-                .await
-            else {
-                continue;
-            };
-            if devices.is_empty() {
-                continue;
-            }
-            let Ok(sender_key) = store.device_curve25519_key() else {
-                continue;
-            };
-            for session_id in &pending {
-                let request = json!({
-                    "action": "request",
-                    "requesting_device_id": own_device,
-                    "requested_algorithm": "m.megolm.v1.aes-sha2",
-                    "room_id": room_id,
-                    "session_id": session_id,
-                });
-                let plaintext = serde_json::to_string(&request).unwrap_or_default();
-                let mut messages = serde_json::Map::new();
-                let mut build_failed = false;
-                for RoomMemberDevice {
-                    user_id: device_user,
-                    device_id: device,
-                    curve_key,
-                    ..
-                } in &devices
-                {
-                    match store.encrypt_olm_for_device(curve_key, &plaintext) {
-                        Ok(ciphertext) => {
-                            if !messages.contains_key(device_user) {
-                                messages.insert(device_user.clone(), json!({}));
-                            }
-                            if let Some(object) =
-                                messages.get_mut(device_user).and_then(Value::as_object_mut)
-                            {
-                                object.insert(
-                                    device.clone(),
-                                    json!({
-                                        "type": "m.room_key_request",
-                                        "content": {"ciphertext": ciphertext, "sender_key": sender_key},
-                                    }),
-                                );
-                            }
-                        }
-                        Err(_) => build_failed = true,
-                    }
-                }
-                if build_failed || messages.is_empty() {
-                    continue;
-                }
-                let sent = self
-                    .http
-                    .put(format!(
-                        "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key_request/{}",
-                        uuid::Uuid::new_v4()
-                    ))
-                    .bearer_auth(access_token)
-                    .json(&json!({"messages": messages}))
-                    .send()
-                    .await
-                    .map(|response| response.status().is_success())
-                    .unwrap_or(false);
-                if sent {
-                    let _ = store.mark_key_requested(room_id, session_id);
-                }
-            }
+        if let Some(store) = crypto {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.request_missing_keys(
+                    homeserver,
+                    access_token,
+                    user_id,
+                    store,
+                    pending_sessions(&rooms),
+                ),
+            )
+            .await;
         }
         Ok(SyncUpdate {
             retry_keys,
@@ -2049,6 +2020,81 @@ impl NativeMessengerService {
             teams_invites,
             direct_rooms: sync_direct_rooms(&body),
         })
+    }
+
+    async fn request_missing_keys(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        user_id: &str,
+        store: &mut NativeMatrixCryptoStore,
+        pending: Vec<MissingSession>,
+    ) {
+        let Some(own_device) = store.device_id() else {
+            return;
+        };
+        let mut remaining = 8;
+        let mut by_room = HashMap::new();
+        for MissingSession {
+            room,
+            session,
+            sender,
+            sender_key,
+        } in pending
+        {
+            if store
+                .pending_key_requests(&room, std::slice::from_ref(&session))
+                .is_empty()
+            {
+                continue;
+            }
+            if remaining == 0 {
+                break;
+            }
+            remaining -= 1;
+            if !by_room.contains_key(&room) {
+                let devices = self
+                    .room_member_devices(homeserver, access_token, &room, user_id, &own_device)
+                    .await;
+                by_room.insert(room.clone(), devices);
+            }
+            let Ok(devices) = &by_room[&room] else {
+                continue;
+            };
+            let request = json!({
+                "action":"request", "request_id":uuid::Uuid::new_v4().to_string(),
+                "requesting_device_id":own_device,
+                "body":{"algorithm":"m.megolm.v1.aes-sha2", "room_id":room,
+                    "session_id":session, "sender_key":sender_key}
+            });
+            let mut messages = serde_json::Map::new();
+            for device in devices {
+                if device.user_id != user_id && device.user_id != sender {
+                    continue;
+                }
+                let targets = messages
+                    .entry(device.user_id.clone())
+                    .or_insert_with(|| json!({}));
+                targets[&device.device_id] = request.clone();
+            }
+            if messages.is_empty() {
+                continue;
+            }
+            let sent = self
+                .http
+                .put(format!(
+                    "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key_request/{}",
+                    uuid::Uuid::new_v4()
+                ))
+                .bearer_auth(access_token)
+                .json(&json!({"messages":messages}))
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success());
+            if sent {
+                let _ = store.mark_key_requested(&room, &session, &sender, &sender_key);
+            }
+        }
     }
 
     async fn lock_command(
@@ -3496,20 +3542,16 @@ mod tests {
 
         assert_eq!(captured.len(), 1);
         let message = &captured[0]["messages"]["@bob:example.org"]["BOBDEV"];
-        assert_eq!(message["type"], "m.room_key_request");
-        let content = &message["content"];
-        let plaintext = crate::services::messenger_matrix_runtime::olm_decrypt_message(
-            &bob_seed,
-            content["sender_key"].as_str().unwrap(),
-            content["ciphertext"].as_str().unwrap(),
-        )
-        .unwrap();
-        let request: Value = serde_json::from_slice(&plaintext).unwrap();
-        assert_eq!(request["action"], "request");
-        assert_eq!(request["requesting_device_id"], "TEST");
-        assert_eq!(request["requested_algorithm"], "m.megolm.v1.aes-sha2");
-        assert_eq!(request["room_id"], "!room:local");
-        assert_eq!(request["session_id"], "unknown-session");
+        assert_eq!(message["action"], "request");
+        assert!(message["request_id"].is_string());
+        assert_eq!(message["requesting_device_id"], "TEST");
+        assert_eq!(message["body"]["algorithm"], "m.megolm.v1.aes-sha2");
+        assert_eq!(message["body"]["room_id"], "!room:local");
+        assert_eq!(message["body"]["session_id"], "unknown-session");
+        assert_eq!(
+            message["body"]["sender_key"],
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        );
     }
 
     #[test]
@@ -4684,22 +4726,32 @@ async fn restore_keys(
             json!({"error": "A Matrix backup recovery key is required."}),
         );
     }
+    let Ok((current, _command)) = state.service.lock_command(&user.id).await else {
+        return no_store_json(
+            400,
+            json!({"error":"Could not restore encrypted history. Check the recovery key and server backup."}),
+        );
+    };
     let target = {
         let guard = state
             .service
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard.get(&user.id).map(|s| {
-            (
-                s.generation,
-                s.homeserver.clone(),
-                s.access_token.clone(),
-                s.device_id.clone(),
-            )
-        })
+        guard
+            .get(&user.id)
+            .filter(|s| s.generation == current)
+            .map(|s| {
+                (
+                    s.generation,
+                    s.user_id.clone(),
+                    s.homeserver.clone(),
+                    s.access_token.clone(),
+                    s.device_id.clone(),
+                )
+            })
     };
-    let Some((generation, homeserver, access_token, device_id)) = target else {
+    let Some((generation, matrix_user, homeserver, access_token, device_id)) = target else {
         return no_store_json(
             400,
             json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
@@ -4723,7 +4775,7 @@ async fn restore_keys(
         return failure();
     };
     let machines = NativeHistoryMachines::new(store);
-    let Ok(mut history) = MessengerHistory::create(&machines, &user.id, &device_id, None).await
+    let Ok(mut history) = MessengerHistory::create(&machines, &matrix_user, &device_id, None).await
     else {
         return failure();
     };
@@ -5350,41 +5402,50 @@ async fn run_command(
             } else {
                 None
             };
+            let Ok((generation, _command)) = state.service.lock_command(&user.id).await else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
             let target = {
                 let guard = state
                     .service
                     .sessions
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                guard.get(&user.id).and_then(|session| {
-                    let room = session.rooms.iter().find(|room| {
-                        room.id == room_id && room.joined && room.encrypted.is_some()
-                    })?;
-                    let message_type = if let Some(original_id) = replaces {
-                        let original = room.events.iter().find(|event| {
-                            event.id == original_id
-                                && event.replaces.is_none()
-                                && event.sender == session.user_id
-                                && !room.redacted_event_ids.contains(original_id)
+                guard
+                    .get(&user.id)
+                    .filter(|s| s.generation == generation)
+                    .and_then(|session| {
+                        let room = session.rooms.iter().find(|room| {
+                            room.id == room_id && room.joined && room.encrypted.is_some()
                         })?;
-                        original
-                            .message_type
-                            .as_deref()
-                            .filter(|kind| matches!(*kind, "m.text" | "m.notice"))?
-                    } else {
-                        "m.text"
-                    };
-                    Some((
-                        session.generation,
-                        session.homeserver.clone(),
-                        session.access_token.clone(),
-                        session.user_id.clone(),
-                        message_type.to_owned(),
-                        room.encrypted == Some(true),
-                        session.owner_id.clone(),
-                        session.device_id.clone(),
-                    ))
-                })
+                        let message_type = if let Some(original_id) = replaces {
+                            let original = room.events.iter().find(|event| {
+                                event.id == original_id
+                                    && event.replaces.is_none()
+                                    && event.sender == session.user_id
+                                    && !room.redacted_event_ids.contains(original_id)
+                            })?;
+                            original
+                                .message_type
+                                .as_deref()
+                                .filter(|kind| matches!(*kind, "m.text" | "m.notice"))?
+                        } else {
+                            "m.text"
+                        };
+                        Some((
+                            session.generation,
+                            session.homeserver.clone(),
+                            session.access_token.clone(),
+                            session.user_id.clone(),
+                            message_type.to_owned(),
+                            room.encrypted == Some(true),
+                            session.owner_id.clone(),
+                            session.device_id.clone(),
+                        ))
+                    })
             };
             let Some((
                 generation,

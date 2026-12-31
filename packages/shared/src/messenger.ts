@@ -4,6 +4,7 @@ const roomId = z.string().min(3).max(512).startsWith("!");
 const limit = z.number().int().min(1).max(50).default(20);
 export const messengerCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status") }).strict(),
+  z.object({ action: z.literal("recover") }).strict(),
   z.object({ action: z.literal("rooms"), query: z.string().max(200).default(""), service: z.string().max(100).optional(), limit }).strict(),
   z.object({ action: z.literal("messages"), roomId, limit, earlier: z.boolean().default(false), attachmentsOnly: z.boolean().default(false) }).strict(),
   z.object({ action: z.literal("attachment"), roomId, eventId: z.string().min(1).max(512) }).strict(),

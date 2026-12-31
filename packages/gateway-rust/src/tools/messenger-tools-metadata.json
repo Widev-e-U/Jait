@@ -53,6 +53,33 @@
     }
   },
   {
+    "name": "messenger.recover",
+    "page": "messenger",
+    "description": "Retry encrypted Matrix history with existing keys, requeue missing ciphertext for sync and inspect backup availability. Returns counts only. Requires Messenger assistant access. Never ask for a recovery key in chat. Use the private Messenger Connections form for backup import.",
+    "tier": "standard",
+    "category": "channels",
+    "source": "builtin",
+    "risk": "medium",
+    "defaultConsentLevel": "always",
+    "discovery": {
+      "aliases": [
+        "Matrix",
+        "WhatsApp",
+        "Telegram",
+        "Teams",
+        "Signal"
+      ],
+      "capabilities": [
+        "recover encrypted Matrix history"
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
     "name": "messenger.rooms",
     "page": "messenger",
     "description": "List or find personal Matrix conversations, including WhatsApp, Telegram and Teams rooms provided by installed bridges. Returns exact room IDs. Requires a gateway Matrix connection and Allow assistant access enabled.",

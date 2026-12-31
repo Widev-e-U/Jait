@@ -32,6 +32,7 @@ import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import type { SettingsEvent } from '@/components/app-shell/settings-follow'
 import { useUiGuide } from '@/components/app-shell/ui-guide'
 import { GuidedPage, GuideLinks } from '@/components/app-shell/guide-targets'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
@@ -974,6 +975,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     () => resolveProjectContextView(projects, contextDialogTarget),
     [contextDialogTarget, projects]
   )
+  const settingsEvent = useRef<SettingsEvent | null>(null)
   const {
     messages,
     viewedActivityAt,
@@ -1026,7 +1028,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     onLoginRequired,
     activeProject?.surfaceId ?? null,
     activeSessionRecord?.lastActiveAt ?? null,
-    isReadOnlyChatSession(activeSessionRecord)
+    isReadOnlyChatSession(activeSessionRecord),
+    settingsEvent,
   )
   // viewedActivityAt belongs to this session and is only set for idle,
   // confirmed history. Never use another chat's cached or partial transcript.
@@ -5427,7 +5430,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     && !detachedProjectTabId && !detachedTerminalId && !showTeamChatDirectory && !activeTeamRoomId
     && !primaryChatPanelCollapsed && !showMobileProjectFullscreen && !showMobileTerminalFullscreen && gatewayReachable
     ? activeSessionId : null
-  const guide = useUiGuide(guideSession)
+  const guide = useUiGuide(guideSession, refreshSettings)
+  settingsEvent.current = appPlatform === 'web' ? guide.followSettings : null
   const keepChatItem: ModeSidebarItem | undefined = guideSession && !guide.active && appPlatform === 'web' ? {
     id: 'keep-chat', label: 'Keep chat open', icon: PictureInPicture2,
     onSelect: () => { setShowMobileToolbar(false); guide.start() },

@@ -5,10 +5,21 @@ import { GuidedPage } from '@/components/app-shell/guide-targets'
 import { lazy, Suspense } from 'react'
 import { CalendarPage } from '@/components/calendar/CalendarPage'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { Conversation } from '@/components/chat/conversation'
 import '@/index.css'
 
 const Settings = lazy(() => import('@/components/settings/SettingsPage').then(m => ({ default: m.SettingsPage })))
 const noop = async () => {}
+
+const historyText = Array.from({ length: 1000 }, (_, i) => `Earlier message ${i + 1}. ` + 'Here is a sample from the conversation. '.repeat(8))
+const rows = historyText.map((text, i) => <div key={i}>{text}</div>)
+// Reading an unmounted row measures full-history estimate passes.
+Object.defineProperty(historyText, 500, {
+  get() {
+    performance.mark('guide-history-read')
+    return rows[500].props.children
+  },
+})
 
 function Preview() {
   const guide = useUiGuide('fixture')
@@ -29,6 +40,7 @@ function Preview() {
     <div {...guide.panelProps}>
       {guide.toolbar}
       <section className="flex h-dvh flex-col gap-5 p-5 text-sm">
+        <Conversation className="min-h-0 flex-1" messageContents={historyText}>{rows}</Conversation>
         <p className="self-end rounded-2xl bg-muted px-4 py-3">How do I see next month?</p>
         <div className="flex items-center gap-2 font-semibold">
           <span className="grid size-7 place-items-center rounded-lg bg-teal-700 text-white">J</span> Jait

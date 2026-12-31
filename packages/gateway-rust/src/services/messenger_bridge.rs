@@ -42,7 +42,7 @@ pub fn parse_messenger_command(input: &Value) -> Option<Value> {
     let object = input.as_object()?;
     let action = object.get("action")?.as_str()?;
     let keys: &[&str] = match action {
-        "status" => &["action"],
+        "status" | "recover" => &["action"],
         "rooms" => &["action", "query", "service", "limit"],
         "messages" => &["action", "roomId", "limit", "earlier", "attachmentsOnly"],
         "attachment" => &["action", "roomId", "eventId"],

@@ -54,3 +54,43 @@ for (const width of [1280, 390]) {
     await expect(panel.getByRole('status')).toHaveText('Docker inventory unavailable; showing network discoveries.')
   })
 }
+
+test('topology without a gateway keeps available resources inspectable', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 })
+  let empty = true
+  const pageErrors: string[] = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  await page.route('**/api/network/topology', route => route.fulfill({ json: {
+    gateway: null,
+    devices: [],
+    meshNodes: [],
+    hosts: empty ? [] : [{
+      id: 'host-192.0.2.10', type: 'host', name: 'Example host', ip: '192.0.2.10',
+      openPorts: [], sshReachable: false, agentStatus: 'unknown', providers: [], online: true,
+    }],
+    resources: empty ? [] : [{
+      id: 'docker-example', type: 'resource', kind: 'container', name: 'Example web server',
+      parentId: 'gateway', icon: 'nginx', category: 'application', online: true, status: 'running',
+      source: 'Local Docker inventory', observedAt: '2026-10-15T10:00:00Z', addresses: [],
+      facts: [{ label: 'Image', value: 'nginx:alpine' }],
+    }],
+    scannedAt: null,
+  } }))
+  await page.goto('/src/e2e-fixtures/network-resources.html')
+  const panel = page.locator('#network-resource-fixture')
+  await expect(panel.getByText('No devices found')).toBeVisible()
+  await expect(panel.getByText('No gateway information available.')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Discover devices' })).toBeEnabled()
+
+  empty = false
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(panel.getByLabel('Visible graph nodes')).toHaveText('2 shown')
+  await expect(panel.locator('canvas').first()).toBeVisible()
+  const inspector = panel.getByLabel('Inspect resource')
+  await inspector.selectOption('host-192.0.2.10')
+  await expect(panel.getByText('192.0.2.10', { exact: true })).toBeVisible()
+  await inspector.selectOption('docker-example')
+  await expect(panel.getByText('nginx:alpine', { exact: true })).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/network-without-gateway.png') })
+  expect(pageErrors).toEqual([])
+})

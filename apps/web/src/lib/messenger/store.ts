@@ -495,6 +495,7 @@ export class MessengerStore {
           })), truncated: matches.length > cmd.limit,
         } }
       }
+      if (cmd.action === 'recover') return { ok: false, message: 'History recovery requires the gateway-owned Messenger connection.' }
       if (cmd.action === 'attachment') return { ok: false, message: 'Attachment retrieval requires the gateway-owned Messenger connection.' }
       const room = cmd.roomId ? client.getRoom(cmd.roomId) : null
       if (cmd.roomId && (!room || room.getMyMembership() !== 'join')) return { ok: false, message: 'Use an exact joined room ID from messenger.rooms.' }

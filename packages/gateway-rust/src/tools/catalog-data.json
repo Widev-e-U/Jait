@@ -180,6 +180,7 @@
           "toolRefs": [
             "messenger.connect",
             "messenger.status",
+            "messenger.recover",
             "messenger.rooms",
             "messenger.messages",
             "messenger.attachment",

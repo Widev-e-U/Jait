@@ -1,8 +1,10 @@
 ## Why
-Resizing the kept chat stretches the lettering during navigation.
+Resizing the kept chat stretches and fades the lettering during navigation.
 
 ## What Changes
-Crop the chat snapshots at their natural size while the frame moves.
+Resize the live chat so lines wrap continuously without scaling or fading.
 
 ## Impact
 Web chat navigation and panel resizing only.
+
+Keep resizing responsive in long chats by avoiding repeated work for invisible messages.

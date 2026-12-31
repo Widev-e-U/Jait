@@ -1,17 +1,20 @@
 import { useRef, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 
-// Snapshot the mounted conversation, never a cloned composer. A skipped transition
-// can still run its update callback, so cancellation must revoke the callback too.
-export function useGuideMotion(panel: RefObject<HTMLElement | null>, surface: RefObject<HTMLElement | null>) {
-  const motion = useRef<ViewTransition | null>(null)
-  const fallback = useRef<Animation | null>(null)
+// At home the wrapper uses display: contents, so measure the workspace itself.
+function bounds(panel: HTMLElement) {
+  const box = panel.hasAttribute('data-guide-home') ? panel.lastElementChild : panel
+  const { top, left, width, height } = (box ?? panel).getBoundingClientRect()
+  return { top: top + 'px', left: left + 'px', width: width + 'px', height: height + 'px' }
+}
+
+export function useGuideMotion(panel: RefObject<HTMLDivElement | null>) {
+  const motion = useRef<Animation | ViewTransition | null>(null)
 
   function cancel() {
-    fallback.current?.cancel()
-    fallback.current = null
     if (!motion.current) return
-    motion.current.skipTransition()
+    if ('skipTransition' in motion.current) motion.current.skipTransition()
+    else motion.current.cancel()
     motion.current = null
     delete document.documentElement.dataset.guideMotion
   }
@@ -19,20 +22,32 @@ export function useGuideMotion(panel: RefObject<HTMLElement | null>, surface: Re
   async function transition(change: () => void, layer: 'move' | 'page' | 'panel' = 'move') {
     cancel()
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (!document.startViewTransition || document.hidden) {
+    if (reduced || document.hidden || (layer === 'page' && !document.startViewTransition)) {
       flushSync(change)
-      const element = layer === 'panel' ? panel.current : surface.current ?? panel.current?.lastElementChild
-      if (!reduced) fallback.current = element?.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' }) ?? null
       return
     }
     const root = document.documentElement
-    root.dataset.guideMotion = reduced ? 'fade' : layer
-    const current = document.startViewTransition(() => {
-      if (motion.current === current) flushSync(change)
-    })
+    let current: Animation | ViewTransition
+    if (layer === 'page') {
+      root.dataset.guideMotion = layer
+      // A skipped view transition may still invoke its update callback.
+      current = document.startViewTransition(() => {
+        if (motion.current === current) flushSync(change)
+      })
+      void current.ready.catch(() => {})
+    } else {
+      const chat = panel.current
+      const from = chat && bounds(chat)
+      flushSync(change)
+      if (!chat || !from || panel.current !== chat) return
+      const to = bounds(chat)
+      root.dataset.guideMotion = layer
+      // Animate layout directly so text rewraps at every intermediate width.
+      current = chat.animate([from, to], {
+        duration: 320, easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)',
+      })
+    }
     motion.current = current
-    // A user interruption rejects ready, even if the update was never applied.
-    void current.ready.catch(() => {})
     try {
       await current.finished
       if (motion.current !== current) throw new Error('Guidance interrupted. Inspect before continuing.')

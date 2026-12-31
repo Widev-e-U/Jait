@@ -25,6 +25,7 @@ pub(crate) fn runnable_definitions() -> impl Iterator<Item = &'static Value> {
                 Some(
                     "messenger.connect"
                         | "messenger.status"
+                        | "messenger.recover"
                         | "messenger.rooms"
                         | "messenger.messages"
                         | "messenger.attachment"
@@ -312,7 +313,7 @@ impl<C: Send + Sync> MessengerTools<C> {
         }
         if !matches!(
             action,
-            "status" | "rooms" | "messages" | "attachment" | "search" | "send" | "open"
+            "status" | "recover" | "rooms" | "messages" | "attachment" | "search" | "send" | "open"
         ) {
             return Ok(fail("Unknown Messenger tool."));
         }
