@@ -677,6 +677,7 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert!(format!("{nel:?}").contains("\u{85}daemon down"));
+        // Debug formatting escapes the control character we need to assert.
+        assert!(matches!(nel, HostError::Error(reason) if reason.contains("\u{85}daemon down")));
     }
 }

@@ -213,7 +213,19 @@ pub(super) async fn review(
 #[test]
 fn supervision_worker_context_is_owned_ordered_and_bounded() {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE agent_threads(id,user_id,title); CREATE TABLE agent_thread_activities(id,thread_id,kind,summary,payload,created_at); INSERT INTO agent_threads VALUES('t','u','Example'); INSERT INTO agent_thread_activities VALUES(2,'t','message','second','secret',2),(1,'t','tool.result','first','secret',1),(3,'t','thinking','private','secret',3);").unwrap();
+    db.execute_batch(
+        "CREATE TABLE sessions(id,isolated_context);
+         CREATE TABLE agent_threads(id,user_id,title,session_id);
+         CREATE TABLE agent_thread_activities(id,thread_id,kind,summary,payload,created_at);
+         INSERT INTO sessions VALUES('s',0),('private',1);
+         INSERT INTO agent_threads VALUES('t','u','Example','s'),('hidden','u','Private','private');
+         INSERT INTO agent_thread_activities VALUES
+            (2,'t','message','second','secret',2),
+            (1,'t','tool.result','first','secret',1),
+            (3,'t','thinking','private','secret',3);",
+    )
+    .unwrap();
+    assert!(worker_context(&db, "u", "hidden").unwrap().is_none());
     assert!(worker_context(&db, "other", "t").unwrap().is_none());
     let text = worker_context(&db, "u", "t").unwrap().unwrap();
     assert!(text.ends_with("tool.result: first\nmessage: second"));

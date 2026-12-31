@@ -89,6 +89,23 @@ impl<'a> RepositoryService<'a> {
             .query_map([user.filter(|v| !v.is_empty())], record)?
             .collect()
     }
+    /// Only reveal the presence of a more specific registration on this path.
+    /// No account, device or repository details cross the ownership boundary.
+    pub(crate) fn has_nested_root(&self, parent: &str, directory: &str) -> rusqlite::Result<bool> {
+        let windows = directory.as_bytes().get(1..3) == Some(b":/");
+        self.0.db.query_row(
+            "WITH roots AS (
+                SELECT rtrim(replace(local_path, char(92), '/'), '/') AS path
+                FROM automation_repositories
+             )
+             SELECT EXISTS (
+                SELECT 1 FROM roots WHERE length(path) > length(?1)
+                AND instr(?2 || '/', (CASE WHEN ?3 THEN lower(path) ELSE path END) || '/') = 1
+             )",
+            params![parent, directory, windows],
+            |row| row.get(0),
+        )
+    }
     pub fn find_by_path(
         &self,
         path: &str,

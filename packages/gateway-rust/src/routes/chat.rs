@@ -4628,18 +4628,13 @@ fn select_remote_node_for_provider(
         node.get("providers")
             .and_then(Value::as_array)
             .is_some_and(|providers| {
-                providers.iter().any(|provider| {
-                    provider.as_str() == Some(provider_id)
-                        || provider.as_str() == Some(provider_type)
+                providers.iter().filter_map(Value::as_str).any(|offered| {
+                    offered == provider_id
+                        || offered == provider_type
+                        || provider_type_from_id(offered) == provider_id
                 })
             })
     };
-    if let Some(device) = repository_device {
-        return nodes.iter().find_map(|node| {
-            let id = node.get("id").and_then(Value::as_str)?;
-            (id == device && (is_auto || has_provider(node))).then(|| id.to_owned())
-        });
-    }
     let bytes = working_directory.as_bytes();
     let is_windows_path = bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
@@ -4654,10 +4649,14 @@ fn select_remote_node_for_provider(
         if is_windows_path && node.get("platform").and_then(Value::as_str) != Some("windows") {
             return None;
         }
-        if !has_provider(node) {
-            return None;
-        }
-        node.get("id").and_then(Value::as_str).map(str::to_owned)
+        let id = node.get("id").and_then(Value::as_str)?;
+        // A pinned device must satisfy the same path rules. Never substitute
+        // another device if the requested one is missing or incompatible.
+        let eligible = match repository_device {
+            Some(device) => id == device && (is_auto || has_provider(node)),
+            None => has_provider(node),
+        };
+        eligible.then(|| id.to_owned())
     })
 }
 
@@ -4667,28 +4666,35 @@ fn thread_repository_device(
     working_directory: &str,
 ) -> rusqlite::Result<Option<String>> {
     let directory = normalize_root(working_directory);
-    Ok(RepositoryService::new(db)
+    let repositories = RepositoryService::new(db);
+    let Some((root, Some(device))) = repositories
         .list(Some(owner))?
         .into_iter()
         .filter_map(|repo| {
-            let root = normalize_root(&repo.local_path);
-            let root = if root.is_empty() && repo.local_path.starts_with('/') {
-                "/"
-            } else {
-                &root
-            };
-            let normalized_dir = directory.as_str();
+            let mut root = normalize_root(&repo.local_path);
+            if root.is_empty() && repo.local_path.starts_with('/') {
+                root.push('/');
+            }
             let contained = !root.is_empty()
-                && (root == "/"
-                    || normalized_dir == root
-                    || normalized_dir
-                        .strip_prefix(root)
+                && (directory == root
+                    || (root == "/" && directory.starts_with('/'))
+                    || directory
+                        .strip_prefix(&root)
                         .is_some_and(|rest| rest.starts_with('/')));
-            contained.then_some((root.len(), repo.device_id))
+            contained.then_some((root, repo.device_id))
         })
-        .max_by_key(|(length, _)| *length)
-        .and_then(|(_, device)| device)
-        .filter(|device| !device.is_empty() && device != "gateway"))
+        .max_by_key(|(root, _)| root.len())
+    else {
+        return Ok(None);
+    };
+    if device.is_empty() || device == "gateway" {
+        return Ok(None);
+    }
+    // A separate repository inside the project must not inherit the parent's device.
+    if root != directory && repositories.has_nested_root(&root, &directory)? {
+        return Ok(None);
+    }
+    Ok(Some(device))
 }
 
 #[derive(Clone)]

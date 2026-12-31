@@ -72,3 +72,44 @@ Mandatory native tests SHALL verify the active implementation against current st
 
 - **WHEN** tests exercise worker histories, saved devices, private provider turns or local message delivery
 - **THEN** the fixtures provide the necessary state without weakening production isolation
+
+#### Scenario: An encrypted device message arrives
+
+- **WHEN** a gateway sends a local fixture message to a device using its published destination key
+- **THEN** the matching recipient can authenticate and read the message
+- **AND** an incorrect sender or destination and a modified message are rejected
+- **AND** the wire format and the requirement to verify the message before decryption stay unchanged
+
+#### Scenario: An existing Matrix room history is restored
+
+- **WHEN** a device imports a Matrix export and restores the saved reaction
+- **THEN** the gateway reads the export and preserves its session ID and metadata
+- **AND** signed room keys must have a valid signature and the expected length
+- **AND** existing local backup exports remain readable
+
+#### Scenario: An existing required Rust test moves to a different module
+
+- **WHEN** a required test has the same behavior and a new fully qualified module path
+- **THEN** the runner emits the complete name required by the existing validation list
+- **AND** a missing, ignored or failing test still fails validation
+- **AND** the existing reference records, verification statuses and coverage totals are unchanged
+
+#### Scenario: An interactive shell test runs in the background
+
+- **WHEN** an interactive Bash test runs in a terminal owned by the build runner
+- **THEN** its shell cannot take control of or suspend the build terminal
+- **AND** the test still verifies the prompt hook and descriptor cleanup
+
+#### Scenario: Two devices share the first event in a room
+
+- **WHEN** the sending device shares its current session before sending the first message
+- **THEN** the receiving device can import the real signed session and read that message
+- **AND** the claimed Ed25519 public key remains separate from the signature over the sender key
+- **AND** a later export cannot read an earlier message
+
+#### Scenario: The browser bridge receives commands
+
+- **WHEN** a browser session starts and receives valid commands or malformed methods
+- **THEN** the ready event precedes the command replies and each reply carries its original ID
+- **AND** an unknown method is echoed exactly, including whitespace
+- **AND** handler failures still use normalized error text

@@ -871,7 +871,9 @@ pub async fn dispatch(page: &Arc<dyn BridgePage>, request: BridgeRequest) -> (Va
         },
         other => {
             return (
-                error_response(id, format!("Unknown method: {other}")),
+                // Unknown methods are echoed verbatim by the protocol.
+                // Only errors from a dispatched handler are normalized.
+                json!({ "id": id, "ok": false, "error": format!("Unknown method: {other}") }),
                 false,
             );
         }
@@ -1456,6 +1458,12 @@ mod tests {
             frames[1],
             json!({ "id": 7, "ok": false, "error": "Unknown method: teleport" })
         );
+        let (frames, calls, _) = block_on(run_session(r#"{"id":8,"method":" multiple  spaces "}"#));
+        assert_eq!(
+            frames[1],
+            json!({ "id": 8, "ok": false, "error": "Unknown method:  multiple  spaces " })
+        );
+        assert!(calls.is_empty());
     }
 
     #[test]
@@ -1832,12 +1840,16 @@ mod tests {
             r##"{"id":"d","method":"navigate","params":{"url":0}}"##,
             "\n",
         )));
-        assert_eq!(frames[0]["ok"], true);
-        assert_eq!(frames[1]["ok"], true);
-        assert_eq!(frames[2]["ok"], false);
-        assert_eq!(frames[2]["error"], "select requires params.value");
-        assert_eq!(frames[3]["ok"], false);
-        assert_eq!(frames[3]["error"], "navigate requires params.url");
+        assert_eq!(
+            frames,
+            vec![
+                json!({ "event": "ready", "strategy": "cdp" }),
+                json!({ "id": "a", "ok": true, "result": { "ok": true } }),
+                json!({ "id": "b", "ok": true, "result": { "ok": true } }),
+                json!({ "id": "c", "ok": false, "error": "select requires params.value" }),
+                json!({ "id": "d", "ok": false, "error": "navigate requires params.url" }),
+            ]
+        );
         assert_eq!(calls, vec!["select:#s:1e+21", "select:#s:true"]);
     }
 }

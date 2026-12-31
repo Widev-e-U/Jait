@@ -240,7 +240,7 @@ mod session_turn_selection_tests {
     use super::*;
     use serde_json::json;
 
-    fn stored() -> StoredTurnSelection<'static> {
+    pub(super) fn stored() -> StoredTurnSelection<'static> {
         StoredTurnSelection {
             provider_id: Some("codex"),
             model: Some("gpt-5-codex"),
@@ -317,44 +317,47 @@ mod session_turn_selection_tests {
             }
         );
     }
+}
 
-    #[test]
-    fn provider_selection_comparisons_use_raw_ids_and_switching_clears_pins() {
-        let stored_jait = StoredTurnSelection {
-            provider_id: Some("jait"),
-            ..stored()
-        };
-        let pick_jait = parse_session_turn_selection(&json!({"providerId": "jait"}));
-        assert!(!session_turn_selection_differs(&stored_jait, &pick_jait));
-        assert!(!turn_provider_changed(Some("jait"), &pick_jait));
+#[test]
+fn provider_selection_comparisons_use_raw_ids_and_switching_clears_pins() {
+    use self::session_turn_selection_tests::stored;
+    use serde_json::json;
 
-        // An explicit native pick differs from a thread with no stored provider,
-        // matching TS's raw `providerId !== thread.providerId` comparison.
-        let missing_provider = StoredTurnSelection {
-            provider_id: None,
-            ..stored()
-        };
-        assert!(session_turn_selection_differs(
-            &missing_provider,
-            &pick_jait
-        ));
-        assert!(turn_provider_changed(None, &pick_jait));
-        assert_eq!(effective_model(Some("gpt-5-codex"), true, &pick_jait), None);
-        assert_eq!(
-            effective_reasoning_effort(Some("high"), true, &pick_jait),
-            None
-        );
+    let stored_jait = StoredTurnSelection {
+        provider_id: Some("jait"),
+        ..stored()
+    };
+    let pick_jait = parse_session_turn_selection(&json!({"providerId": "jait"}));
+    assert!(!session_turn_selection_differs(&stored_jait, &pick_jait));
+    assert!(!turn_provider_changed(Some("jait"), &pick_jait));
 
-        let switch = parse_session_turn_selection(&json!({"providerId": "claude-code"}));
-        assert!(turn_provider_changed(Some("codex"), &switch));
-        assert_eq!(effective_model(Some("gpt-5-codex"), true, &switch), None);
-        assert_eq!(
-            effective_reasoning_effort(Some("high"), true, &switch),
-            None
-        );
-        assert_eq!(
-            effective_model(Some("gpt-5-codex"), false, &SessionTurnSelection::default()),
-            Some("gpt-5-codex".into())
-        );
-    }
+    // An explicit native pick differs from a thread with no stored provider,
+    // matching TS's raw `providerId !== thread.providerId` comparison.
+    let missing_provider = StoredTurnSelection {
+        provider_id: None,
+        ..stored()
+    };
+    assert!(session_turn_selection_differs(
+        &missing_provider,
+        &pick_jait
+    ));
+    assert!(turn_provider_changed(None, &pick_jait));
+    assert_eq!(effective_model(Some("gpt-5-codex"), true, &pick_jait), None);
+    assert_eq!(
+        effective_reasoning_effort(Some("high"), true, &pick_jait),
+        None
+    );
+
+    let switch = parse_session_turn_selection(&json!({"providerId": "claude-code"}));
+    assert!(turn_provider_changed(Some("codex"), &switch));
+    assert_eq!(effective_model(Some("gpt-5-codex"), true, &switch), None);
+    assert_eq!(
+        effective_reasoning_effort(Some("high"), true, &switch),
+        None
+    );
+    assert_eq!(
+        effective_model(Some("gpt-5-codex"), false, &SessionTurnSelection::default()),
+        Some("gpt-5-codex".into())
+    );
 }

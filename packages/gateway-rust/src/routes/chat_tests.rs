@@ -5534,12 +5534,30 @@ fn select_remote_node_matches_type_script_rules() {
         Some("mac-a")
     );
     assert_eq!(
+        select_remote_node_for_provider(
+            &nodes,
+            "/remote/project",
+            "claude-code:other",
+            Some("mac-a")
+        ),
+        None
+    );
+    assert_eq!(
         select_remote_node_for_provider(&nodes, "/remote/project", "codex", Some("mac-a")),
         None
     );
     assert_eq!(
         select_remote_node_for_provider(&nodes, r"C:\work\project", "codex", Some("linux-a")),
         None
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "C:/work/project", "auto", Some("linux-a")),
+        None
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "C:/work/project", "auto", Some("win-a"))
+            .as_deref(),
+        Some("win-a")
     );
     assert_eq!(
         select_remote_node_for_provider(&nodes, "/remote/project", "auto", Some("mac-a"))
@@ -5588,6 +5606,14 @@ fn thread_repository_device_matches_only_owned_paired_repository_subdirectories(
     assert_eq!(
         thread_repository_device(&db, "owner", "/remote/project/other").unwrap(),
         None
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/other/src").unwrap(),
+        None
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/otherwise").unwrap(),
+        Some("node-parent".to_owned())
     );
     assert_eq!(
         thread_repository_device(&db, "owner", r"c:\WORK\repo\subdir")

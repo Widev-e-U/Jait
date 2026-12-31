@@ -870,8 +870,8 @@ pub fn decrypt_media(ciphertext: &mut [u8], file: &Value) -> Result<(), String> 
 
 pub const MEGOLM_ALGORITHM: &str = "m.megolm.v1.aes-sha2";
 const MEGOLM_MESSAGE_VERSION: u8 = 0x03;
-const MEGOLM_EXPORT_VERSION: u8 = 0x02;
-const MEGOLM_ROOM_KEY_VERSION: u8 = 0x01;
+const MEGOLM_EXPORT_VERSION: u8 = 0x01;
+const MEGOLM_ROOM_KEY_VERSION: u8 = 0x02;
 const MEGOLM_MAC_LEN: usize = 8;
 const MEGOLM_SIG_LEN: usize = 64;
 const MEGOLM_MAX_ADVANCE_STEPS: u32 = 1_000_000;
@@ -892,7 +892,9 @@ fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> [u8; 32] {
     out
 }
 
-fn hkdf_sha256_80(ikm: &[u8], info: &[u8]) -> Result<([u8; 32], [u8; 32], [u8; 16]), String> {
+type MatrixCipherKeys = ([u8; 32], [u8; 32], [u8; 16]);
+
+fn hkdf_sha256_80(ikm: &[u8], info: &[u8]) -> Result<MatrixCipherKeys, String> {
     let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, &[0u8; 32]);
     let prk = salt.extract(ikm);
     let info_slices = [info];
@@ -1084,7 +1086,6 @@ pub fn olm_encrypt_message(
 /// from the sender identity key `sender_key_b64`.
 pub fn olm_decrypt_message(
     one_time_key_seed: &[u8; 32],
-    identity_seed: &[u8; 32],
     sender_key_b64: &str,
     ciphertext_b64: &str,
 ) -> Result<Vec<u8>, String> {
@@ -1102,7 +1103,9 @@ pub fn olm_decrypt_message(
     }
     let our_otk_pub = x25519_public_key(one_time_key_seed)?;
     let mut shared = x25519_agree(one_time_key_seed, &ephemeral_pub)?;
-    shared.extend(x25519_agree(identity_seed, &ephemeral_pub)?);
+    // The sender uses the same destination key for both agreements.
+    // Authenticate its identity with the private key for that destination.
+    shared.extend(x25519_agree(one_time_key_seed, &sender_pub)?);
     let (aes_key, mac_key) = olm_derive_keys(&shared, &our_otk_pub, &sender_pub);
     let body = &raw[33..raw.len() - 32];
     let mac = &raw[raw.len() - 32..];
@@ -1152,7 +1155,7 @@ fn advance_ratchet_to(
     Ok(())
 }
 
-fn megolm_derive_keys(ratchet: &[[u8; 32]; 4]) -> Result<([u8; 32], [u8; 32], [u8; 16]), String> {
+fn megolm_derive_keys(ratchet: &[[u8; 32]; 4]) -> Result<MatrixCipherKeys, String> {
     let mut ikm = [0u8; 128];
     for (idx, part) in ratchet.iter().enumerate() {
         ikm[idx * 32..(idx + 1) * 32].copy_from_slice(part);
@@ -1316,7 +1319,7 @@ impl MegolmOutboundSession {
         self.message_index
     }
 
-    /// Exports the current session state in Matrix inbound export format (`v2`, 165 bytes).
+    /// Exports the current session state in Matrix inbound export format (`v1`, 165 bytes).
     pub fn export_session_key(&self) -> String {
         let mut raw = Vec::with_capacity(1 + 4 + 128 + 32);
         raw.push(MEGOLM_EXPORT_VERSION);
@@ -1328,7 +1331,7 @@ impl MegolmOutboundSession {
         general_purpose::STANDARD_NO_PAD.encode(raw)
     }
 
-    /// Exports the current session state in `m.room_key` format (`v1`, 229 bytes with Ed25519 signature).
+    /// Exports the current session state in `m.room_key` format (`v2`, 229 bytes with Ed25519 signature).
     pub fn session_key_v1(&self) -> String {
         let mut raw = Vec::with_capacity(1 + 4 + 128 + 32 + MEGOLM_SIG_LEN);
         raw.push(MEGOLM_ROOM_KEY_VERSION);
@@ -1424,11 +1427,20 @@ struct RoomKeyExportMetadata {
 }
 
 impl MegolmInboundSession {
-    /// Parses either a Matrix export session key (`v2`, 165 bytes) or a
-    /// signed `m.room_key` session key (`v1`, 229 bytes).
+    /// Parses either a Matrix export session key (`v1`, 165 bytes) or a
+    /// signed `m.room_key` session key (`v2`, 229 bytes).
     pub fn from_session_key(encoded: &str) -> Result<Self, String> {
-        let raw = decode_matrix_base64_vec(encoded)
+        Self::parse_session_key(encoded, false)
+    }
+
+    fn parse_session_key(encoded: &str, restoring_backup: bool) -> Result<Self, String> {
+        let mut raw = decode_matrix_base64_vec(encoded)
             .ok_or_else(|| "Invalid base64 Megolm session key".to_string())?;
+        // Older Jait backups used the sharing tag for exported sessions. Never
+        // interpret a truncated signed key as an export on the device channel.
+        if restoring_backup && raw.len() == 165 && raw[0] == MEGOLM_ROOM_KEY_VERSION {
+            raw[0] = MEGOLM_EXPORT_VERSION;
+        }
         if raw.is_empty() {
             return Err("Empty Megolm session key".to_string());
         }
@@ -1436,26 +1448,26 @@ impl MegolmInboundSession {
         let body = match version {
             MEGOLM_EXPORT_VERSION => {
                 if raw.len() != 165 {
-                    return Err("Invalid Megolm v2 export session key length".to_string());
+                    return Err("Invalid Megolm v1 export session key length".to_string());
                 }
                 &raw[..]
             }
             MEGOLM_ROOM_KEY_VERSION => {
                 if raw.len() != 229 {
-                    return Err("Invalid Megolm v1 room key length".to_string());
+                    return Err("Invalid Megolm v2 room key length".to_string());
                 }
                 let signed = &raw[..165];
                 let sig_bytes: [u8; 64] = raw[165..229]
                     .try_into()
-                    .map_err(|_| "Invalid Megolm v1 signature length".to_string())?;
+                    .map_err(|_| "Invalid Megolm v2 signature length".to_string())?;
                 let pub_bytes: [u8; 32] = raw[133..165]
                     .try_into()
-                    .map_err(|_| "Invalid Megolm v1 key length".to_string())?;
+                    .map_err(|_| "Invalid Megolm v2 key length".to_string())?;
                 let vk = VerifyingKey::from_bytes(&pub_bytes)
                     .map_err(|_| "Invalid Megolm Ed25519 public key".to_string())?;
                 let sig = Signature::from_bytes(&sig_bytes);
                 vk.verify(signed, &sig)
-                    .map_err(|_| "Megolm v1 room key signature verification failed".to_string())?;
+                    .map_err(|_| "Megolm v2 room key signature verification failed".to_string())?;
                 signed
             }
             _ => return Err("Unsupported Megolm session key version".to_string()),
@@ -1486,7 +1498,7 @@ impl MegolmInboundSession {
         general_purpose::STANDARD_NO_PAD.encode(self.verifying_key)
     }
 
-    /// Re-encodes the session in Matrix v2 export format for backup restore.
+    /// Re-encodes the session in Matrix v1 export format for backup restore.
     pub fn export_session_key(&self) -> String {
         let mut raw = Vec::with_capacity(165);
         raw.push(MEGOLM_EXPORT_VERSION);
@@ -1901,7 +1913,7 @@ impl NativeMatrixCryptoStore {
         Ok(session_id)
     }
 
-    /// Returns the exportable (`v2`) Megolm key for the room's current outbound session, if any.
+    /// Returns the exportable (`v1`) Megolm key for the room's current outbound session, if any.
     pub fn outbound_session_key(&mut self, room_id: &str) -> Option<String> {
         self.load_room(room_id)
             .outbound
@@ -1982,24 +1994,21 @@ impl NativeMatrixCryptoStore {
                 .outbound
                 .as_ref()
                 .expect("outbound session ensured");
-            (outbound.session_id(), outbound.export_session_key())
+            (outbound.session_id(), outbound.session_key_v1())
         };
         let sender_key = self.device_curve25519_key()?;
         let sender_pub = decode_matrix_base64_fixed::<32>(&sender_key)
             .ok_or_else(|| "Invalid device Curve25519 key".to_string())?;
-        let signature = SigningKey::from_bytes(&self.identity.ed25519_seed).sign(&sender_pub);
-        let device_id = self.storage.device_id().unwrap_or_default();
+        // Matrix claimed keys are public key strings. The signature over
+        // the Curve25519 sender key is separate from the Ed25519 public key.
         Ok(json!({
             "room_id": room_id,
             "session_id": session_id,
             "session_key": session_key,
             "algorithm": MEGOLM_ALGORITHM,
             "sender_key": sender_key,
-            "sender_claimed_keys": {
-                "ed25519": {
-                    format!("ed25519:{device_id}"): general_purpose::STANDARD_NO_PAD.encode(signature.to_bytes()),
-                }
-            },
+            "sender_claimed_keys": { "ed25519": self.device_ed25519_key() },
+            "sender_key_signatures": self.sender_key_signatures(&sender_pub),
             "forwarding_curve25519_key_chain": [],
         }))
     }
@@ -2034,7 +2043,7 @@ impl NativeMatrixCryptoStore {
                 "Room key claimed Curve25519 key does not match the Olm sender key".to_string(),
             );
         }
-        self.import_restored_sessions(&json!([content]).to_string())?;
+        self.import_sessions(&json!([content]).to_string(), false)?;
         Ok(())
     }
 
@@ -2063,12 +2072,7 @@ impl NativeMatrixCryptoStore {
                     .unwrap_or(self.identity.curve25519_seed),
                 None => self.identity.curve25519_seed,
             };
-            if let Ok(decrypted) = olm_decrypt_message(
-                &otk_seed,
-                &self.identity.curve25519_seed,
-                sender_key_b64,
-                ciphertext_b64,
-            ) {
+            if let Ok(decrypted) = olm_decrypt_message(&otk_seed, sender_key_b64, ciphertext_b64) {
                 if let Some(id) = candidate {
                     self.identity.one_time_keys.retain(|key| key.id != id);
                     if self.identity.one_time_keys.len() < 10 {
@@ -2102,7 +2106,7 @@ impl NativeMatrixCryptoStore {
         Ok(())
     }
 
-    fn signed_claimed_keys(&self, sender_pub: &[u8; 32]) -> Value {
+    fn sender_key_signatures(&self, sender_pub: &[u8; 32]) -> Value {
         let signature = SigningKey::from_bytes(&self.identity.ed25519_seed).sign(sender_pub);
         let device_id = self.storage.device_id().unwrap_or_default();
         json!({
@@ -2134,12 +2138,13 @@ impl NativeMatrixCryptoStore {
         };
         let session_key = inbound.export_session_key();
         let own_curve = self.device_curve25519_key()?;
-        let (sender_key, mut chain) = match &inbound.export_metadata {
+        let (sender_key, claimed, mut chain) = match &inbound.export_metadata {
             Some(metadata) => (
                 metadata.sender_key.clone(),
+                metadata.sender_claimed_keys.clone(),
                 metadata.forwarding_curve25519_key_chain.clone(),
             ),
-            None => (own_curve.clone(), Vec::new()),
+            None => (own_curve.clone(), HashMap::new(), Vec::new()),
         };
         if !chain.iter().any(|key| key == &own_curve) {
             chain.push(own_curve);
@@ -2152,7 +2157,8 @@ impl NativeMatrixCryptoStore {
             "session_key": session_key,
             "algorithm": MEGOLM_ALGORITHM,
             "sender_key": sender_key,
-            "sender_claimed_keys": self.signed_claimed_keys(&sender_pub),
+            "sender_claimed_keys": claimed,
+            "sender_key_signatures": self.sender_key_signatures(&sender_pub),
             "forwarding_curve25519_key_chain": chain,
         })))
     }
@@ -2191,6 +2197,10 @@ impl NativeMatrixCryptoStore {
 
     /// Imports sessions decrypted from a Matrix key backup.
     pub fn import_restored_sessions(&mut self, exported: &str) -> Result<usize, String> {
+        self.import_sessions(exported, true)
+    }
+
+    fn import_sessions(&mut self, exported: &str, restoring_backup: bool) -> Result<usize, String> {
         let sessions: Vec<Value> =
             serde_json::from_str(exported).map_err(|_| "Invalid exported room keys".to_string())?;
         let mut validated = Vec::with_capacity(sessions.len());
@@ -2204,7 +2214,7 @@ impl NativeMatrixCryptoStore {
                 .or_else(|| session.get("sessionKey"))
                 .and_then(Value::as_str)
                 .ok_or_else(|| "Exported room key has no session key".to_string())?;
-            let mut inbound = MegolmInboundSession::from_session_key(key)?;
+            let mut inbound = MegolmInboundSession::parse_session_key(key, restoring_backup)?;
             if session.get("sender_key").is_some() {
                 inbound.export_metadata = Some(
                     RoomKeyExportMetadata::deserialize(session)
@@ -2460,14 +2470,78 @@ mod e2ee_tests {
     }
 
     #[test]
+    fn first_room_event_needs_the_pre_send_session_and_keeps_sender_metadata() {
+        let dir = std::env::temp_dir().join(format!("jait-mx-share-{}", uuid::Uuid::new_v4()));
+        let mut sender = NativeMatrixCryptoStore::open(dir.join("from"), Some("FROM")).unwrap();
+        let mut receiver = NativeMatrixCryptoStore::open(dir.join("to"), Some("TO")).unwrap();
+        let room = "!share:localhost";
+        let share = sender.room_key_to_device_content(room).unwrap();
+        let claimed = json!({"ed25519": sender.device_ed25519_key()});
+        assert_eq!(share["sender_claimed_keys"], claimed);
+        assert!(share["sender_key_signatures"]["ed25519"]["ed25519:FROM"].is_string());
+        let event = sender
+            .encrypt_room_event(room, "m.room.message", &json!({"body":"hello"}), "FROM")
+            .unwrap();
+        let ciphertext = event["ciphertext"].as_str().unwrap();
+        let late =
+            MegolmInboundSession::from_session_key(&sender.outbound_session_key(room).unwrap())
+                .unwrap();
+        assert!(late.decrypt(room, ciphertext).is_err());
+        let envelope = sender
+            .encrypt_olm_for_device(
+                &receiver.device_curve25519_key().unwrap(),
+                &share.to_string(),
+            )
+            .unwrap();
+        receiver
+            .decrypt_room_key_to_device(&sender.device_curve25519_key().unwrap(), &envelope)
+            .unwrap();
+        let id = share["session_id"].as_str().unwrap();
+        let session = receiver.inbound_session(room, id).unwrap();
+        assert_eq!(
+            session.decrypt(room, ciphertext).unwrap().1["content"]["body"],
+            "hello"
+        );
+        let forwarded = receiver
+            .room_key_response_content(room, id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(forwarded["sender_claimed_keys"], claimed);
+        assert_eq!(forwarded["sender_key"], share["sender_key"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn backup_exports_and_signed_shares_use_distinct_matrix_formats() {
+        let outbound = MegolmOutboundSession::new().unwrap();
+        let exported = outbound.export_session_key();
+        let mut legacy = decode_matrix_base64_vec(&exported).unwrap();
+        assert_eq!((legacy[0], legacy.len()), (1, 165));
+        legacy[0] = 2;
+        let old_backup = general_purpose::STANDARD_NO_PAD.encode(&legacy);
+        let restored = MegolmInboundSession::parse_session_key(&old_backup, true).unwrap();
+        assert_eq!(restored.export_session_key(), exported);
+        assert!(MegolmInboundSession::from_session_key(&old_backup).is_err());
+
+        let mut signed = decode_matrix_base64_vec(&outbound.session_key_v1()).unwrap();
+        assert_eq!((signed[0], signed.len()), (2, 229));
+        let truncated = general_purpose::STANDARD_NO_PAD.encode(&signed[..165]);
+        assert!(MegolmInboundSession::from_session_key(&truncated).is_err());
+        signed[228] ^= 1;
+        let invalid = general_purpose::STANDARD_NO_PAD.encode(&signed);
+        assert!(MegolmInboundSession::from_session_key(&invalid).is_err());
+        assert!(MegolmInboundSession::parse_session_key(&invalid, true).is_err());
+    }
+
+    #[test]
     fn megolm_encrypt_decrypt_handles_ratchet_boundaries_and_reactions() {
         let mut outbound = MegolmOutboundSession::new().unwrap();
         let export_key = outbound.export_session_key();
-        let v1_key = outbound.session_key_v1();
-        let inbound_v2 = MegolmInboundSession::from_session_key(&export_key).unwrap();
-        let inbound_v1 = MegolmInboundSession::from_session_key(&v1_key).unwrap();
-        assert_eq!(outbound.session_id(), inbound_v2.session_id());
-        assert_eq!(outbound.session_id(), inbound_v1.session_id());
+        let signed_key = outbound.session_key_v1();
+        let restored = MegolmInboundSession::from_session_key(&export_key).unwrap();
+        let shared = MegolmInboundSession::from_session_key(&signed_key).unwrap();
+        assert_eq!(outbound.session_id(), restored.session_id());
+        assert_eq!(outbound.session_id(), shared.session_id());
 
         // Cross the 256-message ratchet boundary so R[2] and R[3] both advance.
         for expected_idx in 0..=260u32 {
@@ -2476,11 +2550,11 @@ mod e2ee_tests {
                 .encrypt("!enc:local", "m.room.message", &content)
                 .unwrap();
             if expected_idx == 0 || expected_idx == 1 || expected_idx >= 254 {
-                let (idx, clear) = inbound_v2.decrypt("!enc:local", &ct).unwrap();
+                let (idx, clear) = restored.decrypt("!enc:local", &ct).unwrap();
                 assert_eq!(idx, expected_idx);
                 assert_eq!(clear["content"]["body"], format!("msg-{expected_idx}"));
-                let (idx_v1, _) = inbound_v1.decrypt("!enc:local", &ct).unwrap();
-                assert_eq!(idx_v1, expected_idx);
+                let (shared_index, _) = shared.decrypt("!enc:local", &ct).unwrap();
+                assert_eq!(shared_index, expected_idx);
             }
         }
 
@@ -2507,7 +2581,7 @@ mod e2ee_tests {
             reaction_content["m.relates_to"]
         );
 
-        let (_idx, clear) = inbound_v2
+        let (_idx, clear) = restored
             .decrypt(
                 "!enc:local",
                 encrypted_reaction["ciphertext"].as_str().unwrap(),
@@ -2518,7 +2592,7 @@ mod e2ee_tests {
 
         // Wrong room_id must fail decryption.
         assert!(
-            inbound_v2
+            restored
                 .decrypt(
                     "!other:local",
                     encrypted_reaction["ciphertext"].as_str().unwrap()
@@ -2722,14 +2796,10 @@ mod e2ee_tests {
             olm_encrypt_message(&sender_seed, &recipient_otk_b64, br#"{"hello":"olm"}"#).unwrap();
         let sender_pub = x25519_public_key(&sender_seed).unwrap();
         let sender_b64 = general_purpose::STANDARD_NO_PAD.encode(sender_pub);
-        let plain = olm_decrypt_message(
-            &recipient_otk_seed,
-            &recipient_identity_seed,
-            &sender_b64,
-            &ciphertext,
-        )
-        .unwrap();
+        let plain = olm_decrypt_message(&recipient_otk_seed, &sender_b64, &ciphertext).unwrap();
         assert_eq!(plain, br#"{"hello":"olm"}"#);
+        assert!(olm_decrypt_message(&recipient_identity_seed, &sender_b64, &ciphertext).is_err());
+        assert!(olm_decrypt_message(&recipient_otk_seed, &recipient_otk_b64, &ciphertext).is_err());
         // A tampered ciphertext must fail MAC verification, not decrypt.
         let mut raw = general_purpose::STANDARD_NO_PAD
             .decode(&ciphertext)
@@ -2737,15 +2807,7 @@ mod e2ee_tests {
         let last = raw.len() - 1;
         raw[last] ^= 0x01;
         let tampered = general_purpose::STANDARD_NO_PAD.encode(&raw);
-        assert!(
-            olm_decrypt_message(
-                &recipient_otk_seed,
-                &recipient_identity_seed,
-                &sender_b64,
-                &tampered,
-            )
-            .is_err()
-        );
+        assert!(olm_decrypt_message(&recipient_otk_seed, &sender_b64, &tampered).is_err());
     }
 
     #[test]

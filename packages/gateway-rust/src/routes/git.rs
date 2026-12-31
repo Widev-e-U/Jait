@@ -3741,8 +3741,9 @@ mod identity_input_tests {
 
 #[cfg(test)]
 mod pr_body_tests {
-    use super::generate_pr_body;
-    use std::process::Command;
+    use super::{AuthState, GitGrant, GitRoutes, execution, generate_pr_body};
+    use crate::execution::process_runner::ProcessRequest;
+    use std::{process::Command, sync::Arc, time::Duration};
 
     fn run_git(cwd: &std::path::Path, args: &[&str]) {
         let output = Command::new("git")
@@ -3758,8 +3759,8 @@ mod pr_body_tests {
         );
     }
 
-    #[test]
-    fn builds_summary_commits_and_changes_sections_with_automation_footer() {
+    #[tokio::test]
+    async fn builds_summary_commits_and_changes_sections_with_automation_footer() {
         let dir = std::env::temp_dir().join(format!("jait-pr-body-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let cwd = dir.to_string_lossy().to_string();
@@ -3794,7 +3795,56 @@ mod pr_body_tests {
             ],
         );
 
-        let body = generate_pr_body(&cwd, "main", "feature", "Add feature");
+        // Production Git reads require a request grant, even in a disposable repository.
+        let auth = AuthState::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+            "private-git-test-fixture-secret".into(),
+        )
+        .unwrap();
+        let root = dir.canonicalize().unwrap();
+        let routes = GitRoutes::new(auth.clone()).with_authority(Arc::new(move |request, _| {
+            let root = root.clone();
+            Box::pin(async move {
+                Ok(GitGrant {
+                    owner: request.owner,
+                    root,
+                    allow_worktree_reads: false,
+                    command_authority: Arc::new(|request, _| {
+                        Box::pin(async move {
+                            assert_eq!(request.program, "git");
+                            assert!(matches!(request.arguments[0].as_str(), "log" | "diff"));
+                            let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                                .map(|dir| dir.join(format!("git{}", std::env::consts::EXE_SUFFIX)))
+                                .find(|path| path.is_absolute() && path.is_file())
+                                .unwrap();
+                            Ok(ProcessRequest {
+                                argv: [vec![git.to_string_lossy().into_owned()], request.arguments]
+                                    .concat(),
+                                cwd: request.cwd,
+                                environment: request.environment,
+                                input: request.input,
+                                timeout: Duration::from_secs(3),
+                                output_limit: 512 * 1024,
+                            })
+                        })
+                    }),
+                })
+            })
+        }));
+        let path = cwd.clone();
+        let (body, fallback) = execution::cwd_scope(&routes, "owner", &cwd, "pr-body", async {
+            Ok(execution::blocking(move || {
+                (
+                    generate_pr_body(&path, "main", "feature", "Add feature"),
+                    generate_pr_body(&path, "missing-base", "missing-head", "Fallback"),
+                )
+            })
+            .await
+            .unwrap())
+        })
+        .await
+        .unwrap();
+        auth.shutdown().await.unwrap();
         assert!(body.starts_with("## Summary\n\nAdd feature\n"), "{body}");
         assert!(body.contains("## Commits\n\n```\n"), "{body}");
         assert!(body.contains("add feature"), "{body}");
@@ -3807,7 +3857,6 @@ mod pr_body_tests {
             "{body}"
         );
 
-        let fallback = generate_pr_body(&cwd, "missing-base", "missing-head", "Fallback");
         assert_eq!(
             fallback,
             "## Summary\n\nFallback\n\n---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*"

@@ -1786,6 +1786,17 @@ mod shell_tests {
         let rc = configure_bash_rc(&mut command, shell, false)
             .unwrap()
             .expect("Bash rc descriptor");
+        // A background interactive Bash can send SIGTTIN to the entire test
+        // group when it tries to take over the runner's controlling terminal.
+        // SAFETY: setsid is async-signal-safe and runs only in the test child.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         inherit_bash_rc(&mut command, rc);
         let rc_path = command
             .get_args()

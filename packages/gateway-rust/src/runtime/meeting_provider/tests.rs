@@ -120,7 +120,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   const reply=result=>send({id,result});
   if(method==="initialize")return reply({protocolVersion:1,agentCapabilities:{}});
   if(method==="session/new"){
-    isolated=params.mcpServers.length===0 && path.basename(params.cwd).startsWith("jait-meeting-")
+    isolated=params.mcpServers.length===0 && path.basename(params.cwd).startsWith("jait-text-only-")
       && fs.readdirSync(params.cwd).length===0;
     if(process.platform!=="win32" && (fs.statSync(params.cwd).mode&0o077)!==0)process.exit(4);
     return reply({sessionId});

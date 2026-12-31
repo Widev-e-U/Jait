@@ -874,6 +874,8 @@ mod tests {
             "CREATE TABLE users(id TEXT PRIMARY KEY, created_at TEXT);
              INSERT INTO users VALUES('owner','2026-01-01'),('guest','2026-02-01');
              CREATE TABLE nodes(node_id TEXT PRIMARY KEY, name TEXT, platform TEXT, role TEXT, first_seen_at TEXT, last_seen_at TEXT, created_at TEXT, updated_at TEXT, user_id TEXT);
+             CREATE TABLE node_credentials(node_id TEXT PRIMARY KEY);
+             INSERT INTO node_credentials VALUES('laptop');
              CREATE TABLE node_permissions(node_id TEXT NOT NULL, capability TEXT NOT NULL, granted INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(node_id, capability));
              INSERT INTO nodes VALUES('laptop','Laptop','macos','desktop','2026-03-01T00:00:00.000Z','2026-03-02T00:00:00.000Z','x','x','guest');
              INSERT INTO node_permissions VALUES('laptop','terminal',1,'x');",

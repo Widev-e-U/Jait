@@ -4181,7 +4181,7 @@ mod terminal_cancellation_tests {
 }
 
 #[cfg(test)]
-mod path_policy_tests {
+mod tests {
     use super::*;
     use crate::security::consent_executor::{
         ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,

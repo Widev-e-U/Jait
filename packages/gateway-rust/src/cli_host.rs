@@ -653,7 +653,7 @@ pub fn command_status(
     rt: &dyn CliRuntime,
     out: &mut dyn Write,
 ) -> i32 {
-    write!(out, "{}", banner()).ok();
+    writeln!(out, "{}", banner()).ok();
     let port = resolve_port(env, flags.port.as_deref());
     let pid = read_live_pid(env, rt);
     let health = probe_health(rt, &port, HEALTH_TIMEOUT);
@@ -667,16 +667,13 @@ pub fn command_status(
             out,
             &format!("  Version:  {}", js_display_field(&value, "version")),
         );
-        let healthy = matches!(
-            js_field(&value, "healthy"),
-            Some(serde_json::Value::Bool(true))
-        ) || matches!(
-            js_field(&value, "healthy"),
-            Some(serde_json::Value::Number(number)) if number.as_f64().is_some_and(|n| n != 0.0)
-        ) || matches!(
-            js_field(&value, "healthy"),
-            Some(serde_json::Value::String(text)) if !text.is_empty()
-        );
+        let healthy = match js_field(&value, "healthy") {
+            Some(serde_json::Value::Bool(flag)) => *flag,
+            Some(serde_json::Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
+            Some(serde_json::Value::String(text)) => !text.is_empty(),
+            Some(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => true,
+            _ => false,
+        };
         write_line(
             out,
             &format!("  Healthy:  {}", if healthy { "yes" } else { "no" }),
@@ -1046,7 +1043,7 @@ fn command_stop(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    write!(out, "{}", banner()).ok();
+    writeln!(out, "{}", banner()).ok();
     let port = resolve_port(env, None);
     if let Some(pid) = read_live_pid(env, rt) {
         let number = pid.parse::<u32>().ok();
@@ -1595,7 +1592,9 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<BTreeMap<_, _>>();
-        HostEnv::new(&root.0, &root.0, map)
+        let env = HostEnv::new(&root.0, &root.0, map);
+        fs::create_dir_all(env.jait_dir()).unwrap();
+        env
     }
 
     fn run(args: &[&str], env: &mut HostEnv, rt: &MockRuntime) -> (CliOutcome, String, String) {
@@ -1742,7 +1741,20 @@ mod tests {
         assert_eq!(outcome_code(outcome), 0);
         assert!(out.contains("  Aborted.\n"));
         assert!(env.jait_dir().exists());
+        assert!(rt.commands().is_empty());
+        *rt.stdin.lock().unwrap() = vec!["yes".to_owned(), " delete everything".to_owned()];
+        let (outcome, out, _) = run(&["reset"], &mut env, &rt);
+        assert_eq!(outcome_code(outcome), 0);
+        assert!(out.contains("  Aborted.\n"));
+        assert!(env.jait_dir().exists());
+        assert!(rt.commands().is_empty());
+        *rt.stdin.lock().unwrap() = vec!["YES".to_owned(), "DELETE EVERYTHING".to_owned()];
+        let (outcome, out, _) = run(&["reset"], &mut env, &rt);
+        assert_eq!(outcome_code(outcome), 0);
+        assert!(out.contains("  Done. All data in "));
+        assert!(!env.jait_dir().exists());
         let commands = rt.commands();
+        assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].0, "taskkill");
         assert_eq!(
             commands[0].1,
@@ -1751,16 +1763,6 @@ mod tests {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         );
-        *rt.stdin.lock().unwrap() = vec!["yes".to_owned(), " delete everything".to_owned()];
-        let (outcome, out, _) = run(&["reset"], &mut env, &rt);
-        assert_eq!(outcome_code(outcome), 0);
-        assert!(out.contains("  Aborted.\n"));
-        assert!(env.jait_dir().exists());
-        *rt.stdin.lock().unwrap() = vec!["YES".to_owned(), "DELETE EVERYTHING".to_owned()];
-        let (outcome, out, _) = run(&["reset"], &mut env, &rt);
-        assert_eq!(outcome_code(outcome), 0);
-        assert!(out.contains("  Done. All data in "));
-        assert!(!env.jait_dir().exists());
     }
 
     #[test]

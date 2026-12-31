@@ -362,7 +362,6 @@ mod tests {
         let content = &message["content"];
         let plaintext = olm_decrypt_message(
             &bob_otk_seed,
-            &bob_identity_seed,
             content["sender_key"].as_str().unwrap(),
             content["ciphertext"].as_str().unwrap(),
         )

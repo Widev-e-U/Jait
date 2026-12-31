@@ -21,3 +21,19 @@ Some Rust test functions start Bun or Node to obtain live answers from the retir
 ## Native regressions
 
 Reproduce each failing native case independently of the retired comparison drivers. Match status output and remote device selection to their documented contracts. Keep test accounts, folders, simulated providers and transport responses isolated. Assert private sessions are excluded and cancelled destructive operations leave the simulated system alone. Do not repair a fixture by granting more access in production.
+
+## Device message delivery
+
+The sender and receiver in the existing messenger transport must use matching inputs for a message addressed to either a signed one-time key or a device key. Keep the sender, message format and verification checks unchanged. Exercise the existing in-memory store and loopback delivery tests with distinct fixture devices. No live accounts are needed.
+
+The [Matrix session formats](https://spec.matrix.org/latest/olm-megolm/megolm/#data-exchange-formats) distinguish a version 1 backup export from a version 2 signed session. Use the existing SDK export as a fixed interoperability fixture. Send signed sessions for new direct shares. Keep compatibility with the earlier native export tag confined to restored backups. Reject invalid signed data before storing anything.
+
+Use the normal validation plan and its exact passing-case matcher against captured Rust test output. Keep the recorded targets stable. Restore the two test locations to the paths required by the ledger, without changing their assertions or any coverage records.
+
+An interactive Bash child with a controlling terminal may suspend the entire background test group. Start only the prompt-hook test child in its own session. The real terminal service is unchanged.
+
+Share a real room key before the first event, in the same order used by the sender. [Matrix exports](https://spec.matrix.org/latest/client-server-api/#key-exports) carry a map of string public keys. Keep signatures separate from those values, preserve original sender metadata when forwarding and keep the Olm envelope and verification rules unchanged.
+
+The browser bridge sends one ready event before responses. Assert the event and the complete sequence of replies. Preserve the method text when reporting an unknown method, and reserve error normalization for handler exceptions.
+
+Keep strict native lint checks enabled. Use a single private type alias for the existing Messenger key tuple. Preserve its layout, field order and behavior.

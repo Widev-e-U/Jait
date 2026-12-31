@@ -3155,6 +3155,9 @@ mod tests {
     fn sync_decrypts_room_key_to_device_and_timeline_event() {
         let sender_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut sender = NativeMatrixCryptoStore::open(&sender_dir, Some("SENDERDEV")).unwrap();
+        // Share the current session before encrypting, just as the real sender
+        // does. Exporting afterwards starts at the next message index.
+        let room_key_content = sender.room_key_to_device_content("!room:local").unwrap();
         let encrypted = sender
             .encrypt_room_event(
                 "!room:local",
@@ -3163,22 +3166,13 @@ mod tests {
                 "SENDERDEV",
             )
             .unwrap();
-        let session_key = sender.outbound_session_key("!room:local").unwrap();
+        assert_eq!(room_key_content["session_id"], encrypted["session_id"]);
         let sender_pub = sender.device_curve25519_key().unwrap();
 
         let state_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let service = NativeMessengerService::new(state_dir.clone(), Weak::new());
         let mut recipient = service.open_crypto_store("owner", "TEST").unwrap();
         let recipient_pub = recipient.device_curve25519_key().unwrap();
-        let room_key_content = json!({
-            "room_id": "!room:local",
-            "session_id": encrypted["session_id"].clone(),
-            "session_key": session_key,
-            "algorithm": "m.megolm.v1.aes-sha2",
-            "sender_key": sender_pub,
-            "sender_claimed_keys": {},
-            "forwarding_curve25519_key_chain": [],
-        });
         let ciphertext = sender
             .encrypt_olm_for_device(&recipient_pub, &room_key_content.to_string())
             .unwrap();
@@ -3399,7 +3393,6 @@ mod tests {
         assert_eq!(message["type"], "m.room_key_request");
         let content = &message["content"];
         let plaintext = crate::services::messenger_matrix_runtime::olm_decrypt_message(
-            &bob_seed,
             &bob_seed,
             content["sender_key"].as_str().unwrap(),
             content["ciphertext"].as_str().unwrap(),
