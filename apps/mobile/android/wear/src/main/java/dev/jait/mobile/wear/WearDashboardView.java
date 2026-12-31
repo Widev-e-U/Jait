@@ -61,6 +61,12 @@ public final class WearDashboardView {
 
         void onLiveTalk();
 
+        void onCall();
+
+        void onCallAgents();
+
+        void onVoice(WearCallAgent agent);
+
         void onThemeMode(String mode);
     }
 
@@ -129,6 +135,7 @@ public final class WearDashboardView {
         return scroll;
     }
 
+    private boolean showingAgents;
     private WearSnapshotStore.Snapshot homeSnapshot;
     private List<WearRequestStore.Entry> inbox;
 
@@ -146,10 +153,38 @@ public final class WearDashboardView {
         }
 
         String term = query.trim().toLowerCase(Locale.ROOT);
+        java.util.Map<String, WearSnapshotStore.Chat> agents = new java.util.LinkedHashMap<>();
+        for (WearSnapshotStore.RecentEntry entry : snapshot.agents) agents.put(entry.id, resolve(entry, snapshot));
+        for (WearSnapshotStore.RecentEntry entry : snapshot.recent) {
+            if ("agent".equals(entry.kind)) agents.putIfAbsent(entry.id, resolve(entry, snapshot));
+        }
+        for (WearSnapshotStore.Chat chat : snapshot.chats) {
+            if (!chat.agentId.isEmpty()) agents.putIfAbsent(chat.id, chat);
+        }
+        if (term.isEmpty() && "all".equals(homeFilter)) {
+            LinearLayout tabs = row();
+            tabs.addView(homeTab("Recent", false, body), stretch());
+            tabs.addView(spacer(dp(4)));
+            tabs.addView(homeTab("Agents", true, body), stretch());
+            body.addView(tabs, layoutMatch(8, 4, 8, 4));
+            if (showingAgents) {
+                LinearLayout call = toolButton(R.drawable.ic_phone, "Call agents", WearTheme.primary(context),
+                    WearTheme.primaryForeground(context));
+                call.setMinimumHeight(dp(40));
+                call.setOnClickListener(v -> listener.onCallAgents());
+                body.addView(call, layoutMatch(13, 1, 13, 4));
+                for (WearSnapshotStore.Chat agent : agents.values()) body.addView(agentRow(agent));
+                if (agents.isEmpty()) body.addView(centeredNote("No agent chats yet", 11));
+                return;
+            }
+        }
         boolean filtering = !term.isEmpty() || !"all".equals(homeFilter);
         java.util.Set<String> shown = new java.util.HashSet<>();
         if (filtering) {
             body.addView(sectionTitle(term.isEmpty() ? filterLabel(homeFilter) : "Search results"));
+            for (WearSnapshotStore.Chat chat : agents.values()) {
+                if (visible(chat, term) && shown.add(chat.id)) body.addView(agentRow(chat));
+            }
             for (WearSnapshotStore.Chat chat : snapshot.chats) {
                 if (visible(chat, term) && shown.add(chat.id)) body.addView(chatCard(chat));
             }
@@ -158,7 +193,6 @@ public final class WearDashboardView {
                 if (visible(chat, term) && shown.add(chat.id)) body.addView(recentCard(entry, snapshot));
             }
         } else {
-            body.addView(sectionTitle("Recent"));
             for (WearSnapshotStore.RecentEntry entry : snapshot.recent) {
                 if (shown.size() >= MAX_RECENT_ROWS) break;
                 if (shown.add(entry.id)) body.addView(recentCard(entry, snapshot));
@@ -276,6 +310,7 @@ public final class WearDashboardView {
 
     View buildRecording(Listener listener, Runnable action, Runnable discard) {
         LinearLayout body = root();
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
         String phase = WearRecording.phase(context);
         boolean active = "recording".equals(phase);
         boolean pending = "ready".equals(phase) || "retry".equals(phase);
@@ -297,11 +332,173 @@ public final class WearDashboardView {
             LinearLayout button = toolButton(active ? R.drawable.ic_stop : pending ? R.drawable.ic_send : R.drawable.ic_mic,
                 active ? "Stop" : pending ? "Send to Meetings" : "Start recording",
                 active ? WearTheme.destructive(context) : WearTheme.primary(context), WearTheme.primaryForeground(context));
+            button.setMinimumHeight(dp(44));
             button.setOnClickListener(v -> action.run());
             body.addView(button, layoutMatch(4, 2, 4, 4));
         }
         if (pending) body.addView(footer("Delete recording", v -> discard.run()), layoutMatch(0, 4, 0, 0));
         return wrap(body);
+    }
+
+    View buildCall(WearCallPlan plan, WearCallAgent current, WearVoiceCall.Phase phase, Runnable hangUp) {
+        LinearLayout body = root();
+        body.setGravity(Gravity.CENTER);
+        body.setPadding(dp(12), dp(8), dp(12), dp(22));
+        View portrait;
+        if (plan.members.isEmpty()) portrait = new WearVoiceGlobe(context, phase);
+        else if (current != null) {
+            portrait = new WearAgentIconView(context, current.avatar, null, phase == WearVoiceCall.Phase.SPEAKING);
+        } else {
+            List<String> avatars = new ArrayList<>();
+            for (WearCallAgent member : plan.members) avatars.add(member.avatar);
+            portrait = new WearAgentIconView(context, "", avatars, false);
+        }
+        // The globe draws into the smaller dimension. Give it the space left after
+        // measuring the labels and hangup control, including on 192 dp watches.
+        if (plan.members.isEmpty()) {
+            body.addView(portrait, new LinearLayout.LayoutParams(dp(70), dp(36), 1f));
+        } else {
+            body.addView(portrait, new LinearLayout.LayoutParams(dp(60), dp(60)));
+        }
+        TextView name = text(current == null ? plan.title() : current.name, 15, WearTheme.foreground(context), true);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setGravity(Gravity.CENTER);
+        body.addView(name, layoutMatch(8, 2, 8, 0));
+        String status = plan.group() && current != null ? phase.label + " · " + plan.title() : phase.label;
+        TextView note = centeredNote(status, 12);
+        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(note, layoutMatch(2, 2, 2, 8));
+        LinearLayout end = toolButton(R.drawable.ic_phone, "End call", WearTheme.destructive(context), WearTheme.primaryForeground(context));
+        end.getChildAt(0).setRotation(135);
+        end.setOnClickListener(v -> hangUp.run());
+        body.addView(end, new LinearLayout.LayoutParams(dp(116), dp(44)));
+        return wrap(body);
+    }
+
+    View buildCallPicker(WearSnapshotStore.Snapshot snapshot, java.util.Set<String> chosen,
+                         Runnable back, java.util.function.Consumer<WearCallPlan> start,
+                         java.util.function.Consumer<WearCallAgent> editVoice) {
+        LinearLayout body = root();
+        body.setPadding(dp(13), dp(10), dp(13), dp(6));
+        body.addView(screenHeader("Call agents", v -> back.run()), layoutMatch(0, 0, 0, 1));
+        List<WearCallAgent> available = new ArrayList<>();
+        for (WearCallAgent agent : snapshot.callAgents) if (!agent.paused) available.add(agent);
+        if (available.isEmpty()) {
+            String hint = !snapshot.connected ? "Open Jait on your phone to sync agents."
+                : !snapshot.supportsAgentCalls ? "Update Jait on your phone to call agents."
+                : snapshot.callAgents.isEmpty() ? "Add an agent in Jait to start a call."
+                : "Resume an agent in Jait to start a call.";
+            body.addView(centeredNote(hint, 12), layoutMatch(12, 18, 12, 12));
+            return wrap(body);
+        }
+
+        LinearLayout screen = new LinearLayout(context);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setGravity(Gravity.CENTER_HORIZONTAL);
+        screen.setBackgroundColor(WearTheme.background(context));
+        View list = wrap(body);
+        list.setVerticalFadingEdgeEnabled(true);
+        list.setFadingEdgeLength(dp(9));
+        screen.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout call = toolButton(R.drawable.ic_phone, "", WearTheme.primary(context), WearTheme.primaryForeground(context));
+        LinearLayout.LayoutParams bottom = new LinearLayout.LayoutParams(dp(134), dp(40));
+        bottom.setMargins(0, dp(4), 0, dp(21));
+        screen.addView(call, bottom);
+        Runnable update = () -> {
+            int count = chosen.size();
+            call.setEnabled(count > 0);
+            call.setAlpha(count == 0 ? 0.55f : 1f);
+            ((TextView) call.getChildAt(1)).setText(count == 0 ? "Select agents" :
+                count == 1 ? "Call 1 agent" : "Call " + count + " agents");
+        };
+        call.setOnClickListener(v -> {
+            List<WearCallAgent> selected = new ArrayList<>();
+            for (WearCallAgent person : available) if (chosen.contains(person.id)) selected.add(person);
+            if (!selected.isEmpty()) start.accept(new WearCallPlan(selected, snapshot.callAgents));
+        });
+        WearAgentVoices voices = new WearAgentVoices(context);
+        for (WearCallAgent person : available) {
+            LinearLayout row = row();
+            LinearLayout select = row();
+            select.setPadding(dp(5), 0, 0, 0);
+            FrameLayout portrait = new FrameLayout(context);
+            portrait.addView(new WearAgentIconView(context, person.avatar, null, false),
+                new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
+            ImageView tick = iconView(R.drawable.ic_voice_selected, WearTheme.primaryForeground(context), 14);
+            tick.setBackground(fill(7, WearTheme.primary(context)));
+            portrait.addView(tick, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.BOTTOM | Gravity.END));
+            select.addView(portrait, new LinearLayout.LayoutParams(dp(34), dp(34)));
+            LinearLayout labels = new LinearLayout(context);
+            labels.setOrientation(LinearLayout.VERTICAL);
+            labels.setPadding(dp(6), 0, 0, 0);
+            TextView label = text(person.name, 12, WearTheme.foreground(context), true);
+            label.setMaxLines(1);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            labels.addView(label);
+            TextView detail = text(person.role.isEmpty() ? voices.forAgent(person.id).label + " voice" : person.role,
+                10, WearTheme.mutedForeground(context));
+            detail.setMaxLines(1);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            labels.addView(detail);
+            select.addView(labels, stretch());
+            row.addView(select, new LinearLayout.LayoutParams(0, dp(40), 1f));
+            ImageView sound = iconView(R.drawable.ic_voice, WearTheme.foreground(context), 40);
+            sound.setPadding(dp(12), dp(12), dp(12), dp(12));
+            sound.setContentDescription("Change " + person.name + "’s voice");
+            sound.setOnClickListener(v -> editVoice.accept(person));
+            row.addView(sound);
+            Runnable mark = () -> {
+                boolean selected = chosen.contains(person.id);
+                select.setSelected(selected);
+                select.setContentDescription(person.name + (selected ? ", selected" : ", not selected"));
+                tick.setVisibility(selected ? View.VISIBLE : View.GONE);
+                row.setBackground(fill(14, selected ? WearTheme.surfaceActive(context) : WearTheme.card(context)));
+                update.run();
+            };
+            select.setOnClickListener(v -> {
+                if (!chosen.remove(person.id)) chosen.add(person.id);
+                mark.run();
+            });
+            mark.run();
+            body.addView(row, layoutMatch(0, 1, 0, 1));
+        }
+        if (available.size() > 1) {
+            body.addView(centeredNote("Say a name or “everyone” to choose who answers.", 11),
+                layoutMatch(5, 6, 5, 6));
+        }
+        return screen;
+    }
+
+    View buildVoiceChoices(WearCallAgent agent, Runnable back,
+                           java.util.function.Consumer<WearAgentVoices.Preset> preview) {
+        WearAgentVoices voices = new WearAgentVoices(context);
+        LinearLayout body = root();
+        body.addView(screenHeader(agent.name, v -> back.run()), layoutMatch(0, 8, 0, 2));
+        body.addView(centeredNote("Tap to set and hear a voice", 11), layoutMatch(0, 0, 0, 6));
+        WearAgentVoices.Preset saved = voices.forAgent(agent.id);
+        for (WearAgentVoices.Preset voice : WearAgentVoices.Preset.values()) {
+            LinearLayout option = toolButton(R.drawable.ic_voice, voice.label, WearTheme.card(context), WearTheme.foreground(context));
+            option.setMinimumHeight(dp(42));
+            markVoice(option, voice == saved);
+            option.setOnClickListener(v -> {
+                voices.save(agent.id, voice);
+                for (int i = 2; i < body.getChildCount(); i++)
+                    markVoice((LinearLayout) body.getChildAt(i), body.getChildAt(i) == option);
+                preview.accept(voice);
+            });
+            body.addView(option, layoutMatch(6, 1, 6, 2));
+        }
+        return wrap(body);
+    }
+
+    private void markVoice(LinearLayout option, boolean selected) {
+        option.setSelected(selected);
+        option.setBackground(fill(22, selected ? WearTheme.surfaceActive(context) : WearTheme.card(context)));
+        ImageView icon = (ImageView) option.getChildAt(0);
+        icon.setImageResource(selected ? R.drawable.ic_voice_selected : R.drawable.ic_voice);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(
+            selected ? WearTheme.logoForeground(context) : WearTheme.mutedForeground(context)));
     }
 
     View buildTalk(String title, String draft, String notice, boolean sending, Runnable back, Runnable dictate,
@@ -395,7 +592,25 @@ public final class WearDashboardView {
         if (pageCount > 1) body.addView(newerOlderNav(safePage, pageCount, total), layoutWrap(0, 2, 0, 2));
         LinearLayout reply = toolButton(R.drawable.ic_mic, "Reply", WearTheme.card(context), WearTheme.foreground(context));
         reply.setOnClickListener(v -> listener.onLiveTalk());
-        body.addView(reply, layoutMatch(23, 3, 23, 0));
+        if (chat.room) body.addView(reply, layoutMatch(23, 3, 23, 0));
+        else {
+            LinearLayout actions = row();
+            actions.addView(reply, stretch());
+            actions.addView(spacer(dp(4)));
+            LinearLayout call = toolButton(R.drawable.ic_phone, "Call", WearTheme.primary(context), WearTheme.primaryForeground(context));
+            call.setContentDescription("Voice call");
+            call.setOnClickListener(v -> listener.onCall());
+            actions.addView(call, stretch());
+            body.addView(actions, layoutMatch(4, 3, 4, 0));
+            if (!chat.agentId.isEmpty()) {
+                WearAgentVoices.Preset voice = new WearAgentVoices(context).forAgent(chat.agentId);
+                LinearLayout change = toolButton(R.drawable.ic_voice, voice.label + " voice",
+                    WearTheme.card(context), WearTheme.foreground(context));
+                change.setContentDescription("Change agent voice");
+                change.setOnClickListener(v -> listener.onVoice(WearCallAgent.fromChat(chat)));
+                body.addView(change, layoutMatch(14, 4, 14, 2));
+            }
+        }
         return wrap(body);
     }
 
@@ -448,7 +663,7 @@ public final class WearDashboardView {
         boolean recording = "recording".equals(WearRecording.phase(context));
         tools.addView(voiceButton(recording ? R.drawable.ic_stop : R.drawable.ic_mic, recording ? "Stop" : "Record",
             recording ? WearTheme.destructive(context) : WearTheme.mutedForeground(context), v -> listener.onRecord()));
-        tools.addView(voiceButton(R.drawable.ic_phone, "Talk", WearTheme.mutedForeground(context), v -> listener.onLiveTalk()));
+        tools.addView(voiceButton(R.drawable.ic_phone, "Call Jait", WearTheme.mutedForeground(context), v -> listener.onCall()));
         return tools;
     }
 
@@ -554,6 +769,50 @@ public final class WearDashboardView {
         line.addView(text(rightText, 10, WearTheme.mutedForeground(context)));
         line.addView(chevron());
         line.setOnClickListener(onClick);
+        return line;
+    }
+
+    private TextView homeTab(String label, boolean agents, LinearLayout body) {
+        boolean selected = showingAgents == agents;
+        TextView tab = text(label, 12, selected ? WearTheme.foreground(context) : WearTheme.mutedForeground(context), selected);
+        tab.setSelected(selected);
+        tab.setGravity(Gravity.CENTER);
+        tab.setMinimumHeight(dp(34));
+        if (selected) tab.setBackground(fill(12, WearTheme.surfaceActive(context)));
+        tab.setOnClickListener(v -> {
+            showingAgents = agents;
+            renderRows(body);
+        });
+        return tab;
+    }
+
+    boolean leaveAgents() {
+        if (!showingAgents) return false;
+        showingAgents = false;
+        return true;
+    }
+
+    private LinearLayout agentRow(WearSnapshotStore.Chat chat) {
+        LinearLayout line = sidebarRow(chat.id.equals(selectedId));
+        line.setMinimumHeight(dp(44));
+        line.addView(new WearAgentIconView(context, chat.avatar, null, chat.isRunning()),
+            new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout labels = new LinearLayout(context);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.setPaddingRelative(dp(6), 0, dp(4), 0);
+        TextView name = text(chat.agentName.isEmpty() ? chat.title : chat.agentName, 12, WearTheme.foreground(context), true);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        labels.addView(name);
+        labels.addView(text(statusLabel(chat), 10, failed(chat) ? WearTheme.destructive(context)
+            : chat.isRunning() ? WearTheme.primary(context) : WearTheme.mutedForeground(context)));
+        line.addView(labels, stretch());
+        View provider = providerIcon(chat);
+        if (provider != null) line.addView(provider);
+        line.setOnClickListener(v -> {
+            selectedId = chat.id;
+            listener.onOpenChat(chat);
+        });
         return line;
     }
 
@@ -682,11 +941,13 @@ public final class WearDashboardView {
         holder.setGravity(user ? Gravity.END : Gravity.START);
         if (!user) {
             LinearLayout byline = row();
-            View provider = chat.avatar.isEmpty() ? providerIcon(chat) : null;
+            String name = message.agentName.isEmpty() ? chat.agentName : message.agentName;
+            View provider = !message.avatar.isEmpty() ? new WearAgentIconView(context, message.avatar, null, false)
+                : chat.avatar.isEmpty() ? providerIcon(chat) : null;
             byline.addView(provider == null ? statusIcon(chat, null, false) : provider,
                 new LinearLayout.LayoutParams(dp(15), dp(15)));
             byline.addView(spacer(dp(5)));
-            byline.addView(text(chat.agentName.isEmpty() ? "Jait" : chat.agentName, 11, WearTheme.mutedForeground(context), true));
+            byline.addView(text(name.isEmpty() ? "Jait" : name, 11, WearTheme.mutedForeground(context), true));
             holder.addView(byline, layoutMatch(0, 0, 0, 4));
         }
         TextView body = text(message.content, 13, WearTheme.foreground(context));

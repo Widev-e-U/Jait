@@ -17,6 +17,35 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class PhoneWearRecentTest {
+    @Test public void callsIncludeProfilesBeforeTheirFirstChatButNeverSendPrivateFields() throws Exception {
+        JSONArray agents = new JSONArray()
+            .put(agent("lead", "Scout", "Scout", "chat-a").put("reportsToId", JSONObject.NULL))
+            .put(agent("qa", "Nova", "Nova", "").put("role", "QA").put("reportsToId", "lead")
+                .put("persona", "private").put("allowedTools", new JSONArray()).put("paused", true))
+            .put(new JSONObject().put("name", "Not saved"));
+        JSONArray rows = PhoneWearListenerService.callDirectory(agents);
+        assertEquals(2, rows.length());
+        assertFalse(rows.getJSONObject(0).has("reportsToId"));
+        JSONObject caller = rows.getJSONObject(1);
+        assertEquals("qa", caller.getString("id"));
+        assertEquals("lead", caller.getString("reportsToId"));
+        assertEquals("QA", caller.getString("role"));
+        assertTrue(caller.getBoolean("paused"));
+        assertFalse(caller.has("persona"));
+        assertFalse(caller.has("allowedTools"));
+        assertFalse(caller.has("model"));
+        assertFalse(caller.has("chatSessionId"));
+    }
+
+    @Test public void directoryIncludesInactiveAgentsWithChatsOnly() throws Exception {
+        JSONArray agents = new JSONArray().put(agent("a", "Scout", "Scout", "chat-a"))
+            .put(agent("b", "Nova", "Nova", ""));
+        JSONArray rows = PhoneWearListenerService.agentDirectory(agents, new JSONArray());
+        assertEquals(1, rows.length());
+        assertEquals("chat-a", rows.getJSONObject(0).getString("id"));
+        assertEquals("Scout", rows.getJSONObject(0).getString("avatar"));
+    }
+
     private static JSONObject agent(String id, String name, String avatar, String chatSessionId) throws Exception {
         JSONObject agent = new JSONObject();
         agent.put("id", id);
@@ -260,11 +289,12 @@ public class PhoneWearRecentTest {
     @Test public void transcriptContainsConversationWithoutToolOrSystemRecords() throws Exception {
         JSONArray messages = new JSONArray()
             .put(new JSONObject().put("role", "system").put("content", "system"))
-            .put(new JSONObject().put("role", "user").put("content", "Hi"))
+            .put(new JSONObject().put("role", "user").put("content", "Hi").put("clientMessageId", "user-12345678"))
             .put(new JSONObject().put("role", "tool").put("content", "tool"))
             .put(new JSONObject().put("role", "assistant").put("content", new JSONArray().put(new JSONObject().put("text", "Hello"))));
         JSONArray transcript = PhoneWearListenerService.transcript(new JSONObject().put("messages", messages), false);
         assertEquals(2, transcript.length());
+        assertEquals("user-12345678", transcript.getJSONObject(0).getString("clientMessageId"));
         assertEquals("Hi", transcript.getJSONObject(0).getString("content"));
         assertEquals("Hello", transcript.getJSONObject(1).getString("content"));
     }

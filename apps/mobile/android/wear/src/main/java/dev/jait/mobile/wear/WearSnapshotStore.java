@@ -20,7 +20,23 @@ final class WearSnapshotStore {
         final String content;
         final String createdAt;
 
+        final String clientMessageId;
+        final String agentId, agentName, avatar;
+
         Message(String role, String content, String createdAt) {
+            this(role, content, createdAt, "");
+        }
+
+        Message(String role, String content, String createdAt, String clientMessageId) {
+            this(role, content, createdAt, clientMessageId, "", "", "");
+        }
+
+        Message(String role, String content, String createdAt, String clientMessageId,
+                String agentId, String agentName, String avatar) {
+            this.agentId = agentId;
+            this.agentName = agentName;
+            this.avatar = avatar;
+            this.clientMessageId = clientMessageId;
             this.role = role;
             this.content = content;
             this.createdAt = createdAt;
@@ -161,6 +177,9 @@ final class WearSnapshotStore {
         final List<Chat> chats;
         /** Chat-panel Recent mirror (max 10, phone-ordered); empty on old payloads. */
         final List<RecentEntry> recent;
+        final List<RecentEntry> agents = new ArrayList<>();
+        final List<WearCallAgent> callAgents = new ArrayList<>();
+        boolean supportsAgentCalls;
         /** Projects for the home list; empty on payloads from before Projects existed. */
         final List<ProjectGroup> projects;
         /** Personal chats for the home list; empty on older payloads. */
@@ -287,7 +306,7 @@ final class WearSnapshotStore {
             }
         }
         List<RecentEntry> personal = parseRecentEntries(raw.optJSONArray("personal"));
-        return new Snapshot(
+        Snapshot snapshot = new Snapshot(
             raw.optBoolean("connected", false),
             raw.optString("error", ""),
             raw.optLong("syncedAt", 0L),
@@ -299,6 +318,21 @@ final class WearSnapshotStore {
             projects,
             personal
         );
+        snapshot.agents.addAll(parseRecentEntries(raw.optJSONArray("agents")));
+        JSONArray callers = raw.optJSONArray("callAgents");
+        snapshot.supportsAgentCalls = callers != null;
+        if (callers != null) {
+            for (int i = 0; i < callers.length(); i++) {
+                JSONObject row = callers.optJSONObject(i);
+                if (row != null && !row.isNull("id") && !row.optString("id").isEmpty()
+                        && !row.isNull("name") && !row.optString("name").trim().isEmpty()) {
+                    snapshot.callAgents.add(new WearCallAgent(row.optString("id"), row.optString("name"),
+                        row.optString("avatar"), row.optString("role"), row.optString("reportsToId"),
+                        row.optBoolean("paused")));
+                }
+            }
+        }
+        return snapshot;
     }
 
     private static List<RecentEntry> parseRecentEntries(JSONArray rawEntries) {
@@ -344,7 +378,8 @@ final class WearSnapshotStore {
                 messages.add(new Message(
                     rawMessage.optString("role", ""),
                     content,
-                    rawMessage.optString("createdAt", "")
+                    rawMessage.optString("createdAt", ""), rawMessage.optString("clientMessageId", ""),
+                    rawMessage.optString("agentId"), rawMessage.optString("agentName"), rawMessage.optString("avatar")
                 ));
             }
         }

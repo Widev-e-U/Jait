@@ -70,28 +70,44 @@ public final class WearRecording extends Service {
             startForeground(4201, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
                 .setContentTitle("Jait is recording").setUsesChronometer(true).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build());
-            recorder = new MediaRecorder();
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioSamplingRate(24000);
-            recorder.setAudioEncodingBitRate(64000);
-            recorder.setAudioChannels(1);
-            recorder.setMaxDuration(7200000);
-            recorder.setMaxFileSize(95L * 1024 * 1024);
-            recorder.setOutputFile(audio(this));
-            recorder.setOnErrorListener((r, what, extra) -> finish(false));
-            recorder.setOnInfoListener((r, what, extra) -> {
-                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
-                    what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) finish(true);
-            });
-            recorder.prepare();
-            recorder.start();
+            try {
+                startCapture(true);
+            } catch (SecurityException denied) {
+                throw denied;
+            } catch (java.io.IOException | RuntimeException unsupported) {
+                // Some Wear encoders only accept the platform-selected sample rate.
+                if (recorder != null) recorder.release();
+                recorder = null;
+                startCapture(false);
+            }
             recording = true;
             prefs(this).edit().putString("id", UUID.randomUUID().toString()).putLong("started", System.currentTimeMillis()).apply();
             state(this, "ready");
         } catch (Exception failure) { finish(false); }
         return START_NOT_STICKY;
+    }
+
+    private void startCapture(boolean explicitRate) throws java.io.IOException {
+        recorder = new MediaRecorder();
+        recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+        if (explicitRate) {
+            recorder.setAudioSamplingRate(24000);
+            recorder.setAudioEncodingBitRate(64000);
+        }
+        recorder.setAudioChannels(1);
+        recorder.setMaxDuration(7200000);
+        recorder.setMaxFileSize(95L * 1024 * 1024);
+        recorder.setOutputFile(audio(this));
+        recorder.setOnErrorListener((r, what, extra) -> { if (r == recorder) finish(false); });
+        recorder.setOnInfoListener((r, what, extra) -> {
+            if (r != recorder) return;
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
+                what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) finish(true);
+        });
+        recorder.prepare();
+        recorder.start();
     }
 
     private void finish(boolean save) {

@@ -45,12 +45,23 @@ public class WearQuestionActivity extends AppCompatActivity {
         SETTINGS,
         RECORD,
         LIVE_TALK,
+        CALL_PICKER,
+        VOICE,
+        CALL,
         QUESTION
     }
 
     static final String CHAT_RESULT = "dev.jait.mobile.wear.CHAT_RESULT";
     private static final int DICTATE = 20;
     private static final int RECORD_AUDIO = 21;
+    private static final int CALL_AUDIO = 22;
+    private static final int CALL_INPUT = 23;
+    private WearVoiceCall call;
+    private WearCallPlan requestedCall;
+    private final java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
+    private int voiceReturnOffset;
+    private int speechGeneration;
+    private boolean systemListening, startRecording, startCall;
     private boolean visible;
     private String pendingChat = "";
     private String chatNotice = "";
@@ -63,9 +74,10 @@ public class WearQuestionActivity extends AppCompatActivity {
     private final Runnable sync = new Runnable() {
         @Override public void run() {
             if (!visible) return;
+            if (screen == Screen.CALL && call != null && call.waiting()) readChat();
             if (screen == Screen.CHAT && page == 0) readChat();
-            if (screen == Screen.HOME || screen == Screen.CHATS) requestSnapshot();
-            answerHandler.postDelayed(this, screen == Screen.CHAT ? 4000 : 15000);
+            if (screen == Screen.HOME || screen == Screen.CHATS || screen == Screen.CALL_PICKER) requestSnapshot();
+            answerHandler.postDelayed(this, screen == Screen.CALL ? 1800 : screen == Screen.CHAT ? 4000 : 15000);
         }
     };
 
@@ -144,15 +156,39 @@ public class WearQuestionActivity extends AppCompatActivity {
         }
 
         @Override
+        public void onCall() {
+            List<WearCallAgent> people = new java.util.ArrayList<>();
+            if (selectedChat != null && !selectedChat.agentId.isEmpty()) people.add(WearCallAgent.fromChat(selectedChat));
+            requestCall(new WearCallPlan(people, people));
+        }
+
+        @Override public void onCallAgents() {
+            chosen.clear();
+            renderCallPicker();
+            requestSnapshot();
+        }
+
+        @Override public void onVoice(WearCallAgent agent) {
+            ScrollView old = findViewWithTagScroll();
+            voiceReturnOffset = old == null ? 0 : old.getScrollY();
+            pendingChat = speakAfter = "";
+            stopSpeech();
+            screen = Screen.VOICE;
+            setContentView(dashboard.buildVoiceChoices(agent, WearQuestionActivity.this::onBackPressed, voice -> {
+                if (!microphoneBusy()) speak("Hi, this is " + agent.name + ".", agent.id);
+            }));
+        }
+
+        @Override
         public void onLiveTalk() {
             if (selectedChat == null) {
                 openedFromHome = true;
                 listOffset = 0;
             }
-            if (speech != null) speech.stop();
+            stopSpeech();
             draft = pendingChat = chatNotice = "";
             renderLiveTalk();
-            dictate();
+            if (!microphoneBusy()) dictate();
         }
 
         @Override
@@ -175,8 +211,12 @@ public class WearQuestionActivity extends AppCompatActivity {
         registerCompanionReceiver();
         // Make sure the phone can always see which version is installed here, even before any
         // question/snapshot traffic has ever been exchanged.
-        WearVersionReporter.publish(this);
+        publishVersion();
         renderRequest(getIntent());
+    }
+
+    void publishVersion() {
+        WearVersionReporter.publish(this);
     }
 
     @Override
@@ -186,12 +226,21 @@ public class WearQuestionActivity extends AppCompatActivity {
         visible = true;
         if (screen == Screen.RECORD) renderRecord();
         sync.run();
+        resumeAudio();
+    }
+
+    private void resumeAudio() {
+        if (!visible) return;
+        if (startRecording && screen == Screen.RECORD) startRecorder();
+        if (startCall && (screen == Screen.HOME || screen == Screen.CHAT || screen == Screen.CALL_PICKER)) beginCall();
+        startRecording = startCall = false;
     }
 
     @Override protected void onPause() {
         visible = false;
+        if (call != null && !systemListening) endCall("");
         answerHandler.removeCallbacks(sync);
-        if (speech != null) speech.stop();
+        stopSpeech();
         super.onPause();
     }
 
@@ -204,6 +253,10 @@ public class WearQuestionActivity extends AppCompatActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (call != null) endCall("");
+        startRecording = startCall = false;
+        requestedCall = null;
+        stopSpeech();
         setIntent(intent);
         renderRequest(intent);
     }
@@ -236,7 +289,7 @@ public class WearQuestionActivity extends AppCompatActivity {
 
     private void renderHome() {
         pendingChat = speakAfter = "";
-        if (speech != null) speech.stop();
+        stopSpeech();
         requestId = "";
         selectedChat = null;
         screen = Screen.HOME;
@@ -261,7 +314,7 @@ public class WearQuestionActivity extends AppCompatActivity {
 
     private void renderChats(int requestedPage) {
         pendingChat = speakAfter = "";
-        if (speech != null) speech.stop();
+        stopSpeech();
         if (screen == Screen.CHAT && viewedKey.isEmpty()) { snapshotRequested = 0; requestSnapshot(); }
         requestId = "";
         selectedChat = null;
@@ -327,14 +380,126 @@ public class WearQuestionActivity extends AppCompatActivity {
         else if ("ready".equals(phase) || "retry".equals(phase)) WearRecording.upload(getApplicationContext());
         else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD_AUDIO);
-        } else startForegroundService(service);
+        } else startRecorder();
+    }
+
+    private void startRecorder() {
+        try {
+            startForegroundService(new Intent(this, WearRecording.class));
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(this, "Could not start recording. Check microphone access.", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (code != RECORD_AUDIO || screen != Screen.RECORD) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) recordAction();
-        else Toast.makeText(this, "Allow microphone access in Settings to record", Toast.LENGTH_LONG).show();
+        if (code != RECORD_AUDIO && code != CALL_AUDIO) return;
+        if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
+            requestedCall = null;
+            Toast.makeText(this, "Allow microphone access in Settings", Toast.LENGTH_LONG).show();
+            return;
+        }
+        startRecording = code == RECORD_AUDIO;
+        startCall = code == CALL_AUDIO;
+        resumeAudio();
+    }
+
+    private boolean microphoneBusy() {
+        if (!"recording".equals(WearRecording.phase(this))) return false;
+        Toast.makeText(this, "Stop recording before using voice input", Toast.LENGTH_LONG).show();
+        return true;
+    }
+
+    private void renderCallPicker() {
+        screen = Screen.CALL_PICKER;
+        WearSnapshotStore.Snapshot snapshot = WearSnapshotStore.read(this);
+        java.util.Set<String> available = new java.util.HashSet<>();
+        for (WearCallAgent person : snapshot.callAgents) if (!person.paused) available.add(person.id);
+        chosen.retainAll(available);
+        setContentView(dashboard.buildCallPicker(snapshot, chosen, this::onBackPressed,
+            this::requestCall, dashboardListener::onVoice));
+    }
+
+    private void requestCall(WearCallPlan plan) {
+        if (call != null || microphoneBusy()) return;
+        requestedCall = plan;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, CALL_AUDIO);
+        } else beginCall();
+    }
+
+    private void beginCall() {
+        WearCallPlan plan = requestedCall;
+        requestedCall = null;
+        if (call != null || plan == null || microphoneBusy()) return;
+        WearSnapshotStore.Snapshot snapshot = WearSnapshotStore.read(this);
+        for (WearCallAgent person : snapshot.callAgents) {
+            if (!person.paused) continue;
+            for (WearCallAgent selected : plan.members) {
+                if (person.id.equals(selected.id)) {
+                    Toast.makeText(this, person.name + " is paused", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+        }
+        boolean legacy = selectedChat != null && !snapshot.supportsAgentCalls;
+        stopSpeech();
+        pendingChat = speakAfter = draft = chatNotice = "";
+        screen = Screen.CALL;
+        if (selectedChat == null) openedFromHome = true;
+        answerHandler.removeCallbacks(sync);
+        sync.run();
+        call = new WearVoiceCall(this, plan, phase -> setContentView(dashboard.buildCall(
+            plan, call.current(), phase, () -> endCall(""))),
+            words -> {
+                draft = words;
+                chatCommand(plan.members.isEmpty() || legacy ? "send" : "call", words);
+            }, this::endCall, intent -> {
+                systemListening = true;
+                startActivityForResult(intent, CALL_INPUT);
+            });
+        call.start();
+    }
+
+    private void endCall(String reason) {
+        if (call == null) return;
+        boolean group = call.plan.group();
+        call.close();
+        call = null;
+        systemListening = false;
+        pendingChat = draft = "";
+        if (!reason.isEmpty()) Toast.makeText(this, reason, Toast.LENGTH_LONG).show();
+        if (group) {
+            selectedChat = null;
+            renderCallPicker();
+            if (visible) requestSnapshot();
+        } else if (selectedChat == null) renderHome();
+        else {
+            renderChat(0);
+            if (visible) readChat();
+        }
+    }
+
+    private void stopSpeech() {
+        speechGeneration++;
+        if (speech != null) {
+            speech.stop();
+            speech.shutdown();
+            speech = null;
+        }
+    }
+
+    private void speak(String text, String agentId) {
+        stopSpeech();
+        int generation = speechGeneration;
+        speech = new TextToSpeech(this, state -> answerHandler.post(() -> {
+            if (generation != speechGeneration || !visible || (screen != Screen.CHAT && screen != Screen.VOICE)) return;
+            if (state == TextToSpeech.SUCCESS) {
+                if (!agentId.isEmpty()) new WearAgentVoices.Playback(speech).apply(new WearAgentVoices(this).forAgent(agentId));
+                if (speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "preview-" + generation) != TextToSpeech.ERROR) return;
+            }
+            Toast.makeText(this, "Speech playback unavailable", Toast.LENGTH_SHORT).show();
+        }));
     }
 
     private void renderLiveTalk() {
@@ -349,6 +514,7 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void dictate() {
+        if (microphoneBusy()) return;
         try {
             startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -361,6 +527,12 @@ public class WearQuestionActivity extends AppCompatActivity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == CALL_INPUT && call != null && systemListening) {
+            systemListening = false;
+            if (result == RESULT_OK && data != null) call.heard(data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS));
+            else endCall("");
+            return;
+        }
         if (code != DICTATE || screen != Screen.LIVE_TALK || result != RESULT_OK || data == null) return;
         List<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
         if (words != null && !words.isEmpty()) draft = words.get(0);
@@ -378,6 +550,11 @@ public class WearQuestionActivity extends AppCompatActivity {
             payload.put("op", op).put("request", key).put("id", selectedChat == null ? "" : selectedChat.id)
                 .put("room", selectedChat != null && selectedChat.room)
                 .put("viewed".equals(op) ? "lastActiveAt" : "text", value);
+            if ("call".equals(op)) {
+                if (call == null || call.current() == null) return;
+                payload.put("agentId", call.current().id).put("group", call.plan.group())
+                    .put("nextSpeaker", call.nextSpeaker()).put("title", call.plan.historyTitle());
+            }
         } catch (JSONException impossible) { return; }
         if ("viewed".equals(op)) {
             viewedKey = key;
@@ -388,9 +565,16 @@ public class WearQuestionActivity extends AppCompatActivity {
             pendingChat = key;
             answerHandler.postDelayed(() -> chatFailed(key, "No reply. Check phone connection."), 30000);
         }
+        sendChatToPhone(payload);
+    }
+
+    void sendChatToPhone(JSONObject payload) {
+        WearVoiceCall origin = call;
+        String key = payload.optString("request");
         new Thread(() -> {
             try {
                 Node phone = WearNodes.reachable(this).get(0);
+                if (origin != null && origin.isClosed()) return;
                 Tasks.await(Wearable.getMessageClient(this).sendMessage(phone.getId(), "/jait/chat",
                     payload.toString().getBytes(StandardCharsets.UTF_8)), 8, TimeUnit.SECONDS);
             } catch (Exception offline) {
@@ -399,12 +583,13 @@ public class WearQuestionActivity extends AppCompatActivity {
                     else chatFailed(key, "Phone disconnected");
                 });
             }
-        }, "jait-watch-" + op).start();
+        }, "jait-watch-" + payload.optString("op")).start();
     }
 
     private void chatFailed(String key, String message) {
         if (!key.equals(pendingChat)) return;
         pendingChat = "";
+        if (call != null) { endCall(message); return; }
         chatNotice = message;
         if (screen == Screen.CHAT || screen == Screen.LIVE_TALK) refreshCurrentScreen();
     }
@@ -426,6 +611,28 @@ public class WearQuestionActivity extends AppCompatActivity {
             if (result.has("error")) { chatFailed(key, result.getString("error")); return; }
             pendingChat = "";
             String id = result.getString("id");
+            if (screen == Screen.CALL && call != null) {
+                String op = result.getString("op");
+                if ("send".equals(op) || "call".equals(op)) {
+                    WearCallAgent person = call.current();
+                    if (id.isEmpty() || selectedChat != null && !selectedChat.id.equals(id)
+                            || "call".equals(op) && (person == null || !person.id.equals(result.optString("agentId")))) {
+                        endCall("Unexpected conversation. Check Jait on your phone.");
+                        return;
+                    }
+                    call.accepted(key);
+                    if (selectedChat == null) {
+                        boolean direct = person != null && !call.plan.group();
+                        selectedChat = new WearSnapshotStore.Chat(id, person == null ? draft : call.plan.title(),
+                            "running", result.optString("providerId", "jait"), "", new java.util.ArrayList<>(),
+                            direct ? person.id : "", direct ? person.name : "", direct ? person.avatar : "", false, false);
+                    }
+                    readChat();
+                } else if (selectedChat != null && selectedChat.id.equals(id)) {
+                    call.receive(WearSnapshotStore.parseMessages(result), result.optBoolean("streaming"));
+                }
+                return;
+            }
             if (screen == Screen.LIVE_TALK && "send".equals(result.getString("op"))) {
                 if (selectedChat == null) selectedChat = new WearSnapshotStore.Chat(id, draft, "running", result.optString("providerId", "jait"), "", new java.util.ArrayList<>());
                 speakAfter = draft;
@@ -471,11 +678,7 @@ public class WearQuestionActivity extends AppCompatActivity {
                 WearSnapshotStore.Message question = messages.get(messages.size() - 2);
                 if ("assistant".equals(reply.role) && "user".equals(question.role) && speakAfter.equals(question.content)) {
                     speakAfter = "";
-                    if (speech != null) speech.shutdown();
-                    speech = new TextToSpeech(this, state -> {
-                        if (state == TextToSpeech.SUCCESS && visible && screen == Screen.CHAT && selectedChat != null && id.equals(selectedChat.id))
-                            speech.speak(reply.content, TextToSpeech.QUEUE_FLUSH, null, id);
-                    });
+                    speak(reply.content, reply.agentId.isEmpty() ? chat.agentId : reply.agentId);
                 }
             }
         } catch (JSONException ignored) { }
@@ -512,7 +715,7 @@ public class WearQuestionActivity extends AppCompatActivity {
         } catch (JSONException ignored) { }
     }
 
-    private void requestSnapshot() {
+    void requestSnapshot() {
         long now = android.os.SystemClock.elapsedRealtime();
         if (snapshotRequested != 0 && now - snapshotRequested < 2000) return;
         snapshotRequested = now;
@@ -603,7 +806,7 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void refreshCurrentScreenAfterSnapshot() {
-        if (screen != Screen.HOME && screen != Screen.CHATS) return;
+        if (screen != Screen.HOME && screen != Screen.CHATS && screen != Screen.CALL_PICKER) return;
         ScrollView old = findViewWithTagScroll();
         if (screen == Screen.HOME && old != null) {
             dashboard.refreshHome(old, WearSnapshotStore.read(this), WearRequestStore.list(this));
@@ -622,6 +825,7 @@ public class WearQuestionActivity extends AppCompatActivity {
     private void refreshCurrentScreen() {
         if (screen == Screen.HOME) renderHome();
         else if (screen == Screen.CHATS) renderChats(page);
+        else if (screen == Screen.CALL_PICKER) renderCallPicker();
         else if (screen == Screen.CHAT) renderChat(page);
         else if (screen == Screen.REQUESTS) renderRequests(page);
         else if (screen == Screen.SETTINGS) renderSettings();
@@ -661,6 +865,21 @@ public class WearQuestionActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (call != null) { endCall(""); return; }
+        if (screen == Screen.VOICE) {
+            stopSpeech();
+            if (selectedChat == null) renderCallPicker();
+            else { renderChat(0); readChat(); }
+            ScrollView scroll = findViewWithTagScroll();
+            if (scroll != null) scroll.post(() -> scroll.scrollTo(0, voiceReturnOffset));
+            return;
+        }
+        if (screen == Screen.CALL_PICKER) {
+            chosen.clear();
+            renderHome();
+            return;
+        }
+        if (screen == Screen.HOME && dashboard.leaveAgents()) { renderHome(); return; }
         if (screen == Screen.QUESTION) {
             handleResult(null, true);
         } else if (screen == Screen.LIVE_TALK && selectedChat != null) {
@@ -680,11 +899,12 @@ public class WearQuestionActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (call != null) call.close();
         if (companionReceiver != null) {
             unregisterReceiver(companionReceiver);
             companionReceiver = null;
         }
-        if (speech != null) speech.shutdown();
+        stopSpeech();
         answerHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

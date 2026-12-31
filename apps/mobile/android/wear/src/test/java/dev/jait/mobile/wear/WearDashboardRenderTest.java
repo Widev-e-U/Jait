@@ -43,6 +43,9 @@ public class WearDashboardRenderTest {
         @Override public void onSettings() { }
         @Override public void onRecord() { }
         @Override public void onLiveTalk() { }
+        @Override public void onCall() { }
+        @Override public void onCallAgents() { }
+        @Override public void onVoice(WearCallAgent person) { }
         @Override public void onThemeMode(String mode) { }
     };
 
@@ -98,6 +101,10 @@ public class WearDashboardRenderTest {
         raw.put("syncedAt", System.currentTimeMillis());
         raw.put("threads", new JSONArray().put(running).put(watch).put(unread).put(loop).put(deploy));
         raw.put("recent", recent);
+        raw.put("agents", new JSONArray()
+            .put(recentEntry("qa", "agent", "Riley", "Nova", "running", true, 1, null).put("providerId", "codex"))
+            .put(recentEntry("design", "agent", "Maya", "Muse", "waiting", false, 4, null).put("providerId", "claude"))
+            .put(deploy));
         JSONObject project = new JSONObject().put("id", "proj-jait").put("title", "Jait")
             .put("sessions", new JSONArray().put(watch).put(running).put(loop));
         raw.put("projects", new JSONArray()
@@ -127,7 +134,7 @@ public class WearDashboardRenderTest {
         }
     }
 
-    private static View find(View view, String label) {
+    static View find(View view, String label) {
         if (label.contentEquals(String.valueOf(view.getContentDescription()))
                 || view instanceof TextView && label.contentEquals(((TextView) view).getText())) return view;
         if (view instanceof ViewGroup) {
@@ -171,6 +178,88 @@ public class WearDashboardRenderTest {
         assertTrue(!rowFor(home, "Jait").isSelected());
     }
 
+    @Test public void agentCallsAndVoiceChoicesFitRoundScreens() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        metrics.density = metrics.scaledDensity = 2f;
+        metrics.densityDpi = 320;
+        WearTheme.setMode(context, WearTheme.MODE_DARK);
+        WearSnapshotStore.Snapshot snapshot = sampleSnapshot();
+        WearCallAgent lead = new WearCallAgent("lead", "Riley", "Nova", "Team lead", "", false);
+        WearCallAgent designer = new WearCallAgent("design", "Maya", "Muse", "Designer", "lead", false);
+        snapshot.callAgents.add(lead);
+        snapshot.callAgents.add(designer);
+        snapshot.callAgents.add(new WearCallAgent("eng", "Sam", "Sage", "Engineer", "lead", false));
+        snapshot.callAgents.add(new WearCallAgent("away", "Paused agent", "Bolt", "", "lead", true));
+        WearDashboardView dashboard = new WearDashboardView(context);
+        View agents = dashboard.buildHome(snapshot, new ArrayList<>(), NOOP);
+        find(agents, "Agents").performClick();
+        assertTrue(find(agents, "Call agents") != null);
+
+        WearCallAgent[] edited = {null};
+        WearCallPlan[] started = {null};
+        java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
+        View picker = dashboard.buildCallPicker(snapshot, chosen, () -> {}, plan -> started[0] = plan,
+            person -> edited[0] = person);
+        assertTrue(find(picker, "Paused agent") == null);
+        assertTrue(!((View) find(picker, "Select agents").getParent()).isEnabled());
+        find(picker, "Maya, not selected").performClick();
+        ((View) find(picker, "Call 1 agent").getParent()).performClick();
+        assertTrue(started[0].members.size() == 1 && started[0].members.get(0) == designer);
+        find(picker, "Riley, not selected").performClick();
+        find(picker, "Riley, selected").performClick();
+        assertTrue(chosen.size() == 1);
+        find(picker, "Riley, not selected").performClick();
+        ((View) find(picker, "Call 2 agents").getParent()).performClick();
+        assertTrue(started[0].members.size() == 2 && started[0].members.get(0) == lead);
+        find(picker, "Change Maya’s voice").performClick();
+        assertTrue(edited[0] == designer && chosen.size() == 2);
+
+        WearAgentVoices.Preset[] previewed = {null};
+        View voices = dashboard.buildVoiceChoices(edited[0], () -> {}, preset -> previewed[0] = preset);
+        ((View) find(voices, "Bright").getParent()).performClick();
+        assertTrue(previewed[0] == WearAgentVoices.Preset.BRIGHT);
+        assertTrue(new WearAgentVoices(context).forAgent("design") == previewed[0]);
+        assertTrue(((View) find(voices, "Bright").getParent()).isSelected());
+
+        WearCallPlan jait = new WearCallPlan(new ArrayList<>(), new ArrayList<>());
+        View globe = dashboard.buildCall(jait, null, WearVoiceCall.Phase.LISTENING, () -> {});
+        View group = dashboard.buildCall(started[0], null, WearVoiceCall.Phase.LISTENING, () -> {});
+        View speaking = dashboard.buildCall(started[0], designer, WearVoiceCall.Phase.SPEAKING, () -> {});
+        assertTrue(find(globe, "Jait voice globe") instanceof WearVoiceGlobe);
+        assertTrue(find(group, "2 agents") != null && find(group, "Jait voice globe") == null);
+        assertTrue(find(speaking, "Maya") != null && find(speaking, "End call") != null);
+        View[] screens = {globe, agents, picker, voices, group, speaking};
+        String preview = System.getenv("JAIT_RENDER_CALLS");
+        for (int size : new int[]{450, 384}) {
+            int side = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY);
+            Bitmap sheet = Bitmap.createBitmap(3 * size + 80, 2 * size + 60, Bitmap.Config.ARGB_8888);
+            Canvas output = new Canvas(sheet);
+            output.drawColor(android.graphics.Color.rgb(32, 35, 40));
+            for (int i = 0; i < screens.length; i++) {
+                View screen = screens[i];
+                screen.measure(side, side);
+                screen.layout(0, 0, size, size);
+                if (screen == globe || screen == group || screen == speaking) {
+                    assertTrue("Call controls must fit without scrolling at " + size, !screen.canScrollVertically(1));
+                    View button = (View) find(screen, "End call").getParent();
+                    float radius = size / 2f;
+                    float x = button.getRight() - radius;
+                    float y = button.getBottom() - radius;
+                    assertTrue("Keep hangup inside the round display", x * x + y * y <= radius * radius);
+                }
+                output.save();
+                output.translate(20 + (i % 3) * (size + 20), 20 + i / 3 * (size + 20));
+                Path mask = new Path();
+                mask.addCircle(size / 2f, size / 2f, size / 2f, Path.Direction.CW);
+                output.clipPath(mask);
+                screen.draw(output);
+                output.restore();
+            }
+            if (preview != null) writePng(sheet, size == 450 ? preview : preview.replace(".png", "-small.png"));
+        }
+    }
+
     @Test
     public void homeRendersChatStatesAndAgentIcons() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
@@ -190,7 +279,7 @@ public class WearDashboardRenderTest {
 
         List<String> texts = new ArrayList<>();
         collectText(home, texts);
-        assertTrue(find(home, "Record") != null && find(home, "Talk") != null);
+        assertTrue(find(home, "Record") != null && find(home, "Call Jait") != null);
         assertTrue(texts.contains("Recent"));
         assertTrue(texts.contains("Deploy McDuck"));
         assertTrue(rowFor(home, snapshot.chats.get(1).title).isSelected());
@@ -272,9 +361,21 @@ public class WearDashboardRenderTest {
         assertTrue(texts.contains("Reply"));
         assertTrue(texts.contains("What did we decide?"));
         assertTrue(texts.contains("We’ll test on Friday and ship on Monday."));
+        View agents = dashboard.buildHome(snapshot, new ArrayList<>(), NOOP);
+        find(agents, "Agents").performClick();
+        assertTrue(find(agents, "Riley") != null && find(agents, "Working") != null);
+        assertTrue(find(agents, "Agents").isSelected());
+        assertTrue(find(agents, "Waiting for you") != null);
+        assertTrue(find(chatView, "Voice call") != null);
+        boolean[] ended = {false};
+        WearCallAgent riley = new WearCallAgent("qa", "Riley", "Nova", "QA", "", false);
+        WearCallPlan plan = new WearCallPlan(java.util.Collections.singletonList(riley), new ArrayList<>());
+        View call = dashboard.buildCall(plan, riley, WearVoiceCall.Phase.LISTENING, () -> ended[0] = true);
+        ((View) find(call, "End call").getParent()).performClick();
+        assertTrue(ended[0]);
         String preview = System.getenv("JAIT_RENDER_PREVIEW");
         if (preview != null) {
-            View[] screens = {home, dashboard.buildChats(snapshot, 0, NOOP), chatView, talk, recording};
+            View[] screens = {home, agents, chatView, talk, recording, call};
             Bitmap sheet = Bitmap.createBitmap(3 * width + 80, 2 * height + 60, Bitmap.Config.ARGB_8888);
             Canvas output = new Canvas(sheet);
             output.drawColor(android.graphics.Color.rgb(32, 35, 40));
@@ -284,7 +385,7 @@ public class WearDashboardRenderTest {
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 screen.layout(0, 0, width, height);
                 output.save();
-                output.translate(20 + (i % 3) * (width + 20) + (i >= 3 ? 235 : 0), 20 + i / 3 * (height + 20));
+                output.translate(20 + (i % 3) * (width + 20), 20 + i / 3 * (height + 20));
                 Path circle = new Path();
                 circle.addCircle(width / 2f, height / 2f, width / 2f, Path.Direction.CW);
                 output.clipPath(circle);

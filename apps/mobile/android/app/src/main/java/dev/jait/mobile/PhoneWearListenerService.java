@@ -32,6 +32,7 @@ public class PhoneWearListenerService extends WearableListenerService {
     private static final int SESSION_LIMIT = 100;
     /** Mirrors the chat panel: Recent never carries more than this many rows. */
     private static final int RECENT_LIMIT = 10;
+    private static final int AGENT_LIMIT = 60;
     /** Home Projects/Personal sections (Dec 8 design): metadata-only caps. */
     private static final int PROJECT_LIMIT = 6;
     private static final int PROJECT_SESSION_LIMIT = 4;
@@ -146,12 +147,19 @@ public class PhoneWearListenerService extends WearableListenerService {
             JSONArray chats = chatIndex(sessions, agents, threads, streaming, waiting);
             snapshot.put("connected", true).put("syncedAt", started);
             snapshot.put("threads", chats).put("totalThreads", chats.length());
+            JSONArray directory = agentDirectory(agents, threads);
+            snapshot.put("agents", directory);
+            JSONArray callers = callDirectory(agents);
+            snapshot.put("callAgents", callers);
             snapshot.put("recent", buildRecentEntries(sessions, agents, rooms.get(), threads));
             snapshot.put("projects", buildProjectGroups(projects.get(), agents, threads));
             snapshot.put("personal", buildPersonalEntries(personal.get(), agents, threads));
             // Leave headroom under the Data Layer message limit, even with long UTF-8 titles.
             while (snapshot.toString().getBytes(StandardCharsets.UTF_8).length > 90000) {
-                if (chats.length() > 1) chats.remove(chats.length() - 1);
+                if (chats.length() > RECENT_LIMIT) chats.remove(chats.length() - 1);
+                else if (directory.length() > 0) directory.remove(directory.length() - 1);
+                else if (callers.length() > 0) callers.remove(callers.length() - 1);
+                else if (chats.length() > 1) chats.remove(chats.length() - 1);
                 else if (snapshot.has("projects")) snapshot.remove("projects");
                 else return errorSnapshot("Chat list too large");
             }
@@ -427,6 +435,36 @@ public class PhoneWearListenerService extends WearableListenerService {
         return activityByAgent;
     }
 
+    // Chat rows require a session ID. Calls also include people who haven't had a chat yet.
+    static JSONArray callDirectory(JSONArray agents) throws JSONException {
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < agents.length() && rows.length() < AGENT_LIMIT; i++) {
+            JSONObject agent = agents.optJSONObject(i);
+            if (agent == null || agent.isNull("id") || agent.optString("id").isEmpty()
+                    || agent.isNull("name") || agent.optString("name").trim().isEmpty()) continue;
+            JSONObject row = new JSONObject();
+            for (String key : new String[]{"id", "name", "avatar", "role", "reportsToId"}) {
+                if (!agent.isNull(key) && !agent.optString(key).isEmpty()) row.put(key, agent.getString(key));
+            }
+            if (agent.optBoolean("paused")) row.put("paused", true);
+            rows.put(row);
+        }
+        return rows;
+    }
+
+    static JSONArray agentDirectory(JSONArray agents, JSONArray threads) throws JSONException {
+        Map<String, JSONObject> activity = activityByAgent(threads);
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < agents.length() && rows.length() < AGENT_LIMIT; i++) {
+            JSONObject agent = agents.optJSONObject(i);
+            if (agent == null || agent.isNull("chatSessionId") || agent.optString("chatSessionId").isEmpty()) continue;
+            JSONObject entry = agentRecentEntry(agent, activity.get(agent.optString("id")), "");
+            entry.remove("model");
+            rows.put(entry.put("id", agent.getString("chatSessionId")));
+        }
+        return rows;
+    }
+
     private static JSONObject agentRecentEntry(JSONObject agent, JSONObject activity, String loopStatus) throws JSONException {
         JSONObject entry = new JSONObject();
         entry.put("kind", "agent");
@@ -573,8 +611,15 @@ public class PhoneWearListenerService extends WearableListenerService {
             if (!"user".equals(role) && !"assistant".equals(role)) continue;
             String content = truncate(messageText(raw.opt("content")));
             if (content.isEmpty()) continue;
-            messages.put(new JSONObject().put("role", role).put("content", content)
-                .put("createdAt", raw.optString("createdAt", raw.optString("timestamp", ""))));
+            JSONObject message = new JSONObject().put("role", role).put("content", content)
+                .put("clientMessageId", raw.opt("clientMessageId"))
+                .put("createdAt", raw.optString("createdAt", raw.optString("timestamp", "")));
+            JSONObject persona = raw.optJSONObject("persona");
+            if ("assistant".equals(role) && persona != null) {
+                message.put("agentId", persona.optString("id"))
+                    .put("agentName", persona.optString("name")).put("avatar", persona.optString("avatar"));
+            }
+            messages.put(message);
         }
         while (messages.toString().getBytes(StandardCharsets.UTF_8).length > 80000) messages.remove(0);
         return messages;

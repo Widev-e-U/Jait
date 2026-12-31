@@ -91,6 +91,40 @@ final class WearGateway {
             .put("model", settings.opt("selected_model")).put("reasoningEffort", settings.opt("reasoning_effort")));
     }
 
+    /** A direct call always uses the profile's own session. A group never borrows a private chat. */
+    String prepareAgentCall(JSONObject request, JSONObject body) throws Exception {
+        String agent = request.getString("agentId");
+        String id = request.getString("id");
+        boolean group = request.getBoolean("group");
+        boolean next = request.optBoolean("nextSpeaker");
+        if (request.isNull("agentId") || agent.trim().isEmpty() || agent.length() > 100
+                || ".".equals(agent) || "..".equals(agent) || request.optBoolean("room")
+                || next && (!group || id.isEmpty())) throw new IOException("Invalid call");
+        if (id.isEmpty()) {
+            if (group) {
+                String title = request.optString("title", "Agent call").trim();
+                JSONObject session = new JSONObject().put("contextMode", "isolated")
+                    .put("name", title.isEmpty() ? "Agent call" : title.substring(0, Math.min(100, title.length())));
+                id = json("sessions", "POST", session).getString("id");
+            } else {
+                id = json("persona-agents/" + Uri.encode(agent) + "/chat", "POST", new JSONObject())
+                    .getString("sessionId");
+            }
+        }
+        if (id.isEmpty() || ".".equals(id) || "..".equals(id) || id.length() > 256)
+            throw new IOException("Missing conversation");
+        // Resolve provider, model, pause state and permissions from this saved profile on the gateway.
+        body.put("personaAgentId", agent);
+        if (group) {
+            body.put("responseStyle", "simple");
+            if (next) {
+                body.put("content", "Please add your own brief spoken perspective on the same question. "
+                    + "Avoid repeating earlier answers or performing actions again.\n" + body.getString("content"));
+            }
+        }
+        return id;
+    }
+
     static void chat(Context context, String node, String payload) {
         JSONObject result = new JSONObject();
         try {
@@ -109,19 +143,25 @@ final class WearGateway {
                     .put("lastActiveAt", page.optString("lastActiveAt", ""));
             } else if ("viewed".equals(op) && !room && !id.isEmpty()) {
                 api.json(path + "/viewed", "POST", new JSONObject().put("lastActiveAt", request.getString("lastActiveAt")));
-            } else if ("send".equals(op)) {
+            } else if ("send".equals(op) || "call".equals(op)) {
                 String text = request.getString("text").trim();
                 if (text.isEmpty() || text.length() > 8000) throw new IOException();
                 JSONObject body = new JSONObject().put("content", text);
+                if ("call".equals(op) && room) throw new IOException("Unexpected room");
                 if (room && !id.isEmpty()) {
                     api.json(path + "/messages", "POST", body.put("clientKey", request.getString("request")));
                 } else {
-                    api.selectProvider(body, id);
-                    body.put("clientMessageId", "user-" + request.getString("request"));
-                    if (id.isEmpty()) {
-                        id = api.json("sessions", "POST", new JSONObject().put("name", text.substring(0, Math.min(60, text.length())))).getString("id");
-                        result.put("id", id);
+                    if ("call".equals(op)) {
+                        id = api.prepareAgentCall(request, body);
+                        result.put("agentId", body.getString("personaAgentId"));
+                    } else {
+                        api.selectProvider(body, id);
+                        if (id.isEmpty()) {
+                            id = api.json("sessions", "POST", new JSONObject().put("name", text.substring(0, Math.min(60, text.length())))).getString("id");
+                        }
                     }
+                    result.put("id", id);
+                    body.put("clientMessageId", "user-" + request.getString("request"));
                     HttpURLConnection stream = api.open("chat", "POST", body.put("sessionId", id));
                     result.put("providerId", body.optString("provider", "jait"));
                     // Acknowledge admission immediately. The watch reads the persistent conversation
