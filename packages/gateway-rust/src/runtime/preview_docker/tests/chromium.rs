@@ -153,7 +153,14 @@ async fn native_browser_controls() {
             expected.as_str()
         );
     }
-    drop(pipe);
-    timeout(Duration::from_secs(5), host.drain()).await.unwrap();
+    let _ = pipe
+        .request(json!({"method": "Browser.close", "params": {}}))
+        .await;
+    if timeout(Duration::from_secs(5), host.drain()).await.is_err() {
+        drop(pipe);
+        timeout(Duration::from_secs(5), host.drain()).await.unwrap();
+    } else {
+        drop(pipe);
+    }
     server.abort();
 }

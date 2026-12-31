@@ -2464,7 +2464,19 @@ mod tests {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
+            for attempt in 0..20 {
+                match fs::remove_dir_all(&self.0) {
+                    Ok(()) => return,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::DirectoryNotEmpty && attempt < 19 =>
+                    {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(_) if std::thread::panicking() => return,
+                    Err(error) => panic!("remove fixture {:?}: {error}", self.0),
+                }
+            }
         }
     }
 
