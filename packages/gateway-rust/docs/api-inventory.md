@@ -6,27 +6,27 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 552,
-  "native-tested": 552,
+  "httpTotal": 553,
+  "native-tested": 553,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 754,
-  "nativeTestedDenominator": 756,
+  "nativeTested": 755,
+  "nativeTestedDenominator": 757,
   "nativeTestedPct": 99.74,
   "wsTotal": 163,
   "wsUpgrades": 6,
   "wsInbound": 48,
   "wsOutboundCandidates": 109,
   "wsWithoutDirectionalRustReference": 1,
-  "clientPathCandidates": 301,
-  "clientOnlyRoutes": 15,
+  "clientPathCandidates": 302,
+  "clientOnlyRoutes": 16,
   "rustOnlyRoutes": 66,
-  "clientRequestCalls": 460,
-  "clientNonLiteralRequestCalls": 139,
-  "clientReviewedRequestSites": 105,
+  "clientRequestCalls": 461,
+  "clientNonLiteralRequestCalls": 140,
+  "clientReviewedRequestSites": 106,
   "backgroundServices": 41,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 552,
+    "native-tested": 553,
     "native-untested": 0,
     "missing": 0
   },
@@ -597,6 +597,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/{}/review` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_side_fork_has_no_tools_and_records_composition` |  |
 | GET | `/api/terminal-chat/auth/settings` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | GET | `/api/terminal-chat/sessions` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
+| GET | `/api/terminal-chat/sessions/{}` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | POST | `/api/threads/{}/question` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_worker_review_and_question_require_the_thread_owner` |  |
 | GET | `/api/threads/{}/review` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_worker_review_and_question_require_the_thread_owner` |  |
 
@@ -960,6 +961,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/team-rooms` — GET /api/team-rooms, POST /api/team-rooms — apps/web/src/lib/team-chat-api.ts
 - `/api/terminal-chat/auth/settings` — client-only row (see HTTP table) — packages/gateway/bin/node-browser-approval.mjs
 - `/api/terminal-chat/sessions` — client-only row (see HTTP table) — packages/cli/src/lib/chat-gateway.ts
+- `/api/terminal-chat/sessions/{}` — client-only row (see HTTP table) — packages/cli/src/lib/chat-gateway.ts
 - `/api/terminals` — GET /api/terminals, POST /api/terminals — apps/web/src/components/chat/tool-call-card.tsx, apps/web/src/components/terminal/terminal-view.tsx, apps/web/src/lib/terminal-snapshot.ts, apps/web/src/lib/tool-terminal-live.ts
 - `/api/terminals/{}` — DELETE /api/terminals/:id, GET /api/terminals/:id, GET /api/terminals/shells — apps/web/src/components/terminal/terminal-view.tsx
 - `/api/terminals/{}/resize` — POST /api/terminals/:id/resize — apps/web/src/components/terminal/terminal-emulator.tsx
@@ -1088,6 +1090,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.createSession` (1) — POST starts a terminal chat with project context
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.checkSessionAccess` (1) — GET reads a session before the CLI attaches
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.waitForSelection` (1) — GET waits for a selection change on a paired terminal session
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.updateSessionSelection` (1) — PATCH saves the active provider and model
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions` (1) — GET lists active sessions with limit 1–50 and projectPath for scoped node chats with a project
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.getUserSettings` (1) — GET reads user chat defaults

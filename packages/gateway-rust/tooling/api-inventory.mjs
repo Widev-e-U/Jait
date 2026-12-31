@@ -607,6 +607,7 @@ const exactClientMethods = new Map([
   ['/api/terminal-chat/auth/settings', ['GET']],
   ['/api/nodes/pairing/{}/poll', ['POST']],
   ['/api/terminal-chat/sessions', ['GET']],
+  ['/api/terminal-chat/sessions/{}', ['GET']],
   ['/api/nodes/pairing', ['POST']],
   ['/api/nodes/pairing/{}', ['GET', 'POST']],
 ]);

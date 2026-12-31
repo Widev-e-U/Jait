@@ -390,3 +390,14 @@ test('one CLI list call keeps ordinary and scoped GET routes separate', () => {
   assert.equal(route.rustFile, 'routes/terminal_chat.rs');
   assert.equal(route.clientOnly, true);
 });
+
+test('the paired selection subscription only polls the scoped terminal session', () => {
+  const { http, clientRequestReviews } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const entry = clientRequestReviews.find(row => row.key === 'packages/cli/src/lib/chat-gateway.ts|ChatGateway.waitForSelection');
+  assert.equal(entry.endpoint, undefined);
+  assert.equal(entry.scopedEndpoint, '/api/terminal-chat/sessions/{}');
+  const route = http.find(row => row.path === entry.scopedEndpoint && row.method === 'GET');
+  assert.equal(route.rustFile, 'routes/terminal_chat.rs');
+  assert.ok(route.binaryTests.some(test => test.file === 'tests/binary_node_credentials.rs'
+    && test.name === 'terminal_pairing_requires_browser_approval_and_revokes_both_credentials'));
+});

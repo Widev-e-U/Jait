@@ -5349,6 +5349,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/terminal-chat/sessions/{}",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/terminals",
       "tests": [
         {
