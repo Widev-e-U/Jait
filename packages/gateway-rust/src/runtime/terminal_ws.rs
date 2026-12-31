@@ -3,13 +3,20 @@
 //! The composed runtime mounts four pieces through `Application::mount_websocket`: an
 //! authority that scopes terminals to their registry owner, a supervisor for socket input
 //! and resize, an output pump that sends each chunk once to the owner's subscribed clients,
-//! and a subscribe-time replay of buffered output ordered with that pump. None of them is
-//! an embedder hook.
+//! and a subscribe-time replay of buffered output ordered with that pump.
+//!
+//! Multi-viewer terminals also arbitrate `SIZE_CONTROL` (only the active interactive viewer
+//! resizes the PTY, `AUTOMATIC_INPUT` query replies never steal leadership, and leader exit
+//! promotes the next interactive viewer) and enforce optional per-viewer credit flow control
+//! (default 256 KiB window) with clean tail resync so a slow viewer never stalls fast ones.
 
 use crate::routes::terminals::{TerminalHandle, TerminalRoutes};
-use crate::ws::{TerminalReplayRange, WsAuthorizer, WsHub, WsTerminalControl, WsTerminalReplay};
+use crate::ws::{
+    TerminalReplayRange, TerminalViewerOptions, WsAuthorizer, WsHub, WsTerminalControl,
+    WsTerminalReplay,
+};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +27,13 @@ const OUTPUT_POLL: Duration = Duration::from_millis(25);
 /// Terminal writes that may be in flight at once across the gateway. A write can park its
 /// blocking thread until the child drains its input, so the bound protects the pool.
 const MAX_INFLIGHT_WRITES: usize = 32;
+
+/// Default per-viewer credit window when `flowControl: true` is negotiated (256 KiB).
+pub const DEFAULT_CREDIT_WINDOW: usize = 256 * 1024;
+/// Minimum negotiated credit window (16 KiB).
+pub const MIN_CREDIT_WINDOW: usize = 16 * 1024;
+/// Maximum credit accumulation cap per viewer (2 MiB).
+pub const MAX_CREDIT_WINDOW: usize = 2 * 1024 * 1024;
 
 /// Session delivery keeps its pre-mount behaviour: ownership is checked when a client
 /// subscribes (the session authority's `session_owned`), not per delivery. Resources have
@@ -131,12 +145,33 @@ const EXIT_STATUS_GRACE_POLLS: u32 = 40;
 /// Shell-integration "command finished" marker; a command slice ends before the last one.
 const COMMAND_DONE_MARKER: &[u8] = b"\x1b]633;D";
 
-/// Per-terminal stream cursors shared by the output pump and subscribe-time replay.
-///
-/// Both take the same lock, so a replay covers exactly the output already sent as live
-/// chunks, and every chunk a new subscriber receives afterwards carries a higher sequence
-/// number and continues where the replay ended. Cursors are byte offsets into the
-/// terminal's stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ViewerState {
+    observe_only: bool,
+    preferred_size: Option<(u16, u16)>,
+    flow_control: bool,
+    credit_bytes: usize,
+    needs_resync: bool,
+}
+
+impl ViewerState {
+    fn from_options(options: TerminalViewerOptions) -> Self {
+        let credit = options
+            .credit_bytes
+            .map(|b| (b as usize).clamp(MIN_CREDIT_WINDOW, MAX_CREDIT_WINDOW))
+            .unwrap_or(DEFAULT_CREDIT_WINDOW);
+        Self {
+            observe_only: options.observe_only,
+            preferred_size: None,
+            flow_control: options.flow_control,
+            credit_bytes: credit,
+            needs_resync: false,
+        }
+    }
+}
+
+/// Per-terminal stream cursors and multi-viewer arbitration shared by the output pump
+/// and subscribe-time replay.
 #[derive(Clone)]
 pub(crate) struct TerminalStreams {
     terminals: TerminalRoutes,
@@ -159,6 +194,18 @@ impl TerminalStreams {
     }
 }
 
+fn broadcast_size_leader(hub: &WsHub, terminal_id: &str, leader: Option<&str>) {
+    hub.broadcast_to_terminal(
+        terminal_id,
+        "surface.connected",
+        json!({
+            "type": "terminal.size-leader",
+            "terminalId": terminal_id,
+            "leaderClientId": leader,
+        }),
+    );
+}
+
 impl WsTerminalReplay for TerminalStreams {
     fn subscribe(
         &self,
@@ -168,32 +215,59 @@ impl WsTerminalReplay for TerminalStreams {
         range: TerminalReplayRange,
         acknowledgement: serde_json::Value,
     ) -> bool {
+        self.subscribe_with_options(
+            hub,
+            client_id,
+            terminal_id,
+            range,
+            TerminalViewerOptions::default(),
+            acknowledgement,
+        )
+    }
+
+    fn subscribe_with_options(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        range: TerminalReplayRange,
+        options: TerminalViewerOptions,
+        acknowledgement: serde_json::Value,
+    ) -> bool {
         let handle = self.handle(terminal_id);
         let Ok(mut streams) = self.streams.lock() else {
             return false;
         };
-        // Send pending output to existing subscribers first, so the replay below can end
-        // at the live edge without overlapping a chunk still to come.
         if let Some(handle) = &handle {
             let stream = streams.entry(terminal_id.to_owned()).or_default();
             advance(hub, terminal_id, handle.as_ref(), stream);
         }
-        // The hub consults the terminal authority; a refused client gets no replay.
         if !hub.subscribe_terminal_with_ack(client_id, terminal_id, acknowledgement) {
             return false;
         }
-        let (Some(handle), Some(stream)) = (handle, streams.get(terminal_id)) else {
+        let stream = streams.entry(terminal_id.to_owned()).or_default();
+        let leader_changed = stream.register_viewer(client_id, options);
+        let leader_now = stream.size_leader.clone();
+        let sent = stream.sent();
+        let seq = stream.seq;
+        let exited = stream.exited;
+        drop(streams);
+
+        if leader_changed {
+            broadcast_size_leader(hub, terminal_id, leader_now.as_deref());
+        }
+        let Some(handle) = handle else {
             return true;
         };
         handle.touch();
-        let data = replay_text(handle.as_ref(), stream.sent(), range);
+        let data = replay_text(handle.as_ref(), sent, range);
         if !data.is_empty() {
             let mut payload = json!({
                 "type": "terminal.output",
                 "terminalId": terminal_id,
                 "data": data,
                 "streamId": stream_id(terminal_id),
-                "seq": stream.seq,
+                "seq": seq,
                 "replay": true,
             });
             if let Some(end) = range.end {
@@ -201,7 +275,7 @@ impl WsTerminalReplay for TerminalStreams {
             }
             hub.send_to_terminal_subscriber(client_id, terminal_id, "surface.connected", payload);
         }
-        if stream.exited {
+        if exited {
             hub.send_to_terminal_subscriber(
                 client_id,
                 terminal_id,
@@ -211,6 +285,147 @@ impl WsTerminalReplay for TerminalStreams {
         }
         true
     }
+
+    fn unsubscribe_viewer(&self, hub: &WsHub, client_id: &str, terminal_id: &str) {
+        let promoted = {
+            let Ok(mut streams) = self.streams.lock() else {
+                return;
+            };
+            let Some(stream) = streams.get_mut(terminal_id) else {
+                return;
+            };
+            stream.remove_viewer(client_id)
+        };
+        if let Some((next_leader, preferred)) = promoted {
+            if let Some((cols, rows)) = preferred
+                && let Some(handle) = self.handle(terminal_id)
+            {
+                handle.resize(cols, rows);
+            }
+            broadcast_size_leader(hub, terminal_id, next_leader.as_deref());
+        }
+    }
+
+    fn disconnect_viewer(&self, hub: &WsHub, client_id: &str) {
+        let updates: Vec<(String, Option<String>, Option<(u16, u16)>)> = {
+            let Ok(mut streams) = self.streams.lock() else {
+                return;
+            };
+            streams
+                .iter_mut()
+                .filter_map(|(terminal_id, stream)| {
+                    stream
+                        .remove_viewer(client_id)
+                        .map(|(leader, pref)| (terminal_id.clone(), leader, pref))
+                })
+                .collect()
+        };
+        for (terminal_id, next_leader, preferred) in updates {
+            if let Some((cols, rows)) = preferred
+                && let Some(handle) = self.handle(&terminal_id)
+            {
+                handle.resize(cols, rows);
+            }
+            broadcast_size_leader(hub, &terminal_id, next_leader.as_deref());
+        }
+    }
+
+    fn note_input(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        automatic: bool,
+    ) -> Option<(u16, u16)> {
+        if automatic {
+            return None;
+        }
+        let change = {
+            let Ok(mut streams) = self.streams.lock() else {
+                return None;
+            };
+            let stream = streams.get_mut(terminal_id)?;
+            stream.claim_size_leader(client_id, None)
+        };
+        if let Some((changed, preferred)) = change {
+            if changed {
+                broadcast_size_leader(hub, terminal_id, Some(client_id));
+            }
+            preferred
+        } else {
+            None
+        }
+    }
+
+    fn arbitrate_resize(&self, client_id: &str, terminal_id: &str, cols: u16, rows: u16) -> bool {
+        let Ok(mut streams) = self.streams.lock() else {
+            return true;
+        };
+        let Some(stream) = streams.get_mut(terminal_id) else {
+            return true;
+        };
+        stream.arbitrate_resize(client_id, cols, rows)
+    }
+
+    fn claim_size(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        size: Option<(u16, u16)>,
+    ) -> Option<(u16, u16)> {
+        let change = {
+            let Ok(mut streams) = self.streams.lock() else {
+                return size;
+            };
+            let stream = streams.get_mut(terminal_id)?;
+            stream.claim_size_leader(client_id, size)
+        };
+        let (changed, applied) = change?;
+        if changed {
+            broadcast_size_leader(hub, terminal_id, Some(client_id));
+        }
+        applied
+    }
+
+    fn add_credit(&self, hub: &WsHub, client_id: &str, terminal_id: &str, bytes: u32) {
+        let handle = self.handle(terminal_id);
+        let resync_meta = {
+            let Ok(mut streams) = self.streams.lock() else {
+                return;
+            };
+            let Some(stream) = streams.get_mut(terminal_id) else {
+                return;
+            };
+            stream.replenish_credit(client_id, bytes as usize)
+        };
+        if let (Some((sent, seq)), Some(handle)) = (resync_meta, handle) {
+            let tail = replay_text(
+                handle.as_ref(),
+                sent,
+                TerminalReplayRange {
+                    offset: None,
+                    end: None,
+                },
+            );
+            if !tail.is_empty() {
+                hub.send_to_terminal_subscriber(
+                    client_id,
+                    terminal_id,
+                    "surface.connected",
+                    json!({
+                        "type": "terminal.output",
+                        "terminalId": terminal_id,
+                        "data": tail,
+                        "streamId": stream_id(terminal_id),
+                        "seq": seq,
+                        "outputOffset": sent,
+                        "resynced": true,
+                    }),
+                );
+            }
+        }
+    }
 }
 
 fn stream_id(terminal_id: &str) -> String {
@@ -218,9 +433,6 @@ fn stream_id(terminal_id: &str) -> String {
 }
 
 /// Starts the output pump. It holds the hub weakly and ends once the hub is gone.
-///
-/// Each terminal keeps a byte cursor, so a chunk is sent once; a new subscriber gets the
-/// buffered history from [`TerminalStreams::subscribe`].
 pub(crate) fn spawn_output_pump(streams: TerminalStreams, hub: &Arc<WsHub>) {
     let weak_hub = Arc::downgrade(hub);
     tokio::spawn(async move {
@@ -252,7 +464,6 @@ fn advance(hub: &WsHub, id: &str, handle: &dyn TerminalHandle, stream: &mut Stre
     let output = handle.output_since(stream.offset);
     let first = output.next.saturating_sub(output.bytes.len());
     let mut text = if first > stream.offset {
-        // The retained tail is disjoint from any partial character left by the last read.
         stream.utf8.finish()
     } else {
         String::new()
@@ -264,18 +475,25 @@ fn advance(hub: &WsHub, id: &str, handle: &dyn TerminalHandle, stream: &mut Stre
     }
     if !text.is_empty() {
         stream.seq += 1;
-        hub.broadcast_to_terminal(
-            id,
-            "surface.connected",
-            json!({
-                "type": "terminal.output",
-                "terminalId": id,
-                "data": text,
-                "streamId": stream_id(id),
-                "seq": stream.seq,
-                "outputOffset": stream.sent(),
-            }),
-        );
+        let payload = json!({
+            "type": "terminal.output",
+            "terminalId": id,
+            "data": text,
+            "streamId": stream_id(id),
+            "seq": stream.seq,
+            "outputOffset": stream.sent(),
+        });
+        if stream.has_flow_controlled_viewers() {
+            let chunk_len = text.len();
+            let subscribers = hub.terminal_subscriber_ids(id);
+            for cid in subscribers {
+                if stream.consume_credit_for(&cid, chunk_len) {
+                    hub.send_to_terminal_subscriber(&cid, id, "surface.connected", payload.clone());
+                }
+            }
+        } else {
+            hub.broadcast_to_terminal(id, "surface.connected", payload);
+        }
     }
     if !output.closed {
         return;
@@ -298,11 +516,6 @@ fn advance(hub: &WsHub, id: &str, handle: &dyn TerminalHandle, stream: &mut Stre
 }
 
 /// Buffered output for a subscribe, ending at `sent`, the live edge already delivered.
-///
-/// An unbounded request returns the newest tail from `range.offset` on; a bounded one is a
-/// command slice ending before its last "command finished" marker. A slice that starts at
-/// its requested offset is prefixed with the partial line it starts in, as the reference
-/// slice does.
 fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRange) -> String {
     let clamp = |value: u64| usize::try_from(value).unwrap_or(usize::MAX).min(sent);
     let end = range.end.map_or(sent, clamp);
@@ -326,11 +539,10 @@ fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRa
     let head = start.saturating_sub(retained_start).min(available);
     let (before, body) = bytes[..available].split_at(head);
     let mut body = body;
-    if start > offset {
-        // A cut tail starts after its first line break, never inside a sequence.
-        if let Some(index) = body.iter().position(|byte| *byte == b'\n') {
-            body = &body[index + 1..];
-        }
+    if start > offset
+        && let Some(index) = body.iter().position(|byte| *byte == b'\n')
+    {
+        body = &body[index + 1..];
     }
     if range.end.is_some()
         && let Some(index) = body
@@ -346,7 +558,6 @@ fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRa
         before
             .iter()
             .rposition(|byte| matches!(byte, b'\n' | b'\r'))
-            // With the whole history in view, a line without a break starts the stream.
             .map_or(
                 if retained_start == 0 { before } else { &[][..] },
                 |index| &before[index + 1..],
@@ -368,12 +579,123 @@ struct Stream {
     seq: u64,
     exit_polls: u32,
     exited: bool,
+    /// Active viewers subscribed to this terminal (deterministic order for promotion).
+    viewers: BTreeMap<String, ViewerState>,
+    /// Client currently holding `SIZE_CONTROL` for this terminal.
+    size_leader: Option<String>,
 }
 
 impl Stream {
     /// Cursor just past the bytes already sent as text; a held partial sequence is not.
     fn sent(&self) -> usize {
         self.offset - self.utf8.pending.len()
+    }
+
+    fn register_viewer(&mut self, client_id: &str, options: TerminalViewerOptions) -> bool {
+        self.viewers
+            .insert(client_id.to_owned(), ViewerState::from_options(options));
+        if !options.observe_only && self.size_leader.is_none() {
+            self.size_leader = Some(client_id.to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn remove_viewer(&mut self, client_id: &str) -> Option<(Option<String>, Option<(u16, u16)>)> {
+        self.viewers.remove(client_id)?;
+        if self.size_leader.as_deref() != Some(client_id) {
+            return None;
+        }
+        let next = self
+            .viewers
+            .iter()
+            .find(|(_, v)| !v.observe_only)
+            .map(|(id, v)| (id.clone(), v.preferred_size));
+        match next {
+            Some((id, pref)) => {
+                self.size_leader = Some(id.clone());
+                Some((Some(id), pref))
+            }
+            None => {
+                self.size_leader = None;
+                Some((None, None))
+            }
+        }
+    }
+
+    fn arbitrate_resize(&mut self, client_id: &str, cols: u16, rows: u16) -> bool {
+        let Some(viewer) = self.viewers.get_mut(client_id) else {
+            return self.size_leader.is_none();
+        };
+        if viewer.observe_only {
+            return false;
+        }
+        viewer.preferred_size = Some((cols, rows));
+        if self.size_leader.is_none() {
+            self.size_leader = Some(client_id.to_owned());
+            return true;
+        }
+        self.size_leader.as_deref() == Some(client_id)
+    }
+
+    fn claim_size_leader(
+        &mut self,
+        client_id: &str,
+        explicit_size: Option<(u16, u16)>,
+    ) -> Option<(bool, Option<(u16, u16)>)> {
+        let viewer = self.viewers.get_mut(client_id)?;
+        if viewer.observe_only {
+            return None;
+        }
+        if let Some(size) = explicit_size {
+            viewer.preferred_size = Some(size);
+        }
+        let preferred = viewer.preferred_size;
+        let changed = self.size_leader.as_deref() != Some(client_id);
+        if changed {
+            self.size_leader = Some(client_id.to_owned());
+        }
+        Some((changed, if changed || explicit_size.is_some() { preferred } else { None }))
+    }
+
+    fn has_flow_controlled_viewers(&self) -> bool {
+        self.viewers.values().any(|v| v.flow_control)
+    }
+
+    fn consume_credit_for(&mut self, client_id: &str, bytes: usize) -> bool {
+        let Some(viewer) = self.viewers.get_mut(client_id) else {
+            return true;
+        };
+        if !viewer.flow_control {
+            return true;
+        }
+        if viewer.needs_resync {
+            return false;
+        }
+        if viewer.credit_bytes < bytes {
+            viewer.needs_resync = true;
+            return false;
+        }
+        viewer.credit_bytes -= bytes;
+        true
+    }
+
+    fn replenish_credit(&mut self, client_id: &str, bytes: usize) -> Option<(usize, u64)> {
+        let sent = self.sent();
+        let seq = self.seq;
+        let viewer = self.viewers.get_mut(client_id)?;
+        if !viewer.flow_control {
+            return None;
+        }
+        viewer.credit_bytes = viewer
+            .credit_bytes
+            .saturating_add(bytes)
+            .min(MAX_CREDIT_WINDOW);
+        if viewer.needs_resync && viewer.credit_bytes >= MIN_CREDIT_WINDOW.min(bytes.max(1)) {
+            viewer.needs_resync = false;
+            return Some((sent, seq));
+        }
+        None
     }
 }
 
@@ -425,8 +747,8 @@ impl Utf8Carry {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_INFLIGHT_WRITES, REPLAY_TAIL_BYTES, Stream, TerminalReplayRange, Utf8Carry,
-        WriteAdmission, replay_text,
+        MAX_INFLIGHT_WRITES, REPLAY_TAIL_BYTES, Stream, TerminalReplayRange,
+        TerminalViewerOptions, Utf8Carry, WriteAdmission, replay_text,
     };
     use crate::routes::terminals::{
         ControlFuture, TerminalHandle, TerminalOutput, TerminalRun, TerminalRunOutcome,
@@ -473,7 +795,6 @@ mod tests {
         long.extend_from_slice(b"\nfirst whole line\nlast");
         let handle = Recorded(long, 0);
         let text = replay_text(&handle, handle.0.len(), range(None, None));
-        // The cut tail starts after a line break instead of mid-line.
         assert_eq!(text, "first whole line\nlast");
     }
 
@@ -482,18 +803,14 @@ mod tests {
         let handle = Recorded(b"old\r\n$ make\r\nbuilt\x1b]633;D\r\n$ ".to_vec(), 0);
         let start = b"old\r\n$ ".len() as u64;
         let end = handle.0.len() as u64;
-        // Starts mid-line, so the prompt it started on is reconnected; ends before the
-        // command-finished marker and the next prompt.
         assert_eq!(
             replay_text(&handle, handle.0.len(), range(Some(start), Some(end))),
             "$ make\r\nbuilt"
         );
-        // An end past the live edge is clamped to what was sent.
         assert_eq!(
             replay_text(&handle, 5, range(Some(0), Some(end))),
             "old\r\n"
         );
-        // An empty slice replays nothing, not its line prefix.
         assert_eq!(
             replay_text(&handle, handle.0.len(), range(Some(start), Some(start))),
             ""
@@ -572,5 +889,75 @@ mod tests {
         );
         drop(held.pop());
         assert!(admission.admit("overflow").is_ok());
+    }
+
+    #[test]
+    fn size_control_arbitrates_multi_viewer_resizes_and_promotes_on_disconnect() {
+        let mut stream = Stream::default();
+        // Viewer A joins interactively -> becomes SIZE_CONTROL leader.
+        assert!(stream.register_viewer("viewer-a", TerminalViewerOptions::default()));
+        // Observe-only viewer O joins -> never claims size or resizes PTY.
+        assert!(!stream.register_viewer(
+            "viewer-o",
+            TerminalViewerOptions {
+                observe_only: true,
+                ..Default::default()
+            }
+        ));
+        // Viewer B joins interactively -> A keeps leadership until B acts.
+        assert!(!stream.register_viewer("viewer-b", TerminalViewerOptions::default()));
+
+        assert!(stream.arbitrate_resize("viewer-a", 120, 40));
+        assert!(!stream.arbitrate_resize("viewer-o", 80, 24));
+        assert!(!stream.arbitrate_resize("viewer-b", 90, 30));
+
+        // Observe-only viewer cannot steal leadership.
+        assert!(stream.claim_size_leader("viewer-o", Some((80, 24))).is_none());
+
+        // Viewer B typing (human input) takes SIZE_CONTROL and yields its recorded 90x30 size.
+        assert_eq!(
+            stream.claim_size_leader("viewer-b", None),
+            Some((true, Some((90, 30))))
+        );
+        assert!(stream.arbitrate_resize("viewer-b", 100, 32));
+        assert!(!stream.arbitrate_resize("viewer-a", 110, 38));
+
+        // Viewer B disconnects -> promotes viewer A (not observe-only O) with A's preferred 110x38.
+        assert_eq!(
+            stream.remove_viewer("viewer-b"),
+            Some((Some("viewer-a".into()), Some((110, 38))))
+        );
+    }
+
+    #[test]
+    fn credit_flow_control_pauses_slow_viewer_without_blocking_fast_viewer_and_resyncs() {
+        let mut stream = Stream {
+            offset: 20_000,
+            seq: 5,
+            ..Stream::default()
+        };
+        stream.register_viewer("fast", TerminalViewerOptions::default());
+        stream.register_viewer(
+            "slow",
+            TerminalViewerOptions {
+                flow_control: true,
+                credit_bytes: Some(16_384),
+                observe_only: false,
+            },
+        );
+        assert!(stream.has_flow_controlled_viewers());
+
+        // First 12 KiB chunk fits both.
+        assert!(stream.consume_credit_for("fast", 12_000));
+        assert!(stream.consume_credit_for("slow", 12_000));
+
+        // Next 8 KiB chunk exceeds slow viewer's remaining credit -> pauses only slow viewer.
+        assert!(stream.consume_credit_for("fast", 8_000));
+        assert!(!stream.consume_credit_for("slow", 8_000));
+        assert!(!stream.consume_credit_for("slow", 100));
+
+        // Replenishing credit clears the pause and returns the resync cursor `(sent, seq)`.
+        assert_eq!(stream.replenish_credit("slow", 32_768), Some((20_000, 5)));
+        assert!(stream.consume_credit_for("slow", 4_096));
     }
 }

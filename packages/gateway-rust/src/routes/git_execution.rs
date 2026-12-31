@@ -1,13 +1,16 @@
 //! Scoped Git execution. Request and command authorities are mandatory; no ambient process access.
-use super::{GitRoutes, error_response, json_body};
+use super::{AuthorizedGit, GitRoutes, error_response, json_body};
 use crate::{
-    execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
+    db::worker::DatabaseWorker,
+    execution::process_runner::{
+        AsyncSpawnCheck, ProcessCancellation, ProcessPool, ProcessRequest,
+    },
     runtime::blocking::BlockingLane,
+    security::project_source_restrictions::{ProjectSourceRestrictions, RESTRICTED, UNVERIFIED},
     services::projects::ProjectService,
     ws::FilesystemRequestError,
 };
 use axum::{
-    body::Body,
     extract::{Request, State},
     middleware::Next,
     response::Response,
@@ -21,7 +24,7 @@ use std::{
     num::NonZeroU16,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -139,11 +142,38 @@ pub(super) async fn network_gate(
     .await
 }
 
+struct GitSourcePolicy {
+    database: DatabaseWorker,
+    denial: OnceLock<&'static str>,
+}
+
+impl GitSourcePolicy {
+    async fn recheck(&self, owner: &str) -> io::Result<()> {
+        if self.denial.get().is_none() {
+            let error = match ProjectSourceRestrictions::for_owner(&self.database, owner).await {
+                Ok(sources) if sources.is_empty() => None,
+                // Git can read repository configuration, attributes and live files without
+                // going through our descriptor checks. This request cannot prove exclusion.
+                Ok(_) => Some(RESTRICTED),
+                Err(_) => Some(UNVERIFIED),
+            };
+            if let Some(message) = error {
+                let _ = self.denial.set(message);
+            }
+        }
+        match self.denial.get() {
+            Some(message) => Err(io::Error::new(io::ErrorKind::PermissionDenied, *message)),
+            None => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Context {
     owner: String,
     operation: String,
     grant: GitGrant,
+    source_policy: Option<Arc<GitSourcePolicy>>,
     pool: ProcessPool,
     lane: BlockingLane,
     cancel: ProcessCancellation,
@@ -152,6 +182,16 @@ struct Context {
     output_bytes: Arc<AtomicUsize>,
     capture_active: Arc<AtomicBool>,
 }
+
+impl Context {
+    async fn recheck_source_policy(&self) -> io::Result<()> {
+        if let Some(policy) = &self.source_policy {
+            policy.recheck(&self.owner).await?;
+        }
+        Ok(())
+    }
+}
+
 tokio::task_local! {static REQUEST_CONTEXT:Context;}
 thread_local! {static WORKER_CONTEXT:RefCell<Option<Context>>=const{RefCell::new(None)};}
 struct CancellationGuard(ProcessCancellation);
@@ -169,7 +209,7 @@ impl Drop for WorkerGuard {
 
 pub(super) async fn authorize(
     State(state): State<GitRoutes>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let user = match super::auth::require_user(&state.auth, request.headers()).await {
@@ -188,8 +228,7 @@ pub(super) async fn authorize(
         .path()
         .trim_start_matches("/api/git/")
         .to_owned();
-    let (parts, body) = request.into_parts();
-    let body = match json_body(Request::from_parts(parts.clone(), body)).await {
+    let body = match json_body(std::mem::take(request.body_mut())).await {
         Ok(body) => body,
         Err(e) => return *e,
     };
@@ -211,20 +250,20 @@ pub(super) async fn authorize(
         None | Some(Value::Null | Value::String(_)) => {}
         _ => return error_response(400, "Invalid Git node ID"),
     }
-    let cwd = PathBuf::from(cwd);
-    if !cwd.is_absolute() {
+    let requested = PathBuf::from(cwd);
+    if !requested.is_absolute() {
         return error_response(400, "cwd must be an absolute authorized root");
     }
     let cancel = ProcessCancellation::default();
     let _guard = CancellationGuard(cancel.clone());
-    let request = GitAuthorizationRequest {
+    let authorization = GitAuthorizationRequest {
         owner: user.id.clone(),
         operation: operation.clone(),
         body: body.clone(),
     };
     let grant = match tokio::time::timeout(
         Duration::from_secs(5),
-        authority(request, cancel.clone()),
+        authority(authorization, cancel.clone()),
     )
     .await
     {
@@ -248,7 +287,7 @@ pub(super) async fn authorize(
     let root = grant.root.clone();
     let verified = state
         .blocking
-        .run(move || Ok::<_, io::Error>((cwd.canonicalize()?, root.canonicalize()?)))
+        .run(move || Ok::<_, io::Error>((requested.canonicalize()?, root.canonicalize()?)))
         .await;
     match verified {
         Ok(Ok((cwd, root))) if cwd == root && root == grant.root => {}
@@ -256,14 +295,36 @@ pub(super) async fn authorize(
         _ => return error_response(403, "Git root is unavailable"),
     }
     let context = request_context(&state, operation, grant, cancel);
-    let bytes = match serde_json::to_vec(&body) {
-        Ok(b) => b,
-        Err(_) => return error_response(400, "Invalid JSON body"),
+    request.extensions_mut().insert(AuthorizedGit {
+        owner: user.id,
+        cwd: cwd.to_owned(),
+        body,
+    });
+    let dispatch = async {
+        if let Err(error) = context.recheck_source_policy().await {
+            return error_response(403, &error.to_string());
+        }
+        let response = next.run(request).await;
+        // A handler can recover from a failed Git command, but a source denial
+        // must never become an empty change report or a partial success.
+        if let Some(message) = context
+            .source_policy
+            .as_ref()
+            .and_then(|policy| policy.denial.get())
+        {
+            return error_response(403, message);
+        }
+        if response.status().is_success()
+            && context.operation != "generate-commit-message"
+            && let Err(error) = context.recheck_source_policy().await
+        {
+            return error_response(403, &error.to_string());
+        }
+        response
     };
-    let request = Request::from_parts(parts, Body::from(bytes));
     match tokio::time::timeout(
         Duration::from_secs(120),
-        REQUEST_CONTEXT.scope(context, next.run(request)),
+        REQUEST_CONTEXT.scope(context.clone(), dispatch),
     )
     .await
     {
@@ -325,7 +386,7 @@ async fn device_inventory(state: &GitRoutes, owner: &str, node: &str, cwd: &str)
 
 fn device_inventory_error(error: FilesystemRequestError, node: &str) -> Response {
     let status = match error {
-        FilesystemRequestError::Permission => 403,
+        FilesystemRequestError::Permission | FilesystemRequestError::SourcePolicy(_) => 403,
         FilesystemRequestError::Unavailable
         | FilesystemRequestError::Disconnected
         | FilesystemRequestError::Busy => 503,
@@ -369,10 +430,21 @@ fn request_context(
     grant: GitGrant,
     cancel: ProcessCancellation,
 ) -> Context {
+    let source_policy = matches!(
+        operation.as_str(),
+        "status" | "diff" | "diff-stats" | "file-diffs" | "generate-commit-message"
+    )
+    .then(|| {
+        Arc::new(GitSourcePolicy {
+            database: state.auth.worker(),
+            denial: OnceLock::new(),
+        })
+    });
     Context {
         owner: grant.owner.clone(),
         operation,
         grant,
+        source_policy,
         pool: state.processes.clone(),
         lane: state.blocking.clone(),
         cancel,
@@ -462,6 +534,13 @@ pub(super) async fn cwd_scope<T>(
     )
     .await
     .map_err(|_| (504, "Git request timed out".into()))?
+}
+
+pub(super) async fn recheck_request_source_policy() -> io::Result<()> {
+    let context = REQUEST_CONTEXT
+        .try_with(Clone::clone)
+        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, UNVERIFIED))?;
+    context.recheck_source_policy().await
 }
 
 pub(super) fn request_cancellation() -> Option<ProcessCancellation> {
@@ -791,10 +870,15 @@ impl Command {
                 .output_limit
                 .min(remaining_output)
                 .min(output_limit);
-            // The canonical runner owns process admission, drain, cancellation and descendant cleanup.
+            // Check the source policy after process admission, immediately before spawn.
+            let check_context = ctx.clone();
+            let revalidate: &AsyncSpawnCheck = &move |_: &ProcessRequest| {
+                let context = check_context.clone();
+                Box::pin(async move { context.recheck_source_policy().await })
+            };
             let output = ctx
                 .pool
-                .run_captured(authorized, ctx.cancel.clone())
+                .run_captured_revalidated_async(authorized, ctx.cancel.clone(), revalidate)
                 .await?;
             // Account for captured data even when the operation was interrupted.
             let charge = charge_output(ctx, output.stdout.len() + output.stderr.len());
@@ -1012,6 +1096,7 @@ pub(super) fn read_worktree_file(cwd: &str, path: &str) -> io::Result<String> {
             "Invalid worktree path",
         ));
     }
+    tokio::runtime::Handle::current().block_on(ctx.recheck_source_policy())?;
     let file = open_worktree_file(&root, relative)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
@@ -1335,6 +1420,7 @@ mod tests {
         authorized.insert("GH_TOKEN".into(), "other".into());
         assert!(!super::environment_within_bounds(&requested, &authorized));
     }
+    use super::super::auth::route_auth;
     use super::*;
     use crate::security::http_auth::{AuthUser, sign_auth_token};
     use crate::services::users::UserService;
@@ -1358,6 +1444,7 @@ mod tests {
             Context {
                 owner: "owner".into(),
                 operation: "test".into(),
+                source_policy: None,
                 grant: GitGrant {
                     owner: "owner".into(),
                     root: self.root.clone(),
@@ -1379,6 +1466,36 @@ mod tests {
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
+    #[cfg(unix)]
+    fn process_grant(
+        request: GitCommandRequest,
+        executable: impl Into<String>,
+        timeout: Duration,
+        output_limit: usize,
+    ) -> ProcessRequest {
+        let mut argv = vec![executable.into()];
+        argv.extend(request.arguments);
+        ProcessRequest {
+            argv,
+            cwd: request.cwd,
+            environment: request.environment,
+            input: request.input,
+            timeout,
+            output_limit,
+        }
+    }
+
+    #[cfg(unix)]
+    fn process_authority(
+        executable: &'static str,
+        timeout: Duration,
+        output_limit: usize,
+    ) -> GitCommandAuthority {
+        Arc::new(move |request, _| {
+            Box::pin(async move { Ok(process_grant(request, executable, timeout, output_limit)) })
+        })
+    }
+
     fn deny() -> GitCommandAuthority {
         Arc::new(|_, _| Box::pin(async { Err("command denied".into()) }))
     }
@@ -1539,14 +1656,12 @@ mod tests {
                     request.environment.get("GH_TOKEN").map(String::as_str),
                     Some("secret")
                 );
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
+                Ok(process_grant(
+                    request,
+                    "/usr/bin/printf",
+                    Duration::from_secs(1),
+                    1024,
+                ))
             })
         });
         let ctx = fixture.context(authority.clone());
@@ -1656,16 +1771,12 @@ mod tests {
                     request.operation,
                     "forge.github.token-login:github.com/owner/repo"
                 );
-                let mut argv = vec![executable.to_string_lossy().into_owned()];
-                argv.extend(request.arguments);
-                Ok(ProcessRequest {
-                    argv,
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 65536,
-                })
+                Ok(process_grant(
+                    request,
+                    executable.to_string_lossy().into_owned(),
+                    Duration::from_secs(1),
+                    65536,
+                ))
             })
         });
         let mut ctx = fixture.context(authority);
@@ -1804,6 +1915,7 @@ mod tests {
         auth.shutdown().await.unwrap();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn github_login_cancelled_after_success_while_token_write_is_queued() {
         use crate::routes::auth::AuthState;
@@ -1832,16 +1944,12 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(move |request, _| {
             let executable = executable.clone();
             Box::pin(async move {
-                let mut argv = vec![executable.to_string_lossy().into_owned()];
-                argv.extend(request.arguments);
-                Ok(ProcessRequest {
-                    argv,
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 65536,
-                })
+                Ok(process_grant(
+                    request,
+                    executable.to_string_lossy().into_owned(),
+                    Duration::from_secs(1),
+                    65536,
+                ))
             })
         });
         let mut ctx = fixture.context(authority);
@@ -1984,18 +2092,7 @@ mod tests {
     async fn scoped_forge_maps_output_exhaustion_and_rejects_rewritten_token() {
         use crate::services::git_forge::{ForgeError, ForgeRepository, ForgeSession};
         let fixture = Fixture::new();
-        let authority: GitCommandAuthority = Arc::new(|request, _| {
-            Box::pin(async move {
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
-            })
-        });
+        let authority = process_authority("/usr/bin/printf", Duration::from_secs(1), 1024);
         let ctx = fixture.context(authority.clone());
         ctx.output_bytes
             .store(2 * 1024 * 1024 - 1, Ordering::Release);
@@ -2039,16 +2136,16 @@ mod tests {
 
         let rewrite: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
-                let mut environment = request.environment;
-                environment.insert("GH_TOKEN".into(), "different".into());
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
+                let mut request = request;
+                request
+                    .environment
+                    .insert("GH_TOKEN".into(), "different".into());
+                Ok(process_grant(
+                    request,
+                    "/usr/bin/printf",
+                    Duration::from_secs(1),
+                    1024,
+                ))
             })
         });
         let ctx = fixture.context(rewrite.clone());
@@ -2086,14 +2183,12 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 assert_eq!(request.operation, "forge.github.login:owner/repo");
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
+                Ok(process_grant(
+                    request,
+                    "/usr/bin/printf",
+                    Duration::from_secs(1),
+                    1024,
+                ))
             })
         });
         let ctx = fixture.context(authority);
@@ -2152,18 +2247,7 @@ mod tests {
     #[tokio::test]
     async fn specialized_forge_execution_charges_shared_output_budget() {
         let fixture = Fixture::new();
-        let authority: GitCommandAuthority = Arc::new(|request, _| {
-            Box::pin(async move {
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
-            })
-        });
+        let authority = process_authority("/usr/bin/printf", Duration::from_secs(1), 1024);
         let ctx = fixture.context(authority);
         ctx.output_bytes.store(OUTPUT_BUDGET - 4, Ordering::Release);
         let mut command = Command::new("printf");
@@ -2201,16 +2285,16 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 assert_eq!(request.operation, "forge.github.login:owner/repo");
-                let mut environment = request.environment;
-                environment.insert("GH_REPO".into(), "hostile/repo".into());
-                Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
+                let mut request = request;
+                request
+                    .environment
+                    .insert("GH_REPO".into(), "hostile/repo".into());
+                Ok(process_grant(
+                    request,
+                    "/bin/sh",
+                    Duration::from_secs(1),
+                    1024,
+                ))
             })
         });
         let ctx = fixture.context(authority);
@@ -2311,18 +2395,7 @@ mod tests {
     async fn scoped_cancellation_reaps_running_process_and_releases_capture() {
         for cancel_request in [false, true] {
             let fixture = Fixture::new();
-            let authority: GitCommandAuthority = Arc::new(|request, _| {
-                Box::pin(async move {
-                    Ok(ProcessRequest {
-                        argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                        cwd: request.cwd,
-                        environment: request.environment,
-                        input: request.input,
-                        timeout: Duration::from_secs(2),
-                        output_limit: 1024,
-                    })
-                })
-            });
+            let authority = process_authority("/bin/sh", Duration::from_secs(2), 1024);
             let ctx = fixture.context(authority);
             let request_cancel = ctx.cancel.clone();
             let capture_active = ctx.capture_active.clone();
@@ -2409,18 +2482,7 @@ mod tests {
     #[tokio::test]
     async fn zero_output_grant_is_rejected_before_process_start() {
         let fixture = Fixture::new();
-        let authority: GitCommandAuthority = Arc::new(|request, _| {
-            Box::pin(async move {
-                Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 0,
-                })
-            })
-        });
+        let authority = process_authority("/bin/sh", Duration::from_secs(1), 0);
         let error = scoped(fixture.context(authority), || {
             Command::new("sh")
                 .args(["-c", ": > should-not-exist"])
@@ -2440,14 +2502,12 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, cancel| {
             Box::pin(async move {
                 cancel.cancel();
-                Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 1024,
-                })
+                Ok(process_grant(
+                    request,
+                    "/bin/sh",
+                    Duration::from_secs(1),
+                    1024,
+                ))
             })
         });
         let error = scoped(fixture.context(authority), || {
@@ -2474,12 +2534,8 @@ mod tests {
                         environment.insert("REQUESTED_VALUE".into(), value.into());
                     }
                     Ok(ProcessRequest {
-                        argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                        cwd: request.cwd,
                         environment,
-                        input: request.input,
-                        timeout: Duration::from_secs(1),
-                        output_limit: 1024,
+                        ..process_grant(request, "/bin/sh", Duration::from_secs(1), 1024)
                     })
                 })
             });
@@ -2504,12 +2560,8 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 4,
+                    ..process_grant(request, "/usr/bin/printf", Duration::from_secs(1), 4)
                 })
             })
         });
@@ -2552,12 +2604,13 @@ mod tests {
             let authority: GitCommandAuthority = Arc::new(move |request, _| {
                 Box::pin(async move {
                     Ok(ProcessRequest {
-                        argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                        cwd: request.cwd,
                         environment: HashMap::new(),
-                        input: request.input,
-                        timeout: Duration::from_millis(if cancel { 2000 } else { 500 }),
-                        output_limit: 1024,
+                        ..process_grant(
+                            request,
+                            "/bin/sh",
+                            Duration::from_millis(if cancel { 2000 } else { 500 }),
+                            1024,
+                        )
                     })
                 })
             });
@@ -2602,12 +2655,8 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
-                    input: request.input,
-                    timeout: Duration::from_secs(2),
-                    output_limit: 1024,
+                    ..process_grant(request, "/bin/sh", Duration::from_secs(2), 1024)
                 })
             })
         });
@@ -2653,12 +2702,8 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
-                    input: request.input,
-                    timeout: Duration::from_secs(2),
-                    output_limit: 1024,
+                    ..process_grant(request, "/bin/sh", Duration::from_secs(2), 1024)
                 })
             })
         });
@@ -2738,14 +2783,12 @@ mod tests {
                     if deny {
                         return Err("batch denied".into());
                     }
-                    Ok(ProcessRequest {
-                        argv: [vec!["/usr/bin/git".into()], request.arguments].concat(),
-                        cwd: request.cwd,
-                        environment: request.environment,
-                        input: request.input,
-                        timeout: Duration::from_secs(1),
-                        output_limit: 512 * 1024,
-                    })
+                    Ok(process_grant(
+                        request,
+                        "/usr/bin/git",
+                        Duration::from_secs(1),
+                        512 * 1024,
+                    ))
                 })
             })
         };
@@ -2791,12 +2834,8 @@ mod tests {
                 assert_eq!(request.operation, "test");
                 assert_eq!(request.program, "printf");
                 Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/printf".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
-                    input: request.input,
-                    timeout: Duration::from_secs(1),
-                    output_limit: 4096,
+                    ..process_grant(request, "/usr/bin/printf", Duration::from_secs(1), 4096)
                 })
             })
         });
@@ -2838,12 +2877,9 @@ mod tests {
             Box::pin(async move {
                 tokio::time::sleep(Duration::from_millis(150)).await;
                 Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
                     input: None,
-                    timeout: Duration::from_millis(280),
-                    output_limit: 4096,
+                    ..process_grant(request, "/bin/sh", Duration::from_millis(280), 4096)
                 })
             })
         });
@@ -2870,12 +2906,9 @@ mod tests {
         let authority: GitCommandAuthority = Arc::new(|request, _| {
             Box::pin(async move {
                 Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
                     input: None,
-                    timeout: Duration::from_secs(2),
-                    output_limit: 4096,
+                    ..process_grant(request, "/bin/sh", Duration::from_secs(2), 4096)
                 })
             })
         });
@@ -2903,12 +2936,9 @@ mod tests {
             }
             Box::pin(async move {
                 Ok(ProcessRequest {
-                    argv: [vec!["/bin/sh".into()], request.arguments].concat(),
-                    cwd: request.cwd,
                     environment: HashMap::new(),
                     input: None,
-                    timeout: Duration::from_secs(2),
-                    output_limit: 4096,
+                    ..process_grant(request, "/bin/sh", Duration::from_secs(2), 4096)
                 })
             })
         });
@@ -2931,6 +2961,31 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     }
 
+    #[tokio::test]
+    async fn missing_or_mismatched_approval_blocks_git_dispatch() {
+        use axum::extract::FromRequestParts;
+        let (auth, token) = route_auth("git-dispatch");
+        let routes = GitRoutes::new(auth.clone());
+        let (mut parts, _) = axum::http::Request::builder()
+            .header("authorization", format!("Bearer {token}"))
+            .body(())
+            .unwrap()
+            .into_parts();
+        for owner in [None, Some("another-owner")] {
+            if let Some(owner) = owner {
+                parts.extensions.insert(AuthorizedGit {
+                    owner: owner.into(),
+                    cwd: "/ignored".into(),
+                    body: Map::new(),
+                });
+            }
+            let result = AuthorizedGit::from_request_parts(&mut parts, &routes).await;
+            assert!(matches!(result, Err(response) if response.status() == 403));
+            assert!(parts.extensions.get::<AuthorizedGit>().is_none());
+        }
+        auth.shutdown().await.unwrap();
+    }
+
     struct Server {
         base: String,
         task: tokio::task::JoinHandle<()>,
@@ -2948,6 +3003,78 @@ mod tests {
         });
         Server { base, task }
     }
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn named_source_restrictions_stop_git_after_command_authorization() {
+        use crate::security::project_source_restrictions::insert_fixture_source;
+        use crate::services::users::UserService;
+
+        let fixture = Fixture::new();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let owner = UserService::new(&db)
+            .create_user_with_hash("git-source-policy", "hash")
+            .unwrap()
+            .id;
+        let auth =
+            super::super::auth::AuthState::new(db, "git-source-policy-fixture-secret".into())
+                .unwrap();
+        let database = auth.worker();
+        let source = fixture.root.join("restricted.txt");
+        std::fs::write(&source, "restricted fixture").unwrap();
+        let allowed: GitCommandAuthority = Arc::new({
+            let owner = owner.clone();
+            let database = database.clone();
+            move |request, _| {
+                let owner = owner.clone();
+                let database = database.clone();
+                let source = source.clone();
+                let future: BoxFuture<'static, Result<ProcessRequest, String>> =
+                    Box::pin(async move {
+                        database
+                            .run(move |db| {
+                                Ok(insert_fixture_source(
+                                    db,
+                                    &owner,
+                                    "fixture-project",
+                                    &source,
+                                )?)
+                            })
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        Ok(process_grant(
+                            request,
+                            "/bin/sh",
+                            Duration::from_secs(2),
+                            4096,
+                        ))
+                    });
+                future
+            }
+        });
+        let mut context = fixture.context(allowed);
+        context.owner = owner;
+        context.source_policy = Some(Arc::new(GitSourcePolicy {
+            database,
+            denial: OnceLock::new(),
+        }));
+        context.recheck_source_policy().await.unwrap();
+
+        let cwd = fixture.root.clone();
+        let error = scoped(context, move || {
+            Command::new("sh")
+                .current_dir(cwd)
+                .args(["-c", "printf started > child-started"])
+                .output()
+                .err()
+                .unwrap()
+        })
+        .await;
+        assert_eq!(error.to_string(), RESTRICTED);
+        assert!(!fixture.root.join("child-started").exists());
+        auth.shutdown().await.unwrap();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn commit_generation_uses_scoped_diff_and_user_model() {
@@ -2995,7 +3122,9 @@ mod tests {
                 ([("content-type", "text/event-stream")], "data: {\"choices\":[{\"delta\":{\"content\":\"Update file\"}}]}\n\ndata: [DONE]\n\n")
             }
         }))).await;
-        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let database_path = fixture.root.join(".git").join("policy-fixture.sqlite");
+        let mut db = rusqlite::Connection::open(&database_path).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
         crate::db::migrate_database(&db).unwrap();
         let service = UserService::new(&db);
         let user = service
@@ -3014,6 +3143,38 @@ mod tests {
                 },
             )
             .unwrap();
+        #[cfg(target_os = "linux")]
+        let add_rule_during_model_settings = {
+            use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+            let armed = Arc::new(AtomicBool::new(false));
+            let armed_for_settings = armed.clone();
+            let source = fixture.root.join("file");
+            let owner = user.id.clone();
+            db.authorizer(Some(move |context: AuthContext<'_>| {
+                // Commit-message generation reads these settings only after capturing the patch.
+                if matches!(
+                    context.action,
+                    AuthAction::Read {
+                        table_name: "user_settings",
+                        column_name: "selected_model",
+                    }
+                ) && armed_for_settings.swap(false, Ordering::AcqRel)
+                {
+                    let writer = rusqlite::Connection::open(&database_path).unwrap();
+                    crate::security::project_source_restrictions::insert_fixture_source(
+                        &writer,
+                        &owner,
+                        "fixture-project",
+                        &source,
+                    )
+                    .unwrap();
+                }
+                Authorization::Allow
+            }))
+            .unwrap();
+            armed
+        };
         let secret = "git-generation-secret-at-least-thirty-two-bytes";
         let token = sign_auth_token(
             &AuthUser {
@@ -3035,14 +3196,12 @@ mod tests {
                 {
                     return Err("command denied".into());
                 }
-                Ok(ProcessRequest {
-                    argv: [vec!["/usr/bin/git".into()], request.arguments].concat(),
-                    cwd: request.cwd,
-                    environment: request.environment,
-                    input: request.input,
-                    timeout: Duration::from_secs(3),
-                    output_limit: 512 * 1024,
-                })
+                Ok(process_grant(
+                    request,
+                    "/usr/bin/git",
+                    Duration::from_secs(3),
+                    512 * 1024,
+                ))
             })
         });
         let captured_cancel = Arc::new(std::sync::Mutex::new(None::<ProcessCancellation>));
@@ -3128,6 +3287,31 @@ mod tests {
                 .contains("+initial-staged-fixture")
         );
 
+        #[cfg(target_os = "linux")]
+        {
+            auth.with_database(|db| {
+                db.flush_prepared_statement_cache();
+                Ok(())
+            })
+            .await
+            .unwrap();
+            add_rule_during_model_settings.store(true, Ordering::Release);
+            let denied = request().send().await.unwrap();
+            assert_eq!(denied.status(), 403);
+            assert_eq!(
+                denied.json::<Value>().await.unwrap(),
+                json!({"error":RESTRICTED})
+            );
+            assert!(!add_rule_during_model_settings.load(Ordering::Acquire));
+            assert!(rx.try_recv().is_err());
+            auth.with_database(|db| {
+                db.execute("DELETE FROM project_source_restrictions", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+
         std::fs::write(fixture.root.join("file"), "cancel-fixture\n").unwrap();
         let pending_request = request().send();
         tokio::pin!(pending_request);
@@ -3146,25 +3330,10 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[tokio::test]
     async fn authorized_http_init_and_status_use_scoped_native_processes() {
         let fixture = Fixture::new();
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        crate::db::migrate_database(&db).unwrap();
-        let user = UserService::new(&db)
-            .create_user_with_hash("git-native", "test-hash")
-            .unwrap();
-        let secret = "git-native-test-secret-at-least-thirty-two-bytes";
-        let token = sign_auth_token(
-            &AuthUser {
-                id: user.id,
-                username: user.username,
-            },
-            secret,
-        )
-        .unwrap();
-        let auth = super::super::auth::AuthState::new(db, secret.into()).unwrap();
+        let (auth, token) = route_auth("git-native");
         let commands = Arc::new(AtomicUsize::new(0));
         let recorded = commands.clone();
         let denied_command = Arc::new(AtomicUsize::new(0));
@@ -3773,21 +3942,7 @@ exit 2
     #[tokio::test]
     async fn authorization_denial_does_not_reflect_request_token() {
         let fixture = Fixture::new();
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        crate::db::migrate_database(&db).unwrap();
-        let user = UserService::new(&db)
-            .create_user_with_hash("git-redaction-owner", "test-hash")
-            .unwrap();
-        let secret = "git-route-test-secret-at-least-thirty-two-bytes";
-        let token = sign_auth_token(
-            &AuthUser {
-                id: user.id,
-                username: user.username,
-            },
-            secret,
-        )
-        .unwrap();
-        let auth = super::super::auth::AuthState::new(db, secret.into()).unwrap();
+        let (auth, token) = route_auth("git-redaction-owner");
         let authority: GitAuthority = Arc::new(|request, _| {
             Box::pin(async move { Err(format!("denied credential {:?}", request.body["token"])) })
         });
@@ -3814,21 +3969,7 @@ exit 2
     #[tokio::test]
     async fn routes_require_auth_authority_owner_and_local_target() {
         let fixture = Fixture::new();
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        crate::db::migrate_database(&db).unwrap();
-        let user = UserService::new(&db)
-            .create_user_with_hash("git-owner", "test-hash")
-            .unwrap();
-        let secret = "git-route-test-secret-at-least-thirty-two-bytes";
-        let token = sign_auth_token(
-            &AuthUser {
-                id: user.id,
-                username: user.username,
-            },
-            secret,
-        )
-        .unwrap();
-        let auth = super::super::auth::AuthState::new(db, secret.into()).unwrap();
+        let (auth, token) = route_auth("git-owner");
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(3))
             .build()
@@ -3891,6 +4032,15 @@ exit 2
                 .status(),
             503
         );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for invalid in [
+            json!({}),
+            json!({"cwd":"relative"}),
+            json!({"cwd":fixture.root,"nodeId":42}),
+            json!([]),
+        ] {
+            assert_eq!(status(invalid).await.unwrap().status(), 400);
+        }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(status(body).await.unwrap().status(), 403);
         assert_eq!(calls.load(Ordering::SeqCst), 1);

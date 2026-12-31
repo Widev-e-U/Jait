@@ -258,7 +258,7 @@ fn search_project_auto_with_program(
             && !options.include_ignored_files
             && options.include.as_deref().is_none_or(str::is_empty),
     )?;
-    search(&index, options, budgets, &operation, backend, program)
+    search(root, &index, options, budgets, &operation, backend, program)
 }
 
 /// Explicit TypeScript no-ripgrep compatibility path. It never probes or runs a
@@ -319,6 +319,7 @@ fn search_project_with_backend(
             && options.include.as_deref().is_none_or(str::is_empty),
     )?;
     search(
+        root,
         &index,
         options,
         budgets,
@@ -327,10 +328,10 @@ fn search_project_with_backend(
         std::ffi::OsStr::new("rg"),
     )
 }
-/// Search a caller-owned immutable metadata index. Contents are read live through
-/// the same pinned root and must retain the indexed identity; this is not a cache
-/// of secrets or a claim that a watcher has made the index current.
+/// Use a metadata index with a root authorized for the current request. The
+/// index can nominate entries. It cannot grant access to sources or ignore files.
 pub fn search_index(
+    root: &ProjectRoot,
     index: &ProjectIndex,
     options: &SearchOptions,
     budgets: &Budgets,
@@ -342,11 +343,40 @@ pub fn search_index(
             "search requires an index with the requested ignore policy".into(),
         ));
     }
+    if !root.same_directory(&index.root) {
+        return Err(Error::RootChanged);
+    }
+    let operation = Operation::new(budgets.duration, cancel);
+    let refreshed;
+    let index = if root.has_source_restrictions() && !options.include_ignored_files {
+        let mut current = scan(
+            root,
+            &IndexOptions {
+                exclude: index.exclude.clone(),
+                budgets: budgets.clone(),
+                ..Default::default()
+            },
+            &operation,
+            false,
+        )?;
+        current.entries.retain(|name, entry| {
+            index
+                .entries
+                .get(name)
+                .is_some_and(|prior| entry.identity == prior.identity)
+        });
+        current.coverage.limited |= index.coverage.limited;
+        refreshed = current;
+        &refreshed
+    } else {
+        index
+    };
     search(
+        root,
         index,
         options,
         budgets,
-        &Operation::new(budgets.duration, cancel),
+        &operation,
         Backend::Native,
         std::ffi::OsStr::new("rg"),
     )
@@ -403,6 +433,7 @@ fn matches_file_include(relative: &str, include: &str) -> bool {
     relative.contains(&include.replace('*', ""))
 }
 fn search(
+    root: &ProjectRoot,
     index: &ProjectIndex,
     options: &SearchOptions,
     budgets: &Budgets,
@@ -412,7 +443,7 @@ fn search(
 ) -> Result<SearchResult> {
     let limit = validate(options, budgets)?;
     operation.check()?;
-    index.root.check_identity()?;
+    root.check_identity()?;
     let query = options.query.trim();
     if options.mode == SearchMode::Files && ranking::cleaned_file_query(query).is_empty() {
         return Ok(SearchResult::Files {
@@ -479,6 +510,13 @@ fn search(
             if file_needle.is_empty() {
                 break;
             }
+            if root.has_source_restrictions()
+                && !root.metadata(relative).is_ok_and(|metadata| {
+                    metadata.is_file() && filesystem::identity(&metadata) == entry.identity
+                })
+            {
+                continue;
+            }
             let matched = if backend == Backend::Ripgrep && options.is_regexp {
                 let (output, truncated) = ripgrep::run(
                     program,
@@ -524,7 +562,7 @@ fn search(
             limited = true;
             break;
         }
-        let data = match index.root.read(
+        let data = match root.read(
             relative,
             budgets
                 .max_file_bytes
@@ -633,14 +671,13 @@ fn search(
         }
     }
     operation.check()?;
-    index.root.check_identity()?;
+    root.check_identity()?;
     let mut result = match options.mode {
         SearchMode::Files => {
             limited |= paths.len() > limit;
             let mut files = ranking::rank_file_paths(&paths, query, limit, options.is_regexp);
             for file in &mut files {
-                file.path = index
-                    .root
+                file.path = root
                     .path()
                     .join(&file.relative_path)
                     .to_string_lossy()
@@ -656,8 +693,7 @@ fn search(
             limited |= matches.len() > limit;
             ranking::rank_content_matches(&mut matches, query, limit);
             for matched in &mut matches {
-                matched.file = index
-                    .root
+                matched.file = root
                     .path()
                     .join(&matched.relative_path)
                     .to_string_lossy()
@@ -672,7 +708,7 @@ fn search(
     };
     result.bound_output(budgets.max_output_bytes, operation)?;
     operation.check()?;
-    index.root.check_identity()?;
+    root.check_identity()?;
     Ok(result)
 }
 /// The caller supplies the shared blocking lane; no new global pool or per-session

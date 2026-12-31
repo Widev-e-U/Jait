@@ -1,0 +1,3 @@
+- [x] Compare six isolated subtree reads.
+- [x] Protect subtree reads and test owner access, denials and empty HEAD bodies through the binary.
+- [x] Check native preflight, coverage, inventory, reviews, log and regenerated matrix.

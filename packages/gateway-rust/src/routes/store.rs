@@ -231,26 +231,10 @@ async fn handle(State(state): State<StoreRoutes>, request: Request) -> Response 
     } else {
         encoded
     };
-    let malformed = encoded.as_bytes().iter().enumerate().any(|(i, b)| {
-        *b == b'%'
-            && (encoded
-                .as_bytes()
-                .get(i + 1)
-                .is_none_or(|b| !b.is_ascii_hexdigit())
-                || encoded
-                    .as_bytes()
-                    .get(i + 2)
-                    .is_none_or(|b| !b.is_ascii_hexdigit()))
-    });
-    let slug = match percent_encoding::percent_decode_str(encoded).decode_utf8() {
-        Ok(s) if !malformed => s.into_owned(),
-        _ => {
-            return response(
-                400,
-                json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-            );
-        }
+    let Some(slug) = auth::decode_url_component(encoded) else {
+        return auth::bad_url(&path);
     };
+    let slug = slug.into_owned();
     let headers = request.headers().clone();
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,

@@ -2,7 +2,7 @@
 mod notes;
 mod participant_voices;
 
-use super::auth::{self, AuthState, response};
+use super::auth::{self, AuthState, ParsedBody, response};
 use crate::services::{
     meeting_jobs::{
         self, AttachmentInput, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview,
@@ -19,7 +19,7 @@ use axum::{
     Router,
     extract::{Path, Request, State},
     http::{
-        HeaderMap, Method,
+        Method,
         header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue},
     },
     response::Response,
@@ -39,6 +39,35 @@ pub struct MeetingRecordingRoutes {
     previews: Arc<Semaphore>,
     asks: Arc<Semaphore>,
     worker: MeetingWorker,
+}
+
+struct MeetingOwner(String);
+
+impl axum::extract::FromRequestParts<MeetingRecordingRoutes> for MeetingOwner {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &MeetingRecordingRoutes,
+    ) -> Result<Self, Response> {
+        let user = auth::require_user(&state.auth, &parts.headers)
+            .await
+            .map_err(|error| *error)?;
+        let owner = user.id.clone();
+        let is_owner = state
+            .auth
+            .worker()
+            .run(move |db| Ok(UserService::new(db).is_owner(&owner)?))
+            .await
+            .map_err(|_| internal_error())?;
+        if !is_owner {
+            return Err(response(
+                403,
+                json!({"error":"Only the gateway owner can configure or use meeting recording."}),
+            ));
+        }
+        Ok(Self(user.id))
+    }
 }
 
 impl MeetingRecordingRoutes {
@@ -107,24 +136,6 @@ impl MeetingRecordingRoutes {
             )
             .route("/api/meeting-recordings/jobs/{id}", delete(discard))
             .with_state(self)
-    }
-
-    async fn owner(&self, headers: &HeaderMap) -> Result<String, Box<Response>> {
-        let user = auth::require_user(&self.auth, headers).await?;
-        let owner = user.id.clone();
-        let is_owner = self
-            .auth
-            .worker()
-            .run(move |db| Ok(UserService::new(db).is_owner(&owner)?))
-            .await
-            .map_err(|_| Box::new(internal_error()))?;
-        if !is_owner {
-            return Err(Box::new(response(
-                403,
-                json!({"error":"Only the gateway owner can configure or use meeting recording."}),
-            )));
-        }
-        Ok(user.id)
     }
 
     async fn public_setup(&self, owner: String, config: &MeetingConfiguration) -> Response {
@@ -203,11 +214,11 @@ fn internal_error() -> Response {
     response(500, json!({"error":"Internal Server Error"}))
 }
 
-async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
+async fn settings(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    request: Request,
+) -> Response {
     let method = request.method().clone();
     let (parts, body) = request.into_parts();
     let body =
@@ -255,16 +266,11 @@ struct SettingsPatch {
     dictation_voice_label: VoiceLabel,
 }
 
-async fn patch_settings(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 1024).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
+async fn patch_settings(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<1024>,
+) -> Response {
     let Ok(patch) = serde_json::from_value::<SettingsPatch>(body) else {
         return job_error(400, "Invalid speaker name.");
     };
@@ -312,12 +318,8 @@ async fn settings_saved(
 
 async fn summary_models(
     State(state): State<MeetingRecordingRoutes>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     let configuration = match state.load(owner).await {
         Ok(configuration) => configuration,
         Err(error) => return *error,
@@ -331,15 +333,11 @@ async fn summary_models(
     }
 }
 
-async fn check(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    if let Err(error) = auth::parse_body_with_limit(body, &parts.headers, 4096).await {
-        return *error;
-    }
+async fn check(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    _: ParsedBody<4096>,
+) -> Response {
     let configuration = match state.load(owner).await {
         Ok(configuration) => configuration,
         Err(error) => return *error,
@@ -362,16 +360,11 @@ async fn check(State(state): State<MeetingRecordingRoutes>, request: Request) ->
     )
 }
 
-async fn preview(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 710_000).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
+async fn preview(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<710_000>,
+) -> Response {
     let configuration = match state.load(owner).await {
         Ok(configuration) => configuration,
         Err(error) => return *error,
@@ -414,11 +407,11 @@ fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
-async fn ask_question(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
+async fn ask_question(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    request: Request,
+) -> Response {
     let configuration = match state.load(owner.clone()).await {
         Ok(configuration) => configuration,
         Err(error) => return *error,
@@ -504,23 +497,9 @@ struct AttachmentWire {
 async fn attachments_add(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<{ meeting_jobs::ATTACHMENTS_MAX_BYTES * 2 + 65_536 }>,
 ) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(
-        body,
-        &parts.headers,
-        meeting_jobs::ATTACHMENTS_MAX_BYTES * 2 + 65_536,
-    )
-    .await
-    {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     let parsed = serde_json::from_value::<AttachmentsRequest>(body)
         .ok()
         .filter(|input| {
@@ -567,12 +546,8 @@ async fn attachments_add(
 async fn attachments_remove(
     State(state): State<MeetingRecordingRoutes>,
     Path((id, attachment_id)): Path<(String, String)>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     if !valid_id(&id) || !valid_id(&attachment_id) {
         return job_error(409, "This attachment cannot be removed.");
     }
@@ -591,12 +566,8 @@ async fn attachments_remove(
 async fn attachment_read(
     State(state): State<MeetingRecordingRoutes>,
     Path((id, attachment_id)): Path<(String, String)>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     let found = if valid_id(&id) && valid_id(&attachment_id) {
         match state
             .auth
@@ -658,11 +629,10 @@ fn valid_recording(input: &CreateRecording) -> bool {
         })
 }
 
-async fn latest(State(state): State<MeetingRecordingRoutes>, headers: HeaderMap) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
+async fn latest(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+) -> Response {
     match state
         .auth
         .worker()
@@ -674,16 +644,11 @@ async fn latest(State(state): State<MeetingRecordingRoutes>, headers: HeaderMap)
     }
 }
 
-async fn create(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 4096).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
+async fn create(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<4096>,
+) -> Response {
     let Ok(input) = serde_json::from_value::<CreateRecording>(body) else {
         return job_error(400, "Invalid recording.");
     };
@@ -711,17 +676,9 @@ struct AudioChunk {
 async fn append(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<710_000>,
 ) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 710_000).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     let chunk = serde_json::from_value::<AudioChunk>(body)
         .ok()
         .and_then(|chunk| {
@@ -745,29 +702,28 @@ async fn append(
 async fn submit(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
+    MeetingOwner(owner): MeetingOwner,
     request: Request,
 ) -> Response {
-    submit_or_retry(state, id, request, false).await
+    submit_or_retry(state, id, owner, request, false).await
 }
 
 async fn retry(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
+    MeetingOwner(owner): MeetingOwner,
     request: Request,
 ) -> Response {
-    submit_or_retry(state, id, request, true).await
+    submit_or_retry(state, id, owner, request, true).await
 }
 
 async fn submit_or_retry(
     state: MeetingRecordingRoutes,
     id: String,
+    owner: String,
     request: Request,
     retry: bool,
 ) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     let (parts, body) = request.into_parts();
     let body = match auth::parse_body_with_limit(
         body,
@@ -822,23 +778,9 @@ struct SaveTranscript {
 async fn save(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<{ meeting_jobs::TRANSCRIPT_LIMIT * 6 + 4096 }>,
 ) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(
-        body,
-        &parts.headers,
-        meeting_jobs::TRANSCRIPT_LIMIT * 6 + 4096,
-    )
-    .await
-    {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     if let Err(error) = state.ensure_configured(&owner).await {
         return *error;
     }
@@ -860,12 +802,8 @@ async fn save(
 async fn discard(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     match state
         .auth
         .worker()

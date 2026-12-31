@@ -243,7 +243,12 @@ fn search_with_project(
                         .unwrap_or("?".into()),
                 )
             };
-            let mut line = units(&format!("• [{kind} \"{title}\"] "));
+            let date = if input.user_evidence {
+                format!("{} ", r.created_at)
+            } else {
+                String::new()
+            };
+            let mut line = units(&format!("• {date}[{kind} \"{title}\"] "));
             line.0.extend(ellipsize_text(&r.snippet.0, Some(120.0)).0);
             line
         })
@@ -433,6 +438,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(ids(selected), ["prior-activity", "old-decision"]);
+        let evidence = json!({"query":"migration guide","userEvidence":true,"limit":2,"userId":"foreign","projectId":"other-project"});
+        let own = search(owner_history("current"), evidence.clone())
+            .await
+            .unwrap();
+        let first = &own.data.as_ref().unwrap()["results"][0];
+        assert_eq!(first["snippet"], "migration guide");
+        assert_eq!(first["createdAt"], "2025-01-01");
+        assert!(first.get("content").is_none() && first.get("sessionName").is_none());
+        assert_eq!(ids(own), ["old-decision", "recent-3"]);
+        let bounded = search(ConversationScope::CurrentChat("prior".into()), evidence)
+            .await
+            .unwrap();
+        assert_eq!(ids(bounded), ["old-decision"]);
         let filled = search(
             owner_history("current"),
             json!({"query":"migration guide","limit":10}),

@@ -1,3 +1,4 @@
+import { guideTab, guideTarget, useGuidedPage } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Brain, ChevronLeft, ChevronRight, Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -59,10 +60,12 @@ function getMeetingLocation() {
 
 export function MemoryPage() {
   const { user } = useAuth()
-  const [meetingLocation, setMeetingLocation] = useState(getMeetingLocation)
+  const guided = useGuidedPage()
+  const [meetingLocation, setMeetingLocation] = useState(() => guided ? { meeting: null, open: false } : getMeetingLocation())
   const [tab, setTab] = useState(() => meetingLocation.open ? 'meetings' : 'memories')
   const [meetingRefresh, setMeetingRefresh] = useState(0)
   useEffect(() => {
+    if (guided) return
     function syncMeetingLocation() {
       const location = getMeetingLocation()
       setMeetingLocation(location)
@@ -70,7 +73,7 @@ export function MemoryPage() {
     }
     window.addEventListener('popstate', syncMeetingLocation)
     return () => window.removeEventListener('popstate', syncMeetingLocation)
-  }, [])
+  }, [guided])
   const [snapshot, setSnapshot] = useState<ReminderSnapshot | null>(null)
   const [statusFilter, setStatusFilter] = useState<ReminderStatusFilter>('active')
   const [projectFilter, setProjectFilter] = useState('all')
@@ -278,10 +281,10 @@ export function MemoryPage() {
             )}
           </div>
           <TabsList aria-label="Memory sections" className="settings-tab-strip flex h-auto w-full flex-wrap justify-start [@media(pointer:fine)]:flex-nowrap [@media(pointer:fine)]:overflow-x-auto">
-            <TabsTrigger className={sectionTabClassName} value="memories">Memories</TabsTrigger>
-            {user && <TabsTrigger className={sectionTabClassName} value="meetings">Meetings</TabsTrigger>}
-            <TabsTrigger className={sectionTabClassName} value="projects">Projects & chats</TabsTrigger>
-            <TabsTrigger className={sectionTabClassName} value="threads">Threads</TabsTrigger>
+            <TabsTrigger className={sectionTabClassName} {...guideTab('memory', 'memories', setTab)}>Memories</TabsTrigger>
+            {user && <TabsTrigger className={sectionTabClassName} {...guideTab('memory', 'meetings', setTab)}>Meetings</TabsTrigger>}
+            <TabsTrigger className={sectionTabClassName} {...guideTab('memory', 'projects', setTab)}>Projects & chats</TabsTrigger>
+            <TabsTrigger className={sectionTabClassName} {...guideTab('memory', 'threads', setTab)}>Threads</TabsTrigger>
             <TabsTrigger className={sectionTabClassName} value="secrets">Secrets</TabsTrigger>
             {user && <TabsTrigger className={sectionTabClassName} value="biometric">Biometric data</TabsTrigger>}
           </TabsList>
@@ -310,14 +313,14 @@ export function MemoryPage() {
         <TabsContent value="memories" className="mt-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="text-lg font-semibold">Saved memories</h2><p className="mt-1 text-sm text-muted-foreground">{snapshot && `${reminders.length} matching${snapshot.reminders.length >= 200 ? ' · showing up to 200' : ''} · `}Chat history is separate.</p></div>
-            <Button onClick={() => setShowAdd(!showAdd)}><Plus className="mr-2 h-4 w-4" />{showAdd ? 'Close' : 'Add memory'}</Button>
+            <Button {...guideTarget('memory', 'add')} onClick={() => setShowAdd(!showAdd)}><Plus className="mr-2 h-4 w-4" />{showAdd ? 'Close' : 'Add memory'}</Button>
           </div>
           {showAdd && <Card><CardContent className="space-y-4 p-4 sm:p-5">
             <div className="space-y-2"><Label htmlFor="new-reminder-content">What should Jait remember?</Label><Textarea id="new-reminder-content" value={newContent} onChange={(event) => setNewContent(event.target.value)} placeholder="For example, prefer concise explanations" /></div>
             <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label>Scope</Label><Select value={newProjectId} onValueChange={setNewProjectId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">All projects</SelectItem>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title || project.rootPath || 'Untitled project'}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label htmlFor="new-reminder-tags">Tags (optional)</Label><Input id="new-reminder-tags" value={newTags} onChange={(event) => setNewTags(event.target.value)} placeholder="Separate with commas" /></div></div>
             <Button onClick={() => void handleAdd()} disabled={isSaving || !newContent.trim()}>{isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save memory</Button>
           </CardContent></Card>}
-          <div className="flex flex-col gap-2 sm:flex-row"><Input aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(event) => setSearch(event.target.value)} className="sm:flex-1" /><Select value={projectFilter} onValueChange={setProjectFilter}><SelectTrigger aria-label="Filter by project" className="sm:w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All projects</SelectItem>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title || project.rootPath || 'Untitled project'}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={(next) => setStatusFilter(next as ReminderStatusFilter)}><SelectTrigger aria-label="Filter by status" className="sm:w-36"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="archived">Archived</SelectItem><SelectItem value="all">All statuses</SelectItem></SelectContent></Select></div>
+          <div className="flex flex-col gap-2 sm:flex-row"><Input {...guideTarget('memory', 'search')} aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(event) => setSearch(event.target.value)} className="sm:flex-1" /><Select value={projectFilter} onValueChange={setProjectFilter}><SelectTrigger aria-label="Filter by project" className="sm:w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All projects</SelectItem>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title || project.rootPath || 'Untitled project'}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={(next) => setStatusFilter(next as ReminderStatusFilter)}><SelectTrigger aria-label="Filter by status" className="sm:w-36"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="archived">Archived</SelectItem><SelectItem value="all">All statuses</SelectItem></SelectContent></Select></div>
           {snapshotLoading && !snapshotFailed && reminders.length === 0 ? <LoadingState label="Loading memories…" /> : !snapshot || (snapshotFailed && reminders.length === 0) ? null : reminders.length === 0 ? <div className="rounded-xl border border-dashed px-4 py-16 text-center"><Brain className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-medium">No memories found</h3><p className="mt-1 text-sm text-muted-foreground">Try another filter or add a memory.</p></div> : <div><div className="divide-y rounded-xl border">{pagedReminders.map((reminder) => {
             const isEngineMemory = reminder.kind === 'engine'
             const project = reminder.projectId ? projectById.get(reminder.projectId) : null

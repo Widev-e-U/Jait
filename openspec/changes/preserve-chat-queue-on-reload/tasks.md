@@ -1,0 +1,3 @@
+- [x] Protect queue restoration and pending additions.
+- [x] Verify reload and removal regressions.
+- [ ] Deploy locally and verify activation.

@@ -9,6 +9,25 @@ For an explicitly identified chat or thread belonging to the resolved user, both
 
 For local Rust provider chats, the [provider adapter](../../packages/gateway-rust/src/runtime/channels_mount.rs) verifies a live ordinary chat before offering email, plan, thread, meeting note and agent profile tools. Personal and project chats use the same check. Tool search, the Jait catalog and scripted calls use the same session permissions. The [mail service](../../packages/gateway-rust/src/runtime/mail_tools.rs) checks the owner and tool settings again before acting. A session ID alone does not grant mailbox access. The [tool policy tests](../../packages/gateway-rust/tests/binary_tool_policy.rs) exercise both chat types with an isolated account.
 
+### Searching for several tools
+
+Reuse the tools already available in the turn. When several capabilities are missing, send one `tools.search` request with a separate string for each search.
+
+```json
+{
+  "queries": ["codegraph.status", "codegraph.query", "codegraph.path"],
+  "limitPerQuery": 2
+}
+```
+
+The [Rust discovery handler](../../packages/gateway-rust/src/tools/meta_tools.rs) ranks each query independently against the same visible tools. Read `data.results` in input order. Each entry has a `query` and an ordered `names` array, which is empty if nothing matched. Look up each name in `data.matches` for the full definition. A shared definition appears once with the score and matched terms from its first occurrence.
+
+A batch accepts 1–8 nonblank queries of up to 512 characters each. The default is three matches per query. Choose a whole number from 1 to 20 for `limitPerQuery` and keep the number of queries times that limit at or below 40. Reduce the limit or split larger requests.
+
+When a batch exceeds the native chat result limit, Jait can omit the parameter schemas from the transcript. The model still receives the authorized tools through its tool list. If the reduced result is too large, lower `limitPerQuery` or split the batch. Direct and MCP requests keep the full definitions.
+
+For a single search, keep using `query` and optional `limit`. Each form uses its own limit field. Search does not execute tools or grant permission.
+
 ## Consent
 
 - Follow [ConsentAwareExecutor](../../packages/gateway/src/security/consent-executor.ts), [ConsentManager](../../packages/gateway/src/security/consent-manager.ts), and the [consent routes](../../packages/gateway/src/routes/consent.ts) when changing execution policy or interactive approvals.

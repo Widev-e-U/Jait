@@ -1,11 +1,14 @@
 //! Pure native routing policy. Recommendations carry no execution authority.
 //! Data tables retain reference wording; time is supplied by the session owner.
 mod core_skills;
+pub(crate) mod personal_recall;
 #[cfg(test)]
 pub(crate) use self::core_skills::ids as core_skill_ids;
 
 use self::core_skills::{Policy, Priority};
-pub(crate) use self::core_skills::{is_core as is_core_skill, topics as core_skill_topics};
+pub(crate) use self::core_skills::{
+    has_personal_topic, is_core as is_core_skill, topics as core_skill_topics,
+};
 use crate::text::js_trim;
 use regress::Regex;
 use serde::{Deserialize, Serialize};
@@ -189,6 +192,11 @@ pub(crate) fn precomputed_may_match_any<'a>(
     message: &str,
     skills: impl Iterator<Item = &'a PrecomputedRoutingSkill> + Clone,
 ) -> bool {
+    if personal_recall::needs_personal_sources(message) {
+        return skills
+            .clone()
+            .any(|skill| personal_recall::is_source(&skill.id));
+    }
     let tokens = explicit_skill_tokens(message);
     if !tokens.is_empty() {
         for skill in skills.clone() {
@@ -201,22 +209,16 @@ pub(crate) fn precomputed_may_match_any<'a>(
         }
     }
     let clean = cleaned_message(message);
-    // Domain cues can be absent from the English skill names and descriptions.
-    if core_skill_topics(&clean).any(|id| skills.clone().any(|s| s.id == id))
-        || core_skills::requested(message).any(|id| skills.clone().any(|s| s.id == id))
-    {
+    // A cached word hit only keeps a candidate in play. The separate
+    // privacy check and final selection still examine the whole request.
+    let words = skill_words(&clean);
+    if !words.is_empty() && skills.clone().any(|skill| !words.is_disjoint(&skill.words)) {
         return true;
     }
-    let words = skill_words(&clean);
-    if words.is_empty() {
-        return false;
-    }
-    for skill in skills {
-        if words.iter().any(|w| skill.words.contains(w)) {
-            return true;
-        }
-    }
-    false
+    // Domain cues can be absent from the English skill names and descriptions.
+    (skills.clone().any(|s| s.id == "floorplan") && core_skills::requests_map(&clean))
+        || core_skill_topics(&clean).any(|id| skills.clone().any(|s| s.id == id))
+        || core_skills::requested(message).any(|id| skills.clone().any(|s| s.id == id))
 }
 fn skill_words(text: &str) -> HashSet<String> {
     let mut out = HashSet::new();
@@ -261,6 +263,9 @@ const GOAL_WORKFLOW: &str = "goal-driven-work";
 
 /// Give the ranker native candidates first, before its input budget is applied.
 pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
+    if personal_recall::needs_personal_sources(message) {
+        return personal_sources(skills);
+    }
     let (explicit, chosen) = skill_requests(message, skills);
     let clean = cleaned_message(message);
     let words = skill_words(&clean);
@@ -299,6 +304,9 @@ pub fn select_turn_skills(
     skills: &[RoutingSkill],
     system_one_ranked: Option<&[String]>,
 ) -> Vec<String> {
+    if personal_recall::needs_personal_sources(message) {
+        return personal_sources(skills);
+    }
     let chosen = match system_one_ranked {
         Some(ranked) => {
             let (mut explicit, chosen) = skill_requests(message, skills);
@@ -336,12 +344,23 @@ pub fn match_skills_with_min(
     match_with_pins(message, skills, min_score, &[])
 }
 
+fn personal_sources(skills: &[RoutingSkill]) -> Vec<String> {
+    skills
+        .iter()
+        .filter(|skill| personal_recall::is_source(&skill.id))
+        .map(|skill| skill.id.clone())
+        .collect()
+}
+
 fn match_with_pins(
     message: &str,
     skills: &[RoutingSkill],
     min_score: usize,
     pinned: &[String],
 ) -> Vec<String> {
+    if personal_recall::needs_personal_sources(message) {
+        return personal_sources(skills);
+    }
     let (mut explicit, mut chosen) = skill_requests(message, skills);
     chosen.extend(pinned.iter().cloned());
     let clean = cleaned_message(message);
@@ -514,6 +533,11 @@ mod tests {
         } in examples
         {
             expected.sort();
+            assert_eq!(
+                has_personal_topic(&message),
+                core_skill_topics(&message).any(personal_recall::is_source),
+                "private topic check for {message}"
+            );
             if !expected.is_empty() {
                 assert!(
                     precomputed_may_match_any(&message, cached.iter()),
@@ -670,6 +694,102 @@ mod tests {
         // Repeated description words never count as extra evidence.
         assert!(select_turn_skills("pin", &skills, None).is_empty());
     }
+    #[test]
+    fn mapping_the_codebase_requires_a_mapping_request() {
+        let skills = [skill(
+            "floorplan",
+            "Floorplan",
+            "how this codebase and project work",
+        )];
+        let cached = skills
+            .each_ref()
+            .map(|s| PrecomputedRoutingSkill::from_skill(&s.id, &s.name, &s.description));
+        for message in [
+            "Fix this codebase",
+            "Review the project for performance",
+            "Where is the API endpoint?",
+            "Map user IDs in this app",
+            "Fix the hash map in this repo",
+        ] {
+            assert!(turn_skill_shortlist(message, &skills).is_empty());
+            assert!(select_turn_skills(message, &skills, Some(&["floorplan".into()])).is_empty());
+            assert!(match_skills(message, &skills).is_empty());
+        }
+        for message in [
+            "/floorplan",
+            "Draw a map of my codebase",
+            "Architekturdiagramm",
+            "Show how the frontend talks to the backend",
+        ] {
+            assert!(
+                precomputed_may_match_any(message, cached.iter()),
+                "{message}"
+            );
+            assert_eq!(
+                select_turn_skills(message, &skills, None),
+                ["floorplan"],
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn personal_reflection_uses_only_available_sources_even_with_a_ranker() {
+        let skills = [
+            skill("floorplan", "Floorplan", "map what you know about code"),
+            skill("history", "History", "prior chat"),
+            skill("memory", "Memory", "durable facts"),
+        ];
+        let cached: Vec<_> = skills
+            .iter()
+            .map(|s| PrecomputedRoutingSkill::from_skill(&s.id, &s.name, &s.description))
+            .collect();
+        for ask in [
+            "What do you know about me?",
+            "Wie haben sich meine Ziele im letzten Jahr verändert?",
+        ] {
+            assert!(precomputed_may_match_any(ask, cached.iter()));
+            assert_eq!(turn_skill_shortlist(ask, &skills), ["history", "memory"]);
+            assert_eq!(
+                select_turn_skills(ask, &skills, None),
+                ["history", "memory"]
+            );
+            assert_eq!(
+                select_turn_skills(ask, &skills[..2], Some(&["floorplan".into()])),
+                ["history"]
+            );
+            assert!(select_turn_skills(ask, &skills[..1], None).is_empty());
+        }
+        assert!(
+            select_turn_skills("Profile memory usage in this program", &skills, None).is_empty()
+        );
+    }
+
+    #[test]
+    fn memory_in_software_does_not_load_personal_records() {
+        let skills = [skill("memory", "Memory", "Search saved memory")];
+        for request in [
+            "What do you know about the memory module?",
+            "Check the memory allocator",
+            "Review the in-memory database",
+            "Prüfe den Memory-Profiler",
+        ] {
+            assert!(
+                turn_skill_shortlist(request, &skills).is_empty(),
+                "{request}"
+            );
+            assert!(select_turn_skills(request, &skills, None).is_empty());
+            assert!(select_turn_skills(request, &skills, Some(&["memory".into()])).is_empty());
+        }
+        let mixed = "Review the memory module and check my saved memory";
+        assert!(has_personal_topic(mixed));
+        assert_eq!(select_turn_skills(mixed, &skills, None), ["memory"]);
+        assert_eq!(
+            select_turn_skills("/memory review the memory module", &skills, None),
+            ["memory"]
+        );
+    }
+
     #[test]
     fn goal_workflow_requires_explicit_invocation() {
         let skills = [skill(

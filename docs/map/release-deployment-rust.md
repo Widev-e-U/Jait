@@ -106,7 +106,19 @@ Use the test names from the revision under review. The Floorplan list covers
 the 19 cases from cycle 131 in approximate longest-first order. Combine groups
 and extra exact cases to cover every change. The runner removes duplicates,
 builds the union of suites once and copies binaries under the shared lock. The
-six original smoke cases run by default when no cases or groups are specified.
+default run combines the six smoke cases with tests for stale comparisons.
+Use `bun run test:gateway:matrix --affected --list` to preview those tests and
+`bun run test:gateway:matrix --refresh NAME --affected` to run them alone.
+Explicit groups and cases include stale comparisons only if you add `--affected`.
+
+For Rust files listed in `tooling/review-scopes.json`, the checker and page
+compare named functions and their local dependencies against the reviewed
+revision. Generate these fingerprints from the original reviewed bytes only.
+Unscoped files retain whole-file checks. The parser builds offline using Cargo.
+Snapshot integrity still covers whole files. Passing a batch does not renew
+review credit automatically. Check the comparison against the new source
+before updating its evidence.
+
 With neither source flag the runner checks the live checkout. Use a named snapshot
 for migration evidence. The offline stage runs up to four independent read-only
 containers with private writable directories and no network. Use `--workers 1`
@@ -199,9 +211,26 @@ limits stay fixed. The compiler queue is separate and keeps its own deadline.
 An admitted command has a 60-minute deadline. The terminal prints the admission
 time and the deadline.
 
+Use `node packages/gateway-rust/run.mjs queue` on Linux with Python 3 to
+inspect command and compiler locks. Add `--json` for scripts. Registered
+commands show wait and run times in seconds. Older processes and the
+separate compiler guard expose only process age. When both groups are
+waiting, a deployment gets priority after an ordinary command and the
+oldest ordinary command goes next after a deployment.
+
+In a Linux Git checkout the gateway runner shares overlapping `build`,
+`test`, `check` and `clippy` requests with matching arguments, environment,
+and file identities and change times for tracked and non-ignored untracked
+files. Followers receive the leader's output and exit status on completion.
+Later requests run again. Set `JAIT_RUST_SHARE=0` for independent executions,
+including tests that depend on changing external state or ignored inputs.
+Nested commands and trees without Git metadata run independently.
+
 On those Python-equipped Linux hosts, a top-level `translated-report` copies
 `tail_static` before releasing the lock for discovery and execution. Native
-filtered gateway library tests also run private copies by default. Set
+gateway library tests selected with `test -p jait-gateway --lib` also run
+private copies by default, including simple filters and common test flags
+such as `--exact` after `--`. Set
 `JAIT_RUST_ISOLATE_FILTERS=0` for tests that need Cargo's runtime environment
 or exclusive fixtures. Nested commands preserve their caller's lock.
 

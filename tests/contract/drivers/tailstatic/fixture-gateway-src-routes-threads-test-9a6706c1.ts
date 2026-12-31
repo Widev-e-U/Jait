@@ -471,7 +471,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_145_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_147_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -577,16 +577,10 @@ await (async()=>{
     __jait_capture(2, (respond.mock.calls));
     const denied = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "req", approved: false } });
     __jait_capture(3, (denied.statusCode));
-    __jait_capture(4, (respond.mock.calls));
-    respond.mockRejectedValueOnce(new Error("stale"));
-    const stale = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "stale", approved: true } });
-    __jait_capture(5, (stale.statusCode));
-    __jait_capture(6, (threadService.getActivities(thread.id).filter((activity) => activity.kind === "tool.approval-response")));
-    threadService.update(thread.id, { executionNodeId: "remote-node" });
-    const remote = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "remote", approved: true } });
-    __jait_capture(7, (remote.statusCode));
-    __jait_capture(8, (respond.mock.calls));
-    __jait_capture(9, (threadService.getActivities(thread.id).filter((activity) => activity.kind === "tool.approval-response")));
+    const approved = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/approve`, headers, payload: { requestId: "req", approved: true } });
+    __jait_capture(4, (approved.statusCode));
+    __jait_capture(5, (respond.mock.calls));
+    __jait_capture(6, (threadService.getActivities(thread.id).some(activity => activity.kind === "tool.approval-response")));
     await app.close();
     sqlite.close();
 
@@ -1355,7 +1349,7 @@ await __jait_hook_14677();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_343_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_339_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1437,7 +1431,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_14677 = () => {
+const __jait_hook_14249 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1473,9 +1467,9 @@ await (async()=>{
       const userMessage = service.addActivity(modern.id, "message", "Run", { role: "user" });
       service.addActivity(modern.id, "tool.approval", "Waiting", { requestId: "action", tool: "Tool" });
       service.addActivity(modern.id, "tool.approval-response", "Other", { requestId: "other" });
-      await expectProfile(2, "waiting");
+      await expectProfile(2, "running");
       const runtime = await app.inject({ method: "GET", url: runtimeUrl, headers });
-      __jait_capture(3, (runtime.json()), ({ running: true, startedAt: userMessage.createdAt, state: "waiting" }));
+      __jait_capture(3, (runtime.json()), ({ running: true, startedAt: userMessage.createdAt, state: "running" }));
       service.addActivity(modern.id, "tool.approval-response", "Answered", { requestId: "action" });
       await expectProfile(2, "running");
       const foreignHeaders = await authHeader(config.jwtSecret, "foreign");
@@ -1488,7 +1482,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_14677();
+await __jait_hook_14249();
 }
 }
 
@@ -3767,7 +3761,7 @@ await __jait_hook_14677();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_916_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_915_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3849,7 +3843,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_14677 = () => {
+const __jait_hook_14249 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3911,7 +3905,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_14677();
+await __jait_hook_14249();
 }
 }
 

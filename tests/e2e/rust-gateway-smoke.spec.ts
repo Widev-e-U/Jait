@@ -50,6 +50,60 @@ test('Rust preview inspection distinguishes hidden and visible targets without r
   expect(JSON.stringify(await inspect('input'))).not.toContain('private-fixture-value')
 })
 
+test('Rust preview fills only a stable password field and protects the value during review', async ({ page }) => {
+  const url = 'https://login-fixture.invalid/'
+  await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `
+    <form method="post">
+      <input id="user" type="email">
+      <input id="pw" name="pw" type="password">
+      <button id="submit" type="submit">Continue</button>
+    </form><output></output>` }))
+  await page.goto(url)
+  await page.addScriptTag({ path: resolve(__dirname, '../../packages/gateway-rust/src/runtime/preview_inspect.js') })
+  await page.evaluate(() => {
+    document.querySelector('form')!.addEventListener('submit', event => {
+      event.preventDefault()
+      const data = new FormData(event.currentTarget as HTMLFormElement)
+      document.title = data.get('pw') === ' fixture password ' ? 'Submitted' : 'Missing password'
+    })
+    document.querySelector<HTMLInputElement>('#pw')!.addEventListener('input', event => {
+      document.querySelector('output')!.textContent = (event as InputEvent).data ?? 'filled'
+    })
+  })
+  const inspect = (selector: string, operation: Record<string, unknown> | null) =>
+    page.evaluate(({ selector, operation }) => {
+      const { inspectPreview } = window as unknown as {
+        inspectPreview: (url: string, selector: string, operation: Record<string, unknown> | null) => unknown
+      }
+      return inspectPreview(location.href, selector, operation)
+    }, { selector, operation })
+  const fill = { kind: 'fill', value: ' fixture password ', password: true }
+  expect(await inspect('#user', fill)).toBeNull()
+  expect(await inspect('#pw', { kind: 'fill', value: 'ordinary text' })).toBeNull()
+  const result = await inspect('#pw', fill)
+  expect(result).toMatchObject({ page: { interactionApplied: true }, target: null })
+  await expect(page.locator('#pw')).toHaveValue(fill.value)
+  await expect(page.locator('output')).toHaveText('filled')
+  await expect(page).toHaveTitle('')
+  const review = await inspect('#submit', { kind: 'reviewClick', ticket: 'fixture' }) as { page: { clickReview: object } }
+  expect(review).toMatchObject({ page: { clickReview: { fields: [{ name: 'pw', value: '[protected]' }] } } })
+  expect(JSON.stringify([result, review, await inspect('#pw', null)])).not.toContain(fill.value.trim())
+
+  const click = { kind: 'click', review: review.page.clickReview }
+  expect(await inspect('#submit', { ...click, ticket: 'unapproved' })).toBeNull()
+  await expect(page).toHaveTitle('')
+  expect(await inspect('#submit', { ...click, ticket: 'fixture' })).toEqual({ clickApplied: true })
+  await expect(page).toHaveTitle('Submitted')
+
+  await page.locator('#user').focus()
+  await page.locator('#pw').evaluate((field: HTMLInputElement) => {
+    field.value = ''
+    field.addEventListener('focus', () => { field.type = 'text' })
+  })
+  expect(await inspect('#pw', fill)).toBeNull()
+  await expect(page.locator('#pw')).toHaveValue('')
+})
+
 test('Rust preview reviews the associated submit control and requires fresh consent after label reassociation', async ({ page }) => {
   const url = 'https://label-fixture.invalid/form'
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>

@@ -98,8 +98,8 @@ impl ReminderRoutes {
     }
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/reminders", get(handle).post(handle))
-            .route("/api/reminders/export.md", get(handle))
+            .route("/api/reminders", get(handle_private_read).post(handle))
+            .route("/api/reminders/export.md", get(handle_private_read))
             .route("/api/reminders/{id}", patch(handle).delete(handle))
             .with_state(self)
     }
@@ -192,22 +192,17 @@ fn missing(kind: &str) -> Response {
         json!({"error":"NOT_FOUND","details":format!("{kind} not found")}),
     )
 }
-async fn handle(State(s): State<ReminderRoutes>, req: Request) -> Response {
-    let mut result = match dispatch(&s, req).await {
-        Ok(r) => r,
-        Err(r) => *r,
-    };
-    if result
-        .headers()
-        .get("content-type")
-        .is_some_and(|v| v == "application/json")
-    {
-        result.headers_mut().insert(
-            "content-type",
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-    }
+async fn handle_private_read(state: State<ReminderRoutes>, req: Request) -> Response {
+    let mut result = handle(state, req).await;
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
     result
+}
+
+async fn handle(State(s): State<ReminderRoutes>, req: Request) -> Response {
+    auth::with_json_charset(dispatch(&s, req).await.unwrap_or_else(|error| *error))
 }
 async fn dispatch(
     s: &ReminderRoutes,
@@ -219,7 +214,7 @@ async fn dispatch(
     let q = req.uri().query().unwrap_or("").to_owned();
     let owner = auth::require_user(&s.auth, &h).await?.id;
     let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
-    if method == Method::GET && path == "/api/reminders" {
+    if matches!(method, Method::GET | Method::HEAD) && path == "/api/reminders" {
         let status = query(&q, "status")
             .filter(|v| matches!(v.as_str(), "active" | "archived" | "all"))
             .unwrap_or_else(|| "active".into());
@@ -296,7 +291,7 @@ async fn dispatch(
             json!({"reminders":records,"projects":projects,"hasMoreProjects":payload.get("hasMore").filter(|v|!v.is_null()).cloned().unwrap_or(json!(false)),"threads":threads}),
         ));
     }
-    if method == Method::GET && path == "/api/reminders/export.md" {
+    if matches!(method, Method::GET | Method::HEAD) && path == "/api/reminders/export.md" {
         let status = query(&q, "status")
             .filter(|v| matches!(v.as_str(), "active" | "archived" | "all"))
             .unwrap_or_else(|| "all".into());

@@ -64,6 +64,7 @@ pub mod node_ws;
 pub mod paired_provider;
 pub(crate) mod plan_integration;
 pub(crate) mod plan_tools;
+pub(crate) mod plugins_host;
 mod playwright_node_bridge;
 #[cfg(unix)]
 pub mod preview_authority;
@@ -74,6 +75,8 @@ pub mod preview_docker;
 #[cfg(unix)]
 pub mod preview_managed;
 pub mod preview_mount;
+#[cfg(target_os = "linux")]
+pub(crate) mod preview_native;
 #[cfg(unix)]
 mod preview_network;
 #[cfg(unix)]
@@ -89,6 +92,7 @@ mod session_title;
 pub mod session_waits_host;
 pub(crate) mod sub_agent;
 pub mod terminal_ws;
+pub mod ui_control;
 
 pub mod chat_turn;
 

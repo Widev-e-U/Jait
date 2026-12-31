@@ -169,12 +169,20 @@ fn admit_tasks(
 }
 
 async fn handle(State(s): State<PlanRoutes>, req: Request) -> Response {
-    match dispatch(s, req).await {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let mut result = match dispatch(s, req, read).await {
         Ok(r) => r,
         Err(r) => *r,
+    };
+    if read {
+        result.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
     }
+    result
 }
-async fn dispatch(s: PlanRoutes, req: Request) -> ApiResult<Response> {
+async fn dispatch(s: PlanRoutes, req: Request, read: bool) -> ApiResult<Response> {
     let h = req.headers().clone();
     let method = req.method().clone();
     let parts = segments(req.uri().path());
@@ -182,7 +190,7 @@ async fn dispatch(s: PlanRoutes, req: Request) -> ApiResult<Response> {
     let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     if parts[1] == "repos" {
         let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
-        if method == Method::GET {
+        if read {
             let rows = database(&s.auth, move |db| {
                 PlanService::new(db).list_by_repo(&repo.id)
             })
@@ -213,7 +221,7 @@ async fn dispatch(s: PlanRoutes, req: Request) -> ApiResult<Response> {
         .filter(|p| p.user_id.as_deref() == Some(&uid))
         .ok_or_else(|| error(404, "Plan not found"))?;
     if parts.len() == 3 {
-        if method == Method::GET {
+        if read {
             return Ok(bounded(200, json!({"plan":plan})));
         }
         if method == Method::DELETE {

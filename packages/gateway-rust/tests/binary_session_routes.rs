@@ -226,8 +226,12 @@ async fn session_sub_routes_are_owned_through_the_binary() {
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
-            if path == "/api/sessions/last-active"
+            if path == "/api/sessions/agent-chats"
+                || path == "/api/sessions/last-active"
                 || path == "/api/sessions/streaming"
+                || path == "/api/tools/sessions.list"
+                || path == "/api/tools/sessions.status"
+                || path.starts_with("/api/tools/sessions.status?")
                 || (status == 200 && (path.ends_with("/runtime") || loop_read))
             {
                 assert_eq!(
@@ -270,11 +274,42 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     assert_eq!(b["sessionIds"], json!([]));
     let (st, b) = call(M::GET, "/api/tools/sessions.list".into(), o.clone(), None).await;
     assert!(st == 200 && b.to_string().contains(&id), "{b}");
-    let (_, b) = call(M::GET, "/api/tools/sessions.list".into(), x.clone(), None).await;
+    let (st, b) = call(M::GET, "/api/tools/sessions.list".into(), x.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
     assert!(!b.to_string().contains(&id), "{b}");
     let status_path = format!("/api/tools/sessions.status?sessionId={id}");
     let (st, b) = call(M::GET, status_path.clone(), o.clone(), None).await;
     assert!(st == 200 && b["id"] == id.as_str(), "{b}");
+    let list = "/api/tools/sessions.list";
+    let status = "/api/tools/sessions.status";
+    for (path, token, expected) in [
+        (list, &o, 200),
+        (list, &x, 200),
+        (status_path.as_str(), &o, 200),
+        (status_path.as_str(), &x, 404),
+        (status, &o, 400),
+    ] {
+        let (st, body) = call(M::HEAD, path.into(), token.clone(), None).await;
+        assert_eq!(st, expected, "{path}");
+        assert_eq!(body, "", "{path}");
+    }
+    for path in [list, status_path.as_str()] {
+        for method in [M::GET, M::HEAD] {
+            let response = client
+                .request(method.clone(), url(path))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 401);
+            assert_eq!(
+                response.headers()[reqwest::header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            }
+        }
+    }
     let (st, _) = call(M::GET, status_path, x.clone(), None).await;
     assert_eq!(st, 404);
     let (st, _) = call(M::GET, "/api/tools/sessions.status".into(), o.clone(), None).await;
@@ -847,6 +882,22 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     let agent_chats = "/api/sessions/agent-chats";
     let unauthenticated = client.get(url(agent_chats)).send().await.unwrap();
     assert_eq!(unauthenticated.status(), 401);
+    assert_eq!(
+        unauthenticated.headers()[reqwest::header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    let denied = client.head(url(agent_chats)).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(
+        denied.headers()[reqwest::header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert!(denied.bytes().await.unwrap().is_empty());
+    for token in [&owner, &other] {
+        let (status, body) = call(M::HEAD, agent_chats.into(), token.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(body, "");
+    }
     let (status, listed) = call(M::GET, agent_chats.into(), owner.clone(), None).await;
     assert_eq!(status, 200);
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);

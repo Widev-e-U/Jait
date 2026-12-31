@@ -544,11 +544,30 @@ impl ProjectCollectionRoutes {
 }
 
 async fn any_handler(State(state): State<ProjectCollectionRoutes>, request: Request) -> Response {
+    use axum::http::{HeaderValue, Method, header};
+
+    let path = request.uri().path();
+    let detail_get = request.method() == Method::GET && mid(path, "/api/projects/", "").is_some();
+    let private_read = detail_get
+        || matches!(*request.method(), Method::GET | Method::HEAD)
+            && (matches!(
+                path,
+                "/api/projects/search" | "/api/projects/last-active" | "/api/projects/archived"
+            ) || ["/state", "/sessions", "/members", "/subtree"]
+                .iter()
+                .any(|suffix| mid(path, "/api/projects/", suffix).is_some()));
     let fut = dispatch(State(state), request);
-    match tokio::time::timeout(std::time::Duration::from_secs(30), fut).await {
+    let mut result = match tokio::time::timeout(std::time::Duration::from_secs(30), fut).await {
         Ok(response) => response,
         Err(_) => fail(504, "TIMEOUT", "Request timed out"),
+    };
+    if private_read {
+        result.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
     }
+    result
 }
 
 async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request) -> Response {
@@ -718,12 +737,16 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
         return fail(405, "METHOD_NOT_ALLOWED", "Method not allowed");
     }
 
-    if path == "/api/projects/search" && method == axum::http::Method::GET {
-        // TS reads `q` (not `search`) and trims it; the service returns the
-        // empty `{projects, personalSessions}` shape for a blank needle.
-        let needle = query
-            .get("q")
-            .map(|value| value.trim().to_string())
+    if path == "/api/projects/search"
+        && matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
+    {
+        // Fastify treats repeated q keys as an array, so they cannot select a search.
+        let mut terms = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+            .filter(|(name, _)| name == "q");
+        let needle = terms
+            .next()
+            .filter(|_| terms.next().is_none())
+            .map(|(_, value)| value.into_owned())
             .unwrap_or_default();
         let user_id = uid.clone();
         let body = run(&state.auth, move |db| {
@@ -742,7 +765,9 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
         return project_collection_response(&state, &uid, body).await;
     }
 
-    if path == "/api/projects/last-active" && method == axum::http::Method::GET {
+    if path == "/api/projects/last-active"
+        && matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
+    {
         let user_id = uid.clone();
         return run(&state.auth, move |db| {
             let projects = ProjectService::new(db);
@@ -832,7 +857,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     }
 
     if path == "/api/projects/archived" {
-        if method == axum::http::Method::GET {
+        if matches!(method, axum::http::Method::GET | axum::http::Method::HEAD) {
             let user_id = uid.clone();
             return run(&state.auth, move |db| {
                 let service = ProjectService::new(db);
@@ -886,6 +911,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     // Membership grants read visibility only. Session sharing and live stream
     // projection remain separate paths and are not enabled by this handler.
     if let Some(id) = mid(&path, "/api/projects/", "/members") {
+        let read = matches!(method, axum::http::Method::GET | axum::http::Method::HEAD);
         let body = if method == axum::http::Method::POST {
             match auth::parse_body(request.into_body(), &headers).await {
                 Ok(body) => body,
@@ -898,7 +924,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
         return run(&state.auth, move |db| {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate).map_err(db_err)?;
             let projects = ProjectService::new(&tx);
-            let project = if method == axum::http::Method::GET {
+            let project = if read {
                 projects.get_accessible(&id, &user_id).map_err(db_err)?
             } else {
                 projects.get(&id, Some(&user_id)).map_err(db_err)?.filter(|p| p.status.as_deref() == Some("active"))
@@ -914,7 +940,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 if project.user_id.as_deref() != Some(&target) {
                     tx.execute("INSERT OR IGNORE INTO project_members(project_id,user_id,created_at) VALUES(?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", rusqlite::params![id, target]).map_err(db_err)?;
                 }
-            } else if method != axum::http::Method::GET {
+            } else if !read {
                 return Ok(response(405, json!({"error":"METHOD_NOT_ALLOWED"})));
             }
             let members: Vec<Value> = if project.status.as_deref() == Some("active") {
@@ -1014,20 +1040,16 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     }
 
     if let Some(id) = mid(&path, "/api/projects/", "/sessions") {
-        if method == axum::http::Method::GET {
+        if method == axum::http::Method::GET || method == axum::http::Method::HEAD {
             let user_id = uid.clone();
-            let status = request
-                .uri()
-                .query()
-                .and_then(|query| {
-                    query.split('&').find_map(|pair| {
-                        pair.strip_prefix("status=").map(|value| {
-                            percent_encoding::percent_decode_str(value)
-                                .decode_utf8_lossy()
-                                .into_owned()
-                        })
-                    })
-                })
+            // Fastify supplies an array for repeated parameters. Only a string selects a status.
+            let mut statuses =
+                url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                    .filter(|(name, _)| name == "status");
+            let status = statuses
+                .next()
+                .filter(|_| statuses.next().is_none())
+                .map(|(_, value)| value.into_owned())
                 .unwrap_or_else(|| "active".to_owned());
             let rows = run(&state.auth, move |db| {
                 let tx = rusqlite::Transaction::new_unchecked(
@@ -1122,7 +1144,22 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     }
 
     if let Some(id) = mid(&path, "/api/projects/", "/state") {
-        if method == axum::http::Method::GET {
+        if method == axum::http::Method::GET || method == axum::http::Method::HEAD {
+            // Fastify treats repeated keys parameters as an array, not a string.
+            let mut filters =
+                url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                    .filter(|(name, _)| name == "keys");
+            let keys = filters
+                .next()
+                .filter(|(_, value)| !value.is_empty() && filters.next().is_none())
+                .map(|(_, value)| {
+                    value
+                        .split(',')
+                        .map(crate::text::js_trim)
+                        .filter(|key| !key.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                });
             let user_id = uid.clone();
             return run(&state.auth, move |db| {
                 let projects = ProjectService::new(db);
@@ -1132,7 +1169,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                     Err(error) => return Err(db_err(error)),
                 }
                 let state = ProjectStateService::new(db)
-                    .get(&id, None)
+                    .get(&id, keys.as_deref())
                     .map_err(db_err)?;
                 Res::Ok(response(200, Value::Object(state)))
             })
@@ -1168,7 +1205,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     }
 
     if let Some(id) = mid(&path, "/api/projects/", "/subtree") {
-        if method != axum::http::Method::GET {
+        if !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD) {
             return fail(405, "METHOD_NOT_ALLOWED", "Method not allowed");
         }
         let user_id = uid.clone();

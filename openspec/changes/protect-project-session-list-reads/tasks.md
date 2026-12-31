@@ -1,0 +1,3 @@
+- [x] Replay the TypeScript session list callback offline.
+- [x] Protect reads and test session visibility, filtering and denials through the binary.
+- [x] Verify reviews, separate gates, inventory, matrix and improvement log.

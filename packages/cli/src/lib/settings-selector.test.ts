@@ -159,3 +159,22 @@ describe("terminal settings", () => {
     expect(escapeFolderPath("project\n\x1b[2J\u202e")).toBe("project\\u000a\\u001b[2J\\u202e");
   });
 });
+
+test("guidance can reveal and open a picker but cannot grant trust or change settings", () => {
+  const { selector, screen, open, apply } = settings();
+  expect(selector.guideTo("model")).toBe(true);
+  expect(screen()).toContain("→ Model");
+  expect(open).not.toHaveBeenCalled();
+  expect(selector.guideTo("remember")).toBe(false);
+  selector.openGuidedPicker();
+  expect(open).toHaveBeenCalledWith("model");
+  open.mockClear();
+  expect(selector.guideTo("background")).toBe(true);
+  expect(selector.guideTo("folder")).toBe(true);
+  expect(selector.guideActions()).toEqual(["provider", "model", "effort", "mode"]);
+  selector.openGuidedPicker();
+  expect(open).not.toHaveBeenCalled();
+  expect(apply).not.toHaveBeenCalled();
+  selector.close();
+  expect(selector.guideTo("provider")).toBe(false);
+});

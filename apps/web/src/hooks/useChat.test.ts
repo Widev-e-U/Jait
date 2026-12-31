@@ -12,6 +12,7 @@ import {
   mapSnapshotMessages,
   parseQueuedChatResponse,
   planTurnStartMessage,
+  mergePendingQueue,
   reconcileQueuedMessagesAtTurnStart,
   shouldFlushStreamTextImmediately,
   segmentsWithError,
@@ -579,6 +580,19 @@ describe('gateway-drained queue messages', () => {
     // The local-send marker replaced this once; without the cancel the socket
     // leaks and the gateway never sees the client disconnect.
     expect(src).toContain('void response.body?.cancel().catch(() => {})')
+  })
+})
+
+describe('mergePendingQueue', () => {
+  it('preserves new messages across a stale snapshot until acknowledged, then accepts removal', () => {
+    const first = { id: 'saved' }
+    const early = { id: 'local', attachments: [{ name: 'note.txt' }] }
+    const pending = new Set([early.id])
+    const combined = mergePendingQueue([first], [early], pending)
+    expect(combined).toEqual([first, early])
+    const confirmed = structuredClone(combined)
+    expect(mergePendingQueue(confirmed, combined, pending)).toBe(confirmed)
+    expect(mergePendingQueue([], confirmed, pending)).toEqual([])
   })
 })
 

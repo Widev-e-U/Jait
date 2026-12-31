@@ -1,0 +1,1 @@
+Apply the existing private mobile response layer to the pending list method. Keep the authentication extractor and per-session filter unchanged. Compare two synthetic users and anonymous access with an empty queue. Limit the claim to cache policy. Remove this method layer to roll back.

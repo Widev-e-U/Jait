@@ -192,6 +192,8 @@ export function isJaitPageInNavigation(
   pageId: JaitPageId,
   connected: Partial<Record<JaitIntegration, boolean>>,
 ): boolean {
+  // Messenger hosts Matrix sign-in, so it must stay reachable before a session exists.
+  if (pageId === "messenger") return true;
   const page: JaitPageContract = JAIT_PAGES[pageId];
   return !page.integration || connected[page.integration] === true;
 }

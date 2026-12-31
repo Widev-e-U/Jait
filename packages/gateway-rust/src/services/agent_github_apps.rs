@@ -104,6 +104,7 @@ pub struct GithubRequest {
     pub timeout: Duration,
     pub max_response_bytes: usize,
     pub follow_redirects: bool,
+    pub body: Option<Vec<u8>>,
 }
 pub struct GithubResponse {
     pub status: u16,
@@ -1011,6 +1012,7 @@ impl AgentGithubAppService {
             timeout: REQUEST_TIMEOUT,
             max_response_bytes: RESPONSE_LIMIT,
             follow_redirects: false,
+            body: None,
         };
         Ok(PreparedGithubCall {
             state: GithubCallState {
@@ -1115,6 +1117,7 @@ impl AgentGithubAppService {
             timeout: REQUEST_TIMEOUT,
             max_response_bytes: RESPONSE_LIMIT,
             follow_redirects: false,
+            body: None,
         })
     }
     fn check_revision(
@@ -1534,6 +1537,7 @@ impl AgentGithubAppService {
             timeout: REQUEST_TIMEOUT,
             max_response_bytes: RESPONSE_LIMIT,
             follow_redirects: false,
+            body: None,
         })
     }
     /// Mint an installation access token for a connected App.
@@ -1601,6 +1605,7 @@ impl AgentGithubAppService {
             timeout: REQUEST_TIMEOUT,
             max_response_bytes: RESPONSE_LIMIT,
             follow_redirects: false,
+            body: None,
         };
         Ok(PreparedGithubCall {
             state: GithubCallState {
@@ -1816,6 +1821,56 @@ impl AgentGithubAppService {
         }
         Ok(summary)
     }
+    pub(crate) async fn project_items(
+        self: &Arc<Self>,
+        worker: &DatabaseWorker,
+        effect: &GithubEffect,
+        user: &str,
+        agent: &str,
+        input: &Value,
+    ) -> Result<Value, Error> {
+        let body = project_query(input)?;
+        let (minted, revision) = self
+            .token_with_revision(worker, effect, user, agent, None)
+            .await?;
+        let token = minted["token"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| fail("Missing App installation token."))?;
+        let request = GithubRequest {
+            user: user.into(),
+            agent: agent.into(),
+            url: format!("{}/graphql", self.api_base),
+            method: "POST",
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("user-agent".into(), "jait-gateway".into()),
+                ("authorization".into(), format!("Bearer {token}")),
+            ],
+            timeout: REQUEST_TIMEOUT,
+            max_response_bytes: RESPONSE_LIMIT,
+            follow_redirects: false,
+            body: Some(body),
+        };
+        let response = github_request(request, effect)
+            .await
+            .map_err(|_| fail("GitHub project request failed."))?;
+        let service = self.clone();
+        let (owner, id) = (user.to_owned(), agent.to_owned());
+        worker
+            .run(move |db| service.check_revision(db, &owner, &id, &revision))
+            .await
+            .map_err(database_error)?;
+        if response.get("errors").is_some()
+            || !response["data"]["organization"]["projectV2"]["items"]["nodes"].is_array()
+        {
+            return Err(fail(
+                "GitHub could not return the board. Check the organization, project number and App Projects read permission.",
+            ));
+        }
+        Ok(response["data"]["organization"]["projectV2"].clone())
+    }
+
     /// Prove the connection end to end without exposing the installation
     /// token: mint (or reuse) a token, then read a small repository page.
     pub async fn test(
@@ -2504,4 +2559,64 @@ mod token_cache_residency_tests {
             );
         }
     }
+}
+
+fn project_query(input: &Value) -> Result<Vec<u8>, Error> {
+    let org = input["organization"]
+        .as_str()
+        .filter(|s| {
+            (1..=39).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+        .ok_or_else(|| fail("Invalid GitHub organization."))?;
+    let number = input["number"]
+        .as_u64()
+        .filter(|n| (1..=i32::MAX as u64).contains(n))
+        .ok_or_else(|| fail("Invalid project number."))?;
+    if !input["after"].is_null() && !input["after"].as_str().is_some_and(|s| s.len() <= 1024) {
+        return Err(fail("Invalid page cursor."));
+    }
+    const QUERY: &str = r#"query Board($org:String!, $number:Int!, $after:String) {
+      organization(login:$org) { projectV2(number:$number) { title url
+        items(first:25,after:$after) { pageInfo { hasNextPage endCursor }
+          nodes { id isArchived content { __typename
+            ... on Issue { number title url state }
+            ... on PullRequest { number title url pullRequestState: state }
+            ... on DraftIssue { title }
+          } fieldValues(first:30) { nodes {
+            ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+            ... on ProjectV2ItemFieldIterationValue { title field { ... on ProjectV2FieldCommon { name } } }
+            ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
+            ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
+          } } }
+        }
+      } }
+    }"#;
+    Ok(serde_json::to_vec(
+        &json!({"query":QUERY,"variables":{"org":org,"number":number,"after":input["after"]}}),
+    )?)
+}
+
+#[cfg(test)]
+#[test]
+fn agent_board_query_is_fixed_and_bounded() {
+    let input =
+        json!({"organization":"example-org","number":1,"after":"opaque","query":"mutation {}"});
+    let request: Value = serde_json::from_slice(&project_query(&input).unwrap()).unwrap();
+    assert_eq!(request["variables"]["after"], "opaque");
+    assert!(
+        request["query"]
+            .as_str()
+            .unwrap()
+            .contains("items(first:25")
+    );
+    // IssueState and PullRequestState cannot share a GraphQL response key.
+    assert!(
+        request["query"]
+            .as_str()
+            .unwrap()
+            .contains("pullRequestState: state")
+    );
+    assert!(!request["query"].as_str().unwrap().contains("mutation"));
+    assert!(project_query(&json!({"organization":"../other","number":1})).is_err());
+    assert!(project_query(&json!({"organization":"org","number":0})).is_err());
 }

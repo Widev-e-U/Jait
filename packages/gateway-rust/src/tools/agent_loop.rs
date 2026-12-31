@@ -4436,57 +4436,64 @@ mod tests {
         }
     }
 
-    fn run(
-        options: AgentLoopOptions,
-        runtime: &Arc<FakeRuntime>,
-        host: &Arc<FakeHost>,
-        tools: &Arc<FakeTools>,
-        observer: &Arc<RecordingObserver>,
-        steering: &SteeringController,
-    ) -> AgentLoopResult {
-        block_on(run_agent_loop(
-            options,
-            runtime.as_ref(),
-            host.as_ref(),
-            tools.as_ref(),
-            observer.as_ref(),
-            steering,
-        ))
+    struct LoopFixture {
+        runtime: Arc<FakeRuntime>,
+        host: Arc<FakeHost>,
+        tools: Arc<FakeTools>,
+        observer: Arc<RecordingObserver>,
+        steering: SteeringController,
+    }
+
+    impl LoopFixture {
+        fn new(responses: Vec<LlmHttpResponse>) -> Self {
+            Self {
+                runtime: FakeRuntime::new(),
+                host: FakeHost::new(responses),
+                tools: FakeTools::new(vec![]),
+                observer: RecordingObserver::new(),
+                steering: SteeringController::new(1_000),
+            }
+        }
+
+        fn with_tools(mut self, results: Vec<(&str, Result<Value, String>)>) -> Self {
+            self.tools = FakeTools::new(results);
+            self
+        }
+
+        fn run(&self, options: AgentLoopOptions) -> AgentLoopResult {
+            block_on(run_agent_loop(
+                options,
+                self.runtime.as_ref(),
+                self.host.as_ref(),
+                self.tools.as_ref(),
+                self.observer.as_ref(),
+                &self.steering,
+            ))
+        }
     }
 
     // ── Tests: orchestration ───────────────────────────────────────────
 
     #[test]
     fn single_text_round_returns_content_and_emits_done() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![sse_text(&["Hello ", "world"], "stop")]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
+        let fixture = LoopFixture::new(vec![sse_text(&["Hello ", "world"], "stop")]);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
         assert_eq!(result.content, "Hello world");
         assert_eq!(result.rounds, 1);
         assert_eq!(result.finish_reason.as_deref(), Some("stop"));
         assert!(result.error.is_none());
         assert!(result.tool_calls.is_empty());
-        assert_eq!(host.call_count(), 1);
-        let types = observer.types();
+        assert_eq!(fixture.host.call_count(), 1);
+        let types = fixture.observer.types();
         assert_eq!(types.first().map(String::as_str), Some("start"));
         assert_eq!(types.last().map(String::as_str), Some("done"));
         assert_eq!(types.iter().filter(|t| *t == "token").count(), 2);
         // Usage is surfaced verbatim from the provider.
         assert_eq!(result.usage.as_ref().unwrap()["prompt_tokens"], json!(11));
         // One context round per model round, with metrics filled in.
-        let contexts = observer.contexts.lock().unwrap();
+        let contexts = fixture.observer.contexts.lock().unwrap();
         assert_eq!(contexts.len(), 1);
         assert_eq!(contexts[0].round, 1);
         assert!(contexts[0].metrics.is_none());
@@ -4502,36 +4509,26 @@ mod tests {
 
     #[test]
     fn tool_calls_dispatch_in_order_and_results_follow_call_order() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_tool_calls(&[
                 ("call_a", "file_read", "{\"path\":\"a.txt\"}"),
                 ("call_b", "code_grep", "{\"pattern\":\"needle\"}"),
             ]),
             sse_text(&["all done"], "stop"),
-        ]);
-        let tools = FakeTools::new(vec![
+        ])
+        .with_tools(vec![
             ("file.read", Ok(json!({ "ok": true, "message": "alpha" }))),
             ("code.grep", Ok(json!({ "ok": true, "message": "beta" }))),
         ]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
         // Dispatch order follows the model's call order.
         assert_eq!(
-            tools.call_names(),
+            fixture.tools.call_names(),
             vec!["file.read".to_string(), "code.grep".to_string()]
         );
-        let calls = tools.calls.lock().unwrap();
+        let calls = fixture.tools.calls.lock().unwrap();
         assert_eq!(calls[0].call_id, "call_a");
         assert_eq!(calls[0].args["path"], json!("a.txt"));
         assert_eq!(calls[0].session_id, "sess-1");
@@ -4548,7 +4545,7 @@ mod tests {
 
         // Second request carries assistant(tool_calls) then both tool replies,
         // in call order, before anything else.
-        let second = host.requests.lock().unwrap()[1].clone();
+        let second = fixture.host.requests.lock().unwrap()[1].clone();
         let messages = second.body["messages"].as_array().unwrap();
         let assistant_position = messages
             .iter()
@@ -4567,9 +4564,13 @@ mod tests {
 
         assert_eq!(result.rounds, 2);
         assert_eq!(result.content, "all done");
-        assert_eq!(observer.persisted.lock().unwrap().len(), 2);
-        assert!(observer.has_event("tool_call", "callId", "call_a"));
-        assert!(observer.has_event("tool_result", "callId", "call_b"));
+        assert_eq!(fixture.observer.persisted.lock().unwrap().len(), 2);
+        assert!(fixture.observer.has_event("tool_call", "callId", "call_a"));
+        assert!(
+            fixture
+                .observer
+                .has_event("tool_result", "callId", "call_b")
+        );
         // Tool-call grouping segment keeps the emitted order.
         let last_group = result
             .segments
@@ -4585,12 +4586,11 @@ mod tests {
 
     #[test]
     fn failing_tool_still_produces_a_reply_message_in_order() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_tool_calls(&[("c1", "file_read", "{}"), ("c2", "code_grep", "{}")]),
             sse_text(&["done"], "stop"),
-        ]);
-        let tools = FakeTools::new(vec![
+        ])
+        .with_tools(vec![
             (
                 "file.read",
                 Ok(json!({ "ok": true, "message": "ok-content" })),
@@ -4601,17 +4601,8 @@ mod tests {
                 Err("Input validation error: pattern is required".to_string()),
             ),
         ]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
         assert_eq!(result.tool_calls.len(), 2);
         assert!(result.tool_calls[0].ok);
@@ -4622,8 +4613,8 @@ mod tests {
                 .contains("Input validation error")
         );
         // A validation failure is executed exactly once.
-        assert_eq!(tools.calls.lock().unwrap().len(), 2);
-        let messages = host.requests.lock().unwrap()[1].body["messages"]
+        assert_eq!(fixture.tools.calls.lock().unwrap().len(), 2);
+        let messages = fixture.host.requests.lock().unwrap()[1].body["messages"]
             .as_array()
             .unwrap()
             .clone();
@@ -4639,23 +4630,12 @@ mod tests {
 
     #[test]
     fn abort_before_first_round_short_circuits() {
-        let runtime = FakeRuntime::new();
-        runtime.set_aborted();
-        let host = FakeHost::new(vec![sse_text(&["never"], "stop")]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
+        let fixture = LoopFixture::new(vec![sse_text(&["never"], "stop")]);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        fixture.runtime.set_aborted();
+        let result = fixture.run(base_options());
 
-        assert_eq!(host.call_count(), 0);
+        assert_eq!(fixture.host.call_count(), 0);
         assert_eq!(result.aborted, Some(true));
         assert_eq!(result.finish_reason.as_deref(), Some("aborted"));
         assert_eq!(result.content, "Request aborted by user");
@@ -4665,91 +4645,78 @@ mod tests {
 
     #[test]
     fn abort_during_tool_execution_ends_the_turn_after_the_call() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_tool_calls(&[("c1", "file_read", "{}")]),
             sse_text(&["should not be reached"], "stop"),
-        ]);
-        let tools = FakeTools::new(vec![(
+        ])
+        .with_tools(vec![(
             "file.read",
             Ok(json!({ "ok": true, "message": "data" })),
         )]);
         // The user hits stop while the tool subprocess is still running.
-        *tools.abort_flag.lock().unwrap() = Some(runtime.abort_flag());
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
+        *fixture.tools.abort_flag.lock().unwrap() = Some(fixture.runtime.abort_flag());
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
         assert_eq!(result.tool_calls.len(), 1);
         assert_eq!(result.aborted, Some(true));
         // The tool result was still appended before the turn ended.
-        assert_eq!(observer.persisted.lock().unwrap().len(), 1);
-        assert_eq!(host.call_count(), 1);
+        assert_eq!(fixture.observer.persisted.lock().unwrap().len(), 1);
+        assert_eq!(fixture.host.call_count(), 1);
     }
 
     // ── Tests: limits and recoveries ───────────────────────────────────
 
     #[test]
     fn tool_round_checkpoint_nudges_then_accepts_answer() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_tool_calls(&[("c1", "file_read", "{}")]),
             sse_text(&["final answer"], "stop"),
-        ]);
-        let tools = FakeTools::new(vec![(
+        ])
+        .with_tools(vec![(
             "file.read",
             Ok(json!({ "ok": true, "message": "x" })),
         )]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
         let mut options = base_options();
         options.max_tool_rounds = Some(1);
 
-        let result = run(options, &runtime, &host, &tools, &observer, &steering);
+        let result = fixture.run(options);
 
         assert_eq!(result.content, "final answer");
         assert_eq!(result.rounds, 2);
         // The nudge lands in the second request as a synthetic user message.
-        let second = host.requests.lock().unwrap()[1].clone();
+        let second = fixture.host.requests.lock().unwrap()[1].clone();
         let messages = second.body["messages"].as_array().unwrap();
         let nudged = messages.iter().any(|m| {
             m["role"] == json!("user")
                 && m["content"].as_str().unwrap_or("").contains("Converge now")
         });
         assert!(nudged, "converge nudge missing from second request");
-        assert!(observer.has_event("nudge", "reason", "tool_round_checkpoint"));
+        assert!(
+            fixture
+                .observer
+                .has_event("nudge", "reason", "tool_round_checkpoint")
+        );
     }
 
     #[test]
     fn identical_tool_calls_are_hard_blocked_after_the_cap() {
-        let runtime = FakeRuntime::new();
         // Always the same call, forever.
         let responses: Vec<LlmHttpResponse> = (0..15)
             .map(|_| sse_tool_calls(&[("dup", "repeatprobe", "{}")]))
             .collect();
-        let host = FakeHost::new(responses);
-        let tools = FakeTools::new(vec![(
+        let fixture = LoopFixture::new(responses).with_tools(vec![(
             "repeatprobe",
             Ok(json!({ "ok": true, "message": "same" })),
         )]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
         let mut options = base_options();
         options.max_tool_rounds = Some(20);
 
-        let result = run(options, &runtime, &host, &tools, &observer, &steering);
+        let result = fixture.run(options);
 
         // 6 real executions, then 4 duplicates still run (soft cap), then hard
         // blocks; execution count is capped well below the round count.
-        let executed_count = tools.calls.lock().unwrap().len();
+        let executed_count = fixture.tools.calls.lock().unwrap().len();
         assert!(
             executed_count <= MAX_SAME_TOOL_CALLS_PER_TURN_HARD,
             "executed {executed_count} times"
@@ -4760,35 +4727,25 @@ mod tests {
                 .iter()
                 .any(|call| !call.ok && call.message.contains("Refusing to run"))
         );
-        assert!(observer.has_flag("tool_result", "blocked"));
+        assert!(fixture.observer.has_flag("tool_result", "blocked"));
     }
 
     #[test]
     fn empty_responses_retry_then_fall_back_with_actionable_text() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_text(&[], "stop"),
             sse_text(&[], "stop"),
             sse_text(&[], "stop"),
         ]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
-        assert_eq!(host.call_count(), 3);
+        assert_eq!(fixture.host.call_count(), 3);
         assert_eq!(result.rounds, 3);
         assert!(result.content.contains("returned no content"));
         assert!(result.content.contains("gpt-4o-mini"));
-        let nudges = observer
+        let nudges = fixture
+            .observer
             .events
             .lock()
             .unwrap()
@@ -4800,52 +4757,38 @@ mod tests {
 
     #[test]
     fn length_finish_reason_continues_the_answer() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_text(&["part one "], "length"),
             sse_text(&["part two"], "stop"),
         ]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
-        assert_eq!(host.call_count(), 2);
+        assert_eq!(fixture.host.call_count(), 2);
         assert_eq!(result.rounds, 2);
         assert_eq!(result.content, "part two");
-        assert!(observer.has_event("nudge", "reason", "length_continuation"));
+        assert!(
+            fixture
+                .observer
+                .has_event("nudge", "reason", "length_continuation")
+        );
     }
 
     #[test]
     fn degenerate_repetition_is_truncated_and_the_turn_continues() {
-        let runtime = FakeRuntime::new();
         let repeated = "a very long repeated sentence that the model is stuck on. ".repeat(20);
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_text(&[&repeated], "stop"),
             sse_text(&["clean answer"], "stop"),
         ]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
+        let result = fixture.run(base_options());
+
+        assert!(
+            fixture
+                .observer
+                .has_event("repetition", "action", "truncate")
         );
-
-        assert!(observer.has_event("repetition", "action", "truncate"));
         assert_eq!(result.rounds, 2);
         assert_eq!(result.content, "clean answer");
         // The repeated text did not become the answer.
@@ -4854,14 +4797,10 @@ mod tests {
 
     #[test]
     fn plain_text_tool_calls_are_nudged_back_into_the_tool_channel() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![
+        let fixture = LoopFixture::new(vec![
             sse_text(&["<file.read>{\"path\":\"a.txt\"}</file.read>"], "stop"),
             sse_text(&["the real answer"], "stop"),
         ]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
         // Note: `known_tools` holds real names, so the schema must use the
         // already-OpenAI-safe name for detection to fire.
         let mut options = base_options();
@@ -4871,40 +4810,34 @@ mod tests {
             json!({ "type": "object" }),
         )];
 
-        let result = run(options, &runtime, &host, &tools, &observer, &steering);
+        let result = fixture.run(options);
 
-        assert!(observer.has_event("nudge", "reason", "plain_text_tool_calls"));
+        assert!(
+            fixture
+                .observer
+                .has_event("nudge", "reason", "plain_text_tool_calls")
+        );
         assert_eq!(result.content, "the real answer");
         assert!(
-            tools.calls.lock().unwrap().is_empty(),
+            fixture.tools.calls.lock().unwrap().is_empty(),
             "plain text must not be executed directly"
         );
     }
 
     #[test]
     fn rate_limit_is_retried_with_provider_retry_after() {
-        let runtime = FakeRuntime::new();
         let mut limited = http_error(429, "{\"error\":{\"message\":\"slow down\"}}");
         limited.headers.insert("retry-after".into(), "3".into());
-        let host = FakeHost::new(vec![limited, sse_text(&["recovered"], "stop")]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
+        let fixture = LoopFixture::new(vec![limited, sse_text(&["recovered"], "stop")]);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
-        assert_eq!(host.call_count(), 2);
+        assert_eq!(fixture.host.call_count(), 2);
         assert_eq!(result.content, "recovered");
-        assert_eq!(runtime.total_slept(), 3_000);
+        assert_eq!(fixture.runtime.total_slept(), 3_000);
         assert!(
-            !observer
+            !fixture
+                .observer
                 .types()
                 .iter()
                 .any(|kind| kind == "steering" || kind == "retry")
@@ -4938,21 +4871,10 @@ mod tests {
             ),
         ];
         for (responses, expected) in cases {
-            let runtime = FakeRuntime::new();
-            let host = FakeHost::new(responses);
-            let tools = FakeTools::new(vec![]);
-            let observer = RecordingObserver::new();
-            let steering = SteeringController::new(1_000);
-            let result = run(
-                base_options(),
-                &runtime,
-                &host,
-                &tools,
-                &observer,
-                &steering,
-            );
+            let fixture = LoopFixture::new(responses);
+            let result = fixture.run(base_options());
             assert_eq!(result.content, "ok");
-            let events = observer.events.lock().unwrap();
+            let events = fixture.observer.events.lock().unwrap();
             let notices: Vec<&str> = events
                 .iter()
                 .filter(|event| event["type"] == "steering")
@@ -4965,46 +4887,24 @@ mod tests {
 
     #[test]
     fn quota_exhaustion_is_not_retried() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![http_error(
+        let fixture = LoopFixture::new(vec![http_error(
             429,
             "{\"error\":{\"message\":\"You exceeded your current quota\",\"code\":\"insufficient_quota\"}}",
         )]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
-        assert_eq!(host.call_count(), 1);
+        assert_eq!(fixture.host.call_count(), 1);
         assert_eq!(result.status, Some(429));
         assert!(result.error.unwrap().contains("quota"));
-        assert_eq!(runtime.sleep_count(), 0);
+        assert_eq!(fixture.runtime.sleep_count(), 0);
     }
 
     #[test]
     fn server_error_surfaces_as_error_result_with_status() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![http_error(500, "{\"error\":{\"message\":\"boom\"}}")]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
+        let fixture = LoopFixture::new(vec![http_error(500, "{\"error\":{\"message\":\"boom\"}}")]);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
         assert_eq!(result.status, Some(500));
         assert_eq!(result.finish_reason.as_deref(), Some("error"));
@@ -5015,7 +4915,8 @@ mod tests {
                 .unwrap()
                 .contains("experiencing issues (500)")
         );
-        let errors: Vec<Value> = observer
+        let errors: Vec<Value> = fixture
+            .observer
             .events
             .lock()
             .unwrap()
@@ -5036,8 +4937,7 @@ mod tests {
 
     #[test]
     fn connection_refused_is_not_retried_and_is_explained() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![LlmHttpResponse {
+        let fixture = LoopFixture::new(vec![LlmHttpResponse {
             status: 0,
             transport_failure: Some(TransportFailure {
                 name: Some("TypeError".into()),
@@ -5047,20 +4947,14 @@ mod tests {
             }),
             ..Default::default()
         }]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
+        let result = fixture.run(base_options());
+
+        assert_eq!(
+            fixture.host.call_count(),
+            1,
+            "dead backends must not be retried"
         );
-
-        assert_eq!(host.call_count(), 1, "dead backends must not be retried");
         assert!(
             result
                 .error
@@ -5074,33 +4968,26 @@ mod tests {
 
     #[test]
     fn steering_messages_are_injected_at_the_next_boundary() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(vec![sse_text(&["ok"], "stop")]);
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
-        assert!(steering.push(SteeringMessage {
+        let fixture = LoopFixture::new(vec![sse_text(&["ok"], "stop")]);
+        assert!(fixture.steering.push(SteeringMessage {
             content: "also mention tests".into(),
             ..Default::default()
         }));
         // Only the first steering per round is replayed.
-        assert!(steering.push(SteeringMessage {
+        assert!(fixture.steering.push(SteeringMessage {
             content: "second".into(),
             ..Default::default()
         }));
 
-        let result = run(
-            base_options(),
-            &runtime,
-            &host,
-            &tools,
-            &observer,
-            &steering,
-        );
+        let result = fixture.run(base_options());
 
-        assert_eq!(steering.pending_count(), 0);
-        assert!(observer.has_event("steering", "content", "also mention tests"));
-        let sent = host.last_request().body["messages"]
+        assert_eq!(fixture.steering.pending_count(), 0);
+        assert!(
+            fixture
+                .observer
+                .has_event("steering", "content", "also mention tests")
+        );
+        let sent = fixture.host.last_request().body["messages"]
             .as_array()
             .unwrap()
             .clone();
@@ -5204,8 +5091,7 @@ mod tests {
 
     #[test]
     fn repeated_context_rejections_stop_after_three_retries() {
-        let runtime = FakeRuntime::new();
-        let host = FakeHost::new(
+        let fixture = LoopFixture::new(
             (0..8)
                 .map(|_| {
                     http_error(
@@ -5215,23 +5101,21 @@ mod tests {
                 })
                 .collect(),
         );
-        let tools = FakeTools::new(vec![]);
-        let observer = RecordingObserver::new();
-        let steering = SteeringController::new(1_000);
         let mut options = base_options();
         options.llm.openai_model = "fixture-context-rejections".into();
-        let result = run(options, &runtime, &host, &tools, &observer, &steering);
-        assert_eq!(host.call_count(), 4);
+        let result = fixture.run(options);
+        assert_eq!(fixture.host.call_count(), 4);
         assert_eq!(result.status, Some(422));
         assert_eq!(
-            observer
+            fixture
+                .observer
                 .types()
                 .iter()
                 .filter(|kind| *kind == "steering")
                 .count(),
             1
         );
-        assert_eq!(runtime.sleep_count(), 0);
+        assert_eq!(fixture.runtime.sleep_count(), 0);
     }
 
     #[test]

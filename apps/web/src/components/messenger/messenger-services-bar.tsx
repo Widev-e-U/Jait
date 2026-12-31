@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Search, Settings2, X } from 'lucide-react'
@@ -173,7 +174,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
   )
 
   return <div data-desktop-no-drag role="group" aria-label="Services and search" className="ui-panel-toolbar min-w-0">
-    <div role="search" className="ui-inset-surface flex h-8 min-w-0 grow items-center gap-1.5 rounded-lg border px-2 focus-within:ring-2 focus-within:ring-ring [@media(pointer:coarse)]:h-11">
+    <div role="search" {...guideTarget('messenger', 'search')} className="ui-inset-surface flex h-8 min-w-0 grow items-center gap-1.5 rounded-lg border px-2 focus-within:outline focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring [@media(pointer:coarse)]:h-11">
       <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
       <Input
         ref={inputRef}
@@ -182,7 +183,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
         value={search}
         onChange={event => onSearch(event.target.value)}
         onKeyDown={event => { if (event.key === 'Escape') onSearch('') }}
-        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-compact-label leading-normal shadow-none focus-visible:ring-0 [@media(pointer:coarse)]:text-base"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-compact-label leading-normal shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 [@media(pointer:coarse)]:text-base"
       />
       {active && <button type="button" aria-label="Clear search" onMouseDown={event => event.preventDefault()} onClick={() => { onSearch(''); inputRef.current?.focus() }} className="-mr-1 grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted [@media(pointer:coarse)]:-mr-2 [@media(pointer:coarse)]:size-11"><X className="size-icon-sm" /></button>}
     </div>
@@ -201,7 +202,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
       })}
     </div>
     <TooltipHint content="Connections">
-      <Button type="button" variant="ghost" size="panel-icon" onClick={onOptions} aria-label="Connections" className="shrink-0 text-muted-foreground">
+      <Button type="button" variant="ghost" size="panel-icon" {...guideTarget('messenger', 'connections')} onClick={onOptions} aria-label="Connections" className="shrink-0 text-muted-foreground">
         <Settings2 />
       </Button>
     </TooltipHint>
@@ -219,14 +220,14 @@ export function MessengerFilterBar({ filter, onFilter, hiddenCount, unreadCount,
   const extra = EXTRA_FILTERS.find(item => item.value === filter)
   return <div data-desktop-no-drag role="group" aria-label="Filter conversations" className="flex min-w-0 shrink-0 items-center gap-1.5 border-b px-2">
     <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-1.5">
-      <button type="button" aria-pressed={filter === 'all'} onClick={() => onFilter('all')} className={chip(filter === 'all')}>All</button>
-      <button type="button" aria-pressed={filter === 'unread'} onClick={() => onFilter('unread')} className={chip(filter === 'unread')}>Unread{unreadCount > 0 ? ` ${unreadCount}` : ''}</button>
+      <button type="button" aria-pressed={filter === 'all'} {...guideButton('messenger', 'all', () => onFilter('all'))} className={chip(filter === 'all')}>All</button>
+      <button type="button" aria-pressed={filter === 'unread'} {...guideButton('messenger', 'unread', () => onFilter('unread'))} className={chip(filter === 'unread')}>Unread{unreadCount > 0 ? ` ${unreadCount}` : ''}</button>
       {extra && <button type="button" aria-pressed onClick={() => onFilter('all')} className={chip(true)}>{extra.label}{extra.value === 'hidden' && hiddenCount > 0 ? ` ${hiddenCount}` : ''}<X className="ml-1 inline size-icon-xs" aria-hidden /></button>}
       {services.map(name => <button key={name} type="button" aria-pressed={service === name} onClick={() => onService(service === name ? 'All' : name)} className={chip(service === name)}>{name}</button>)}
     </div>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="More filters" className="shrink-0 text-muted-foreground">
+        <Button type="button" variant="ghost" size="icon" {...guideTarget('messenger', 'filters')} aria-label="More filters" className="shrink-0 text-muted-foreground">
           <ChevronDown aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>

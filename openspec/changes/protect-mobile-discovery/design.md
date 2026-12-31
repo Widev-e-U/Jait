@@ -1,0 +1,1 @@
+Reuse the mobile cache middleware on discovery. It wraps the response after origin validation, so both permitted and denied requests receive the policy. Keep the existing address builder. Check the real binary with its isolated gateway and an untrusted origin. Compare only cache headers with the isolated TypeScript handler. Removing the discovery layer rolls back this change.

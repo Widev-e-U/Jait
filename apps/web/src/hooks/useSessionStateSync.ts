@@ -13,6 +13,7 @@ interface UseSessionStateSyncOptions {
   loadingChatView: boolean
   managerMessageQueues: Record<string, unknown[]>
   messageQueue: unknown[]
+  restoredQueueRef: React.RefObject<unknown[] | null>
   sendUIState: any
   setOnChangedFilesSync: (callback: ((files: ChangedFile[]) => void) | null) => void
   setSavedChangedFiles: any
@@ -39,6 +40,7 @@ export function useSessionStateSync({
   loadingChatView,
   managerMessageQueues,
   messageQueue,
+  restoredQueueRef,
   sendUIState,
   setOnChangedFilesSync,
   setSavedChangedFiles,
@@ -110,16 +112,13 @@ export function useSessionStateSync({
     if (activeSessionId && token && !wsFullStateReceivedRef.current) return
     const payload = messageQueue.length > 0 ? messageQueue : null
     const serialized = `${activeSessionId ?? ''}:${JSON.stringify(payload)}`
-    // Consume server echoes even when their value matches our last write.
-    // Otherwise the flag survives deduplication and swallows the next local edit.
-    const suppressed = consumeSuppressedUiSync('queued_messages')
     if (serialized === prevQueuePayloadRef.current) return
     prevQueuePayloadRef.current = serialized
-    if (suppressed) return
+    if (messageQueue === restoredQueueRef.current) return
     // A queued message must survive reload without waiting for the debounce.
     setSavedQueuedMessages(payload, { immediate: true })
     sendUIState('queued_messages', payload, activeSessionId)
-  }, [messageQueue, setSavedQueuedMessages, sendUIState, activeSessionId, consumeSuppressedUiSync, token, wsFullStateReceivedRef])
+  }, [messageQueue, restoredQueueRef, setSavedQueuedMessages, sendUIState, activeSessionId, token, wsFullStateReceivedRef])
 
   useEffect(() => {
     if (activeSessionId && token && !wsFullStateReceivedRef.current) return

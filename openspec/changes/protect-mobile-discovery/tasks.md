@@ -1,0 +1,3 @@
+- [x] Compare four offline TypeScript responses across two synthetic hosts.
+- [x] Verify discovery headers, connection details, origin rejection and empty HEAD bodies through the binary.
+- [x] Run native preflight and contract coverage separately, review the frozen build and check the regenerated matrix.

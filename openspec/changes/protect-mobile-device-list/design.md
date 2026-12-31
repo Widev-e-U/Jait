@@ -1,0 +1,1 @@
+Apply the private mobile response layer to the device list. Preserve the existing authentication extractor and registry access. Compare empty and populated responses using a synthetic phone. The reference omits outer authentication middleware, so only successful response cache policy earns comparative credit. Remove the route layer to roll back.

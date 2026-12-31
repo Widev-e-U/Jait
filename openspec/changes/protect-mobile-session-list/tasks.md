@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript responses with synthetic session records.
+- [x] Verify cache headers, empty HEAD bodies, authentication and owner filtering through the binary.
+- [x] Check preflight and contract coverage separately, review frozen evidence and regenerate the matrix.

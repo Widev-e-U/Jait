@@ -1,3 +1,4 @@
+import { guideTab, guideTarget, useGuidedPage, useGuideLinks } from '@/components/app-shell/guide-targets'
 import { BrowserSettings } from './BrowserSettings'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
@@ -636,7 +637,10 @@ export function SettingsPage({
     waitingForCompletion?: boolean
   } | null>(null)
   const [providerLoginCode, setProviderLoginCode] = useState('')
+  const guided = useGuidedPage()
+  const guideLinks = useGuideLinks()
   const [tab, setActiveTab] = useUrlSearchState('settings', 'tab', () => {
+    if (guided) return guideLinks?.settingsTab ?? 'general'
     if (focusNodeId) return 'nodes'
     try {
       const saved = window.localStorage.getItem('jait.settings.activeTab')
@@ -645,12 +649,13 @@ export function SettingsPage({
   })
   const activeTab = Object.hasOwn(SETTINGS_TAB_LABELS, tab) ? tab as SettingsTab : 'general'
   // A tab specified by a link stays selected until the user edits the search.
-  const linkedTabRef = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('tab'))
+  const linkedTabRef = useRef(guided || typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('tab'))
   useEffect(() => {
+    if (guided) return
     const restore = () => { linkedTabRef.current = new URLSearchParams(window.location.search).get('tab') }
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
-  }, [])
+  }, [guided])
   const settingsRootRef = useRef<HTMLDivElement | null>(null)
   const tabsListRef = useRef<HTMLDivElement | null>(null)
   const [desktopTitlebar, setDesktopTitlebar] = useState<HTMLElement | null>(null)
@@ -679,6 +684,7 @@ export function SettingsPage({
     if (tab.right > viewport.right) list.scrollLeft += tab.right - viewport.right
   }, [activeTab])
   useEffect(() => {
+    if (guided) return
     try { window.localStorage.setItem('jait.settings.activeTab', activeTab) } catch { /* storage may be disabled */ }
     let scroller = settingsRootRef.current?.parentElement
     while (scroller && !['auto', 'scroll'].includes(window.getComputedStyle(scroller).overflowY)) {
@@ -709,8 +715,9 @@ export function SettingsPage({
       window.clearTimeout(timer)
       scroller?.removeEventListener('scroll', onScroll)
     }
-  }, [activeTab, focusNodeId])
+  }, [activeTab, focusNodeId, guided])
   const [search, setSearch] = useUrlSearchState('settings', 'q', () => {
+    if (guided) return ''
     try { return window.sessionStorage.getItem('jait.settings.search') ?? '' } catch { return '' }
   })
   useEffect(() => {
@@ -720,8 +727,9 @@ export function SettingsPage({
     }
   }, [focusNodeId])
   useEffect(() => {
+    if (guided) return
     try { window.sessionStorage.setItem('jait.settings.search', search) } catch { /* storage may be disabled */ }
-  }, [search])
+  }, [search, guided])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const { importedThemes, activeTheme } = useVsCodeThemeStore()
 
@@ -1861,6 +1869,7 @@ const providerAccountsCard = (
       <Input
         ignorePasswordManagers
         type="search"
+        {...guideTarget('settings', 'search')}
         aria-label="Search settings"
         value={search}
         onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
@@ -1911,20 +1920,20 @@ const providerAccountsCard = (
               aria-label="Settings tabs"
               className="settings-tab-strip flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-xl bg-muted/70 p-1 [@media(pointer:coarse)]:scrollbar-none"
             >
-              <TabsTrigger value="general" className="shrink-0">General</TabsTrigger>
-              <TabsTrigger value="voice" className="shrink-0">Voice</TabsTrigger>
-              <TabsTrigger value="api" className="shrink-0">API</TabsTrigger>
-              <TabsTrigger value="browser" className="shrink-0">Browser</TabsTrigger>
-              <TabsTrigger value="tools" className="shrink-0">Tools</TabsTrigger>
-              <TabsTrigger value="extensions" className="shrink-0">Extensions</TabsTrigger>
-              <TabsTrigger value="skills" className="shrink-0">Skills</TabsTrigger>
-              <TabsTrigger value="email" className="shrink-0">Mail & Calendar</TabsTrigger>
-              <TabsTrigger value="channels" className="shrink-0">Channels</TabsTrigger>
-              <TabsTrigger value="nodes" className="shrink-0">Nodes</TabsTrigger>
-              <TabsTrigger value="shortcuts" className="shrink-0">Shortcuts</TabsTrigger>
-              <TabsTrigger value="usage" className="shrink-0">Usage</TabsTrigger>
-              <TabsTrigger value="activity" className="shrink-0">Activity</TabsTrigger>
-              <TabsTrigger value="changelog" className="shrink-0">Changelog</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'general', setActiveTab)} className="shrink-0">General</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'voice', setActiveTab)} className="shrink-0">Voice</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'api', setActiveTab)} className="shrink-0">API</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'browser', setActiveTab)} className="shrink-0">Browser</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'tools', setActiveTab)} className="shrink-0">Tools</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'extensions', setActiveTab)} className="shrink-0">Extensions</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'skills', setActiveTab)} className="shrink-0">Skills</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'email', setActiveTab)} className="shrink-0">Mail & Calendar</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'channels', setActiveTab)} className="shrink-0">Channels</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'nodes', setActiveTab)} className="shrink-0">Nodes</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'shortcuts', setActiveTab)} className="shrink-0">Shortcuts</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'usage', setActiveTab)} className="shrink-0">Usage</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'activity', setActiveTab)} className="shrink-0">Activity</TabsTrigger>
+              <TabsTrigger {...guideTab('settings', 'changelog', setActiveTab)} className="shrink-0">Changelog</TabsTrigger>
             </TabsList>
           </div>
         </nav>

@@ -13,7 +13,7 @@ use crate::{
     },
     runtime::{
         blocking::BlockingLane,
-        chat_acp::{AcpModel, Authority},
+        chat_acp::{AcpModel, AcpProjectSources, Authority},
         node_ws::GATEWAY_NODE_ID,
     },
     security::{
@@ -39,39 +39,20 @@ use std::{
 /// Bound both the remote send and the reply. The HTTP deadline can cancel sooner.
 const GENERATION_TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// TS `findRemoteNodeForCwd` (plans.ts): a repository path that does not exist
-/// on the gateway belongs to a paired node. Windows drive paths additionally
-/// pin the node platform; the gateway node itself never matches.
-fn find_remote_node_for_cwd(nodes: &[Value], cwd: &str, provider_type: &str) -> Option<String> {
-    if Path::new(cwd).exists() {
+/// Local checkouts stay local. For a remote checkout, respect both the
+/// repository and provider pins before picking the first capable device.
+fn find_remote_node_for_cwd(
+    nodes: &[Value],
+    cwd: &str,
+    provider_type: &str,
+    repository: Option<&str>,
+    provider: Option<&str>,
+) -> Option<String> {
+    if Path::new(cwd).exists() || matches!((repository, provider), (Some(a), Some(b)) if a != b) {
         return None;
     }
-    let bytes = cwd.as_bytes();
-    let is_windows_path = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/');
-    nodes.iter().find_map(|node| {
-        if node.get("isGateway").and_then(Value::as_bool) == Some(true)
-            || node.get("id").and_then(Value::as_str) == Some("gateway")
-        {
-            return None;
-        }
-        if is_windows_path && node.get("platform").and_then(Value::as_str) != Some("windows") {
-            return None;
-        }
-        let has_provider =
-            node.get("providers")
-                .and_then(Value::as_array)
-                .is_some_and(|providers| {
-                    providers
-                        .iter()
-                        .any(|provider| provider.as_str() == Some(provider_type))
-                });
-        if !has_provider {
-            return None;
-        }
-        node.get("id").and_then(Value::as_str).map(str::to_owned)
+    super::node_ws::select_provider_node(nodes, cwd, repository.or(provider), |providers| {
+        providers.iter().any(|offered| offered == provider_type)
     })
 }
 
@@ -157,15 +138,18 @@ impl ProviderGeneration {
             .or_else(|| crate::providers::paired_mcp::provider_type(provider_id).map(str::to_owned))
             .unwrap_or_else(|| provider_id.to_owned());
         let snapshot = self.nodes.nodes(owner).await;
-        let node_list = snapshot.as_array().cloned().unwrap_or_default();
-        let remote_node = find_remote_node_for_cwd(&node_list, cwd, &provider_type);
-        let pinned_elsewhere = adapter.as_ref().is_some_and(|adapter| {
-            adapter
-                .execution_node_id()
-                .filter(|node| !node.is_empty() && *node != "gateway")
-                .is_some_and(|pinned| remote_node.as_deref() != Some(pinned))
-        });
-        if let Some(node) = remote_node.filter(|_| !pinned_elsewhere) {
+        let provider_node = adapter
+            .as_ref()
+            .and_then(|adapter| adapter.execution_node_id());
+        if let Some(node) = snapshot.as_array().and_then(|nodes| {
+            find_remote_node_for_cwd(
+                nodes,
+                cwd,
+                &provider_type,
+                repository.device_id.as_deref(),
+                provider_node,
+            )
+        }) {
             let hub = self.hub.lock().ok().and_then(|slot| slot.clone());
             if let Some(hub) = hub
                 && hub.has_paired_provider(&node, &provider_type)
@@ -266,6 +250,11 @@ impl ProviderGeneration {
                 mode.as_str(),
             ))
         })?;
+        let project_sources = AcpProjectSources::for_owner(self.auth.worker(), owner);
+        project_sources
+            .check()
+            .await
+            .map_err(|error| GenerationError::Configuration(error.to_string()))?;
         adapter
             .check_availability()
             .await
@@ -282,7 +271,7 @@ impl ProviderGeneration {
             workflow: None,
             account: launch.account,
             pool: None,
-            owner_id: Some(owner.to_owned()),
+            project_sources,
             config: launch.config,
             env: launch.env,
             cwd: project.path().to_owned(),
@@ -694,35 +683,48 @@ mod tests {
 
     #[test]
     fn remote_node_skips_gateway_and_requires_the_provider() {
-        assert_eq!(
-            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "codex").as_deref(),
-            Some("linux-node")
-        );
-        assert_eq!(
-            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "claude").as_deref(),
-            Some("win-node")
-        );
-        assert_eq!(
-            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "gemini"),
-            None
-        );
+        let pick = |kind, repo, pin| {
+            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", kind, repo, pin)
+        };
+        assert_eq!(pick("codex", None, None).as_deref(), Some("linux-node"));
+        assert_eq!(pick("claude", None, None).as_deref(), Some("win-node"));
+        assert_eq!(pick("gemini", None, None), None);
+        let win = Some("win-node");
+        assert_eq!(pick("codex", None, win).as_deref(), win);
+        assert_eq!(pick("codex", win, None).as_deref(), win);
+        assert_eq!(pick("codex", win, win).as_deref(), win);
+        assert_eq!(pick("codex", Some("linux-node"), win), None);
+        assert_eq!(pick("codex", None, Some("offline")), None);
+        assert_eq!(pick("codex", Some("gateway"), None), None);
+        assert_eq!(pick("claude", None, Some("linux-node")), None);
     }
 
     #[test]
     fn windows_drive_paths_pin_the_windows_platform() {
-        assert_eq!(
-            find_remote_node_for_cwd(&nodes(), r"C:\work\repo", "codex").as_deref(),
-            Some("win-node")
-        );
-        assert_eq!(
-            find_remote_node_for_cwd(&nodes(), "D:/work/repo", "claude").as_deref(),
-            Some("win-node")
-        );
+        for (path, kind) in [
+            (r"C:\work\repo", "codex"),
+            ("D:/work/repo", "claude"),
+            (r"\\server\share\repo", "codex"),
+        ] {
+            assert_eq!(
+                find_remote_node_for_cwd(&nodes(), path, kind, None, None).as_deref(),
+                Some("win-node")
+            );
+            assert_eq!(
+                find_remote_node_for_cwd(&nodes(), path, kind, None, Some("linux-node")),
+                None
+            );
+        }
     }
 
     #[test]
     fn existing_local_paths_never_select_a_remote_node() {
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        assert_eq!(find_remote_node_for_cwd(&nodes(), &cwd, "codex"), None);
+        for pin in [None, Some("win-node")] {
+            assert_eq!(
+                find_remote_node_for_cwd(&nodes(), &cwd, "codex", None, pin),
+                None
+            );
+        }
     }
 }

@@ -6,6 +6,7 @@ export interface TerminalOutputPayload {
   seq?: number
   outputOffset?: number
   replay?: boolean
+  resynced?: boolean
 }
 
 export function shouldAcceptTerminalOutput(
@@ -31,6 +32,13 @@ export function shouldAcceptTerminalOutput(
   }
 
   const lastSeq = lastSeqByStream.get(payload.streamId) ?? -1
+  if (payload.resynced) {
+    if (payload.seq < lastSeq) {
+      return false
+    }
+    lastSeqByStream.set(payload.streamId, payload.seq)
+    return true
+  }
   if (payload.seq <= lastSeq) {
     return false
   }

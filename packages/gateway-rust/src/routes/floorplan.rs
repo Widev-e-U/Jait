@@ -114,7 +114,10 @@ impl FloorplanRoutes {
             .route("/api/floorplan/api/health", get(health))
             .route(
                 "/api/floorplan/api/health/dismissed",
-                get(dismissed).post(save_dismissal).delete(delete_dismissal),
+                get(dismissed)
+                    .route_layer(axum::middleware::map_response(private_dismissed_response))
+                    .post(save_dismissal)
+                    .delete(delete_dismissal),
             )
             .route("/api/floorplan/api/status", get(viewer_status))
             .route("/api/floorplan/api/cancel", post(cancel))
@@ -418,6 +421,14 @@ async fn dismissed(
         StatusCode::OK,
         json!({ "dismissed": state.service.read_dismissed(std::path::Path::new(&root)) }),
     )
+}
+
+async fn private_dismissed_response(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-store"),
+    );
+    response
 }
 
 async fn save_dismissal(

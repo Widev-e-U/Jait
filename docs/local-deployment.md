@@ -11,8 +11,12 @@ It records a local build ID, original commit and source fingerprint instead.
 With Rust running on Linux, use `./scripts/deploy-rust.sh --restart-rust`.
 Local Rust deployments default to debug for faster rebuilds. Set `JAIT_RUST_BUILD_PROFILE=release` for an optimized binary. Both profiles force `CARGO_INCREMENTAL=1` even if your shell disables it. Each profile warms its own cache.
 
-Concurrent Rust deploy commands in one checkout can share a run. While the
-Rust queue is busy, the deployer waits before taking its source snapshot.
+Concurrent Rust deploy commands in one checkout can share a run. The deployer
+takes its snapshot and prepares web assets while earlier Rust builds finish.
+Only the Cargo build requests a slot for deployment. On Linux with Python 3,
+deployments and ordinary jobs alternate when both are waiting. Each group
+runs in arrival order. A running command keeps its slot until it releases it.
+Use `node packages/gateway-rust/run.mjs queue` to see the current jobs.
 Requests with matching options and build settings can join until that snapshot
 starts. Later callers compare the checkout with the snapshot. A match shares
 the running build. Changed callers wait and can share the next snapshot of the

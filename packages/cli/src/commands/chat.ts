@@ -6,17 +6,20 @@ import {
   plainTerminalText,
   resolveReasoningEffortOptions,
   validChatSessionId,
+  type ChatApprovalRequest,
   type ChatMode,
   type PairedChatSelection,
   type ChatModelEntry,
   type ChatProject,
   type ChatProviderEntry,
+  type ChatQuestionRequest,
   type ChatReasoningEffortOption,
   type ChatRuntimeMode,
   type ChatSkill,
 } from "../lib/chat-gateway.js";
 import { ChatSelectionSync } from "../lib/chat-selection-sync.js";
 import type { ChatTuiHandle } from "../lib/chat-tui.js";
+import { ApprovalPromptComponent, QuestionPromptComponent } from "../lib/interaction-selector.js";
 import {
   ModeSelectorComponent,
   ProviderModelFlowComponent,
@@ -24,6 +27,7 @@ import {
   type ProviderSelectionResult,
 } from "../lib/provider-selector.js";
 import { selectorHeight } from "../lib/selector-panel.js";
+import { startGuide } from "../lib/ui-guide.js";
 import { SettingsSelectorComponent } from "../lib/settings-selector.js";
 import { escapeFolderPath, formatCwd } from "../lib/terminal-path.js";
 import { readConfig } from "../lib/storage.js";
@@ -87,6 +91,7 @@ const commands = [
   ["/session", "", "Show the current session ID"],
   ["/skills", "", "List enabled Jait skills"],
   ["/skill", " <slug> [prompt]", "Invoke a skill, including one that shares a terminal command name"],
+  ["/guide", "", "Pair local MCP guidance for this chat"],
   ["/settings", " [node [background|session]]", "Open chat, node and folder settings"],
   ["/trust", "", "Toggle remembered trust for this folder"],
   ["/logout", "", "Clear saved sign-in session and exit"],
@@ -268,6 +273,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     sessionId = id;
     liveSelection = Boolean(snapshot);
     ui?.clearTranscript();
+    ui?.reportResume(sessionId);
     if (created) {
       if (snapshot || provider || model || reasoningEffort) await persistSelection("initial");
     } else if (snapshot) {
@@ -346,6 +352,19 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     });
   };
 
+  const hydrateSessionHistory = async (targetSessionId: string) => {
+    if (!ui) return;
+    try {
+      const history = await gateway.getSessionMessages(targetSessionId, 40);
+      if (stopped || sessionId !== targetSessionId) return;
+      if (history.length > 0) {
+        ui.appendHistory(history);
+      }
+    } catch {
+      /* best-effort history replay for older gateways or empty sessions */
+    }
+  };
+
   const openSessionSelector = () => {
     if (!ui) return;
     ui.showSelector((done) => {
@@ -358,6 +377,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           try {
             if (!await activateSession(selected.id)) return;
             printStatus(`Resumed session: ${selected.name} (${selected.id})`, "success");
+            await hydrateSessionHistory(sessionId);
             ui?.prompt(currentContext());
           } catch (error) {
             printStatus(error instanceof Error ? error.message : "Could not resume session", "error");
@@ -397,11 +417,14 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   const exitChat = () => {
     stopped = true;
     sync.stop();
+    ui?.clearResume();
     ui?.close();
     lines?.close();
   };
 
+  let stopGuide: (() => void) | undefined;
   const interrupt = () => {
+    stopGuide?.();
     const current = turn;
     if (!current) {
       exitChat();
@@ -500,6 +523,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   };
 
   const openSettings = () => {
+    let opened: SettingsSelectorComponent | undefined;
     if (!ui) return;
     const trust = context.trustControl;
     ui.showSelector((done) => {
@@ -522,8 +546,10 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
         },
         done,
       });
+      opened = selector;
       return { component: selector, focus: selector, onClose: () => selector.close() };
     });
+    return opened;
   };
 
   const unsubscribeNode = ui && context.nodeStatus
@@ -566,7 +592,11 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     if (ui) {
       prompt();
       ui.start();
+      ui.reportResume(sessionId);
       ui.reportProgramStatus({ state: "idle" });
+      if (options.session !== undefined) {
+        void hydrateSessionHistory(sessionId);
+      }
     } else {
       // Attach readline after startup I/O so piped input cannot be lost.
       lines = createInterface({
@@ -583,6 +613,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
       if (!content) { prompt(); continue; }
       const [command, ...args] = content.split(/\s+/u);
       if (command && commandNames.has(command) && command !== "/skill") {
+        stopGuide?.();
         try {
           if (
             command !== "/resume"
@@ -619,7 +650,10 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 continue;
               }
               if (args.length !== 1 || !validChatSessionId(args[0])) throw new Error("Usage: /resume [session-id]");
-              if (await activateSession(args[0])) printStatus(`Session ${sessionId}`, "success");
+              if (await activateSession(args[0])) {
+                printStatus(`Session ${sessionId}`, "success");
+                await hydrateSessionHistory(sessionId);
+              }
               break;
             case "/session":
               printStatus(`Session ${sessionId}`);
@@ -711,6 +745,10 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               printStatus(`Mode: ${mode} · ${runtimeMode}`, "success");
               break;
             }
+            case "/guide":
+              if (!ui) throw Error("Guidance requires interactive terminal chat.");
+              stopGuide = startGuide(ui, openSettings);
+              break;
             case "/settings": {
               const [setting, next] = args;
               if ((setting && setting !== "node") || args.length > 2 || (next && next !== "background" && next !== "session")) {
@@ -772,6 +810,119 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
       const current = { controller: new AbortController(), admitted: false, cancellation: undefined as Promise<void> | undefined };
       turn = current;
       const deadline = AbortSignal.timeout(10 * 60_000);
+      let interactionChain = Promise.resolve();
+      const seenInteractionIds = new Set<string>();
+      let inlinePromptOpen = false;
+      const enqueueInlineInteraction = (task: () => Promise<void>) => {
+        if (!ui) return;
+        interactionChain = interactionChain.then(async () => {
+          if (stopped || current.controller.signal.aborted) return;
+          await task();
+        }).catch(() => undefined);
+      };
+      const presentApproval = async (inlineRequest?: ChatApprovalRequest) => {
+        if (!ui) return;
+        let pending: ChatApprovalRequest[] = [];
+        try {
+          pending = await gateway.listPendingApprovals(sessionId);
+        } catch {
+          /* fall back to inline SSE metadata */
+        }
+        const target = (inlineRequest && pending.find((item) => item.id === inlineRequest.id))
+          ?? inlineRequest
+          ?? pending.find((item) => !seenInteractionIds.has(`approval:${item.id}`));
+        if (!target || seenInteractionIds.has(`approval:${target.id}`)) return;
+        seenInteractionIds.add(`approval:${target.id}`);
+        await new Promise<void>((resolvePrompt) => {
+          if (!ui || stopped || current.controller.signal.aborted) { resolvePrompt(); return; }
+          inlinePromptOpen = true;
+          ui.showSelector((done) => {
+            const finishPrompt = () => {
+              inlinePromptOpen = false;
+              done();
+              resolvePrompt();
+            };
+            const promptComponent = new ApprovalPromptComponent({
+              request: target,
+              clean,
+              requestRender: () => ui!.tui.requestRender(),
+              onDecide: async (decision) => {
+                await gateway.decideApproval(target.id, decision);
+                finishPrompt();
+                printStatus(
+                  decision === "reject"
+                    ? `Rejected ${target.toolName}.`
+                    : decision === "approve-forever"
+                      ? `Approved ${target.toolName} (always).`
+                      : `Approved ${target.toolName}.`,
+                  decision === "reject" ? "warning" : "success",
+                );
+                ui?.updateActivity("Continuing turn…");
+              },
+            });
+            return {
+              component: promptComponent,
+              focus: promptComponent,
+              onClose: () => {
+                promptComponent.close();
+                inlinePromptOpen = false;
+                resolvePrompt();
+              },
+            };
+          });
+        });
+      };
+      const presentQuestion = async (inlineRequest?: ChatQuestionRequest) => {
+        if (!ui) return;
+        let pending: ChatQuestionRequest[] = [];
+        try {
+          pending = await gateway.listPendingQuestions(sessionId);
+        } catch {
+          /* fall back to inline SSE metadata */
+        }
+        const target = (inlineRequest && pending.find((item) => item.id === inlineRequest.id))
+          ?? inlineRequest
+          ?? pending.find((item) => !seenInteractionIds.has(`question:${item.id}`));
+        if (!target || seenInteractionIds.has(`question:${target.id}`)) return;
+        seenInteractionIds.add(`question:${target.id}`);
+        await new Promise<void>((resolvePrompt) => {
+          if (!ui || stopped || current.controller.signal.aborted) { resolvePrompt(); return; }
+          inlinePromptOpen = true;
+          ui.showSelector((done) => {
+            const finishPrompt = () => {
+              inlinePromptOpen = false;
+              done();
+              resolvePrompt();
+            };
+            const promptComponent = new QuestionPromptComponent({
+              request: target,
+              clean,
+              requestRender: () => ui!.tui.requestRender(),
+              onSubmit: async (answers) => {
+                await gateway.submitQuestion(target.id, answers);
+                finishPrompt();
+                printStatus(`Submitted answer for "${target.title}".`, "success");
+                ui?.updateActivity("Continuing turn…");
+              },
+              onCancel: async () => {
+                await gateway.cancelQuestion(target.id);
+                finishPrompt();
+                printStatus(`Cancelled question "${target.title}".`, "warning");
+                ui?.updateActivity("Continuing turn…");
+              },
+            });
+            return {
+              component: promptComponent,
+              focus: promptComponent,
+              onClose: () => {
+                promptComponent.close();
+                inlinePromptOpen = false;
+                resolvePrompt();
+              },
+            };
+          });
+        });
+      };
       try {
         await sync.settled();
         const sentVersion = selectionVersion;
@@ -794,9 +945,14 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           onTool: ui ? (event) => ui!.recordTool(event) : undefined,
           onContextUsage: ui ? (usage) => ui!.updateContext({ contextUsage: usage }) : undefined,
           onNotice: ui ? (notice) => ui!.updateActivity(notice) : undefined,
+          onApprovalRequired: ui ? (req) => enqueueInlineInteraction(() => presentApproval(req)) : undefined,
+          onUserQuestion: ui ? (req) => enqueueInlineInteraction(() => presentQuestion(req)) : undefined,
           onStatus: (status) => {
             const kind = status === "permission" || status === "question" ? status : undefined;
-            const label = kind ? "Open this session in Jait to provide input."
+            const label = kind
+              ? (ui
+                  ? (kind === "permission" ? "Approval required — respond below." : "Question asked — respond below.")
+                  : "Open this session in Jait to provide input.")
               : status === "tool" ? "Working with tools…" : "Receiving the Jait response.";
             ui?.reportProgramStatus({ state: kind ? "blocked" : "working", message: label, kind });
             if (ui) ui.updateActivity(label);
@@ -824,6 +980,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           if (!ui && !readlineTerminal) process.exitCode = 1;
         }
       } finally {
+        if (inlinePromptOpen) ui?.closeSelector();
         await current.cancellation;
         if (current.cancellation) ui?.reportProgramStatus({ state: "idle" });
         turn = undefined;
@@ -833,6 +990,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     }
   } finally {
     sync.stop();
+    stopGuide?.();
     unsubscribeNode?.();
     if (!stopped) ui?.close();
     stopped = true;

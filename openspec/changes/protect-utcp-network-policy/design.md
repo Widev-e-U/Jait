@@ -1,0 +1,1 @@
+Check the matching stored row in the existing snapshot function before requesting consent and again under the commit lock. Retain the full row for equality so even a change between absence and false invalidates consent. Ignore unrelated policies. Never connect to a target during staging.

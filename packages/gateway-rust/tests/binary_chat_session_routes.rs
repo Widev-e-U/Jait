@@ -1,14 +1,10 @@
 //! Persisted chat-session routes through the production binary: message context snapshots,
 //! sub-agent bodies, restart-from truncation and the provider pre-warm hint. Rows are seeded
 //! straight into the gateway's SQLite file, the way a finished turn leaves them.
+#[path = "support/gateway.rs"]
+mod gateway_process;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
+use std::{path::PathBuf, process::Child, time::Duration};
 
 struct Gateway {
     child: Child,
@@ -18,11 +14,7 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable")
-            .join(format!("binary-chat-session-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("chat-session-test");
         let (child, base) = Self::launch(&directory);
         Self {
             child,
@@ -32,43 +24,7 @@ impl Gateway {
     }
 
     fn launch(directory: &std::path::Path) -> (Child, String) {
-        // The contract build uses an isolated server slot on a managed Linux host.
-        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
-            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
-            .expect("gateway binary built for the session fixture");
-        let mut child = Command::new(binary)
-            .env_clear()
-            .env("HOME", directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-chat-session-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
+        gateway_process::launch(directory, "isolated-chat-session-secret", |_| {})
     }
 
     fn restart(&mut self) {

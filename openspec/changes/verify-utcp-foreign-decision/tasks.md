@@ -1,0 +1,4 @@
+- [x] Replay ownership and consent offline.
+- [ ] Verify a foreign decision cannot consume the owner request in the isolated binary.
+- [ ] Check staged consent, run migration checks separately and record matrix results.
+- [ ] Verify replay of the resolved request fails for the same owner.

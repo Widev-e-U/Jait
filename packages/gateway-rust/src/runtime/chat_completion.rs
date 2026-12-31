@@ -302,7 +302,7 @@ pub(crate) fn completion_sink(
             else {
                 return;
             };
-            let preview = notification_preview(&content);
+            let preview = reply_preview(&content);
             notification["title"] = json!(reply_headline(&preview));
             if !preview.is_empty() {
                 notification["expandedBody"] = json!(preview);
@@ -395,11 +395,50 @@ pub(crate) struct LoopAttention {
 
 pub(crate) type LoopAttentionSink = Arc<dyn Fn(LoopAttention) + Send + Sync>;
 
+fn reply_preview(value: &str) -> String {
+    let text = clean_preview(value);
+    // Only strip affirmative action openings. Keep plans, qualifications and negation.
+    static OPENING: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let opening = OPENING.get_or_init(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^i(?:['’]ve| have)? (?-u:(",
+            r"implemented|written|wrote|added|updated|fixed|completed|finished|created|",
+            r"built|changed|removed|resolved|tested|verified|drafted|prepared|",
+            r"done|started|found|checked|made|deployed|saved|sent|reviewed|",
+            r"ran|run|installed|configured|pushed|committed|merged|opened|closed|",
+            r"replaced|moved|corrected|refactored|addressed|applied|set up|put together))\b",
+        ))
+        .unwrap()
+    });
+    let text = opening.replace(&text, |captures: &regex::Captures<'_>| {
+        let verb = &captures[1];
+        match verb.to_ascii_lowercase().as_str() {
+            "written" => "Wrote".to_owned(),
+            "run" if captures[0].eq_ignore_ascii_case("I run") => captures[0].to_owned(),
+            "run" => "Ran".to_owned(),
+            _ => verb[..1].to_ascii_uppercase() + &verb[1..],
+        }
+    });
+    let mut units = 0;
+    for (index, ch) in text.char_indices() {
+        units += ch.len_utf16();
+        if units > 200 {
+            let prefix = &text[..index];
+            let end = prefix
+                .rfind(' ')
+                .filter(|&n| n > 0)
+                .unwrap_or_else(|| prefix.char_indices().next_back().unwrap().0);
+            return format!("{}…", prefix[..end].trim_end());
+        }
+    }
+    text.into_owned()
+}
+
 /// `notificationPreview` from `packages/shared/src/notifications.ts` (line 132).
 ///
 /// Fenced code collapses to ` [code] `, links keep their text, tags and markdown marks go,
 /// whitespace collapses, the text is trimmed and the first 200 UTF-16 units are kept.
-pub(crate) fn notification_preview(value: &str) -> String {
+fn clean_preview(value: &str) -> String {
     static RULES: std::sync::OnceLock<[regex::Regex; 5]> = std::sync::OnceLock::new();
     let rules = RULES.get_or_init(|| {
         [
@@ -415,7 +454,11 @@ pub(crate) fn notification_preview(value: &str) -> String {
     text = rules[2].replace_all(&text, "").into_owned();
     text = rules[3].replace_all(&text, "").into_owned();
     text = rules[4].replace_all(&text, " ").into_owned();
-    let text = crate::text::js_trim(&text);
+    crate::text::js_trim(&text).to_owned()
+}
+
+pub(crate) fn notification_preview(value: &str) -> String {
+    let text = clean_preview(value);
     let mut preview = String::new();
     let mut units = 0;
     for character in text.chars() {
@@ -567,6 +610,32 @@ pub(crate) fn read_sink(push: Arc<MobilePushService>) -> Arc<dyn Fn(String, Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_preview_preserves_pending_work_and_uncertainty() {
+        assert_eq!(
+            reply_preview("**I’ve written** the proposal. Approval pending."),
+            "Wrote the proposal. Approval pending."
+        );
+        assert_eq!(
+            reply_preview("I've implemented search."),
+            "Implemented search."
+        );
+        assert_eq!(reply_preview("I've run the tests."), "Ran the tests.");
+        for original in [
+            "I run tests daily.",
+            "I haven't finished.",
+            "I have no access.",
+            "I'll check.",
+            "Can you approve?",
+            "已完成。",
+        ] {
+            assert_eq!(reply_preview(original), original);
+        }
+        let preview = reply_preview(&"🚀 launch ".repeat(30));
+        assert!(preview.ends_with("launch…"));
+        assert!(preview.encode_utf16().count() <= 200);
+    }
 
     #[test]
     fn reply_headlines_use_the_first_sentence_or_a_safe_empty_fallback() {

@@ -17,6 +17,15 @@ use std::sync::Mutex;
 
 use super::delegation_host::LiveVoiceHost;
 
+// These built-ins need a scoped backing store which the live voice
+// connection does not provide. Do not promise a search or report zero hits.
+fn unavailable_lookup(name: &str) -> bool {
+    matches!(
+        name,
+        "list_sessions" | "list_projects" | "list_threads" | "search_memory"
+    )
+}
+
 pub(super) fn tool_schemas(host: &LiveVoiceHost) -> Vec<ToolSchema> {
     let mut schemas: Vec<ToolSchema> = [
         (
@@ -48,7 +57,9 @@ pub(super) fn tool_schemas(host: &LiveVoiceHost) -> Vec<ToolSchema> {
         builtins::builtin_schemas()
             .into_iter()
             .chain(host.tool_schemas())
-            .filter(|schema| !local_names.contains(&schema.name)),
+            .filter(|schema| {
+                !local_names.contains(&schema.name) && !unavailable_lookup(&schema.name)
+            }),
     );
     schemas
 }
@@ -200,6 +211,11 @@ impl RelayTools for ConnectionTools<'_> {
     fn execute(&self, call: ToolCall) -> VoiceFuture<'_, ToolOutput> {
         Box::pin(async move {
             let mut output = ToolOutput::default();
+            if unavailable_lookup(&call.name) {
+                output.text =
+                    "This lookup is unavailable in voice. No records were searched.".into();
+                return Ok(output);
+            }
             if !tool_schemas(&self.host)
                 .iter()
                 .any(|schema| schema.name == call.name)

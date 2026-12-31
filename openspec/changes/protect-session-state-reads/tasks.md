@@ -1,0 +1,3 @@
+- [x] Compare the isolated session state callback.
+- [x] Protect reads and test state selection and denials through the binary.
+- [x] Verify reviews, separate gates, matrix and improvement log.

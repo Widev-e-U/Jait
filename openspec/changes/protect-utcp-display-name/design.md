@@ -1,0 +1,1 @@
+Use the existing target snapshot at both checks. Require the exact string ID as the saved name because plain staging cannot represent another label. Reject absent or malformed names without normalizing them. Keep owner, cancellation, directory, request, network and one-time approval checks intact. No public registration, write or connection follows.

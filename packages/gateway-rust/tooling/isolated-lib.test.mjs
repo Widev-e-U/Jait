@@ -6,6 +6,26 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isGatewayTestPath } from './isolated-lib.mjs';
+
+test('only the two native gateway test locations in the selected target are eligible', () => {
+  const hash = '001122334455aabb';
+  const name = 'jait_gateway-' + hash;
+  const target = join('checkout', 'target');
+  const build = join(target, 'debug', 'build', 'jait-gateway');
+  const accepted = path => isGatewayTestPath(target, path);
+  assert.ok(accepted(join(target, 'debug', 'deps', name)));
+  assert.ok(accepted(join(build, hash, 'out', name)));
+  for (const path of [
+    join('other', 'debug', 'deps', name),
+    join(target, 'release', 'deps', name),
+    join(target, 'debug', 'deps', 'other-' + hash),
+    join(target, 'debug', 'build', 'other', hash, 'out', name),
+    join(build, '1122334455667788', 'out', name),
+    join(build, hash, 'out', name + '.d'),
+    join(build, hash, 'out', 'extra', name),
+  ]) assert.equal(accepted(path), false, path);
+});
 
 test('filtered gateway tests reuse Cargo output outside admission', {
   skip: process.platform !== 'linux', timeout: 60000,
@@ -49,7 +69,7 @@ test('filtered gateway tests reuse Cargo output outside admission', {
   execFileSync('cargo', ['generate-lockfile', '--manifest-path', manifest], { cwd: root, env });
   async function run(filter, isolated) {
     const child = spawn(process.execPath, [join(crate, 'run.mjs'), 'test', '-p', 'jait-gateway',
-      '--lib', '--', filter], { cwd: root, env: isolated ? { ...env, JAIT_RUST_ISOLATE_FILTERS: isolated } : env });
+      '--lib', ...(Array.isArray(filter) ? filter : ['--', filter])], { cwd: root, env: isolated ? { ...env, JAIT_RUST_ISOLATE_FILTERS: isolated } : env });
     let log = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk; });
     const [exit] = await once(child, 'close');
@@ -63,7 +83,7 @@ test('filtered gateway tests reuse Cargo output outside admission', {
       if (result) assert.fail(result.log);
     }
     assert.ok(existsSync(join(crate, 'ready')));
-    const second = await run('fast');
+    const second = await run(['fast']);
     assert.equal(second.exit, 0, second.log);
     assert.match(second.log, /Cargo reused/);
     assert.match(second.log, /test fast \.\.\. ok/);
@@ -87,6 +107,9 @@ test('filtered gateway tests reuse Cargo output outside admission', {
         waits: results.map(r => Number(/acquired after (\d+) ms/.exec(r.log)[1])) }));
     }
   }
+  const exact = await run(['--', 'fast', '--exact']);
+  assert.equal(exact.exit, 0, exact.log);
+  assert.match(exact.log, /queue released/);
   const failure = await run('broken');
   assert.notEqual(failure.exit, 0);
   assert.match(failure.log, /expected failure/);

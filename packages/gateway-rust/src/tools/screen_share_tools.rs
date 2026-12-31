@@ -24,7 +24,7 @@
 //! * `capture`/`record` without a port fail explicitly instead of raising inside
 //!   the TS `ScreenShareService` (no native media pipeline).
 
-use super::validate::{ToolInput, validate_tool_input};
+use super::adapter::{fail, success, validated};
 use crate::routes::screen_share::{ScreenShareEffect, ScreenShareError, ScreenSharePort};
 use crate::services::screen_share::{ScreenShareService, StartOptions};
 use serde_json::{Value, json};
@@ -47,22 +47,7 @@ pub fn metadata() -> &'static Value {
 /// # Panics
 /// Panics when `name` is not present in the metadata document.
 pub fn definition(name: &str) -> &'static Value {
-    METADATA
-        .as_array()
-        .and_then(|tools| {
-            tools
-                .iter()
-                .find(|tool| tool["name"].as_str() == Some(name))
-        })
-        .unwrap_or_else(|| panic!("missing tool definition: {name}"))
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
+    super::adapter::definition(metadata(), name)
 }
 
 /// JS template interpolation `${value}` / `String(value)` text.
@@ -112,27 +97,6 @@ fn effect_error(error: &ScreenShareError) -> String {
             Value::Null => "Screen share host effect failed.".into(),
             other => other.to_string(),
         },
-    }
-}
-
-/// Validated `screen.share` input, or the failure result to return.
-fn validated_share(input: &Value) -> Result<Value, Value> {
-    let mut tool_input = ToolInput::new(input);
-    let validation =
-        validate_tool_input(&definition("screen.share")["parameters"], &mut tool_input)
-            .expect("static tool schema");
-    if validation.valid {
-        Ok(tool_input.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|line| String::from_utf16_lossy(&line.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
     }
 }
 
@@ -186,7 +150,7 @@ impl ScreenShareTools {
 
     /// The caller must supply the authenticated owning chat for agent requests.
     pub fn share_for_chat(&self, input: &Value, chat_id: Option<&str>) -> Value {
-        let input = match validated_share(input) {
+        let input = match validated(definition("screen.share"), input) {
             Ok(value) => value,
             Err(result) => return result,
         };

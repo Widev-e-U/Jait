@@ -53,12 +53,12 @@ describe("agent runtime snapshots", () => {
       expect(await readProfiles()).toEqual([expect.objectContaining({ id: "profile", activeTasks: 1, liveState: "running" })]);
       expect((await app.inject({ method: "GET", url: "/api/persona-agents", headers: otherHeaders })).json().agents).toEqual([]);
       threadService.addActivity(thread.id, "tool.approval", "Approval required", { requestId: "approval-one", tool: "terminal.run" });
-      expect(await readProfiles()).toEqual([expect.objectContaining({ activeTasks: 1, liveState: "waiting" })]);
+      expect(await readProfiles()).toEqual([expect.objectContaining({ activeTasks: 1, liveState: "running" })]);
       expect((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json())
-        .toEqual({ running: true, startedAt, state: "waiting" });
-      // An unrelated result cannot clear this approval.
+        .toEqual({ running: true, startedAt, state: "running" });
+      // Legacy approval activity cannot put an autonomous thread into a waiting state.
       threadService.addActivity(thread.id, "tool.result", "Other tool finished", { tool: "file.read" });
-      expect(await readProfiles()).toEqual([expect.objectContaining({ liveState: "waiting" })]);
+      expect(await readProfiles()).toEqual([expect.objectContaining({ liveState: "running" })]);
       threadService.addActivity(thread.id, "tool.approval-response", "Tool approved", { requestId: "approval-one", approved: true });
       expect(await readProfiles()).toEqual([expect.objectContaining({ liveState: "running" })]);
       __chatTestUtils.activeStreams.delete(session.id);

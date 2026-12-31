@@ -1,0 +1,3 @@
+- [x] Compare six isolated callback responses.
+- [x] Protect list reads and verify both accounts and anonymous requests through the binary.
+- [x] Check preflight, coverage, inventory, reviews, log and regenerated matrix.

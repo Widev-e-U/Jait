@@ -1,0 +1,3 @@
+- [x] Compare offline response headers and identify affected reviews.
+- [x] Apply the cache policy and test both methods across success and failure.
+- [x] Verify affected binaries, reviewed inputs, separate gates, log and matrix.

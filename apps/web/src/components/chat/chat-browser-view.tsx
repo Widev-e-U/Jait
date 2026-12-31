@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api-fetch'
 import { browserSessionForChat, forgetBrowserLastUrl, readBrowserCollapsed, readBrowserLastUrl, rememberBrowserCollapsed, rememberBrowserLastUrl } from '@/lib/browser-panel-state'
 import { constrainBrowserWindow, resizeBrowserWindow, type BrowserWindowBox } from '@/lib/browser-window'
 import { getApiUrl } from '@/lib/gateway-url'
+import type { BrowserActivity } from '@/lib/conversation-browser'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 interface BrowserPreview {
@@ -61,8 +62,38 @@ function liveViewUrl(value: unknown): string | null {
   } catch { return null }
 }
 
-export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
-  data?: Record<string, unknown>; sessionId?: string | null; authToken?: string | null; autoOpen: boolean
+function previewUpdate(event: { payload?: unknown; sessionId?: unknown }, id: string) {
+  if (event.sessionId != null && event.sessionId !== id) return
+  const session = (event.payload as { session?: BrowserPreview } | undefined)?.session
+  return session?.sessionId === id ? session : undefined
+}
+
+/** A nested browser can be ready before its tool row reaches the transcript. */
+export function ConversationBrowser({ activity, sessionId, authToken, turn }: {
+  activity: BrowserActivity | null; sessionId?: string | null; authToken?: string | null; turn: string | number
+}) {
+  // On chat entry an earlier browser is worth checking, but a follow-up
+  // message in the same chat still dismisses the previous overlay.
+  const [checkTurn, setCheckTurn] = useState(() => activity?.historyOnly ? turn : null)
+  const active = !!activity && !activity.historyOnly
+  useEffect(() => {
+    if (active || !sessionId) {
+      setCheckTurn(null)
+      return
+    }
+    return subscribeGatewayEvents(['preview.session'], event => {
+      const session = previewUpdate(event, sessionId)
+      if (session) setCheckTurn(session.status === 'ready' && liveViewUrl(session.url) ? turn : null)
+    })
+  }, [active, sessionId, turn])
+
+  return active || checkTurn === turn
+    ? <ChatBrowserView {...activity} sessionId={sessionId} authToken={authToken} liveOnly={!active} autoOpen />
+    : null
+}
+
+export function ChatBrowserView({ data, completedCallId, sessionId, authToken, autoOpen, liveOnly = false }: BrowserActivity & {
+  sessionId?: string | null; authToken?: string | null; autoOpen: boolean; liveOnly?: boolean
 }) {
   const hint = (data?.browserSession ?? (liveViewUrl(data?.url) ? { ...data, previewUrl: data?.url, controller: data?.sharedWithAgent ? 'agent' : 'user' } : undefined)) as Record<string, unknown> | undefined
   const record = sessionId ? browserSessionForChat(hint, sessionId) : hint
@@ -79,7 +110,12 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   }, [id])
   const [controlsContainer, setControlsContainer] = useState<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLElement>(null)
-  const [workspace, setWorkspace] = useState<HTMLElement | null>(null)
+  // Resolve the host before connecting. Moving a mounted viewer into a
+  // desktop portal would request a second grant and discard its page state.
+  // undefined = measuring, null = inline, element = workspace portal.
+  const [workspace, setWorkspace] = useState<HTMLElement | null | undefined>(
+    typeof document === 'undefined' ? null : undefined,
+  )
   const [sidebarInset, setSidebarInset] = useState(0)
   const [mainSidebarInset, setMainSidebarInset] = useState(0)
   const [frame, setFrame] = useState({ width: 768, height: 468, top: PANEL_INSET })
@@ -92,16 +128,23 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   const [state, setState] = useState<BrowserState | null>(() => id && liveViewUrl(record?.previewUrl) ? {
     sessionId: id, browserId, url: liveViewUrl(record?.previewUrl), sharedWithAgent: record?.controller === 'agent', verified: false,
   } : null)
-  const [connecting, setConnecting] = useState(true)
+  const [sessionStatus, setSessionStatus] = useState<string | undefined>('starting')
+  const connecting = sessionStatus === 'starting'
   // Keep the last session kind after a stop. A public page requires a new
   // reviewed navigation and must never become a project recovery URL.
   const [publicBrowser, setPublicBrowser] = useState(record?.publicBrowser === true || data?.publicBrowser === true)
   const [lastUrl, setLastUrl] = useState<string | null>(() => publicBrowser ? null : readBrowserLastUrl(id))
+  // Keep listening after an empty lookup without leaving a blank thumbnail.
+  const visible = !!state?.url || (!liveOnly && (connecting || sessionStatus === 'stopped' || !!lastUrl))
   const [busyAction, setBusyAction] = useState<'control' | 'restart' | null>(null)
   const busy = busyAction !== null
   // A read, control change or gateway event supersedes earlier replies.
   // Coalesce refreshes during a write so they see the new controller.
   const sessionRevision = useRef(0)
+  const refreshSession = useRef<(() => Promise<void>) | null>(null)
+  const lastCompletion = useRef(completedCallId)
+  // History can reattach a live viewer, but cannot start a stopped browser.
+  const canAutoRecover = useRef(!liveOnly)
   const pendingAction = useRef<{ refresh?: () => void } | null>(null)
   const [error, setError] = useState('')
   const headers = authToken ? { Authorization: `Bearer ${authToken}` } : undefined
@@ -109,14 +152,15 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   // Fine-pointer desktop windows float over the whole workspace; on phones the
   // browser stays in its chat so the remote keyboard remains scoped correctly.
   useIsomorphicLayoutEffect(() => {
+    if (!visible) { setWorkspace(undefined); return }
     const root = panelRef.current?.closest<HTMLElement>('[data-browser-workspace]')
-    if (!root) return
+    if (!root) { setWorkspace(null); return }
     const desktop = window.matchMedia('(min-width: 768px) and (pointer: fine)')
     const update = () => setWorkspace(desktop.matches ? root : null)
     update()
     desktop.addEventListener('change', update)
     return () => desktop.removeEventListener('change', update)
-  }, [id])
+  }, [id, visible])
 
   useIsomorphicLayoutEffect(() => {
     if (!workspace) return
@@ -172,7 +216,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     observer?.observe(parent)
     if (header) observer?.observe(header)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
-  }, [id, workspace])
+  }, [id, workspace, visible])
 
   // Inline geometry would win over the fullscreen sizing, so drop it while fullscreen.
   useEffect(() => {
@@ -185,7 +229,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     update()
     document.addEventListener('fullscreenchange', update)
     return () => document.removeEventListener('fullscreenchange', update)
-  }, [id])
+  }, [id, workspace, visible])
 
   useEffect(() => {
     if (!id) return
@@ -193,7 +237,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     const controller = new AbortController()
     const apply = (session?: BrowserPreview) => {
       if (cancelled) return
-      setConnecting(session?.status === 'starting')
+      setSessionStatus(session?.status)
       if (session?.status === 'ready' && !initialLayoutResolved.current) {
         initialLayoutResolved.current = true
         // Persisted tool evidence may describe an old controller. On chat entry,
@@ -214,7 +258,6 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url), sharedWithAgent: session.sharedWithAgent === true, verified: true, currentUrl: session.metrics?.url ?? session.target,
       } : null)
     }
-    let recoveryAttempted = false
     const load = async () => {
       if (cancelled) return
       const revision = ++sessionRevision.current
@@ -224,8 +267,8 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         if (!response.ok) { if (current()) apply(); return }
         let session = await readSession(response, id)
         if (!current()) return
-        if (!recoveryAttempted && !session?.publicBrowser && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
-          recoveryAttempted = true
+        if (canAutoRecover.current && !session?.publicBrowser && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
+          canAutoRecover.current = false
           const recovered = await apiFetch(`${getApiUrl()}/api/preview/restart`, {
             method: 'POST', headers: { ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId: id }), signal: controller.signal,
@@ -235,7 +278,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         if (current()) apply(session)
       } catch {
         // Leave the last live view available during a temporary disconnect.
-        if (current()) setConnecting(false)
+        if (current()) setSessionStatus(undefined)
       }
     }
     const handoff = (event: Event) => {
@@ -247,22 +290,36 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     window.addEventListener('jait-browser-handoff', handoff)
     // A handoff is authoritative immediately. A routine reconnect can
     // wait for an in-flight takeover or restart before checking state.
-    const stopReading = subscribeGatewayRefresh([], async () => {
+    const refresh = async () => {
       if (pendingAction.current) pendingAction.current.refresh = load
       else await load()
-    })
-    const stopUpdates = subscribeGatewayEvents(['preview.session'], ({ payload }) => {
-      const session = (payload as { session?: BrowserPreview } | undefined)?.session
-      if (session?.sessionId !== id) return
+    }
+    refreshSession.current = refresh
+    const stopReading = subscribeGatewayRefresh([], refresh)
+    const stopUpdates = subscribeGatewayEvents(['preview.session'], event => {
+      const session = previewUpdate(event, id)
+      if (!session) return
       sessionRevision.current++
       apply(session)
     })
     return () => {
+      refreshSession.current = null
       sessionRevision.current++
       cancelled = true; controller.abort(); stopReading(); stopUpdates()
       window.removeEventListener('jait-browser-handoff', handoff)
     }
   }, [id, authToken, autoOpen, setExpanded])
+
+  // A running call can mount the panel before the gateway has a session.
+  // Recheck on completion if the live notification was missed. Ordinary
+  // streaming updates and actions in a connected viewer need no new grant.
+  useEffect(() => {
+    if (lastCompletion.current === completedCallId) return
+    lastCompletion.current = completedCallId
+    if (completedCallId && (!state?.verified || !state.url || (browserId && browserId !== state.browserId))) {
+      void refreshSession.current?.()
+    }
+  }, [completedCallId, browserId, state])
 
   const beginAction = (action: 'control' | 'restart') => {
     pendingAction.current = {}
@@ -297,15 +354,17 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     if (!id || pendingAction.current || publicBrowser) return
     const revision = beginAction('restart')
     try {
-      // A stopped browser is gone from the gateway, so reopen it at the remembered page.
-      const response = await apiFetch(`${getApiUrl()}/api/preview/${state ? 'restart' : 'reopen'}`, {
+      // Reopening needs a URL. Otherwise use the gateway's project start settings.
+      const reopenUrl = !state && lastUrl
+      const response = await apiFetch(`${getApiUrl()}/api/preview/${reopenUrl ? 'reopen' : 'restart'}`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify(state ? { sessionId: id } : { sessionId: id, url: lastUrl }),
+        body: JSON.stringify(reopenUrl ? { sessionId: id, url: reopenUrl } : { sessionId: id }),
       })
       if (!response.ok) throw new Error('Could not restart the browser. Try again.')
       const session = await readSession(response, id)
       if (revision !== sessionRevision.current) return
       if (!session) throw new Error('Could not restart the browser. Try again.')
+      setSessionStatus(session.status)
       setState(session.status === 'ready' ? {
         sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url), currentUrl: session.metrics?.url ?? session.target,
         sharedWithAgent: session.sharedWithAgent === true, verified: true,
@@ -345,7 +404,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     return () => window.removeEventListener('keydown', escape)
   }, [maximized])
 
-  if (!id) return null
+  if (!id || !visible) return null
   const agentInControl = state?.verified === true && state.sharedWithAgent
   const controlLabel = state?.sharedWithAgent ? 'Take control' : 'Share with agent'
   // One control, three positions: thumbnail dock, floating window, workspace fill.
@@ -424,9 +483,9 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
               }, windowFrame))
             }}><GripHorizontal className="hidden h-4 w-4 md:block" /></button>
         </TooltipHint>) : undefined }}>
-          <div className={`h-full overflow-hidden ${maximized || fullscreen ? '' : 'rounded-b-xl'}`}>{state?.url ? <NoVncSessionView source={state.url} title="Agent browser" controlsContainer={controlsContainer}
+          <div className={`h-full overflow-hidden ${maximized || fullscreen ? '' : 'rounded-b-xl'}`}>{state?.url && workspace !== undefined ? <NoVncSessionView source={state.url} title="Agent browser" controlsContainer={controlsContainer}
             hideControls={!expanded} onKeyboardOpenChange={setKeyboardOpen} viewOnly={busy || !state.verified} className={`h-full w-full border-0 bg-white ${maximized || fullscreen ? '' : expanded ? 'rounded-b-xl' : 'rounded-lg'}`} />
-            : connecting ? <p role="status" className="p-3 text-muted-foreground">Connecting to browser…</p>
+            : connecting || workspace === undefined ? <p role="status" className="p-3 text-muted-foreground">Connecting to browser…</p>
             : <div className="space-y-2 p-3 text-muted-foreground">
               <p>No live browser is available for this chat.</p>
               {!publicBrowser && lastUrl && <>

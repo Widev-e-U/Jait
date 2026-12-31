@@ -174,18 +174,7 @@ fn hosts(db: &rusqlite::Connection) -> Result<Vec<NetworkHost>, OperationError> 
     Ok(hosts)
 }
 async fn handle(State(state): State<EnvironmentRoutes>, request: Request) -> Response {
-    let mut result = dispatch(state, request).await;
-    if result
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|v| v == "application/json")
-    {
-        result.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-    }
-    result
+    auth::with_json_charset(dispatch(state, request).await)
 }
 async fn dispatch(state: EnvironmentRoutes, request: Request) -> Response {
     let method = request.method().clone();

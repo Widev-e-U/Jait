@@ -1,3 +1,4 @@
+import { guideTarget } from '@/components/app-shell/guide-targets'
 import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
 import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
@@ -1026,7 +1027,7 @@ export function DeveloperChatWorkspace({
 
           {readOnly && <p className="border-t px-4 py-3 text-center text-sm text-muted-foreground" role="status">Shared chat · Read-only. Only the owner can send messages or run tools.</p>}
           {showNormalComposer && !readOnly && (
-            <div data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
+            <div {...guideTarget('chat', 'composer')} data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
             <div className={getChatColumnClassName('space-y-1.5')}>
               {draftSettingsError}
               {showErrorNotice && (

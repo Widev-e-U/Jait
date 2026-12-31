@@ -469,3 +469,75 @@ async fn plan_tools_worktree_rejects_replaced_admin_paths_and_linked_outputs() {
         "original"
     );
 }
+
+#[tokio::test]
+async fn checkout_admission_is_held_until_drop_and_released_after_errors() {
+    use super::super::{
+        CheckoutMode,
+        IntegrationError::{Busy, Unavailable},
+    };
+    let f = Fixture::new();
+    let service = &f.integration;
+    let slots = service.admissions.available_permits();
+    let held = service
+        .admissions
+        .try_acquire_many((slots - 1) as u32)
+        .unwrap();
+    let checkout = service
+        .checkout("run", &f.repo, CheckoutMode::Inspect)
+        .await
+        .unwrap();
+    assert!(matches!(service.status("run", &f.repo).await, Err(Busy)));
+    assert!(matches!(
+        service.apply("run", &f.repo, false).await,
+        Err(Busy)
+    ));
+    assert!(matches!(
+        service.cleanup("run", &f.repo, false).await,
+        Err(Busy)
+    ));
+    drop(checkout);
+
+    assert!(matches!(
+        service.status("../run", &f.repo).await,
+        Err(Unavailable)
+    ));
+    assert!(matches!(
+        service.apply("run", Path::new("relative"), false).await,
+        Err(Unavailable)
+    ));
+    let alias = f.root.join("alias");
+    std::os::unix::fs::symlink(&f.repo, &alias).unwrap();
+    assert!(matches!(
+        service.review("run", &alias).await,
+        Err(Unavailable)
+    ));
+    service.review("run", &f.repo).await.unwrap();
+    fs::write(f.repo.join(".git/commondir"), "../elsewhere").unwrap();
+    assert!(matches!(
+        service.cleanup("run", &f.repo, false).await,
+        Err(Unavailable)
+    ));
+    drop(held);
+    assert_eq!(service.admissions.available_permits(), slots);
+}
+
+#[tokio::test]
+async fn cancelled_cleanup_preserves_empty_workflow_directory() {
+    let f = Fixture::new();
+    let root = f.integration.worktrees.join("run");
+    fs::create_dir_all(&root).unwrap();
+    let cancel = ProcessCancellation::default();
+    cancel.cancel();
+    let result = f
+        .integration
+        .cleanup_bound("run", &f.repo, false, None, &cancel)
+        .await;
+    assert!(matches!(
+        result,
+        Err(super::super::IntegrationError::Conflict(_))
+    ));
+    assert!(root.is_dir());
+    f.integration.cleanup("run", &f.repo, false).await.unwrap();
+    assert!(!root.exists());
+}

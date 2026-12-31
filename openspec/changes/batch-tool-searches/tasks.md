@@ -1,0 +1,6 @@
+- [x] Define the batch contract and validate the OpenSpec change.
+- [x] Add independent ranking, grouped names, shared definitions and input checks to both Rust search paths.
+- [x] Teach agents to batch independent searches and reuse tools.
+- [x] Summarize batched searches in the chat card and verify the rendered result.
+- [x] Keep large batch results useful within native chat limits and verify recovery.
+- [x] Test compatibility, ranking, access limits, activation, guidance and the chat display.

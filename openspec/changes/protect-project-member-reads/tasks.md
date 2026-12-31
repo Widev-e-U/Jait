@@ -1,0 +1,3 @@
+- [x] Compare ten isolated TypeScript callback responses.
+- [x] Protect reads and exercise membership and revocation through the binary.
+- [x] Check the independent gates, inventory, reviews, log and regenerated matrix.

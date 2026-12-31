@@ -22,10 +22,12 @@ import {
 } from "@earendil-works/pi-tui";
 import type {
   ChatContextUsage,
+  ChatHistoryMessage,
   ChatMode,
   ChatRuntimeMode,
   ChatToolEvent,
 } from "./chat-gateway.js";
+import { emitOsc7577Clear, emitOsc7577Session } from "./osc7577.js";
 import { escapeFolderPath, formatCwd } from "./terminal-path.js";
 import {
   DynamicBorder,
@@ -73,6 +75,8 @@ export interface ChatTuiHandle {
   readonly input: Readable;
   start(): void;
   reportProgramStatus(status: Omit<ProgramStatus, "app">): void;
+  reportResume(sessionId: string): void;
+  clearResume(): void;
   close(): void;
   prompt(value: Partial<ChatTuiContext>): void;
   updateContext(patch: Partial<ChatTuiContext>): void;
@@ -87,7 +91,9 @@ export interface ChatTuiHandle {
   showSelector(
     create: (done: () => void) => { component: Component; focus: Component; onClose?: () => void },
   ): void;
+  appendHistory(messages: readonly ChatHistoryMessage[]): void;
   clearTranscript(): void;
+  closeSelector(): void;
   isSelectorOpen(): boolean;
 }
 
@@ -573,6 +579,14 @@ export function createChatTui({
     reportProgramStatus(status: Omit<ProgramStatus, "app">) {
       terminal.setProgramStatus({ ...status, app: "jait" });
     },
+    reportResume(sessionId: string) {
+      if (!process.stdout.isTTY) return;
+      emitOsc7577Session(sessionId, (seq) => { process.stdout.write(seq); });
+    },
+    clearResume() {
+      if (!process.stdout.isTTY) return;
+      emitOsc7577Clear((seq) => { process.stdout.write(seq); });
+    },
     close() {
       activeSelectorCleanup?.();
       activeSelectorCleanup = undefined;
@@ -691,12 +705,34 @@ export function createChatTui({
       tui.setFocus(focus);
       tui.requestRender();
     },
+    appendHistory(messages) {
+      for (const entry of messages) {
+        const body = clean(entry.content).trim();
+        if (!body) continue;
+        if (entry.role === "user") {
+          transcript.addChild(new Text(theme.text(body), 1, 1, theme.userBg));
+          transcript.addChild(new Spacer(1));
+        } else if (entry.role === "assistant") {
+          const block = new Markdown(body, 1, 0, markdownTheme, undefined, { renderLatex: false });
+          transcript.addChild(block);
+          transcript.addChild(new Spacer(1));
+        } else {
+          transcript.addChild(new Text(theme.dim(body), 1, 0));
+        }
+      }
+      scrollView.scrollToEnd();
+      tui.requestRender();
+    },
     clearTranscript() {
       transcript.clear();
       allToolEntries.length = 0;
       allThinkingBlocks.length = 0;
       tui.resetTextSelection();
       tui.requestRender();
+    },
+    closeSelector() {
+      activeSelectorCleanup?.();
+      activeSelectorCleanup = undefined;
     },
     isSelectorOpen() {
       return activeSelectorCleanup !== undefined;

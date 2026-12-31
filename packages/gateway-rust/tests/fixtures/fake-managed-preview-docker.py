@@ -313,6 +313,11 @@ elif command == 'start':
                     send_cdp({'id': request['id'], 'sessionId': session,
                               'result': {'result': {'type': 'object', 'value': {'clickApplied': True}}}})
                     continue
+            elif operation is not None and operation['kind'] == 'fill':
+                assert selector == '#fixture-password'
+                assert operation == {'kind': 'fill', 'expected': None, 'password': True, 'value': ' fixture value '}
+                page = {'url': expected_url, 'documentTimeOrigin': 12345, 'interactionApplied': True}
+                selector = None
             elif operation is not None:
                 assert operation['kind'] == 'scroll' and selector is None
                 assert operation == {'kind':'scroll', 'x':0, 'y':125}

@@ -1,0 +1,3 @@
+- [x] Compare offline denial and approval with saved discovery fields.
+- [x] Test both snapshot checks, unrelated records and plain targets.
+- [x] Verify disabled writes, separate gates, log and matrix.

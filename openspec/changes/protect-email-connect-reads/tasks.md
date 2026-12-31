@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript connection handler offline.
+- [x] Protect connection reads and test fresh state, refusals and HEAD responses through the binary.
+- [x] Check preflight and coverage separately, review frozen inputs, regenerate and check the matrix.

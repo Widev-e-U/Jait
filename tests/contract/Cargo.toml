@@ -30,6 +30,14 @@ path = "../../packages/gateway-rust/tests/binary_ws_remote_ops.rs"
 name = "gateway_rust_node_credentials"
 path = "../../packages/gateway-rust/tests/binary_node_credentials.rs"
 
+[[test]]
+name = "gateway_rust_plans"
+path = "../../packages/gateway-rust/tests/binary_plans_routes.rs"
+
+[[test]]
+name = "gateway_rust_standard_routes"
+path = "../../packages/gateway-rust/tests/contract/standard_routes.rs"
+
 [lib]
 name = "jait_contract_cache"
 path = "src/bun_cache.rs"

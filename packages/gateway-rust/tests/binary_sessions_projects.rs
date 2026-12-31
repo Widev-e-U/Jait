@@ -1,73 +1,19 @@
 //! Session and project routes through the production binary, isolated by owner.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
-
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+use std::time::Duration;
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-sessions-projects-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-sessions-projects-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch(
+            "sessions-projects",
+            "isolated-sessions-projects-secret",
+            |directory, _| {
+                std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+            },
+        )
     }
 }
 
@@ -186,15 +132,26 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
         let client = client.clone();
         let target = url(&path);
         async move {
-            let session_list =
-                method == reqwest::Method::GET && path.split('?').next() == Some("/api/sessions");
+            let private_read = method == reqwest::Method::GET
+                && (path
+                    .strip_prefix("/api/projects/")
+                    .is_some_and(|id| !id.contains('/'))
+                    || path.ends_with("/subtree")
+                    || matches!(
+                        path.split('?').next(),
+                        Some(
+                            "/api/sessions"
+                                | "/api/projects/last-active"
+                                | "/api/projects/archived"
+                        )
+                    ));
             let mut request = client.request(method, target).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
             let status = response.status().as_u16();
-            if session_list {
+            if private_read {
                 assert_eq!(
                     response.headers()[reqwest::header::CACHE_CONTROL],
                     "private, no-store"
@@ -306,6 +263,29 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     assert_eq!(page["hasMore"], true);
     let first = &page["sessions"][0]["id"];
     assert!(first == &list["sessions"][0]["id"] || first == &second["id"]);
+    let detail_path = format!("/api/sessions/{id}");
+    for (path, token, expected) in [
+        (detail_path.as_str(), Some(&owner), 200),
+        (detail_path.as_str(), Some(&other), 404),
+        (detail_path.as_str(), None, 401),
+        ("/api/sessions/missing-session", Some(&owner), 404),
+    ] {
+        for method in [M::GET, M::HEAD] {
+            let mut request = client.request(method.clone(), url(path));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(
+                response.headers()[reqwest::header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            }
+        }
+    }
     let (status, got) = call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
     assert_eq!(status, 200, "{got}");
     assert_eq!(got["id"], id.as_str());
@@ -619,6 +599,8 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(anonymous.status(), 401);
+    assert_eq!(anonymous.headers()["cache-control"], "private, no-store");
+    assert!(!anonymous.text().await.unwrap().contains(&pid));
     let (status, body) = call(
         M::POST,
         "/api/projects/select".into(),
@@ -656,6 +638,16 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     assert_eq!(status, 200, "{foreign}");
     assert!(foreign["project"].is_null(), "{foreign}");
     assert!(foreign["session"].is_null(), "{foreign}");
+    for (token, expected) in [(Some(&owner), 200), (Some(&other), 200), (None, 401)] {
+        let mut request = client.head(url("/api/projects/last-active"));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     // Environment snapshots use the same owner-scoped project store through
     // the production composition. Node connectivity is still unimplemented.
     let anonymous = client
@@ -702,8 +694,20 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     assert!(!other_list.to_string().contains(&pid), "{other_list}");
     let (status, got) = call(M::GET, format!("/api/projects/{pid}"), owner.clone(), None).await;
     assert_eq!(status, 200, "{got}");
-    let (status, _) = call(M::GET, format!("/api/projects/{pid}"), other.clone(), None).await;
+    assert_eq!(got["canManageProject"], true);
+    let (status, hidden) = call(M::GET, format!("/api/projects/{pid}"), other.clone(), None).await;
     assert_eq!(status, 404);
+    assert!(hidden.get("sessions").is_none());
+    let anonymous = client
+        .get(url(&format!("/api/projects/{pid}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(anonymous.headers()["cache-control"], "private, no-store");
+    let hidden: Value = anonymous.json().await.unwrap();
+    assert!(hidden.get("sessions").is_none());
+    assert!(hidden.get("title").is_none());
     let (status, _) = call(
         M::PATCH,
         format!("/api/projects/{pid}"),
@@ -748,6 +752,21 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     )
     .await;
     assert_eq!(status, 404);
+    let subtree_path = format!("/api/projects/{pid}/subtree");
+    let denied = client.get(url(&subtree_path)).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()["cache-control"], "private, no-store");
+    assert!(!denied.text().await.unwrap().contains("descendantIds"));
+    for (token, expected) in [(Some(&owner), 200), (Some(&other), 404), (None, 401)] {
+        let mut request = client.head(url(&subtree_path));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     let (status, _) = call(
         M::DELETE,
         format!("/api/projects/{pid}"),
@@ -779,6 +798,24 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
             .iter()
             .any(|p| p["id"] == pid)
     );
+    let archive_path = "/api/projects/archived";
+    let (status, empty) = call(M::GET, archive_path.into(), other.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(empty, json!({"projects": []}));
+    let denied = client.get(url(archive_path)).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()["cache-control"], "private, no-store");
+    assert!(!denied.text().await.unwrap().contains(&pid));
+    for (token, expected) in [(Some(&owner), 200), (Some(&other), 200), (None, 401)] {
+        let mut request = client.head(url(archive_path));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     let (status, removed) = call(
         M::DELETE,
         "/api/projects/archived".into(),

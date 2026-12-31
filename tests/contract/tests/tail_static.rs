@@ -7076,7 +7076,7 @@ fn tailstatic_packages_gateway_src_routes_agent_runtime_test_ts_16_3() {
     tail_assertions::check(
         r#"gateway-src-routes-agent-runtime-test-ae1f2a02"#,
         r#"tailstatic_packages_gateway_src_routes_agent_runtime_test_ts_16_3"#,
-        r#"[{"matcher":"toHaveProperty","negate":true,"expected":"activeTasks"},{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"id":"profile","activeTasks":1,"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"activeTasks":1,"liveState":"waiting"}}]},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"liveState":"waiting"}}]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"expected":{"running":false,"startedAt":null,"state":"interrupted"}},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"activeTasks":0,"liveState":"interrupted"}}]},{"matcher":"toEqual","negate":false,"expected":{"running":false,"startedAt":null,"state":"interrupted"}}]"#,
+        r#"[{"matcher":"toHaveProperty","negate":true,"expected":"activeTasks"},{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"id":"profile","activeTasks":1,"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"activeTasks":1,"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"liveState":"running"}}]},{"matcher":"toEqual","negate":false,"expected":{"running":false,"startedAt":null,"state":"interrupted"}},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"activeTasks":0,"liveState":"interrupted"}}]},{"matcher":"toEqual","negate":false,"expected":{"running":false,"startedAt":null,"state":"interrupted"}}]"#,
     );
 }
 
@@ -11963,13 +11963,13 @@ fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_198_3() {
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:214:3: rejects relay/helper thread creation by a saved-team agent
+// packages/gateway/src/routes/team-execution.e2e.test.ts:214:3: lets a saved-team agent create and start its own work thread
 #[test]
 fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_214_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
         r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_214_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toContain","negate":false,"expected":"addressed team.chat assignments"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContainEqual","negate":false,"expected":{"__jait_matcher":"objectContaining","value":{"kind":"message","payload":{"__jait_matcher":"objectContaining","value":{"role":"assistant","content":"Fixture task finished."}}}}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":3}]"#,
     );
 }
 
@@ -12163,13 +12163,13 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_136_3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:145:3: requires an explicit thread approval decision and request identity
+// packages/gateway/src/routes/threads.test.ts:147:3: rejects legacy approval requests without calling the thread provider
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_145_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_147_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_145_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1","req",false]},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_147_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
@@ -12233,12 +12233,12 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_291_3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:343:3: reports owned persona thread runtime through profile and runtime reads
+// packages/gateway/src/routes/threads.test.ts:339:3: reports owned persona thread runtime through profile and runtime reads
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_343_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_339_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_343_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_339_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toEqual","negate":false,"optional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"id":"member","activeTasks":{"__jait_observed":0},"liveState":{"__jait_observed":1}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":404}]"#,
     );
 }
@@ -12423,13 +12423,13 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_882_3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:916:3: persists agent profiles and links threads only for their owner
+// packages/gateway/src/routes/threads.test.ts:915:3: persists agent profiles and links threads only for their owner
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_916_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_915_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_916_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":["research"],"requiresApproval":false}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"agent-1"}},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_915_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":[],"usesAllSkills":true,"requiresApproval":false}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"agent-1"}},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
@@ -27956,7 +27956,7 @@ fn tailstatic_packages_gateway_src_services_team_chat_test_ts_842_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_842_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":["QA"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"system-one","model":"test","recipientId":"QA","confidence":0.92,"reason":"Role, skills, or persona expertise best match the request."}},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work."}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work.","reportsToId":"Scrum"}},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"fallback","recipientId":"Developer"}},{"matcher":"toContain","negate":false,"expected":"unavailable"},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3}]"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["QA"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"system-one","model":"test","recipientId":"QA","confidence":0.92,"reason":"Role or persona expertise best matches the request."}},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work."}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work.","reportsToId":"Scrum"}},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"fallback","recipientId":"Developer"}},{"matcher":"toContain","negate":false,"expected":"unavailable"},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3}]"#,
     );
 }
 
@@ -38798,13 +38798,13 @@ fn tailstatic_packages_gateway_src_tools_os_tools_test_ts_43_3() {
     );
 }
 
-// packages/gateway/src/tools/persona-agent-tools.test.ts:29:3: shares persistence with the page and preserves omitted fields during updates
+// packages/gateway/src/tools/persona-agent-tools.test.ts:41:3: shares persistence with the page and preserves omitted fields during updates
 #[test]
-fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3() {
+fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_41_3() {
     tail_assertions::check(
         r#"gateway-src-tools-persona-agent-tools-test-aae0c62b"#,
-        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"name":"Developer","role":"Developer","skillIds":["coding"],"paused":true}},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_41_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"name":"Developer","role":"Developer","skillIds":[],"usesAllSkills":true,"allowedTools":[],"paused":true}},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 

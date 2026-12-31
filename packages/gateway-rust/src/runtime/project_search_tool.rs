@@ -3,6 +3,7 @@
 use crate::{
     execution::process_runner::ProcessCancellation,
     runtime::{blocking::BlockingLane, chat_tools::relative},
+    security::project_source_restrictions::ProjectSourceRestrictions,
     services::{
         plan_runs::workflow_path,
         project_search::{Budgets, Cancellation, ProjectRoot, ProjectSearch, SearchOptions},
@@ -23,7 +24,11 @@ fn denied() -> SearchError {
     SearchError::Error("Search path is unavailable or outside the project.".into())
 }
 
-fn prepare(project: PathBuf, path: String) -> Result<(ProjectRoot, Option<PathBuf>), SearchError> {
+fn prepare(
+    project: PathBuf,
+    path: String,
+    sources: ProjectSourceRestrictions,
+) -> Result<(ProjectRoot, Option<PathBuf>), SearchError> {
     let inside = relative(&project, &path).map_err(|_| denied())?;
     if !inside.as_os_str().is_empty()
         && !inside
@@ -32,7 +37,9 @@ fn prepare(project: PathBuf, path: String) -> Result<(ProjectRoot, Option<PathBu
     {
         return Err(denied());
     }
-    let base = ProjectRoot::open(&project).map_err(|_| denied())?;
+    let base = ProjectRoot::open(&project)
+        .and_then(|root| root.with_source_restrictions(sources.clone()))
+        .map_err(|_| denied())?;
     let requested = base.path().join(&inside);
     let single = if inside.as_os_str().is_empty() {
         false
@@ -50,7 +57,13 @@ fn prepare(project: PathBuf, path: String) -> Result<(ProjectRoot, Option<PathBu
     } else {
         &requested
     };
-    let root = ProjectRoot::open(dir).map_err(|_| denied())?;
+    let root = if inside.as_os_str().is_empty() {
+        base
+    } else {
+        ProjectRoot::open(dir)
+            .and_then(|root| root.with_source_restrictions(sources))
+            .map_err(|_| denied())?
+    };
     let target = single.then_some(requested);
     let only = target.clone();
     let dir = root.path().to_owned();
@@ -75,6 +88,7 @@ async fn run(
     project: PathBuf,
     input: &Value,
     cancel: &ProcessCancellation,
+    sources: ProjectSourceRestrictions,
 ) -> Result<Value, SearchError> {
     let path = match input.get("path") {
         Some(Value::String(p)) => p.clone(),
@@ -85,7 +99,7 @@ async fn run(
         return Err(SearchError::Error("Search cancelled.".into()));
     }
     let (root, single) = LANE
-        .run(move || prepare(project, path))
+        .run(move || prepare(project, path, sources))
         .await
         .map_err(|_| denied())??;
     let mut scoped = input.clone();
@@ -133,8 +147,9 @@ pub(super) async fn execute(
     project: PathBuf,
     input: &Value,
     cancel: &ProcessCancellation,
+    sources: ProjectSourceRestrictions,
 ) -> Value {
-    match run(project, input, cancel).await {
+    match run(project, input, cancel, sources).await {
         Ok(result) => result,
         Err(SearchError::Error(e)) => json!({"ok":false,"message":e}),
         Err(_) => json!({"ok":false,"message":"Search unavailable."}),
@@ -166,12 +181,14 @@ mod tests {
             root.clone(),
             &json!({"pattern":"shared","path":selected,"mode":"files","include":"*.txt"}),
             &cancel,
+            ProjectSourceRestrictions::default(),
         )
         .await;
         let lines = execute(
             root.clone(),
             &json!({"pattern":"shared","path":selected,"mode":"content","include":"*.txt"}),
             &cancel,
+            ProjectSourceRestrictions::default(),
         )
         .await;
         fs::remove_dir_all(&root).unwrap();

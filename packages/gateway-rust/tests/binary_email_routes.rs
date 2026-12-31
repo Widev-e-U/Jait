@@ -872,6 +872,36 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 400);
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
+    assert!(res.json::<Value>().await.unwrap().get("folders").is_none());
+
+    for (token, account, status) in [
+        (Some(&owner_token), account_id.as_str(), 200),
+        (Some(&other_token), account_id.as_str(), 400),
+        (Some(&owner_token), "missing", 400),
+        (None, account_id.as_str(), 401),
+    ] {
+        let url = format!("{}/api/email/folders?accountId={account}", gw.base);
+        let mut head = http.head(&url);
+        if let Some(token) = token {
+            head = head.bearer_auth(token);
+        }
+        let res = head.send().await.unwrap();
+        assert_eq!(res.status().as_u16(), status);
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        assert!(res.bytes().await.unwrap().is_empty());
+
+        if token.is_none() || account == "missing" {
+            let mut get = http.get(&url);
+            if let Some(token) = token {
+                get = get.bearer_auth(token);
+            }
+            let res = get.send().await.unwrap();
+            assert_eq!(res.status().as_u16(), status);
+            assert_eq!(res.headers()["cache-control"], "private, no-store");
+            assert!(res.json::<Value>().await.unwrap().get("folders").is_none());
+        }
+    }
 
     let res = http
         .get(format!(
@@ -883,6 +913,7 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
     let folders: Value = res.json().await.unwrap();
     let folder_ids: Vec<&str> = folders["folders"]
         .as_array()
@@ -892,6 +923,20 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
         .collect();
     assert!(folder_ids.contains(&"INBOX"), "folders: {folders}");
     assert!(folder_ids.contains(&"Trash"), "folders: {folders}");
+
+    let denied = http
+        .get(format!(
+            "{}/api/email/messages?accountId={account_id}",
+            gw.base
+        ))
+        .bearer_auth(&other_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status().as_u16(), 400);
+    assert_eq!(denied.headers()["cache-control"], "private, no-store");
+    let refusal: Value = denied.json().await.unwrap();
+    assert!(refusal.get("messages").is_none());
 
     // 3. GET /api/email/messages — real IMAP EXAMINE + FETCH headers.
     let res = http
@@ -904,6 +949,7 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
     let listed: Value = res.json().await.unwrap();
     let messages = listed["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
@@ -911,6 +957,41 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
     let message_id = messages[0]["id"].as_str().unwrap().to_owned();
 
     // 4. GET /api/email/messages/:id — real IMAP FETCH BODY.PEEK[] + MIME parse.
+    for (token, account, status) in [
+        (Some(&owner_token), account_id.as_str(), 200),
+        (Some(&other_token), account_id.as_str(), 400),
+        (Some(&owner_token), "missing", 400),
+        (None, account_id.as_str(), 401),
+    ] {
+        let url = format!(
+            "{}/api/email/messages/{message_id}?accountId={account}",
+            gw.base
+        );
+        let mut head = http.head(&url);
+        if let Some(token) = token {
+            head = head.bearer_auth(token);
+        }
+        let res = head.send().await.unwrap();
+        assert_eq!(res.status().as_u16(), status);
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        assert!(res.bytes().await.unwrap().is_empty());
+
+        if status != 200 {
+            let mut get = http.get(&url);
+            if let Some(token) = token {
+                get = get.bearer_auth(token);
+            }
+            let res = get.send().await.unwrap();
+            assert_eq!(res.status().as_u16(), status);
+            assert_eq!(res.headers()["cache-control"], "private, no-store");
+            let refusal: Value = res.json().await.unwrap();
+            assert!(refusal.get("message").is_none());
+            let body = refusal.to_string();
+            assert!(!body.contains("Native IMAP Check"));
+            assert!(!body.contains("Hello from real TLS IMAP!"));
+        }
+    }
+
     let res = http
         .get(format!(
             "{}/api/email/messages/{message_id}?accountId={account_id}",
@@ -921,6 +1002,7 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
     let full: Value = res.json().await.unwrap();
     assert_eq!(full["message"]["subject"], json!("Native IMAP Check"));
     assert!(

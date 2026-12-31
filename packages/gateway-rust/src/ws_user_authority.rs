@@ -271,6 +271,22 @@ impl WsUserAuthority {
         .await
     }
 
+    /// A recursive event stream cannot prove the identity of removed or renamed entries.
+    pub(crate) async fn can_read_filesystem_watch(&self, user: &str) -> bool {
+        use crate::security::project_source_restrictions::ProjectSourceRestrictions;
+        if user.is_empty() || self.timeout.is_zero() {
+            return false;
+        }
+        matches!(
+            tokio::time::timeout(
+                self.timeout,
+                ProjectSourceRestrictions::require_unrestricted_reads(&self.database, user),
+            )
+            .await,
+            Ok(Ok(()))
+        )
+    }
+
     pub(crate) async fn virtual_consent_owner(
         &self,
         session_id: &str,

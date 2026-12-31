@@ -149,16 +149,18 @@ impl ProviderRuntime for RegistryRuntime {
                 collect_provider_probes(probes).await
             };
             let (global, accounts) = tokio::join!(global, accounts);
-            let mut rows = Vec::new();
-            for (provider, row) in global.into_iter().chain(accounts) {
-                if registry
-                    .get_for_user(provider.id(), &user)
-                    .is_some_and(|active| Arc::ptr_eq(&active, &provider))
-                {
-                    rows.push(row);
-                }
-            }
-            let listing: GatewayProviderListing = Box::new(move || rows);
+            // The route may still be waiting on paired devices and account reads.
+            // A replacement can reuse the same ID while those reads finish.
+            let listing: GatewayProviderListing = Box::new(move || {
+                global
+                    .into_iter()
+                    .chain(accounts)
+                    .filter_map(|(provider, row)| {
+                        let active = registry.get_for_user(provider.id(), &user)?;
+                        Arc::ptr_eq(&active, &provider).then_some(row)
+                    })
+                    .collect()
+            });
             listing
         })
     }
@@ -271,7 +273,7 @@ impl ProviderRuntime for RegistryRuntime {
                 adapter.invalidate_catalogue();
             }
         }
-        self.snapshot.invalidate();
+        self.snapshot.reset_gateway();
         self.fetchers.reset();
     }
     fn info(&self, id: &str, user: &str) -> Option<Value> {
@@ -333,5 +335,75 @@ mod tests {
                 assert_eq!(row["installed"], true);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn gateway_listing_rechecks_adapters_after_discovery() {
+        use crate::providers::model_fetchers::SystemCatalogueHttp;
+
+        struct Settings;
+        impl SettingsStore for Settings {}
+
+        struct Account(&'static str, &'static str, bool);
+        impl ProviderAdapter for Account {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn owner_user_id(&self) -> Option<&str> {
+                Some(self.1)
+            }
+            fn info(&self) -> Value {
+                serde_json::json!({"id": self.id(), "auth": {"authenticated": self.2}})
+            }
+            fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let registry = ProviderRegistry::default();
+        for id in ["first", "replaced", "removed", "transferred", "last"] {
+            registry.register(Arc::new(Account(id, "owner", true)));
+        }
+        let runtime = RegistryRuntime {
+            snapshot: gateway_snapshot(registry.clone()),
+            registry: registry.clone(),
+            settings: Arc::new(Settings),
+            fetchers: ModelFetchers::new(
+                Arc::new(SystemCatalogueHttp::with_client(reqwest::Client::new())),
+                None,
+            ),
+            config: JaitModelsConfig::default(),
+        };
+        let listing = runtime.gateway_providers("owner", false).await;
+        registry.register(Arc::new(Account("replaced", "owner", false)));
+        assert!(registry.unregister("removed").await.unwrap());
+        registry.register(Arc::new(Account("transferred", "other", false)));
+        assert!(runtime.is_visible_to("replaced", "owner"));
+
+        let summary = |rows: Vec<Value>| {
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        row["id"].as_str().unwrap().to_owned(),
+                        row["auth"]["authenticated"].as_bool().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            summary(listing()),
+            [("first".to_owned(), true), ("last".to_owned(), true)]
+        );
+        let current = runtime.gateway_providers("owner", false).await;
+        assert_eq!(
+            summary(current()),
+            [
+                ("first".to_owned(), true),
+                ("replaced".to_owned(), false),
+                ("last".to_owned(), true)
+            ]
+        );
+        let other = runtime.gateway_providers("other", false).await;
+        assert_eq!(summary(other()), [("transferred".to_owned(), false)]);
     }
 }

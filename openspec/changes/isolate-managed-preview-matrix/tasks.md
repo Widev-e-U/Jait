@@ -1,0 +1,3 @@
+- [x] Verify the unchanged helper in a read-only offline container.
+- [x] Scope runtime and short private paths to the mapped case and test isolation and drift.
+- [ ] Run the exact binary through the warm runner and record the result.

@@ -764,26 +764,10 @@ async fn handle(State(state): State<ConsentRoutes>, request: Request) -> Respons
     let path = request.uri().path().to_owned();
     let mut parts = vec![];
     for encoded in path.trim_start_matches('/').split('/') {
-        let malformed = encoded.as_bytes().iter().enumerate().any(|(i, b)| {
-            *b == b'%'
-                && (encoded
-                    .as_bytes()
-                    .get(i + 1)
-                    .is_none_or(|b| !b.is_ascii_hexdigit())
-                    || encoded
-                        .as_bytes()
-                        .get(i + 2)
-                        .is_none_or(|b| !b.is_ascii_hexdigit()))
-        });
-        match percent_encoding::percent_decode_str(encoded).decode_utf8() {
-            Ok(s) if !malformed => parts.push(s.into_owned()),
-            _ => {
-                return response(
-                    400,
-                    json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-                );
-            }
-        }
+        let Some(part) = auth::decode_url_component(encoded) else {
+            return auth::bad_url(&path);
+        };
+        parts.push(part.into_owned());
     }
     let headers = request.headers().clone();
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
@@ -876,6 +860,27 @@ mod owned_snapshot_tests {
         BlockingLane::new(NonZeroU16::new(2).unwrap())
     }
 
+    fn test_routes(manager: &ConsentManager, key: &str) -> ConsentRoutes {
+        ConsentRoutes {
+            auth: AuthState::new(rusqlite::Connection::open_in_memory().unwrap(), key.into())
+                .unwrap(),
+            manager: manager.clone(),
+            owns_session: Arc::new(|session, user| Ok(session == user)),
+            owns_workflow_session: None,
+            origin_workflows: None,
+            audit: Arc::new(|_| Ok(())),
+            claim: None,
+            scoped_claim: None,
+            batch_claim: None,
+            reviewed_selection: None,
+            on_switch_to_full_access: None,
+            lane: lane(),
+            active_profile_name: None,
+            permissions: vec![],
+            available_tools: vec![],
+        }
+    }
+
     #[tokio::test]
     async fn failed_override_enable_does_not_approve_pending_requests() {
         use crate::security::consent_manager::{
@@ -905,28 +910,11 @@ mod owned_snapshot_tests {
         let audit_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = audit_count.clone();
         let routes = ConsentRoutes {
-            auth: AuthState::new(
-                rusqlite::Connection::open_in_memory().unwrap(),
-                "consent-http-fixture".into(),
-            )
-            .unwrap(),
-            manager: manager.clone(),
-            owns_session: Arc::new(|session, user| Ok(session == user)),
-            owns_workflow_session: None,
-            origin_workflows: None,
             audit: Arc::new(move |_| {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             }),
-            claim: None,
-            scoped_claim: None,
-            batch_claim: None,
-            reviewed_selection: None,
-            on_switch_to_full_access: None,
-            lane: lane(),
-            active_profile_name: None,
-            permissions: vec![],
-            available_tools: vec![],
+            ..test_routes(&manager, "consent-http-fixture")
         };
         let parts = vec![
             "api".into(),
@@ -960,25 +948,8 @@ mod owned_snapshot_tests {
             let authorized = Arc::new(AtomicBool::new(true));
             let observed = authorized.clone();
             let routes = ConsentRoutes {
-                auth: AuthState::new(
-                    rusqlite::Connection::open_in_memory().unwrap(),
-                    "consent-http-fixture".into(),
-                )
-                .unwrap(),
-                manager: manager.clone(),
                 owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
-                owns_workflow_session: None,
-                origin_workflows: None,
-                audit: Arc::new(|_| Ok(())),
-                claim: None,
-                scoped_claim: None,
-                batch_claim: None,
-                reviewed_selection: None,
-                on_switch_to_full_access: None,
-                lane: lane(),
-                active_profile_name: None,
-                permissions: vec![],
-                available_tools: vec![],
+                ..test_routes(&manager, "consent-http-fixture")
             };
             let parts = if action == "session-override" {
                 vec![
@@ -1018,25 +989,8 @@ mod owned_snapshot_tests {
         let authorized = Arc::new(AtomicBool::new(true));
         let observed = authorized.clone();
         let routes = ConsentRoutes {
-            auth: AuthState::new(
-                rusqlite::Connection::open_in_memory().unwrap(),
-                "consent-http-fixture".into(),
-            )
-            .unwrap(),
-            manager: manager.clone(),
             owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
-            owns_workflow_session: None,
-            origin_workflows: None,
-            audit: Arc::new(|_| Ok(())),
-            claim: None,
-            scoped_claim: None,
-            batch_claim: None,
-            reviewed_selection: None,
-            on_switch_to_full_access: None,
-            lane: lane(),
-            active_profile_name: None,
-            permissions: vec![],
-            available_tools: vec![],
+            ..test_routes(&manager, "consent-http-fixture")
         };
         let parts = vec![
             "api".into(),
@@ -1062,28 +1016,11 @@ mod owned_snapshot_tests {
         let audits = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = audits.clone();
         let routes = ConsentRoutes {
-            auth: AuthState::new(
-                rusqlite::Connection::open_in_memory().unwrap(),
-                "consent-ws-fixture".into(),
-            )
-            .unwrap(),
-            manager: manager.clone(),
-            owns_session: Arc::new(|session, user| Ok(session == user)),
-            owns_workflow_session: None,
-            origin_workflows: None,
             audit: Arc::new(move |event| {
                 sink.lock().unwrap().push(event);
                 Ok(())
             }),
-            claim: None,
-            scoped_claim: None,
-            batch_claim: None,
-            reviewed_selection: None,
-            on_switch_to_full_access: None,
-            lane: lane(),
-            active_profile_name: None,
-            permissions: vec![],
-            available_tools: vec![],
+            ..test_routes(&manager, "consent-ws-fixture")
         };
         assert!(!routes.decide("mallory", &approved.id, true, None).unwrap());
         assert!(!routes.decide("alice", "missing", true, None).unwrap());
@@ -1332,23 +1269,10 @@ mod owned_snapshot_tests {
         let switch_manager = manager.clone();
         let req1_id = req1.id.clone();
         let routes = ConsentRoutes {
-            auth: AuthState::new(
-                rusqlite::Connection::open_in_memory().unwrap(),
-                "consent-switch-fixture".into(),
-            )
-            .unwrap(),
-            manager: manager.clone(),
-            owns_session: Arc::new(|session, user| Ok(session == user)),
-            owns_workflow_session: None,
-            origin_workflows: None,
             audit: Arc::new(move |event| {
                 audit_sink.lock().unwrap().push(event);
                 Ok(())
             }),
-            claim: None,
-            scoped_claim: None,
-            batch_claim: None,
-            reviewed_selection: None,
             on_switch_to_full_access: Some(Arc::new(move |user, session| {
                 let status = switch_manager
                     .get_request(&req1_id)
@@ -1366,10 +1290,7 @@ mod owned_snapshot_tests {
                     .push(format!("{user}:{session}"));
                 Ok(())
             })),
-            lane: lane(),
-            active_profile_name: None,
-            permissions: vec![],
-            available_tools: vec![],
+            ..test_routes(&manager, "consent-switch-fixture")
         };
 
         // Non-owner is rejected before switchToFullAccess can run.

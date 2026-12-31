@@ -1,0 +1,1 @@
+Use the existing per-request source denial flag only on failed device dispatch. Keep cancellation, authority checks, successful replies and all other failures unchanged. Never relay raw device errors.

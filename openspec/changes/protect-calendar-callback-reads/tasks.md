@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript callback failures.
+- [x] Protect callback responses and verify escaping, origin refusal and empty HEAD responses.
+- [x] Check native preflight and contract coverage separately, verify offline cases, review and regenerate the matrix.

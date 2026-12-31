@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
@@ -993,7 +994,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
           )}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <select aria-label="Inspect resource" value={selectedNode?.id ?? ''}
+          <select {...guideTarget('network', 'resource')} aria-label="Inspect resource" value={selectedNode?.id ?? ''}
             onChange={event => {
               const id = event.target.value
               if (id) setShowJaitNodes(false)
@@ -1006,10 +1007,10 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
             <Button size="panel" variant="outline" onClick={() => { setSandboxesExpanded(value => !value); setSelectedNode(null) }}>
               {sandboxesExpanded ? 'Collapse sandboxes' : 'Expand sandboxes'}
             </Button>}
-          <Button size="panel" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
-          <Button size="panel" variant="ghost" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
+          <Button size="panel" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} {...guideButton('network', 'nodes', () => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) })}>Jait nodes</Button>
+          <Button size="panel" variant="ghost" {...guideTarget('network', 'checks')} onClick={() => setShowServiceChecks(true)}>Security checks</Button>
           <TooltipHint content="Refresh">
-            <Button size="panel-icon" variant="ghost" onClick={() => void fetchTopology()} disabled={topologyLoading} aria-label="Refresh">
+            <Button size="panel-icon" variant="ghost" {...guideTarget('network', 'refresh')} onClick={() => void fetchTopology()} disabled={topologyLoading} aria-label="Refresh">
               <RefreshCw aria-hidden="true" />
             </Button>
           </TooltipHint>

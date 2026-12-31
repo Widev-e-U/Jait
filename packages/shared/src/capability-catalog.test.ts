@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { JAIT_PAGE_IDS, JAIT_PAGES, getToolPageId, type JaitPageContract } from "./capability-catalog.js";
+import { JAIT_PAGE_IDS, JAIT_PAGES, getToolPageId, isJaitPageInNavigation, type JaitPageContract } from "./capability-catalog.js";
 import { safeNotificationLink } from "./notifications.js";
 
 describe("required product page contract", () => {
@@ -17,6 +17,16 @@ describe("required product page contract", () => {
         expect(feature.description.length).toBeGreaterThan(10);
         if (!feature.toolRefs.length) expect(feature.uiOnlyReason?.length).toBeGreaterThan(10);
       }
+    }
+  });
+  it("keeps the Matrix setup page reachable without changing integration availability", () => {
+    expect(JAIT_PAGES.messenger.integration).toBe("messenger");
+    expect(isJaitPageInNavigation("messenger", {})).toBe(true);
+    expect(isJaitPageInNavigation("messenger", { messenger: false })).toBe(true);
+    expect(isJaitPageInNavigation("messenger", { messenger: true })).toBe(true);
+    for (const id of ["email", "calendar"] as const) {
+      expect(isJaitPageInNavigation(id, {})).toBe(false);
+      expect(isJaitPageInNavigation(id, { [id]: true })).toBe(true);
     }
   });
   it("distinguishes saved people from execution and maps shared references to their primary pages", () => {

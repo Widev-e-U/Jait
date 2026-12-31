@@ -1,4 +1,5 @@
 import { decodeLegacyJaitMcpToolName, unwrapJaitMcpToolResult } from '@jait/shared'
+import { browserUnavailableMessage } from './browser-activity'
 import { getJaitMcpToolArgs, getStoredJaitMcpWrapper, normalizeToolName } from './tool-call-body'
 
 // Profile settings, saved workflow metadata and web search have no live page.
@@ -15,17 +16,30 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-/** Find a browser used in the current turn, including virtualized/collapsed rows. */
+export interface BrowserActivity {
+  data?: Record<string, unknown>
+  completedCallId?: string
+  historyOnly?: boolean
+}
+
+/** Find browser activity, including virtualized/collapsed rows. */
 export function findConversationBrowser(
   messages: readonly { toolCalls?: unknown; role?: unknown; kind?: unknown }[],
   sessionId?: string | null,
-): { data?: Record<string, unknown> } | null {
+  includeHistory = false,
+): BrowserActivity | null {
   let used = false
+  let previous = false
+  let completedCallId: string | undefined
   let latestData: Record<string, unknown> | undefined
   for (const message of messages) {
     // A new user turn hides the panel until another browser action occurs.
     // Keep earlier metadata as a hint for actions that do not return it.
-    if (message.role === 'user' && message.kind !== 'system-notice') used = false
+    if (message.role === 'user' && message.kind !== 'system-notice') {
+      previous ||= used
+      used = false
+      completedCallId = undefined
+    }
     if (!Array.isArray(message.toolCalls)) continue
     for (const value of message.toolCalls) {
       const call = record(value)
@@ -47,13 +61,18 @@ export function findConversationBrowser(
       // inspecting session ownership or acting on a reported success.
       const nested = unwrapJaitMcpToolResult(result?.data) ?? unwrapJaitMcpToolResult(result?.message)
       if (nested?.ok === false) continue
-      const data = record(nested ? nested.data : result?.data)
+      const payload = nested ? nested.data : result?.data
+      if (browserUnavailableMessage(tool, payload, nested?.message ?? result?.message)) continue
+      const data = record(payload)
+      if ((tool === 'browser.status' || tool === 'preview.status') && data?.active === false) continue
       const browserSession = record(data?.browserSession)
       // Tool results from another chat must never select that chat's browser.
       if (sessionId && [browserSession?.sessionId, data?.sessionId].some(id => typeof id === 'string' && id !== sessionId)) continue
       if (closing) {
         if (call.status === 'success' || result?.ok === true) {
           used = false
+          previous = false
+          completedCallId = undefined
           latestData = undefined
         }
         continue
@@ -61,8 +80,11 @@ export function findConversationBrowser(
       // Later actions often have no session metadata. Keep the last useful hint;
       // the authenticated session endpoint is the source of current state.
       used = true
+      if (typeof call.callId === 'string' && (call.status === 'success' || result?.ok === true)) completedCallId = call.callId
       if (browserSession || data?.sessionId) latestData = data
     }
   }
-  return used ? { data: latestData } : null
+  if (used) return { data: latestData, completedCallId }
+  // Old viewer URLs and controls are never authority to resume a browser.
+  return includeHistory && previous ? { historyOnly: true } : null
 }

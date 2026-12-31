@@ -1,3 +1,4 @@
+import { guideButton, guideTarget, useGuidedPage } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { jaitDestinationHref } from '@jait/shared'
 import { navigateInternalLink } from '@/lib/notification-navigation'
@@ -881,6 +882,7 @@ export function TodoPage({
   voiceLevels,
   onVoiceStop,
 }: TodoPageProps) {
+  const guided = useGuidedPage()
   const destination = useJaitDestination('todo.item')
   const linkedRepoId = destination?.repoId
   const linkedTodoId = destination?.todoId
@@ -1023,12 +1025,12 @@ export function TodoPage({
   }, [repoId])
 
   useEffect(() => {
-    if (!repoId || hydratedFilterRepoId !== repoId) return
+    if (guided || !repoId || hydratedFilterRepoId !== repoId) return
     persistTodoFilterState(repoId, {
       search: metadataSearch,
       sort,
     })
-  }, [hydratedFilterRepoId, metadataSearch, repoId, sort])
+  }, [guided, hydratedFilterRepoId, metadataSearch, repoId, sort])
 
   const filteredTodos = useMemo(() => {
     if (linkedTodoId) return linkedRepoId === repoId ? todos.filter(todo => todo.repoId === repoId && todo.id === linkedTodoId) : []
@@ -1090,13 +1092,13 @@ export function TodoPage({
   }, [clearDestination, repos])
 
   useEffect(() => {
-    if (isLoading || !selectedRepo || mode !== 'list') return
+    if (guided || isLoading || !selectedRepo || mode !== 'list') return
     const frame = window.requestAnimationFrame(() => {
       newMessageRef.current?.focus()
       newMessageRef.current?.select()
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [isLoading, mode, selectedRepo?.id])
+  }, [guided, isLoading, mode, selectedRepo?.id])
 
   const handleAdd = useCallback(async () => {
     const message = newMessage.trim()
@@ -1459,7 +1461,7 @@ export function TodoPage({
         </div>
         <div className="flex min-w-0 flex-auto items-center justify-end gap-1.5">
           <Select value={repoId || undefined} onValueChange={handleRepoChange} disabled={repos.length === 0}>
-            <SelectTrigger aria-label="Repository" className="h-8 min-w-0 max-w-56 flex-1 [@media(pointer:coarse)]:h-11">
+            <SelectTrigger {...guideTarget('todo', 'repository')} aria-label="Repository" className="h-8 min-w-0 max-w-56 flex-1 [@media(pointer:coarse)]:h-11">
               <SelectValue placeholder="Select repository" />
             </SelectTrigger>
             <SelectContent>
@@ -1492,6 +1494,7 @@ export function TodoPage({
             size="panel"
             onClick={() => setIsHistoryOpen(true)}
             disabled={completionEvents.length === 0}
+            {...guideTarget('todo', 'history')}
             aria-label="History"
             className="relative w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11"
           >
@@ -1636,6 +1639,7 @@ export function TodoPage({
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            {...guideTarget('todo', 'search')}
             value={metadataSearch}
             onChange={(event) => setMetadataSearch(event.target.value)}
             placeholder="Search todos by text, tag, status, date..."
@@ -1647,7 +1651,7 @@ export function TodoPage({
           variant={mode === 'list' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
-          onClick={() => setMode('list')}
+          {...guideButton('todo', 'list', () => setMode('list'))}
           aria-label="List view"
           aria-pressed={mode === 'list'}
         >
@@ -1659,7 +1663,7 @@ export function TodoPage({
           variant={mode === 'board' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
-          onClick={() => setMode('board')}
+          {...guideButton('todo', 'board', () => setMode('board'))}
           aria-label="Board view"
           aria-pressed={mode === 'board'}
         >
@@ -1671,7 +1675,7 @@ export function TodoPage({
           variant={mode === 'calendar' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
-          onClick={() => setMode('calendar')}
+          {...guideButton('todo', 'calendar', () => setMode('calendar'))}
           aria-label="Calendar view"
           aria-pressed={mode === 'calendar'}
         >

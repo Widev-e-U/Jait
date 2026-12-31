@@ -6,14 +6,10 @@
 
 use futures_util::{SinkExt, StreamExt};
 use rusqlite::OptionalExtension;
+#[path = "support/gateway.rs"]
+mod gateway_process;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
+use std::{path::PathBuf, process::Child, time::Duration};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
@@ -33,13 +29,9 @@ impl Gateway {
     }
 
     fn start_with_update_registry(update_registry: Option<String>) -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable")
-            .join(format!("binary-ws-remote-ops-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("ws-remote-ops");
         let db_path = directory.join("gateway.sqlite");
-        let (child, base) = Self::spawn(&directory, &db_path, update_registry.as_deref());
+        let (child, base) = Self::spawn(&directory, update_registry.as_deref());
         Self {
             child,
             directory,
@@ -52,65 +44,22 @@ impl Gateway {
     fn restart(&mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
-        (self.child, self.base) = Self::spawn(
-            &self.directory,
-            &self.db_path,
-            self.update_registry.as_deref(),
-        );
+        (self.child, self.base) = Self::spawn(&self.directory, self.update_registry.as_deref());
     }
 
-    fn spawn(
-        directory: &std::path::Path,
-        db_path: &std::path::Path,
-        update_registry: Option<&str>,
-    ) -> (Child, String) {
-        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
-            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
-            .expect("gateway binary built for the paired WebSocket fixture");
-        let mut command = Command::new(binary);
-        command
-            .env_clear()
-            .env("HOME", directory)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_PUBLIC_URL", "https://gateway.example")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", db_path)
-            .env("JWT_SECRET", "binary-ws-remote-ops-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        if let Some(registry) = update_registry {
-            // Enable the update path without reaching public registries or installed CLIs.
-            command
-                .env("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", registry)
-                .env("PATH", directory);
-        } else {
-            command.env("JAIT_DISABLE_PROVIDER_UPDATE_CHECKS", "1");
-        }
-        let mut child = command.spawn().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
+    fn spawn(directory: &std::path::Path, update_registry: Option<&str>) -> (Child, String) {
+        gateway_process::launch(directory, "binary-ws-remote-ops-secret", |command| {
+            command.env("JAIT_PUBLIC_URL", "https://gateway.example");
+            if let Some(registry) = update_registry {
+                // Exercise updates with only the local mock registry and fixture CLIs.
+                command
+                    .env_remove("JAIT_DISABLE_PROVIDER_UPDATE_CHECKS")
+                    .env("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", registry)
+                    .env("PATH", directory);
+            } else {
+                command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
             }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
+        })
     }
 }
 
@@ -418,8 +367,18 @@ async fn remote_thread_start_respects_owned_repository_and_requires_provider_sta
                 None,
                 "idle",
             ),
-            ("sibling", "c:/work/repo-sibling", None, None, "idle"),
-            ("foreign-path", "/foreign-repo/worktree", None, None, "idle"),
+            // Fresh starts create private execution sessions. Interrupted
+            // threads let us compare device selection before a local session
+            // is required, without starting a provider on this machine.
+            ("inside", "c:/work/repo/src", None, None, "interrupted"),
+            ("sibling", "c:/work/repo-sibling", None, None, "interrupted"),
+            (
+                "foreign-path",
+                "/foreign-repo/worktree",
+                None,
+                None,
+                "interrupted",
+            ),
             (
                 "bound-remote",
                 "/other",
@@ -438,59 +397,35 @@ async fn remote_thread_start_respects_owned_repository_and_requires_provider_sta
             .unwrap();
         }
     }
-    for (path, token, status, error) in [
+    let offline = (503, "REMOTE_NODE_UNAVAILABLE");
+    let unbound = (409, "Thread has no execution session");
+    for (path, token, (status, error)) in [
+        ("owned-remote-repo/start", &owner_token, offline),
+        ("owned-remote-child/start", &owner_token, offline),
+        ("owned-remote-windows/send", &owner_token, offline),
+        ("bound-remote/resume", &owner_token, offline),
+        ("inside/start", &owner_token, offline),
+        ("sibling/start", &owner_token, unbound),
+        ("foreign-path/start", &owner_token, unbound),
         (
-            "/api/threads/owned-remote-repo/start",
-            &owner_token,
-            503,
-            "REMOTE_NODE_UNAVAILABLE",
-        ),
-        (
-            "/api/threads/owned-remote-child/start",
-            &owner_token,
-            503,
-            "REMOTE_NODE_UNAVAILABLE",
-        ),
-        (
-            "/api/threads/owned-remote-windows/send",
-            &owner_token,
-            503,
-            "REMOTE_NODE_UNAVAILABLE",
-        ),
-        (
-            "/api/threads/bound-remote/resume",
-            &owner_token,
-            503,
-            "REMOTE_NODE_UNAVAILABLE",
-        ),
-        (
-            "/api/threads/sibling/start",
-            &owner_token,
-            409,
-            "Thread has no chat session",
-        ),
-        (
-            "/api/threads/foreign-path/start",
-            &owner_token,
-            409,
-            "Thread has no chat session",
-        ),
-        (
-            "/api/threads/owned-remote-repo/start",
+            "owned-remote-repo/start",
             &foreign_token,
-            404,
-            "Thread not found",
+            (404, "Thread not found"),
         ),
     ] {
         let result = http
-            .post(format!("{}{path}", gw.base))
+            .post(format!("{}/api/threads/{path}", gw.base))
             .bearer_auth(token)
             .json(&json!({"message":"Start work"}))
             .send()
             .await
             .unwrap();
         assert_eq!(result.status().as_u16(), status, "{path}");
-        assert_eq!(result.json::<Value>().await.unwrap()["error"], error);
+        assert_eq!(
+            result.json::<Value>().await.unwrap()["error"],
+            error,
+            "{path}"
+        );
     }
 
     let node_cred = issue_node_credential(&gw.base, &owner_token).await;
@@ -1576,6 +1511,72 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         );
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = gw.directory.join("restricted-device-source");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("notes.txt");
+        std::fs::write(&file, "fixture").unwrap();
+        let metadata = file.metadata().unwrap();
+        let db = rusqlite::Connection::open(&gw.db_path).unwrap();
+        db.execute(
+            "INSERT INTO projects (id,user_id,title,root_path,created_at,last_active_at,status)
+             VALUES ('source-fixture',?1,'Fixture',?2,'old','old','active')",
+            rusqlite::params![owner_id, root.to_str().unwrap()],
+        )
+        .unwrap();
+        let terminal = || {
+            http.post(format!("{}/api/tools/execute", gw.base))
+                .bearer_auth(&owner_token)
+                .json(&json!({"nodeId":"remote-node-1","sessionId":session_id,
+                    "tool":"terminal.run","input":{"command":"echo fixture"}}))
+        };
+        let request = tokio::spawn(terminal().send());
+        let frame = ws_wait_type(&mut paired_ws, "tool.op-request").await;
+        assert_eq!(frame["payload"]["tool"], "terminal.run");
+        db.execute(
+            "INSERT INTO project_source_restrictions
+             (user_id,project_id,source_path,is_directory,device,inode)
+             VALUES (?1,'source-fixture',?2,0,?3,?4)",
+            rusqlite::params![
+                owner_id,
+                file.to_str().unwrap(),
+                metadata.dev() as i64,
+                metadata.ino() as i64
+            ],
+        )
+        .unwrap();
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"tool.op-response","payload":{
+                "requestId":frame["payload"]["requestId"],
+                "result":{"exitCode":0,"output":"fixture output after restriction"}
+            }}),
+        )
+        .await;
+        let response = request.await.unwrap().unwrap();
+        assert_eq!(response.status(), 403);
+        let result: Value = response.json().await.unwrap();
+        assert_eq!(result["error"], "SOURCE_RESTRICTED", "{result}");
+        assert!(result.get("result").is_none());
+        let response = tokio::select! {
+            biased;
+            frame = ws_wait_type(&mut paired_ws, "tool.op-request") => panic!("restricted terminal request reached the device: {}", frame["type"]),
+            reply = terminal().send() => reply.unwrap(),
+        };
+        assert_eq!(response.status(), 403);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"],
+            "SOURCE_RESTRICTED"
+        );
+        db.execute(
+            "DELETE FROM project_source_restrictions WHERE project_id='source-fixture'",
+            [],
+        )
+        .unwrap();
+    }
     // 3. Remote tool op: POST /api/tools/execute -> tool.op-request -> tool.op-output -> tool.op-response.
     let http_tool = http.clone();
     let base_tool = gw.base.clone();

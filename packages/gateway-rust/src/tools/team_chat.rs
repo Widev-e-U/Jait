@@ -2,9 +2,9 @@
 //! attribution, independent goal verification and delivery policy. This adapter
 //! neither starts workers nor supplies an implementation of TeamChatService.
 use super::{
+    adapter::{fail, validated},
     core_io::HostError,
     core_jait::JaitPort,
-    validate::{ToolInput, validate_tool_input},
 };
 use crate::services::calendar::{js_text, truthy};
 use serde_json::{Value, json};
@@ -14,9 +14,6 @@ pub fn metadata() -> &'static Value {
     static DATA: LazyLock<Value> =
         LazyLock::new(|| serde_json::from_str(include_str!("team-chat-metadata.json")).unwrap());
     &DATA
-}
-fn fail(message: impl Into<String>) -> Value {
-    json!({"ok":false,"message":message.into()})
 }
 fn success(message: Value, data: Value) -> Value {
     json!({"ok":true,"message":message,"data":data})
@@ -44,24 +41,9 @@ impl<C> TeamChat<C> {
         if !truthy(&context["userId"]) {
             return fail("Authenticated user required.");
         }
-        // Validation is outside the TypeScript try/catch. The fixed schema cannot
-        // throw; its coercions are observable by the service boundary.
-        let input = {
-            let mut validated = ToolInput::new(input);
-            let validation = validate_tool_input(&metadata()["parameters"], &mut validated)
-                .expect("static team chat schema");
-            if !validation.valid {
-                return fail(format!(
-                    "Input validation failed: {}",
-                    validation
-                        .errors
-                        .iter()
-                        .map(|s| String::from_utf16_lossy(&s.0))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-            validated.value()
+        let input = match validated(metadata(), input) {
+            Ok(input) => input,
+            Err(error) => return error,
         };
         match self.execute_inner(&input, context, host).await {
             Ok(value) => value,

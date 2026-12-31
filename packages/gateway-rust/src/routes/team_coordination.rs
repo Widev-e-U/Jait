@@ -414,7 +414,8 @@ fn queue_assignment_review(
     status: &str,
     terminal: &str,
 ) -> Result<()> {
-    let Some(work) = super::bound_assignment(db, id, false, Some(terminal), status)? else {
+    let Some(work) = super::bound_assignment(db, id, super::Stage::Existing(terminal), status)?
+    else {
         return Ok(());
     };
     let room = &work.room;
@@ -1003,6 +1004,67 @@ mod tests {
             db.execute_batch(setup).unwrap();
             queue_goal_follow_up(&db, "owner", "room").unwrap();
             assert_eq!(db.query_row("SELECT count(*) FROM team_room_deliveries", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "{setup}");
+        }
+    }
+
+    #[test]
+    fn startup_rechecks_the_interrupted_follow_up_before_transferring_its_retry() {
+        use crate::{runtime::team_chat_mount, services::thread_recovery};
+        for (change, eligible) in [
+            (
+                "UPDATE team_rooms SET data=json_set(data,'$.goal.revision',3)",
+                false,
+            ),
+            (
+                "UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')",
+                false,
+            ),
+            (
+                "UPDATE team_rooms SET data=json_remove(data,'$.goal')",
+                false,
+            ),
+            (
+                "UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].status','met')",
+                true,
+            ),
+        ] {
+            let mut db = follow_up_fixture();
+            queue_goal_follow_up(&db, "owner", "room").unwrap();
+            let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+                panic!("expected an assigned follow-up");
+            };
+            let thread = &claim.work.thread;
+            db.execute(
+                "UPDATE agent_threads SET status='running' WHERE id=?1",
+                [thread],
+            )
+            .unwrap();
+            db.execute_batch(change).unwrap();
+            thread_recovery::queue_restart_recovery(&mut db, "later").unwrap();
+            assert!(
+                thread_recovery::get_recovery(&db, thread)
+                    .unwrap()
+                    .is_some()
+            );
+            team_chat_mount::recover_deliveries(&mut db).unwrap();
+            let retry = thread_recovery::get_recovery(&db, thread).unwrap();
+            assert_eq!(
+                retry.is_some_and(|entry| entry.pending),
+                eligible,
+                "{change}"
+            );
+            let state: String = db
+                .query_row(
+                    "SELECT status FROM team_room_deliveries WHERE id=?1",
+                    [&claim.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                state,
+                if eligible { "delivered" } else { "interrupted" },
+                "{change}"
+            );
         }
     }
 

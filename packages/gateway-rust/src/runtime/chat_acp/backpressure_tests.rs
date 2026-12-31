@@ -26,7 +26,7 @@ IFS= read -r done
         workflow: None,
         account: None,
         pool: None,
-        owner_id: None,
+        project_sources: AcpProjectSources::Fixture(None),
         env: Vec::new(),
         config: AcpProviderConfig {
             id: "test".into(),

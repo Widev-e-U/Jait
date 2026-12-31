@@ -23,8 +23,8 @@ use std::sync::{Arc, LazyLock};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+use super::adapter::{cancelled, fail, host_error_message, validated_first};
 use crate::tools::core_io::HostError;
-use crate::tools::validate::{ToolInput, validate_tool_input};
 
 pub const ELEVATED_RUN: &str = "elevated.run";
 
@@ -371,45 +371,8 @@ impl ElevatedSpawnPort for SystemElevatedSpawn {
     }
 }
 
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-fn host_error_message(error: HostError) -> String {
-    match error {
-        HostError::Error(message) => message,
-        HostError::Thrown(value) => value
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| value.to_string()),
-    }
-}
-
-fn cancelled(context: &Value) -> bool {
-    context["aborted"].as_bool().unwrap_or(false)
-        || context["signal"]["aborted"].as_bool().unwrap_or(false)
-}
-
 fn cancelled_result() -> Value {
     fail("Elevated command was cancelled.")
-}
-
-fn validated(name: &str, input: &Value) -> Result<Value, Value> {
-    let mut tool_input = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(name)["parameters"], &mut tool_input)
-        .expect("static elevated tool schema");
-    if validation.valid {
-        Ok(tool_input.value())
-    } else {
-        Err(fail(
-            validation
-                .errors
-                .first()
-                .map(|error| String::from_utf16_lossy(&error.0))
-                .unwrap_or_else(|| format!("Invalid input for {name}.")),
-        ))
-    }
 }
 
 fn opt_str(value: Option<&Value>) -> Option<&str> {
@@ -641,21 +604,7 @@ impl ElevatedTools {
         if cancelled(context) {
             return Ok(cancelled_result());
         }
-        let input = if input.is_object() {
-            validated(ELEVATED_RUN, input).map_err(|result| {
-                result["message"]
-                    .as_str()
-                    .unwrap_or("Invalid input.")
-                    .to_owned()
-            })?
-        } else {
-            validated(ELEVATED_RUN, input).map_err(|result| {
-                result["message"]
-                    .as_str()
-                    .unwrap_or("Invalid input.")
-                    .to_owned()
-            })?
-        };
+        let input = validated_first(&definition(ELEVATED_RUN), input)?;
 
         let shell_command = match non_empty_trimmed(input.get("command")) {
             Some(command) => command,

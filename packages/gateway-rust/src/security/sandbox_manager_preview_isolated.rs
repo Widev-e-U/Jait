@@ -128,10 +128,63 @@ pub struct IsolatedPreviewBrowser {
     // Drop the attached client before submitting container removal.
     control: Box<dyn PreviewPipeControl>,
     initial_page: Option<PreviewPageMetrics>,
-    container: PreviewContainer,
+    process: PreviewBrowserProcess,
 }
 
+enum PreviewBrowserProcess {
+    Docker(PreviewContainer),
+    #[cfg(target_os = "linux")]
+    Native(crate::runtime::preview_native::NativeBrowserProcess),
+}
+
+type OpenRfb =
+    Arc<dyn Fn(watch::Receiver<()>) -> BoxFuture<'static, Result<DuplexStream>> + Send + Sync>;
+
 impl IsolatedPreviewBrowser {
+    fn new(
+        authority: Arc<dyn PreviewBrowserAuthority>,
+        control: Box<dyn PreviewPipeControl>,
+        initial_page: Option<PreviewPageMetrics>,
+        open_rfb: OpenRfb,
+        process: PreviewBrowserProcess,
+    ) -> Self {
+        let (rfb_lifetime, lifetime) = watch::channel(());
+        Self {
+            rfb_lifetime,
+            rfb_access: PreviewRfbAccess {
+                focus: None,
+                open_rfb,
+                authority,
+                lifetime,
+            },
+            control,
+            initial_page,
+            process,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn start_native(
+        authority: Arc<dyn PreviewBrowserAuthority>,
+        mut control: Box<dyn PreviewPipeControl>,
+        origin: &Url,
+        process: crate::runtime::preview_native::NativeBrowserProcess,
+    ) -> Result<Self> {
+        control.probe().await?;
+        authority.authorize_start().await?;
+        control.configure_event_capture(origin.origin(), authority.clone());
+        let page = navigate_public(control.as_mut(), authority.as_ref(), origin).await?;
+        authority.authorize_start().await?;
+        let open_rfb = process.rfb();
+        Ok(Self::new(
+            authority,
+            control,
+            Some(page),
+            Arc::new(move |lifetime| Box::pin(open_rfb.clone().open(lifetime))),
+            PreviewBrowserProcess::Native(process),
+        ))
+    }
+
     pub fn rfb_access(&self) -> PreviewRfbAccess {
         self.rfb_access.clone()
     }
@@ -251,7 +304,11 @@ impl IsolatedPreviewBrowser {
     pub async fn stop(self) -> Result<()> {
         drop(self.rfb_lifetime);
         drop(self.control);
-        self.container.stop().await
+        match self.process {
+            PreviewBrowserProcess::Docker(container) => container.stop().await,
+            #[cfg(target_os = "linux")]
+            PreviewBrowserProcess::Native(process) => process.stop().await,
+        }
     }
 }
 
@@ -259,8 +316,7 @@ impl IsolatedPreviewBrowser {
 #[derive(Clone)]
 pub struct PreviewRfbAccess {
     focus: Option<mpsc::Sender<oneshot::Sender<bool>>>,
-    host: Arc<dyn super::PreviewDockerHost>,
-    id: String,
+    open_rfb: OpenRfb,
     authority: Arc<dyn PreviewBrowserAuthority>,
     lifetime: watch::Receiver<()>,
 }
@@ -301,10 +357,7 @@ impl PreviewRfbAccess {
     pub async fn open(&self) -> Result<DuplexStream> {
         require_rfb_lease(&self.lifetime)?;
         self.authority.authorize_start().await?;
-        let stream = self
-            .host
-            .open_preview_rfb(&self.id, self.lifetime.clone())
-            .await?;
+        let stream = (self.open_rfb)(self.lifetime.clone()).await?;
         self.authority.authorize_start().await?;
         require_rfb_lease(&self.lifetime)?;
         Ok(stream)
@@ -570,14 +623,9 @@ async fn start(
         _ = send.closed() => return Err(error("Preview browser startup cancelled")),
         result = async {
             if matches!(launch.network, BrowserNetwork::Public(_)) {
-                authority.authorize_capture().await?;
-                control.navigate(&launch.origin).await?;
-                let page = control.page_metrics().await?
-                    .filter(|page| public_browser_url(&page.url)
-                        .is_some_and(|url| url.origin() == launch.origin.origin()))
-                    .ok_or_else(|| error("Public browser did not reach the approved origin"))?;
-                authority.authorize_capture().await?;
-                return Ok(Some(page));
+                return navigate_public(control.as_mut(), authority.as_ref(), &launch.origin)
+                    .await
+                    .map(Some);
             }
             control.navigate(&launch.origin).await?;
             Ok::<_, crate::tools::core_io::HostError>(control.page_metrics().await.ok().flatten()
@@ -585,21 +633,37 @@ async fn start(
         } => result?,
     };
     authorize_start(authority.as_ref(), send).await?;
-    let (rfb_lifetime, lifetime) = watch::channel(());
-    let rfb_access = PreviewRfbAccess {
-        focus: None,
-        host: docker.host.clone(),
-        id: id.to_owned(),
+    let host = docker.host.clone();
+    let id = id.to_owned();
+    Ok(IsolatedPreviewBrowser::new(
         authority,
-        lifetime,
-    };
-    Ok(IsolatedPreviewBrowser {
-        rfb_lifetime,
-        rfb_access,
         control,
         initial_page,
-        container,
-    })
+        Arc::new(move |lifetime| {
+            let host = host.clone();
+            let id = id.clone();
+            Box::pin(async move { host.open_preview_rfb(&id, lifetime).await })
+        }),
+        PreviewBrowserProcess::Docker(container),
+    ))
+}
+
+async fn navigate_public(
+    control: &mut dyn PreviewPipeControl,
+    authority: &dyn PreviewBrowserAuthority,
+    origin: &Url,
+) -> Result<PreviewPageMetrics> {
+    authority.authorize_capture().await?;
+    control.navigate(origin).await?;
+    let page = control
+        .page_metrics()
+        .await?
+        .filter(|page| {
+            public_browser_url(&page.url).is_some_and(|url| url.origin() == origin.origin())
+        })
+        .ok_or_else(|| error("Public browser did not reach the approved origin"))?;
+    authority.authorize_capture().await?;
+    Ok(page)
 }
 
 async fn verify_isolation(

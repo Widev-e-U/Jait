@@ -271,8 +271,10 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     };
     if (!valid()) return null;
     if (kind === 'fill') {
-      const editable = () => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement
-        && ['text', 'search', 'email', 'tel', 'url', 'number'].includes(el.type));
+      const editable = () => operation.password === true
+        ? el instanceof HTMLInputElement && el.type === 'password'
+        : el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement
+          && ['text', 'search', 'email', 'tel', 'url', 'number'].includes(el.type));
       if (expected?.option || !editable()) return null;
       el.focus();
       if (unique() !== el || !valid() || !editable() || document.activeElement !== el) return null;
@@ -284,7 +286,15 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
         : window.HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       if (setter) setter.call(el, value); else el.value = value;
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', {
+        bubbles: true, composed: true, inputType: 'insertText', data: operation.password ? null : value,
+      }));
+      // A page may copy the field into a label or validation message on input.
+      // Acknowledge the fill without reading back the changed document.
+      if (operation.password) {
+        if (location.href !== expectedUrl) return null;
+        return { page: { url: location.href, documentTimeOrigin: performance.timeOrigin, interactionApplied: true }, target: null };
+      }
     } else if (kind === 'select') {
       if (!(el instanceof HTMLSelectElement)) return null;
       const options = Array.from(el.options).filter(opt => opt.value === value);

@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     routes::auth::{self, AuthState, response},
+    security::project_source_restrictions::ProjectSourceRestrictions,
     services::{
         json_state::{ProjectStateService, SessionStateService},
         projects::ProjectService,
@@ -127,9 +128,85 @@ fn confine(root: &Path, relative: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
+#[derive(Debug)]
+struct SourceReadDenied;
+
+impl std::fmt::Display for SourceReadDenied {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Project source is restricted or could not be verified")
+    }
+}
+
+impl std::error::Error for SourceReadDenied {}
+
+fn source_read_denied(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<SourceReadDenied>())
+}
+
+fn source_denied() -> Response {
+    fail(403, "SOURCE_RESTRICTED", &SourceReadDenied.to_string())
+}
+
+fn with_scoped_project_entry<T>(
+    root: &Path,
+    target: &Path,
+    sources: &ProjectSourceRestrictions,
+    operation: impl FnOnce(&crate::security::scoped_file::ScopedFileRoot, &Path) -> io::Result<T>,
+) -> io::Result<T> {
+    let open = || {
+        // Check the requested entry as well as the resolved descriptor.
+        sources.check_path(target)?;
+        let root = root.canonicalize()?;
+        let target = target.canonicalize()?;
+        let relative = target.strip_prefix(&root).map_err(io::Error::other)?;
+        let scope = if sources.is_empty() {
+            crate::security::scoped_file::ScopedFileRoot::open_canonical(&root)?
+        } else {
+            sources.open_root(&root)?
+        };
+        operation(&scope, relative)
+    };
+    open().map_err(|error: io::Error| {
+        if sources.is_empty() || error.kind() == io::ErrorKind::NotFound {
+            error
+        } else {
+            io::Error::new(io::ErrorKind::PermissionDenied, SourceReadDenied)
+        }
+    })
+}
+
+fn open_scoped_project_file(
+    root: &Path,
+    target: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> io::Result<File> {
+    with_scoped_project_entry(root, target, sources, |scope, path| {
+        scope.open_regular(path)
+    })
+}
+
+fn read_project_text(
+    root: &Path,
+    target: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> io::Result<String> {
+    if sources.is_empty() {
+        return std::fs::read_to_string(target);
+    }
+    let mut content = String::new();
+    open_scoped_project_file(root, target, sources)?.read_to_string(&mut content)?;
+    Ok(content)
+}
+
 #[cfg(any(target_os = "linux", windows))]
-fn read_binary_preview(root: &Path, target: &Path, requested_path: &str) -> Response {
-    use crate::security::scoped_file::ScopedFileRoot;
+fn read_binary_preview(
+    root: &Path,
+    target: &Path,
+    requested_path: &str,
+    sources: &ProjectSourceRestrictions,
+) -> Response {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use chrono::{DateTime, SecondsFormat, Utc};
     use std::io::Read;
@@ -154,24 +231,10 @@ fn read_binary_preview(root: &Path, target: &Path, requested_path: &str) -> Resp
     };
     let failed = || fail(400, "READ_FAILED", "Unable to read preview file");
     let too_large = || fail(413, "IMAGE_TOO_LARGE", "Previews are limited to 20 MiB");
-    #[cfg(target_os = "linux")]
-    let scope = ScopedFileRoot::open_canonical(root);
-    #[cfg(windows)]
-    let scope = ScopedFileRoot::open(root);
-    let Ok(scope) = scope else {
-        return failed();
-    };
-    let Ok(canonical_root) = root.canonicalize() else {
-        return failed();
-    };
-    let Ok(canonical_target) = target.canonicalize() else {
-        return failed();
-    };
-    let Ok(relative) = canonical_target.strip_prefix(canonical_root) else {
-        return fail(400, "INVALID_PATH", "Path is outside the project root");
-    };
-    let Ok(file) = scope.open_regular(relative) else {
-        return failed();
+    let file = match open_scoped_project_file(root, target, sources) {
+        Ok(file) => file,
+        Err(error) if source_read_denied(&error) => return source_denied(),
+        Err(_) => return failed(),
     };
     let Ok(metadata) = file.metadata() else {
         return failed();
@@ -198,7 +261,12 @@ fn read_binary_preview(root: &Path, target: &Path, requested_path: &str) -> Resp
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn read_binary_preview(_root: &Path, _target: &Path, _requested_path: &str) -> Response {
+fn read_binary_preview(
+    _root: &Path,
+    _target: &Path,
+    _requested_path: &str,
+    _sources: &ProjectSourceRestrictions,
+) -> Response {
     fail(
         501,
         "PREVIEW_UNAVAILABLE",
@@ -285,7 +353,14 @@ fn checkpoint_conflict(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<CheckpointConflict>())
 }
 
-fn open_review_file(path: &Path) -> io::Result<File> {
+fn open_project_file(
+    root: &Path,
+    path: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> io::Result<File> {
+    if !sources.is_empty() {
+        return open_scoped_project_file(root, path, sources);
+    }
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -293,7 +368,15 @@ fn open_review_file(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path)?;
+    options.open(path)
+}
+
+fn open_review_file(
+    root: &Path,
+    path: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> io::Result<File> {
+    let file = open_project_file(root, path, sources)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other(CheckpointConflict));
     }
@@ -320,6 +403,7 @@ impl Backups {
                 let original = match read_original() {
                     Ok(text) => Some(Some(text)),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),
+                    Err(error) if source_read_denied(&error) => return Err(error),
                     Err(_) => None,
                 };
                 let result = write()?;
@@ -411,7 +495,8 @@ async fn any_handler(State(state): State<ProjectRoutes>, request: Request) -> Re
 
 struct Ctx {
     root: Option<PathBuf>,
-    search_local: bool,
+    local: bool,
+    sources: ProjectSourceRestrictions,
 }
 
 async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Response {
@@ -623,29 +708,30 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
     {
         return paired::dispatch(&state, &uid, surface, route, method.as_str(), &query).await;
     }
-    let ctx = match surface_id.as_deref() {
+    let surface_search =
+        route == "search" && query.get("surfaceId").is_some_and(|id| !id.is_empty());
+    let load_sources = match (route, method.as_str()) {
+        ("search", "GET") => !surface_search,
+        ("list" | "stat" | "read" | "download" | "backup", "GET")
+        | ("write" | "undo" | "undo-all", "POST") => true,
+        _ => false,
+    };
+    let resolved = match surface_id.as_deref() {
         Some(id) if !matches!(route, "info" | "search" | "open") => {
-            match owned_surface_root(&state, &uid, id).await {
-                Ok(root) => Ctx {
-                    root: Some(root),
-                    search_local: true,
-                },
-                Err(response) => return *response,
-            }
+            owned_surface_context(&state, &uid, id, load_sources).await
         }
-        _ => match resolve(&state, &uid, project_id).await {
-            Ok(ctx) => ctx,
-            Err(response) => return *response,
-        },
+        _ => resolve(&state, &uid, project_id, load_sources).await,
+    };
+    let ctx = match resolved {
+        Ok(ctx) => ctx,
+        Err(response) => return *response,
     };
 
     // A project ID alone cannot authorize remote access. The paired route
     // above requires a running surface for the owner's exact chat.
     // Explicit surface searches have their own owner and node checks; they do
     // not operate on the project root selected above.
-    let surface_search =
-        route == "search" && query.get("surfaceId").is_some_and(|id| !id.is_empty());
-    if ctx.root.is_some() && !ctx.search_local && route != "info" && !surface_search {
+    if ctx.root.is_some() && !ctx.local && route != "info" && !surface_search {
         return fail(400, "NODE_OFFLINE", "Remote filesystem is unavailable");
     }
 
@@ -704,23 +790,44 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 return fail(404, "NO_PROJECT", "No project is open");
             };
             let relative = query.get("path").cloned().unwrap_or_default();
+            let sources = ctx.sources;
             state
                 .filesystem
                 .run(move || {
                     let Some(target) = confine(&root, &relative) else {
                         return fail(400, "INVALID_PATH", "Path is outside the project root");
                     };
-                    let Ok(read_dir) = std::fs::read_dir(&target) else {
-                        return fail(400, "LIST_FAILED", "Unable to list directory");
+                    let entries = if sources.is_empty() {
+                        std::fs::read_dir(&target).map(|read_dir| {
+                            read_dir
+                                .flatten()
+                                .map(|entry| {
+                                    let name = entry.file_name().to_string_lossy().into_owned();
+                                    let directory =
+                                        entry.file_type().is_ok_and(|kind| kind.is_dir());
+                                    (name, directory)
+                                })
+                                .collect()
+                        })
+                    } else {
+                        with_scoped_project_entry(&root, &target, &sources, |scope, path| {
+                            scope.list_dir(path)
+                        })
                     };
-                    let mut entries = Vec::new();
-                    for entry in read_dir.flatten() {
-                        let mut name = entry.file_name().to_string_lossy().into_owned();
-                        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                            name.push('/');
-                        }
-                        entries.push(name);
-                    }
+                    let entries = match entries {
+                        Ok(entries) => entries,
+                        Err(error) if source_read_denied(&error) => return source_denied(),
+                        Err(_) => return fail(400, "LIST_FAILED", "Unable to list directory"),
+                    };
+                    let mut entries: Vec<_> = entries
+                        .into_iter()
+                        .map(|(mut name, directory)| {
+                            if directory {
+                                name.push('/');
+                            }
+                            name
+                        })
+                        .collect();
                     entries.sort();
                     let path = if relative.is_empty() {
                         root.to_string_lossy().into_owned()
@@ -743,6 +850,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             if preview && relative.is_empty() {
                 return fail(400, "VALIDATION_ERROR", "path query parameter is required");
             }
+            let sources = ctx.sources;
             state
                 .filesystem
                 .run(move || {
@@ -750,12 +858,13 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                         return fail(400, "INVALID_PATH", "Path is outside the project root");
                     };
                     if preview {
-                        return read_binary_preview(&root, &target, &relative);
+                        return read_binary_preview(&root, &target, &relative, &sources);
                     }
-                    match std::fs::read_to_string(&target) {
+                    match read_project_text(&root, &target, &sources) {
                         Ok(content) => {
                             response(200, json!({ "content": content, "path": relative }))
                         }
+                        Err(error) if source_read_denied(&error) => source_denied(),
                         Err(_) => fail(404, "NOT_FOUND", "File not found"),
                     }
                 })
@@ -787,18 +896,35 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                     "File unavailable or outside the project's allowed paths.",
                 )
             };
-            let Ok(metadata) = std::fs::metadata(&target) else {
+            let not_a_file = || fail(400, "NOT_A_FILE", "Path is a directory");
+            let too_large = || fail(413, "FILE_TOO_LARGE", "Downloads are limited to 50 MiB.");
+            if ctx.sources.is_empty() && target.is_dir() {
+                return not_a_file();
+            }
+            let file = match open_project_file(&root, &target, &ctx.sources) {
+                Ok(file) => file,
+                Err(error) if source_read_denied(&error) => return source_denied(),
+                Err(_) => return unavailable(),
+            };
+            let Ok(metadata) = file.metadata() else {
                 return unavailable();
             };
             if metadata.is_dir() {
-                return fail(400, "NOT_A_FILE", "Path is a directory");
+                return not_a_file();
+            }
+            if !metadata.is_file() {
+                return unavailable();
             }
             if metadata.len() > LIMIT {
-                return fail(413, "FILE_TOO_LARGE", "Downloads are limited to 50 MiB.");
+                return too_large();
             }
-            let Ok(bytes) = std::fs::read(&target) else {
+            let mut bytes = Vec::new();
+            if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
                 return unavailable();
-            };
+            }
+            if bytes.len() as u64 > LIMIT {
+                return too_large();
+            }
             let name = relative.replace('\\', "/");
             let name = name
                 .rsplit('/')
@@ -837,16 +963,18 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 return fail(400, "INVALID_PATH", "Path is outside the project root");
             };
             let content = js_text(body.get("content")).unwrap_or_default();
-            if let Some(parent) = target.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
             match state.auth.file_backups.write(
                 &uid,
                 &target,
                 &content,
-                || std::fs::read_to_string(&target),
-                || open_review_file(&target),
-                || std::fs::write(&target, content.as_bytes()),
+                || read_project_text(&root, &target, &ctx.sources),
+                || open_review_file(&root, &target, &ctx.sources),
+                || {
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    std::fs::write(&target, content.as_bytes())
+                },
             ) {
                 Ok(()) => response(
                     200,
@@ -855,6 +983,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 Err(error) if checkpoint_conflict(&error) => {
                     fail(409, "FILE_CHANGED", &error.to_string())
                 }
+                Err(error) if source_read_denied(&error) => source_denied(),
                 Err(_) => fail(500, "WRITE_FAILED", "Failed to write file"),
             }
         }
@@ -863,22 +992,39 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 return fail(404, "NO_PROJECT", "No project is open");
             };
             let relative = query.get("path").cloned().unwrap_or_default();
-            let Some(target) = confine(&root, &relative) else {
-                return fail(400, "INVALID_PATH", "Path is outside the project root");
-            };
-            match std::fs::metadata(&target) {
-                Ok(metadata) => response(
-                    200,
-                    json!({
-                        "exists": true,
-                        "isDirectory": metadata.is_dir(),
-                        "isFile": metadata.is_file(),
-                        "size": metadata.len(),
-                        "path": relative,
-                    }),
-                ),
-                Err(_) => fail(404, "STAT_FAILED", "Unable to stat path"),
-            }
+            let sources = ctx.sources;
+            state
+                .filesystem
+                .run(move || {
+                    let Some(target) = confine(&root, &relative) else {
+                        return fail(400, "INVALID_PATH", "Path is outside the project root");
+                    };
+                    let metadata = if sources.is_empty() {
+                        std::fs::metadata(&target)
+                    } else {
+                        with_scoped_project_entry(&root, &target, &sources, |scope, path| {
+                            scope.metadata(path)
+                        })
+                    };
+                    match metadata {
+                        Ok(metadata) => response(
+                            200,
+                            json!({
+                                "exists": true,
+                                "isDirectory": metadata.is_dir(),
+                                "isFile": metadata.is_file(),
+                                "size": metadata.len(),
+                                "path": relative,
+                            }),
+                        ),
+                        Err(error) if source_read_denied(&error) => source_denied(),
+                        Err(_) => fail(404, "STAT_FAILED", "Unable to stat path"),
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    fail(503, "FILESYSTEM_UNAVAILABLE", "Filesystem is unavailable")
+                })
         }
         ("delete", "POST") => {
             let Some(root) = ctx.root.clone() else {
@@ -996,7 +1142,22 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let Some(original) = backup else {
                 return fail(404, "NO_BACKUP", "No backup found for this file");
             };
-            let current = std::fs::read_to_string(&target).unwrap_or_default();
+            let current = match read_project_text(&root, &target, &ctx.sources) {
+                Ok(content) => content,
+                Err(error) if source_read_denied(&error) => {
+                    return response(
+                        403,
+                        json!({
+                            "error": "SOURCE_RESTRICTED",
+                            "message": SourceReadDenied.to_string(),
+                            "path": relative,
+                            "originalContent": original,
+                            "hasBackup": true,
+                        }),
+                    );
+                }
+                Err(_) => String::new(),
+            };
             response(
                 200,
                 json!({
@@ -1018,12 +1179,13 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let Some(target) = confine(&root, &relative) else {
                 return fail(400, "INVALID_PATH", "Path is outside the project root");
             };
-            match restore_backup(&state.auth.file_backups, &uid, &target) {
+            match restore_backup(&state.auth.file_backups, &uid, &root, &target, &ctx.sources) {
                 Ok(true) => response(200, json!({ "ok": true, "path": relative })),
                 Ok(false) => fail(404, "NO_BACKUP", "No backup found for this file"),
                 Err(error) if checkpoint_conflict(&error) => {
                     fail(409, "FILE_CHANGED", &error.to_string())
                 }
+                Err(error) if source_read_denied(&error) => source_denied(),
                 Err(_) => fail(500, "UNDO_FAILED", "Failed to undo file change"),
             }
         }
@@ -1046,13 +1208,17 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let results: Vec<Value> = paths
                 .iter()
                 .map(|p| {
-                    match confine(&root, p)
-                        .map(|target| restore_backup(&state.auth.file_backups, &uid, &target))
-                    {
+                    match confine(&root, p).map(|target| {
+                        restore_backup(&state.auth.file_backups, &uid, &root, &target, &ctx.sources)
+                    }) {
                         Some(Ok(restored)) => json!({ "path": p, "restored": restored }),
                         Some(Err(error)) if checkpoint_conflict(&error) => json!({
                             "path": p, "restored": false,
                             "error": "FILE_CHANGED", "message": error.to_string(),
+                        }),
+                        Some(Err(error)) if source_read_denied(&error) => json!({
+                            "path": p, "restored": false,
+                            "error": "SOURCE_RESTRICTED", "message": error.to_string(),
                         }),
                         _ => json!({ "path": p, "restored": false }),
                     }
@@ -1088,13 +1254,19 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
 }
 
 /// Restores `target` from its backup; Ok(false) when none exists.
-fn restore_backup(backups: &Backups, owner: &str, target: &Path) -> io::Result<bool> {
+fn restore_backup(
+    backups: &Backups,
+    owner: &str,
+    root: &Path,
+    target: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> io::Result<bool> {
     let mut entries = backups.0.lock().unwrap();
     let key = (owner.to_owned(), target.to_path_buf());
     let Some(backup) = entries.get(&key) else {
         return Ok(false);
     };
-    match open_review_file(target) {
+    match open_review_file(root, target, sources) {
         Ok(file) => backup.last_written.verify(file)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if backup.original.is_some() {
@@ -1307,7 +1479,12 @@ async fn open_session_path(
 /// Root of a running, gateway-local filesystem surface that `uid` owns and whose
 /// session `uid` still owns. Every other surface reads as missing, so foreign
 /// surfaces cannot be probed by ID.
-async fn owned_surface_root(state: &ProjectRoutes, uid: &str, surface_id: &str) -> Res<PathBuf> {
+async fn owned_surface_context(
+    state: &ProjectRoutes,
+    uid: &str,
+    surface_id: &str,
+    load_sources: bool,
+) -> Res<Ctx> {
     let missing = || Box::new(fail(404, "NO_PROJECT", "No filesystem surface is running"));
     let Some((surface, owner)) = state.surfaces.surface_with_owner(surface_id) else {
         return Err(missing());
@@ -1322,21 +1499,32 @@ async fn owned_surface_root(state: &ProjectRoutes, uid: &str, surface_id: &str) 
         return Err(missing());
     };
     let owner_id = uid.to_owned();
-    match state
+    let sources = match state
         .auth
         .with_database(move |db| {
             let Some(session) = SessionService::new(db).get(&session_id, Some(&owner_id))? else {
-                return Ok(false);
+                return Ok(None);
             };
-            Ok(session.allows_local_execution(db, &owner_id)?)
+            if !session.allows_local_execution(db, &owner_id)? {
+                return Ok(None);
+            }
+            let sources = if load_sources {
+                ProjectSourceRestrictions::load(db, &owner_id)?
+            } else {
+                ProjectSourceRestrictions::default()
+            };
+            Ok(Some(sources))
         })
         .await
     {
-        Ok(true) => {}
-        Ok(false) => return Err(missing()),
+        Ok(Some(sources)) => sources,
+        Ok(None) => return Err(missing()),
         Err(error) => return Err(Box::new(auth::database_failure(&error))),
+    };
+    if surface.state() != SurfaceState::Running {
+        return Err(missing());
     }
-    surface
+    let root = surface
         .snapshot()
         .ok()
         .and_then(|snapshot| {
@@ -1346,11 +1534,21 @@ async fn owned_surface_root(state: &ProjectRoutes, uid: &str, surface_id: &str) 
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
         })
-        .ok_or_else(missing)
+        .ok_or_else(missing)?;
+    Ok(Ctx {
+        root: Some(root),
+        local: true,
+        sources,
+    })
 }
 
 /// Resolves the project for this request and its effective root.
-async fn resolve(state: &ProjectRoutes, uid: &str, project_id: Option<String>) -> Res<Ctx> {
+async fn resolve(
+    state: &ProjectRoutes,
+    uid: &str,
+    project_id: Option<String>,
+    load_sources: bool,
+) -> Res<Ctx> {
     let uid = uid.to_string();
     run(&state.auth, move |db| {
         let service = ProjectService::new(db);
@@ -1365,7 +1563,8 @@ async fn resolve(state: &ProjectRoutes, uid: &str, project_id: Option<String>) -
         let Some(record) = record else {
             return Ok(Ctx {
                 root: None,
-                search_local: false,
+                local: false,
+                sources: ProjectSourceRestrictions::default(),
             });
         };
         let effective = service
@@ -1375,7 +1574,7 @@ async fn resolve(state: &ProjectRoutes, uid: &str, project_id: Option<String>) -
         // reinterpret a remote path as a gateway-local path.
         let mut current = record.clone();
         let mut seen = std::collections::HashSet::new();
-        let mut search_local = false;
+        let mut local = false;
         for _ in 0..64 {
             if !seen.insert(current.id.clone())
                 || current.node_id.as_deref().is_some_and(|id| id != "gateway")
@@ -1387,7 +1586,7 @@ async fn resolve(state: &ProjectRoutes, uid: &str, project_id: Option<String>) -
                 .as_deref()
                 .is_some_and(|p| !crate::text::js_trim(p).is_empty())
             {
-                search_local = true;
+                local = true;
                 break;
             }
             let Some(parent) = current.parent_id.as_deref() else {
@@ -1398,9 +1597,15 @@ async fn resolve(state: &ProjectRoutes, uid: &str, project_id: Option<String>) -
             };
             current = next;
         }
+        let sources = if local && load_sources {
+            ProjectSourceRestrictions::load(db, &uid).map_err(db_err)?
+        } else {
+            ProjectSourceRestrictions::default()
+        };
         Ok(Ctx {
             root: effective.map(PathBuf::from),
-            search_local,
+            local,
+            sources,
         })
     })
     .await
@@ -1467,7 +1672,7 @@ async fn search_response(
     let Some(root) = ctx.root.clone() else {
         return fail(404, "NO_PROJECT", "No project is open");
     };
-    if !ctx.search_local {
+    if !ctx.local {
         return fail(
             501,
             "NOT_SUPPORTED",
@@ -1482,10 +1687,11 @@ async fn search_response(
     }
     let cancel = Cancellation::default();
     let _cancel_on_drop = CancelOnDrop(cancel.clone());
+    let sources = ctx.sources.clone();
     let work = state
         .filesystem
         .run(move || {
-            let root = ProjectRoot::open(&root)?;
+            let root = ProjectRoot::open(&root)?.with_source_restrictions(sources)?;
             project_search::search_project_auto(&root, &options, &Budgets::default(), &cancel)
         })
         .await;
@@ -1840,8 +2046,363 @@ mod search_tests {
                 .0,
             StatusCode::NOT_FOUND
         );
+        #[cfg(target_os = "linux")]
+        {
+            let denied = fixture.0.join("needle-private.txt");
+            std::fs::write(&denied, "needle private text").unwrap();
+            let project = own.clone();
+            state
+                .auth
+                .with_database(move |db| {
+                    Ok(
+                        crate::security::project_source_restrictions::insert_fixture_source(
+                            db, "owner", &project, &denied,
+                        )?,
+                    )
+                })
+                .await
+                .unwrap();
+
+            for surface in ["", "&surfaceId=fs-own"] {
+                let (status, files) =
+                    request(&state, &own, &format!("query=needle&mode=files{surface}")).await;
+                assert_eq!(status, StatusCode::OK, "{files}");
+                assert_eq!(
+                    files["files"],
+                    json!([{"path": "needle.txt", "name": "needle.txt"}])
+                );
+
+                let (status, content) =
+                    request(&state, &own, &format!("query=needle&mode=content{surface}")).await;
+                assert_eq!(status, StatusCode::OK, "{content}");
+                assert_eq!(
+                    content["matches"],
+                    json!([{"file": "needle.txt", "line": 1, "content": "needle"}])
+                );
+            }
+        }
         state.auth.shutdown().await.unwrap();
     }
+    #[cfg(target_os = "linux")]
+    mod local_source_reads {
+        use super::*;
+        use tower::ServiceExt;
+
+        async fn call(
+            state: &ProjectRoutes,
+            user: &str,
+            uri: &str,
+            input: Option<Value>,
+        ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+            let token = http_auth::sign_auth_token(
+                &AuthUser {
+                    id: user.into(),
+                    username: user.into(),
+                },
+                "project-search-fixture-secret",
+            )
+            .unwrap();
+            let request = Request::builder()
+                .uri(uri)
+                .header("authorization", format!("Bearer {token}"));
+            let request = match input {
+                Some(input) => request
+                    .method("POST")
+                    .header("content-type", "application/json")
+                    .body(Body::from(input.to_string())),
+                None => request.body(Body::empty()),
+            }
+            .unwrap();
+            let (response, body) = state
+                .clone()
+                .router()
+                .oneshot(request)
+                .await
+                .unwrap()
+                .into_parts();
+            let body = to_bytes(body, 1024 * 1024).await.unwrap().to_vec();
+            (response.status, response.headers, body)
+        }
+
+        async fn restrict(state: &ProjectRoutes, project: &str, paths: Vec<PathBuf>) {
+            let project = project.to_owned();
+            state
+                .auth
+                .with_database(move |db| {
+                    for path in paths {
+                        crate::security::project_source_restrictions::insert_fixture_source(
+                            db, "owner", &project, &path,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn named_source_restrictions_cover_local_text_preview_and_download() {
+            let fixture = Fixture::new();
+            let (state, own, foreign, _) = setup(&fixture.0);
+            let session_id = state
+                .auth
+                .with_database(|db| {
+                    Ok(SessionService::new(db)
+                        .create(crate::services::sessions::CreateSession {
+                            user_id: Some("owner".into()),
+                            ..Default::default()
+                        })?
+                        .id)
+                })
+                .await
+                .unwrap();
+            let open = call(
+                &state,
+                "owner",
+                "/api/project/open",
+                Some(json!({"sessionId": session_id, "path": fixture.0})),
+            )
+            .await;
+            assert_eq!(open.0, StatusCode::OK, "{:?}", open.2);
+            let open: Value = serde_json::from_slice(&open.2).unwrap();
+            let surface = open["surfaceId"].as_str().unwrap();
+            let bindings = [format!("projectId={own}"), format!("surfaceId={surface}")];
+            let secret = fixture.0.join("private.png");
+            std::fs::write(&secret, "private-live-marker").unwrap();
+            std::fs::write(fixture.0.join("neighbor.png"), "allowed-neighbor").unwrap();
+            std::os::unix::fs::symlink(&secret, fixture.0.join("alias.png")).unwrap();
+
+            let uri = |route: &str, binding: &str, file: &str, format: &str| {
+                format!("/api/project/{route}?{binding}&path={file}{format}")
+            };
+            for binding in &bindings {
+                let read = uri("read", binding, "private.png", "");
+                assert_eq!(call(&state, "owner", &read, None).await.0, StatusCode::OK);
+            }
+            let directory = fixture.0.join("private-folder");
+            std::fs::create_dir(&directory).unwrap();
+            restrict(&state, &own, vec![secret.clone(), directory]).await;
+            for binding in &bindings {
+                let listing = uri("list", binding, "", "");
+                let (status, _, body) = call(&state, "owner", &listing, None).await;
+                assert_eq!(status, StatusCode::OK, "{listing}: {body:?}");
+                let list: Value = serde_json::from_slice(&body).unwrap();
+                let entries = list["entries"].as_array().unwrap();
+                assert!(entries.contains(&json!("neighbor.png")));
+                for excluded in ["private.png", "alias.png", "private-folder/"] {
+                    assert!(!entries.contains(&json!(excluded)), "{list}");
+                }
+
+                for (route, path) in [
+                    ("stat", "private.png"),
+                    ("stat", "alias.png"),
+                    ("list", "private-folder"),
+                ] {
+                    let query = uri(route, binding, path, "");
+                    let (status, _, body) = call(&state, "owner", &query, None).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{query}: {body:?}");
+                    let error: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(error["error"], "SOURCE_RESTRICTED");
+                    assert!(error.get("entries").is_none());
+                    assert!(error.get("size").is_none());
+                }
+                let stat = uri("stat", binding, "neighbor.png", "");
+                let (status, _, body) = call(&state, "owner", &stat, None).await;
+                assert_eq!(status, StatusCode::OK, "{stat}: {body:?}");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"exists":true,"isDirectory":false,"isFile":true,"size":16,"path":"neighbor.png"}),
+                );
+
+                for (route, format) in [("read", ""), ("read", "&format=image"), ("download", "")] {
+                    for file in ["private.png", "alias.png"] {
+                        let query = uri(route, binding, file, format);
+                        let (status, _, body) = call(&state, "owner", &query, None).await;
+                        assert_eq!(status, StatusCode::FORBIDDEN, "{query}: {body:?}");
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body["error"], "SOURCE_RESTRICTED");
+                        assert!(body.get("content").is_none());
+                    }
+                    let query = uri(route, binding, "neighbor.png", format);
+                    let (status, headers, body) = call(&state, "owner", &query, None).await;
+                    assert_eq!(status, StatusCode::OK, "{query}: {body:?}");
+                    if route == "download" {
+                        assert_eq!(headers["content-type"], "application/octet-stream");
+                        assert_eq!(headers["cache-control"], "no-store");
+                        assert_eq!(body, b"allowed-neighbor");
+                    } else {
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body["path"], "neighbor.png");
+                        let expected = if format.is_empty() {
+                            "allowed-neighbor"
+                        } else {
+                            "data:image/png;base64,YWxsb3dlZC1uZWlnaGJvcg=="
+                        };
+                        assert_eq!(body["content"], expected);
+                    }
+                }
+            }
+
+            for route in ["read", "list", "stat"] {
+                let absent_owner = uri(route, &bindings[1], "private.png", "");
+                assert_eq!(
+                    call(&state, "other", &absent_owner, None).await.0,
+                    StatusCode::NOT_FOUND
+                );
+            }
+            let foreign_project = uri("read", &format!("projectId={foreign}"), "private.png", "");
+            assert_eq!(
+                call(&state, "other", &foreign_project, None).await.0,
+                StatusCode::OK
+            );
+
+            let moved = fixture.0.join("moved.png");
+            std::fs::rename(secret, &moved).unwrap();
+            for binding in &bindings {
+                for route in ["download", "stat"] {
+                    let query = uri(route, binding, "moved.png", "");
+                    assert_eq!(
+                        call(&state, "owner", &query, None).await.0,
+                        StatusCode::FORBIDDEN
+                    );
+                }
+            }
+            std::fs::hard_link(moved, fixture.0.join("linked.png")).unwrap();
+            let query = uri("read", &bindings[0], "linked.png", "");
+            assert_eq!(
+                call(&state, "owner", &query, None).await.0,
+                StatusCode::FORBIDDEN
+            );
+
+            std::fs::File::create(fixture.0.join("large.png"))
+                .unwrap()
+                .set_len(50 * 1024 * 1024 + 1)
+                .unwrap();
+            for (route, format, error) in [
+                ("read", "&format=image", "IMAGE_TOO_LARGE"),
+                ("download", "", "FILE_TOO_LARGE"),
+            ] {
+                let query = uri(route, &bindings[1], "large.png", format);
+                let (status, _, body) = call(&state, "owner", &query, None).await;
+                assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["error"], error);
+            }
+            state.auth.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn named_source_restrictions_cover_local_checkpoint_reads() {
+            let fixture = Fixture::new();
+            let (state, own, _, _) = setup(&fixture.0);
+            let target = fixture.0.join("review.txt");
+            let first_write = fixture.0.join("first-write.txt");
+            let neighbor = fixture.0.join("neighbor.txt");
+            std::fs::write(&target, "saved-original").unwrap();
+            std::fs::write(&first_write, "first-original").unwrap();
+            std::fs::write(&neighbor, "allowed-original").unwrap();
+            let uri = |route: &str| format!("/api/project/{route}?projectId={own}");
+            let write = uri("write");
+            let edit = |path: &str, content: &str| Some(json!({"path": path, "content": content}));
+
+            assert_eq!(
+                call(
+                    &state,
+                    "owner",
+                    &write,
+                    edit("review.txt", "restricted-live")
+                )
+                .await
+                .0,
+                StatusCode::OK,
+            );
+            restrict(&state, &own, vec![target.clone(), first_write.clone()]).await;
+            let backup = format!("{}&path=review.txt", uri("backup"));
+            let (status, _, body) = call(&state, "owner", &backup, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "SOURCE_RESTRICTED");
+            assert_eq!(body["originalContent"], "saved-original");
+            assert_eq!(body["hasBackup"], true);
+            assert!(body.get("currentContent").is_none());
+
+            for file in ["review.txt", "first-write.txt"] {
+                let (status, _, body) =
+                    call(&state, "owner", &write, edit(file, "unauthorized-new-text")).await;
+                assert_eq!(status, StatusCode::FORBIDDEN);
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["error"], "SOURCE_RESTRICTED");
+            }
+            let undo = uri("undo");
+            let restore = || Some(json!({"path": "review.txt"}));
+            assert_eq!(
+                call(&state, "owner", &undo, restore()).await.0,
+                StatusCode::FORBIDDEN,
+            );
+            assert_eq!(
+                call(
+                    &state,
+                    "owner",
+                    &write,
+                    edit("neighbor.txt", "first-permitted-edit")
+                )
+                .await
+                .0,
+                StatusCode::OK,
+            );
+            assert_eq!(
+                call(
+                    &state,
+                    "owner",
+                    &write,
+                    edit("neighbor.txt", "second-permitted-edit")
+                )
+                .await
+                .0,
+                StatusCode::OK,
+            );
+            let (status, _, body) = call(
+                &state,
+                "owner",
+                &uri("undo-all"),
+                Some(json!({"paths": ["review.txt", "neighbor.txt"]})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["results"][0]["error"], "SOURCE_RESTRICTED");
+            assert_eq!(body["results"][0]["restored"], false);
+            assert_eq!(body["results"][1]["restored"], true);
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "restricted-live");
+            assert_eq!(
+                std::fs::read_to_string(&first_write).unwrap(),
+                "first-original"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&neighbor).unwrap(),
+                "allowed-original"
+            );
+
+            state
+                .auth
+                .with_database(|db| {
+                    db.execute(
+                        "DELETE FROM project_source_restrictions WHERE user_id = 'owner'",
+                        [],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                call(&state, "owner", &undo, restore()).await.0,
+                StatusCode::OK
+            );
+            assert_eq!(std::fs::read_to_string(target).unwrap(), "saved-original");
+            state.auth.shutdown().await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn saturated_filesystem_lane_rejects_search_without_waiting() {
         let fixture = Fixture::new();

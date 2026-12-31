@@ -28,6 +28,7 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const TOOL_DISABLED: &str = "Tool is disabled in user settings";
+pub(crate) const ACCOUNT_TOOL_SETTINGS_UNAVAILABLE: &str = "Could not verify account tool settings";
 const BROWSER_EVAL_TOOLS: [&str; 5] = [
     "browser.navigate",
     "browser.click",
@@ -112,12 +113,31 @@ pub struct ToolExecutionContext {
     pub on_output: Option<Arc<dyn Fn(String) + Send + Sync>>,
     pub on_nested_event: Option<Arc<dyn Fn(Value) + Send + Sync>>,
 }
+/// Keeps executor capacity and the bound effect authority with queued work.
+#[derive(Clone)]
+pub struct ToolDispatchPermit {
+    _capacity: Arc<OwnedSemaphorePermit>,
+    pub(crate) authority: Option<EffectAuthority>,
+}
+
+impl ToolDispatchPermit {
+    pub(crate) fn new(
+        capacity: Arc<OwnedSemaphorePermit>,
+        authority: Option<EffectAuthority>,
+    ) -> Self {
+        Self {
+            _capacity: capacity,
+            authority,
+        }
+    }
+}
+
 pub type ToolDelegate = Arc<
     dyn for<'a> Fn(
             &'a str,
             &'a Value,
             &'a ToolExecutionContext,
-            Arc<OwnedSemaphorePermit>,
+            ToolDispatchPermit,
         ) -> BoxFuture<'a, Result<ToolResult, String>>
         + Send
         + Sync,
@@ -385,7 +405,7 @@ impl ConsentAwareExecutor {
             .run(move |db| Ok(UserService::new(db).get_disabled_tools(&owner)?))
             .await
         else {
-            return Some("Could not verify account tool settings");
+            return Some(ACCOUNT_TOOL_SETTINGS_UNAVAILABLE);
         };
         let disabled = disabled.into_iter().collect();
         let denies = |tool| is_tool_disabled(tool, &disabled);
@@ -819,7 +839,8 @@ impl ConsentAwareExecutor {
             level = self.trust.level(name) => level?,
         };
         let summary = summary(name, input);
-        let preview = preview(name, input);
+        let password_preview = crate::tools::browser_tools::password_preview(name, input);
+        let preview = preview(name, password_preview.as_ref().unwrap_or(input));
         let mut requires = tool_permissions::requires_consent(
             Some(&permission.permission),
             trust_level,
@@ -1098,7 +1119,11 @@ impl ConsentAwareExecutor {
             || !needs_consent
             || (!individual && irreversible.is_none() && approve_all);
         if options.dry_run {
-            let input = if name == "mcp.add_server" || write_secret || account_update {
+            let input = if name == "mcp.add_server"
+                || write_secret
+                || account_update
+                || password_preview.is_some()
+            {
                 Value::Object(preview.clone())
             } else {
                 input.clone()
@@ -1468,7 +1493,12 @@ impl ConsentAwareExecutor {
             drop(permit);
             return run(self, name, input, ctx, caller);
         }
-        delegate(name, input, ctx, permit)
+        delegate(
+            name,
+            input,
+            ctx,
+            ToolDispatchPermit::new(permit, self.authority.clone()),
+        )
     }
 
     async fn run_tool(
@@ -1500,11 +1530,20 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        let Some(authority) = self.authority.clone() else {
+        let Some(authority) = &self.authority else {
             return self
                 .dispatch_effect(name, input, context, context, permit, delegate)
                 .await;
         };
+        if self.account_tool_db.is_some() {
+            // The saved policy read can yield while project authority changes.
+            if let Err(reason) = authority(context).await {
+                return Ok(ToolResult::message(false, reason));
+            }
+            if context.cancellation.is_cancelled() {
+                return Ok(cancelled());
+            }
+        }
         // The effect gets its own token, so revoked project authority stops this effect alone
         // and is reported as a refusal rather than as a user cancellation.
         let effect = ProcessCancellation::default();
@@ -1523,7 +1562,7 @@ impl ConsentAwareExecutor {
         let revoked = tokio::select! {
             biased;
             result = &mut running => return result,
-            reason = watch_project_authority(&authority, context) => reason,
+            reason = watch_project_authority(authority, context) => reason,
         };
         effect.cancel();
         match (running.await, revoked) {
@@ -2155,6 +2194,81 @@ mod tests {
     async fn click_review_is_individual_and_expires_when_browser_sharing_ends() {
         reviewed_browser_consent("browser.click", json!({"selector":"#button"})).await;
         reviewed_browser_consent("browser.eval", json!({"expression":"document.title"})).await;
+    }
+
+    #[tokio::test]
+    async fn password_entry_review_and_dry_run_mask_the_password() {
+        let name = "browser.type";
+        let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |request| {
+                send.send(request.snapshot()).unwrap();
+                Ok(())
+            })),
+            ..Default::default()
+        });
+        let mut permission =
+            tool_permissions::resolve_tool_permission(name, &HashMap::new()).permission;
+        permission.consent_level = ConsentLevel::Always;
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::from([(name.into(), permission)]),
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent.clone(),
+            Arc::new(Untrusted),
+            Arc::new(|_, input, _, _| {
+                assert_eq!(input["password"], "fixture-secret");
+                Box::pin(async { Ok(ToolResult::message(true, "Filled")) })
+            }),
+        );
+        let ctx = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "fill".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Supervised,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let args = json!({"selector":"#login","password":"fixture-secret"});
+        let dry_run = executor
+            .execute(
+                name,
+                &args,
+                &ctx,
+                ExecuteOptions {
+                    dry_run: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .data
+            .unwrap();
+        assert_eq!(dry_run["requiresConsent"], true);
+        assert_eq!(dry_run["input"]["password"], "[redacted]");
+        assert!(!dry_run.to_string().contains("fixture-secret"));
+        let approve = async {
+            let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.preview["selector"], "#login");
+            assert_eq!(request.preview["password"], "[redacted]");
+            assert!(consent.approve(&request.id, None, None).unwrap());
+        };
+        let (result, ()) = tokio::join!(
+            executor.execute(name, &args, &ctx, Default::default()),
+            approve
+        );
+        assert!(result.unwrap().ok);
     }
 
     #[tokio::test]

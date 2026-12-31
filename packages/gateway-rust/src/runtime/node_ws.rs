@@ -38,6 +38,33 @@ use tokio::runtime::Handle;
 
 pub const GATEWAY_NODE_ID: &str = "gateway";
 
+/// Choose from the owner's visible devices in their original order. A match
+/// is a routing hint only. The caller still checks grants at dispatch.
+pub(crate) fn select_provider_node(
+    nodes: &[Value],
+    directory: &str,
+    pinned: Option<&str>,
+    supports: impl Fn(&[Value]) -> bool,
+) -> Option<String> {
+    let windows = crate::providers::paired_mcp::has_windows_root(directory);
+    nodes.iter().find_map(|node| {
+        let id = node["id"].as_str()?;
+        if id.is_empty()
+            || id == GATEWAY_NODE_ID
+            || node["isGateway"] == true
+            || pinned.is_some_and(|target| target != id)
+            || (windows && node["platform"] != "windows")
+        {
+            return None;
+        }
+        let providers = node["providers"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        supports(providers).then(|| id.to_owned())
+    })
+}
+
 /// Capabilities the reference reports for a node that is not connected.
 fn empty_capabilities() -> Value {
     json!({"providers": [], "surfaces": [], "tools": [], "screenShare": false, "voice": false, "preview": false})
@@ -366,7 +393,12 @@ impl WsNodeControl for ComposedNodes {
         user_id: String,
         node_id: String,
     ) -> BoxFuture<'_, Result<String, crate::ws::FilesystemRequestError>> {
-        use crate::ws::FilesystemRequestError::{Permission, Unavailable};
+        use crate::{
+            security::project_source_restrictions::{
+                ProjectSourceRestrictions, RESTRICTED, UNVERIFIED,
+            },
+            ws::FilesystemRequestError::{Permission, SourcePolicy, Unavailable},
+        };
         Box::pin(async move {
             let registry = self.registry.clone();
             self.worker
@@ -389,7 +421,15 @@ impl WsNodeControl for ComposedNodes {
                     {
                         return Ok(Err(Permission));
                     }
-                    Ok(Ok(client_id.to_owned()))
+                    let client_id = client_id.to_owned();
+                    drop(registry);
+                    // The device registration scopes the destination. The read protocol
+                    // cannot prove that the underlying sources exclude an account rule.
+                    Ok(match ProjectSourceRestrictions::load(db, &user_id) {
+                        Ok(rules) if rules.is_empty() => Ok(client_id),
+                        Ok(_) => Err(SourcePolicy(RESTRICTED)),
+                        Err(_) => Err(SourcePolicy(UNVERIFIED)),
+                    })
                 })
                 .await
                 .unwrap_or(Err(Unavailable))
@@ -870,15 +910,14 @@ mod tests {
 
     fn controls() -> ComposedNodes {
         let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
         db.execute_batch(
-            "CREATE TABLE users(id TEXT PRIMARY KEY, created_at TEXT);
-             INSERT INTO users VALUES('owner','2026-01-01'),('guest','2026-02-01');
-             CREATE TABLE nodes(node_id TEXT PRIMARY KEY, name TEXT, platform TEXT, role TEXT, first_seen_at TEXT, last_seen_at TEXT, created_at TEXT, updated_at TEXT, user_id TEXT);
-             CREATE TABLE node_credentials(node_id TEXT PRIMARY KEY);
-             INSERT INTO node_credentials VALUES('laptop');
-             CREATE TABLE node_permissions(node_id TEXT NOT NULL, capability TEXT NOT NULL, granted INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(node_id, capability));
-             INSERT INTO nodes VALUES('laptop','Laptop','macos','desktop','2026-03-01T00:00:00.000Z','2026-03-02T00:00:00.000Z','x','x','guest');
-             INSERT INTO node_permissions VALUES('laptop','terminal',1,'x');",
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES
+                ('owner','owner','fixture','2026-01-01','x'),('guest','guest','fixture','2026-02-01','x');
+             INSERT INTO nodes(node_id,name,platform,role,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+                VALUES('laptop','Laptop','macos','desktop','2026-03-01T00:00:00.000Z','2026-03-02T00:00:00.000Z','x','x','guest');
+             INSERT INTO node_permissions(node_id,capability,granted,updated_at) VALUES('laptop','terminal',1,'x');
+             INSERT INTO node_credentials(token_hash,node_id,user_id,created_at) VALUES('fixture','laptop','guest','x');",
         )
         .unwrap();
         ComposedNodes::new(
@@ -963,7 +1002,21 @@ mod tests {
             blocking(nodes.clone(), |n| n.forget("laptop").unwrap()).await,
             NodeForget::Forgotten
         );
+        let removed = nodes
+            .worker
+            .run(|db| {
+                Ok(db.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM node_permissions WHERE node_id='laptop')
+                    AND NOT EXISTS(SELECT 1 FROM node_credentials WHERE node_id='laptop')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(removed);
         let snapshot = blocking(nodes, |n| n.snapshot().unwrap()).await;
         assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0]["permissions"]["filesystem"], true);
     }
 }

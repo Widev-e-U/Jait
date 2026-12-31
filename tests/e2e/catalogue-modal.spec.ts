@@ -105,6 +105,9 @@ for (const mobile of [false, true]) {
       accounts: connected ? [{ id: 'mailbox', provider: 'imap', email: 'demo@example.com' }] : [],
     } }))
     await page.route('**/api/calendar/accounts', route => route.fulfill({ json: { accounts: [] } }))
+    await page.route('**/api/messenger', route => route.fulfill({ json: {
+      snapshot: { status: 'disconnected', session: null, rooms: [], messages: [], typing: [] },
+    } }))
     await page.goto('/agents')
     await expect(page.getByRole('button', { name: 'New agent' })).toBeVisible({ timeout: 30_000 })
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
@@ -113,7 +116,8 @@ for (const mobile of [false, true]) {
     await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
     await expect(mail).toHaveCount(0)
     await expect(nav.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0)
-    await expect(nav.getByRole('button', { name: 'Messenger', exact: true })).toHaveCount(0)
+    const messenger = nav.getByRole('button', { name: 'Messenger', exact: true })
+    await expect(messenger).toBeVisible()
     await page.screenshot({ path: path.join(shotsDir, `integration-navigation-${mobile ? 'mobile' : 'desktop'}-unconnected.png`), animations: 'disabled' })
 
     connected = true
@@ -124,7 +128,9 @@ for (const mobile of [false, true]) {
     await page.evaluate(() => window.dispatchEvent(new Event('jait:integration-accounts-changed')))
     await expect(mail).toHaveCount(0)
 
-    if (mobile) await nav.getByRole('button', { name: 'Close menu' }).click()
+    await messenger.click()
+    await expect(page).toHaveURL(/\/messenger$/)
+    await expect(page.getByLabel('Homeserver URL')).toBeVisible()
     await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('menuitem', { name: 'Catalogue', exact: true }).click()
     const modal = page.getByRole('dialog', { name: 'Catalogue' })

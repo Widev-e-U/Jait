@@ -13,10 +13,10 @@
     "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 302,
     "clientOnlyRoutes": 16,
-    "rustOnlyRoutes": 66,
-    "clientRequestCalls": 461,
-    "clientNonLiteralRequestCalls": 140,
-    "clientReviewedRequestSites": 106,
+    "rustOnlyRoutes": 72,
+    "clientRequestCalls": 467,
+    "clientNonLiteralRequestCalls": 146,
+    "clientReviewedRequestSites": 112,
     "backgroundServices": 41,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
@@ -13838,7 +13838,8 @@
     {
       "path": "/api/consent/{}/{}",
       "files": [
-        "apps/web/src/components/consent/action-card.tsx"
+        "apps/web/src/components/consent/action-card.tsx",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -13875,7 +13876,8 @@
     {
       "path": "/api/consent/pending/{}",
       "files": [
-        "apps/web/src/components/consent/action-card.tsx"
+        "apps/web/src/components/consent/action-card.tsx",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -15960,7 +15962,8 @@
         "apps/web/src/components/chat/context-indicator.tsx",
         "apps/web/src/hooks/use-chat-history-navigation.ts",
         "apps/web/src/hooks/useChat.ts",
-        "packages/api-client/src/client.ts"
+        "packages/api-client/src/client.ts",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16533,7 +16536,8 @@
     {
       "path": "/api/user-questions/requests",
       "files": [
-        "apps/web/src/components/prompts/input-prompts.tsx"
+        "apps/web/src/components/prompts/input-prompts.tsx",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16543,7 +16547,8 @@
     {
       "path": "/api/user-questions/requests/{}/cancel",
       "files": [
-        "apps/web/src/components/prompts/input-prompts.tsx"
+        "apps/web/src/components/prompts/input-prompts.tsx",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16553,7 +16558,8 @@
     {
       "path": "/api/user-questions/requests/{}/submit",
       "files": [
-        "apps/web/src/components/prompts/input-prompts.tsx"
+        "apps/web/src/components/prompts/input-prompts.tsx",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -17069,6 +17075,48 @@
       "reason": "GET reads a session before the CLI attaches"
     },
     {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listPendingApprovals",
+      "count": 1,
+      "endpoint": "/api/consent/pending/{}",
+      "expression": "`api/consent/pending/${sessionId}`",
+      "reason": "GET pending approvals for a session"
+    },
+    {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.decideApproval",
+      "count": 1,
+      "endpoint": "/api/consent/{}/{}",
+      "expression": "`api/consent/${requestId}/${action}`",
+      "reason": "POST approve or reject for a pending request"
+    },
+    {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listPendingQuestions",
+      "count": 1,
+      "endpoint": "/api/user-questions/requests",
+      "expression": "`api/user-questions/requests?${query}`",
+      "reason": "GET unanswered questions for a session"
+    },
+    {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.submitQuestion",
+      "count": 1,
+      "endpoint": "/api/user-questions/requests/{}/submit",
+      "expression": "`api/user-questions/requests/${requestId}/submit`",
+      "reason": "POST answers to a pending question"
+    },
+    {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.cancelQuestion",
+      "count": 1,
+      "endpoint": "/api/user-questions/requests/{}/cancel",
+      "expression": "`api/user-questions/requests/${requestId}/cancel`",
+      "reason": "POST cancellation of a pending question"
+    },
+    {
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.getSessionMessages",
+      "count": 1,
+      "endpoint": "/api/sessions/{}/messages",
+      "expression": "`api/sessions/${sessionId}/messages?limit=${clamped}`",
+      "reason": "GET loads up to 100 messages when resuming terminal chat"
+    },
+    {
       "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.waitForSelection",
       "count": 1,
       "scopedEndpoint": "/api/terminal-chat/sessions/{}",
@@ -17168,9 +17216,9 @@
     "ALL /preview/{}/live/{}/websockify",
     "DELETE /api/persona-agents/self-check",
     "DELETE /api/plugins/scan",
+    "GET /_matrix/client/v3/rooms/{}/event/{}",
     "GET /_matrix/client/v3/rooms/{}/joined_members",
     "GET /_matrix/client/v3/sync",
-    "GET /api/architecture",
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
@@ -17181,12 +17229,15 @@
     "GET /api/projects/{}/skill-proposals",
     "GET /api/sessions/{}/review",
     "GET /api/terminal-chat/auth/settings",
+    "GET /api/terminal-chat/consent/pending/{}",
     "GET /api/terminal-chat/projects/{}",
     "GET /api/terminal-chat/providers",
     "GET /api/terminal-chat/providers/{}/models",
     "GET /api/terminal-chat/sessions",
     "GET /api/terminal-chat/sessions/{}",
+    "GET /api/terminal-chat/sessions/{}/messages",
     "GET /api/terminal-chat/skills",
+    "GET /api/terminal-chat/user-questions/requests",
     "GET /api/threads/{}/review",
     "GET /stall",
     "PATCH /api/terminal-chat/sessions/{}",
@@ -17209,7 +17260,11 @@
     "POST /api/nodes/pairing/{}/poll",
     "POST /api/terminal-chat/chat",
     "POST /api/terminal-chat/chat/cancel",
+    "POST /api/terminal-chat/consent/{}/approve",
+    "POST /api/terminal-chat/consent/{}/reject",
     "POST /api/terminal-chat/sessions",
+    "POST /api/terminal-chat/user-questions/requests/{}/cancel",
+    "POST /api/terminal-chat/user-questions/requests/{}/submit",
     "POST /api/threads/{}/question",
     "POST /botframework.com/oauth2/v2.0/token",
     "POST /chat/completions",
@@ -17220,7 +17275,6 @@
     "PUT /_matrix/client/v3/rooms/{}/send/{}/{}",
     "PUT /_matrix/client/v3/sendToDevice/m.room_key/{}",
     "PUT /_matrix/client/v3/sendToDevice/m.room_key_request/{}",
-    "PUT /api/architecture",
     "PUT /api/persona-agents/self-check"
   ]
 }

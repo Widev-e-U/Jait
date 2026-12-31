@@ -6,9 +6,9 @@
 //! session the turn belongs to. Delivery and scheduling are owned by the host
 //! ports — this adapter neither implements nor validates them.
 use super::{
+    adapter::{fail, success, validated},
     core_io::HostError,
     core_jait::JaitPort,
-    validate::{ToolInput, validate_tool_input},
 };
 use crate::services::calendar::js_text;
 use chrono::{Datelike, Local, Timelike};
@@ -29,14 +29,6 @@ fn definition(name: &str) -> &'static Value {
         .as_array()
         .and_then(|tools| tools.iter().find(|tool| tool["name"] == json!(name)))
         .unwrap_or(&EMPTY)
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({"ok":false,"message":message.into()})
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({"ok":true,"message":message.into(),"data":data})
 }
 
 /// `str()` in the TS module: non-strings read as empty, everything is trimmed.
@@ -177,23 +169,9 @@ pub struct ChannelTools<C> {
 impl<C: Send + Sync> ChannelTools<C> {
     /// `channel.send`
     pub async fn send(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = {
-            let mut validated = ToolInput::new(input);
-            let validation =
-                validate_tool_input(&definition("channel.send")["parameters"], &mut validated)
-                    .expect("static channel send schema");
-            if !validation.valid {
-                return fail(format!(
-                    "Input validation failed: {}",
-                    validation
-                        .errors
-                        .iter()
-                        .map(|s| String::from_utf16_lossy(&s.0))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-            validated.value()
+        let input = match validated(definition("channel.send"), input) {
+            Ok(input) => input,
+            Err(error) => return error,
         };
         match self.send_inner(&input, context, host).await {
             Ok(value) => value,
@@ -241,23 +219,9 @@ impl<C: Send + Sync> ChannelTools<C> {
 
     /// `channel.remind`
     pub async fn remind(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = {
-            let mut validated = ToolInput::new(input);
-            let validation =
-                validate_tool_input(&definition("channel.remind")["parameters"], &mut validated)
-                    .expect("static channel remind schema");
-            if !validation.valid {
-                return fail(format!(
-                    "Input validation failed: {}",
-                    validation
-                        .errors
-                        .iter()
-                        .map(|s| String::from_utf16_lossy(&s.0))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-            validated.value()
+        let input = match validated(definition("channel.remind"), input) {
+            Ok(input) => input,
+            Err(error) => return error,
         };
         match self.remind_inner(&input, context, host).await {
             Ok(value) => value,

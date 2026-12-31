@@ -14,6 +14,7 @@ pub mod trust_worker;
 // Staged primitive only; no runtime authority or tool integration.
 #[allow(dead_code)]
 pub(crate) mod scoped_file;
+pub(crate) mod project_source_restrictions;
 
 pub mod tool_permissions;
 

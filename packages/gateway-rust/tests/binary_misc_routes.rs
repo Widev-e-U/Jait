@@ -1384,15 +1384,23 @@ async fn agent_control_halt_and_resume_are_owner_scoped() {
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    assert_eq!(
-        client
-            .get(url("/api/agent-control"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
+    async fn read_status(client: &reqwest::Client, url: &str, token: Option<&str>) -> Value {
+        let expected = if token.is_some() { 200 } else { 401 };
+        let request = |builder: reqwest::RequestBuilder| match token {
+            Some(token) => builder.bearer_auth(token),
+            None => builder,
+        };
+        let head = request(client.head(url)).send().await.unwrap();
+        assert_eq!(head.status(), expected);
+        assert_eq!(head.headers()["cache-control"], "private, no-store");
+        assert!(head.bytes().await.unwrap().is_empty());
+        let response = request(client.get(url)).send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        response.json().await.unwrap()
+    }
+    let status_url = url("/api/agent-control");
+    read_status(&client, &status_url, None).await;
     let owner: Value = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
@@ -1478,25 +1486,9 @@ async fn agent_control_halt_and_resume_are_owner_scoped() {
     }
     assert_eq!(halted["stopped"], 0);
     assert!(halted["stopError"].is_null(), "{halted}");
-    let state: Value = client
-        .get(url("/api/agent-control"))
-        .bearer_auth(other)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let state = read_status(&client, &status_url, Some(other)).await;
     assert_eq!(state["state"]["halted"], false);
-    let state: Value = client
-        .get(url("/api/agent-control"))
-        .bearer_auth(owner)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let state = read_status(&client, &status_url, Some(owner)).await;
     assert_eq!(state["state"]["halted"], true);
     let blocked = client
         .post(url("/api/threads"))
@@ -1529,6 +1521,8 @@ async fn agent_control_halt_and_resume_are_owner_scoped() {
         .await
         .unwrap();
     assert_eq!(resumed["state"]["halted"], false);
+    let current = read_status(&client, &status_url, Some(owner)).await;
+    assert_eq!(current["state"], resumed["state"]);
     let event = owner_ws
         .until("agent.halted", Duration::from_secs(2))
         .await
@@ -1989,17 +1983,59 @@ async fn maintenance_reads_persisted_runs_with_node_filter_and_limit() {
         assert_eq!(body["runs"].as_array().unwrap().len(), expected, "{query}");
     }
 
-    let response = client
-        .get(url("/api/maintenance/runs/run-149"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let run: Value = response.json().await.unwrap();
+    async fn read_run_response(
+        client: &reqwest::Client,
+        url: &str,
+        token: Option<&str>,
+        status: u16,
+    ) -> Value {
+        let request = |builder: reqwest::RequestBuilder| match token {
+            Some(token) => builder.bearer_auth(token),
+            None => builder,
+        };
+        let head = request(client.head(url)).send().await.unwrap();
+        assert_eq!(head.status(), status);
+        assert_eq!(head.headers()["cache-control"], "private, no-store");
+        assert!(head.bytes().await.unwrap().is_empty());
+        let response = request(client.get(url)).send().await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        response.json().await.unwrap()
+    }
+    let stored = url("/api/maintenance/runs/run-149");
+    let denied = read_run_response(&client, &stored, None, 401).await;
+    assert!(denied.get("run").is_none());
+    assert!(!denied.to_string().contains("stored output"));
+    let missing = read_run_response(
+        &client,
+        &url("/api/maintenance/runs/absent"),
+        Some(token),
+        404,
+    )
+    .await;
+    assert_eq!(missing, json!({"error":"Run not found"}));
+    let run = read_run_response(&client, &stored, Some(token), 200).await;
     assert_eq!(run["run"]["jobId"], "job-a");
     assert_eq!(run["run"]["triggeredBy"], "maintenance");
     assert_eq!(run["run"]["output"], "stored output");
+
+    let filtered = url("/api/maintenance/runs?jobId=job-a&limit=200");
+    let denied = read_run_response(&client, &filtered, None, 401).await;
+    assert!(denied.get("runs").is_none());
+    assert!(!denied.to_string().contains("stored output"));
+    let empty = read_run_response(
+        &client,
+        &url("/api/maintenance/runs?jobId=missing&limit=1"),
+        Some(token),
+        200,
+    )
+    .await;
+    assert_eq!(empty, json!({"runs":[]}));
+    let list = read_run_response(&client, &filtered, Some(token), 200).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 150);
+    assert_eq!(runs[0]["id"], "run-149");
+    assert_eq!(runs[0]["output"], "stored output");
 }
 
 #[cfg(unix)]

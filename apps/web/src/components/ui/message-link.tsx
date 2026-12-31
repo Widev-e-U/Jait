@@ -1,11 +1,13 @@
 import type { ComponentProps } from 'react'
 import { safeNotificationLink } from '@jait/shared'
 import { openNotification } from '@/lib/notification-navigation'
+import { useGuideLinks } from '@/components/app-shell/guide-targets'
 import { cn } from '@/lib/utils'
 import { FileDownloadLink, parseFileDownloadLink } from './file-download-link'
 
 /** Shared navigation for message links, including messages inside clickable bubbles. */
 export function MessageLink({ href, children, className, onClick, ...props }: ComponentProps<'a'>) {
+  const guide = useGuideLinks()
   if (parseFileDownloadLink(href)) return <FileDownloadLink href={href!}>{children}</FileDownloadLink>
   // ReactMarkdown sanitizes URLs too; keep this safe for direct callers.
   // eslint-disable-next-line no-control-regex -- Block URL whitespace and control-character scheme obfuscation.
@@ -21,7 +23,7 @@ export function MessageLink({ href, children, className, onClick, ...props }: Co
       if (!event.defaultPrevented && internal && event.button === 0
         && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault()
-        openNotification({ id: `message-link:${internal}`, link: internal })
+        if (!guide?.open(internal)) openNotification({ id: `message-link:${internal}`, link: internal })
       }
     }}>{children}</a>
 }

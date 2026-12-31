@@ -1,3 +1,4 @@
+import { guideTarget } from '@/components/app-shell/guide-targets'
 import { readBlobDataUrl } from '@/lib/blob-to-base64'
 import { collectAttachments } from './attachment-list'
 import { Dialog } from '@/components/ui/dialog'
@@ -2903,6 +2904,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         variant="ghost"
         className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11')}
         disabled={composerDisabled || voiceInputDisabled}
+        {...guideTarget('chat', 'voice')}
         onClick={() => onVoiceInput()}
         aria-label={compactLayout ? 'Dictate' : 'Voice input'}
       >
@@ -2933,6 +2935,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         variant="ghost"
         className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11')}
         disabled={composerDisabled}
+        {...guideTarget('chat', 'attach')}
         onClick={() => fileInputRef.current?.click()}
         aria-label={attachmentLabel}
       >

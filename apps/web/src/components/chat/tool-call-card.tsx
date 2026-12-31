@@ -13,13 +13,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
 import { JaitLinkResult, ToolDestinationLinks } from '@/components/chat/jait-link-result'
+import { GuideLinks } from '@/components/app-shell/guide-targets'
 import { CatalogToolResult } from '@/components/chat/catalog-tool-result'
 import { SecurityToolResult } from '@/components/chat/security-tool-result'
 import { StructuredDataView, StructuredJsonCard, humanizeStructuredKey } from '@/components/chat/structured-json-view'
 import { parseToolJsonOutput } from '@/lib/tool-json-output'
 import { SECURITY_TOOL_LABELS, getSecurityResultSummary, isSecurityToolName } from '@/lib/security-tool-results'
 import { BrowserActivityView } from '@/components/chat/browser-activity-view'
-import { browserCaptureSuppressed } from '@/lib/browser-activity'
+import { browserCaptureSuppressed, browserUnavailableMessage } from '@/lib/browser-activity'
 import { EditDiffView } from '@/components/chat/edit-diff-view'
 import { FileIcon } from '@/components/icons/file-icons'
 import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
@@ -589,12 +590,13 @@ export function normalizeToolCallResult(
     ? unwrapJaitMcpToolResult(result.message)
     : undefined
   const unwrapped = fromData ?? fromMessage
-  if (!unwrapped) return result
-  return {
+  const normalized = unwrapped ? {
     ok: result.ok && unwrapped.ok,
     message: unwrapped.message,
     ...(unwrapped.data === undefined ? {} : { data: unwrapped.data }),
-  }
+  } : result
+  const unavailable = browserUnavailableMessage(normalizedTool, normalized.data, normalized.message)
+  return normalized.ok && unavailable ? { ...normalized, ok: false, message: unavailable } : normalized
 }
 
 export function shouldRenderToolCall(call: ToolCallInfo): boolean {
@@ -1264,7 +1266,7 @@ export function getCallSummary(
     return displayStr(normalizedArgs.query)
   }
   if (normalized === 'tools.search') {
-    return displayStr(normalizedArgs.query)
+    return summarizeToolSearch(normalizedArgs, resultRecord, getToolSearchResults(resultData, resultMessage))
   }
   if (isAgentToolName(normalized)) {
     return truncate(displayStr(normalizedArgs.description ?? normalizedArgs.prompt ?? normalizedArgs.message ?? args.description ?? args.prompt ?? args.message), 80)
@@ -1651,30 +1653,14 @@ export interface ToolSearchListItem {
   tier: string
 }
 
-function findToolSearchMatches(value: unknown, depth = 0): ToolSearchMatch[] | null {
-  if (depth > 6 || value == null) return null
-  if (typeof value === 'string') {
-    return findToolSearchMatches(parseStructuredOrEmbeddedRecord(value), depth + 1)
-  }
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const matches = findToolSearchMatches(entry, depth + 1)
-      if (matches) return matches
-    }
-    return null
-  }
-  if (typeof value !== 'object') return null
+interface ToolSearchGroup {
+  query: string
+  names: string[]
+}
 
-  const record = value as Record<string, unknown>
-  if (Array.isArray(record.matches)) {
-    return record.matches.filter((entry): entry is ToolSearchMatch => Boolean(entry && typeof entry === 'object'))
-  }
-
-  for (const key of ['result', 'data', 'structuredContent', 'content', 'message', 'text', 'output']) {
-    const matches = findToolSearchMatches(record[key], depth + 1)
-    if (matches) return matches
-  }
-  return null
+interface ToolSearchResults {
+  items: ToolSearchListItem[]
+  groups: ToolSearchGroup[]
 }
 
 function conciseToolDescription(value: unknown): string {
@@ -1689,26 +1675,82 @@ function conciseToolDescription(value: unknown): string {
   return truncate(specific, 140)
 }
 
-export function getToolSearchResultItems(...values: unknown[]): ToolSearchListItem[] {
-  for (const value of values) {
-    const matches = findToolSearchMatches(value)
-    if (!matches) continue
-    return matches.slice(0, 40).map((match) => ({
-      name: displayStr(match.displayName ?? match.display_name ?? match.name, 'Unnamed tool'),
-      description: conciseToolDescription(match.description),
-      category: displayStr(match.category),
-      tier: displayStr(match.tier),
-    }))
+function findToolSearchResults(value: unknown, depth = 0): ToolSearchResults | null {
+  if (depth > 6 || value == null) return null
+  if (typeof value === 'string') {
+    return findToolSearchResults(parseStructuredOrEmbeddedRecord(value), depth + 1)
   }
-  return []
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const result = findToolSearchResults(entry, depth + 1)
+      if (result) return result
+    }
+    return null
+  }
+  if (typeof value !== 'object') return null
+
+  const record = value as Record<string, unknown>
+  if (Array.isArray(record.matches)) {
+    const items = record.matches.slice(0, 40)
+      .filter((entry): entry is ToolSearchMatch => Boolean(entry && typeof entry === 'object'))
+      .map((match) => ({
+        name: displayStr(match.displayName ?? match.display_name ?? match.name, 'Unnamed tool'),
+        description: conciseToolDescription(match.description),
+        category: displayStr(match.category),
+        tier: displayStr(match.tier),
+      }))
+    const groups: ToolSearchGroup[] = []
+    if (Array.isArray(record.results)) {
+      for (const group of record.results.slice(0, 8)) {
+        if (typeof group?.query !== 'string' || !Array.isArray(group.names)) continue
+        if (!group.names.every((name: unknown) => typeof name === 'string')) continue
+        groups.push({ query: group.query, names: group.names.slice(0, 20) })
+      }
+    }
+    return { items, groups }
+  }
+
+  for (const key of ['result', 'data', 'structuredContent', 'content', 'message', 'text', 'output']) {
+    const result = findToolSearchResults(record[key], depth + 1)
+    if (result) return result
+  }
+  return null
+}
+
+export function getToolSearchResults(...values: unknown[]): ToolSearchResults | null {
+  for (const value of values) {
+    const result = findToolSearchResults(value)
+    if (result) return result
+  }
+  return null
+}
+
+export function getToolSearchResultItems(...values: unknown[]): ToolSearchListItem[] {
+  return getToolSearchResults(...values)?.items ?? []
+}
+
+function summarizeToolSearch(
+  args: Record<string, unknown>,
+  data: Record<string, unknown> | undefined,
+  result: ToolSearchResults | null,
+): string {
+  const queries = result?.groups.length || (Array.isArray(args.queries) ? args.queries.length : 0)
+    || (typeof data?.queryCount === 'number' ? data.queryCount : 0)
+  const subject = queries ? `${queries} ${queries === 1 ? 'query' : 'queries'}` : displayStr(args.query)
+  const count = result?.items.length ?? data?.count
+  if (typeof count !== 'number') return subject
+  const label = queries ? (count === 1 ? 'tool' : 'tools') : 'found'
+  return [subject, `${count} ${label}`].filter(Boolean).join(' · ')
 }
 
 function formatToolSearchResults(...values: unknown[]): string | null {
-  const items = getToolSearchResultItems(...values)
-  if (items.length === 0) return null
-  return items
-    .map((item) => `• ${item.name}${item.description ? ` — ${item.description}` : ''}`)
-    .join('\n')
+  const result = getToolSearchResults(...values)
+  if (!result) return null
+  const lines = result.groups.map(({ query, names }) => `${query} → ${names.join(', ') || 'No matches'}`)
+  for (const item of result.items) {
+    lines.push(`• ${item.name}${item.description ? ` — ${item.description}` : ''}`)
+  }
+  return lines.join('\n') || null
 }
 
 type ProjectSearchEntry = {
@@ -2167,44 +2209,74 @@ function getStructuredOutputMeta(tool: string): { label: string; accent: string 
   return { label: `${getToolMeta(normalized).label} details`, accent: 'bg-primary' }
 }
 
-export function ToolSearchResultsView({ items }: { items: ToolSearchListItem[] }) {
+export function ToolSearchResultsView({ items, groups = [] }: { items: ToolSearchListItem[], groups?: ToolSearchGroup[] }) {
+  const descriptions = (
+    <div className="max-h-80 divide-y divide-border/40 overflow-y-auto">
+      {items.map((item) => (
+        <div key={item.name} className="px-3 py-2.5 hover:bg-muted/25">
+          <div className="flex min-w-0 items-center gap-2">
+            <TooltipHint content={item.name}>
+              <code className="min-w-0 truncate font-semibold text-purple-700 dark:text-purple-300">
+                {humanizeToolName(item.name)}
+              </code>
+            </TooltipHint>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {item.category && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground">
+                  {humanizeStructuredKey(item.category)}
+                </span>
+              )}
+              {item.tier && (
+                <span className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[9px] font-medium text-purple-600 dark:text-purple-400">
+                  {humanizeStructuredKey(item.tier)}
+                </span>
+              )}
+            </div>
+          </div>
+          {item.description && (
+            <p className="mt-1 leading-4 text-muted-foreground">{item.description}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  )
   return (
     <div className="overflow-hidden rounded-lg border border-border/55 bg-card/55 text-xs shadow-sm">
       <div className="flex items-center gap-2 border-b border-border/45 bg-muted/25 px-3 py-2">
-        <Search className="h-3.5 w-3.5 text-purple-500" />
+        <Search className="size-icon-sm text-purple-500" aria-hidden />
         <span className="font-medium text-foreground">Available tools</span>
-        <span className="ml-auto rounded-full bg-purple-500/10 px-2 py-0.5 text-2xs font-medium text-purple-600 dark:text-purple-400">
+        <span className="ml-auto rounded-full bg-purple-500/10 px-2 py-0.5 font-medium text-purple-700 dark:text-purple-300">
           {items.length} found
         </span>
       </div>
-      <div className="max-h-80 divide-y divide-border/40 overflow-y-auto">
-        {items.map((item) => (
-          <div key={item.name} className="px-3 py-2.5 hover:bg-muted/25">
-            <div className="flex min-w-0 items-center gap-2">
-              <TooltipHint content={item.name}>
-              <code className="min-w-0 truncate text-[11px] font-semibold text-purple-600 dark:text-purple-400">
-                {humanizeToolName(item.name)}
-              </code>
-              </TooltipHint>
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                {item.category && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground">
-                    {humanizeStructuredKey(item.category)}
-                  </span>
-                )}
-                {item.tier && (
-                  <span className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[9px] font-medium text-purple-600 dark:text-purple-400">
-                    {humanizeStructuredKey(item.tier)}
-                  </span>
+      {groups.length === 0 ? descriptions : (
+        <>
+          <dl className="max-h-96 divide-y divide-border/40 overflow-y-auto" aria-label="Matches by query">
+            {groups.map(({ query, names }, index) => (
+              <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 px-3 py-2 [overflow-wrap:anywhere]">
+                <dt className="font-medium text-foreground">{query}</dt>
+                <dd className="tabular-nums text-muted-foreground">
+                  {names.length === 0 ? 'No matches' : names.length === 1 ? '1 match' : `${names.length} matches`}
+                </dd>
+                {names.length > 0 && (
+                  <dd className="col-span-2 mt-1 font-mono leading-5 text-purple-700 dark:text-purple-300">
+                    {names.join(' · ')}
+                  </dd>
                 )}
               </div>
-            </div>
-            {item.description && (
-              <p className="mt-1 leading-4 text-muted-foreground">{item.description}</p>
-            )}
-          </div>
-        ))}
-      </div>
+            ))}
+          </dl>
+          {items.length > 0 && (
+            <details className="group/descriptions border-t border-border/45">
+              <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 bg-muted/25 px-3 py-2 font-medium hover:bg-muted/50 [@media(pointer:coarse)]:min-h-11 [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="size-icon-xs group-open/descriptions:rotate-90" aria-hidden />
+                Tool descriptions
+              </summary>
+              {descriptions}
+            </details>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -4249,14 +4321,16 @@ function ToolCallCardInner({
   // pinned in the upper half of the viewport (content below moves down), the
   // bottom edge in the lower half (content above moves up).
   const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
-  const summary = getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
+  const toolSearch = displayTool === 'tools.search'
+    ? getToolSearchResults(call.result?.data, call.result?.message)
+    : null
+  const summary = displayTool === 'tools.search'
+    ? summarizeToolSearch(normalizedArgs, resultData, toolSearch)
+    : getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const editDiffCounts = getEditDiffCounts(displayTool, normalizedArgs)
   const { displayOutput, screenshotPath } = toolDisplayContent(displayTool, normalizedArgs, resultData, call.status, call.result, call.streamingOutput)
   const listOutput = provider && call.status === 'success' ? displayOutput : ''
   const rows = useMemo(() => providerRows(listOutput), [listOutput])
-  const toolSearchItems = displayTool === 'tools.search'
-    ? getToolSearchResultItems(call.result?.data, call.result?.message)
-    : []
   const searchEntries = displayTool === 'search'
     ? getProjectSearchEntries(call.result?.data, call.result?.message)
     : []
@@ -4639,6 +4713,13 @@ function ToolCallCardInner({
               ))}
             </span>
           </span>
+        ) : displayTool === 'tools.search' && summary && call.status === 'success' ? (
+          <span className="flex max-w-full flex-wrap items-baseline gap-x-1.5">
+            <span className="shrink-0">{normalizedArgs.query ? `${invocationLabel}:` : 'Tool search'}</span>
+            <TooltipHint content={summary}>
+              <span className="min-w-0 truncate text-xs tabular-nums text-foreground">{summary}</span>
+            </TooltipHint>
+          </span>
         ) : searchSummaryList ? (
           <span className="inline-flex min-w-0 max-w-full items-baseline gap-2">
             <span className="shrink-0">
@@ -4803,7 +4884,7 @@ function ToolCallCardInner({
   ) : bodyKind === 'mermaidDiagram' && call.result?.ok ? (
     <MermaidToolResult data={call.result.data ?? call.result.message} />
   ) : bodyKind === 'jaitLink' && call.result?.ok ? (
-    <JaitLinkResult data={call.result.data ?? call.result.message} />
+    <GuideLinks.Consumer>{guide => <JaitLinkResult data={call.result?.data ?? call.result?.message} openBesideChat={guide?.open} />}</GuideLinks.Consumer>
   ) : displayTool === 'jait.catalog' && call.result?.ok ? (
     <CatalogToolResult data={call.result.data ?? call.result.message} />
   ) : bodyKind === 'security' ? (
@@ -4827,8 +4908,8 @@ function ToolCallCardInner({
       </div>
     ) : searchEntries.length > 0 && normalizedTool === 'search' ? (
       <SearchResultsView entries={searchEntries} message={call.result?.message} />
-    ) : toolSearchItems.length > 0 ? (
-      <ToolSearchResultsView items={toolSearchItems} />
+    ) : toolSearch && (toolSearch.items.length > 0 || toolSearch.groups.length > 0) ? (
+      <ToolSearchResultsView {...toolSearch} />
     ) : (
       <ToolOutputView
         output={displayOutput}
@@ -4982,7 +5063,9 @@ function ToolCallCardInner({
           </div>
         </CollapsibleContent>
       )}
-      {!codexSubAgent && call.result?.ok && bodyKind !== 'jaitLink' && (isJaitMcpTool || !isMcpToolName(normalizedTool)) && <ToolDestinationLinks data={call.result.data ?? call.result.message} />}
+      {!codexSubAgent && call.result?.ok && bodyKind !== 'jaitLink' && (isJaitMcpTool || !isMcpToolName(normalizedTool)) && (
+        <GuideLinks.Consumer>{guide => <ToolDestinationLinks data={call.result?.data ?? call.result?.message} openBesideChat={guide?.open} />}</GuideLinks.Consumer>
+      )}
       {inlineBody && (
         <div className={cn(
           'ml-8 mr-3 mb-2 rounded-md',
@@ -5245,8 +5328,18 @@ function TopLevelToolCall({
   )
 }
 
+// Collapsed group counts and expanded rows must agree even if the provider
+// marked delivery of a browser refusal as a successful tool call.
+function withBrowserOutcome(call: ToolCallInfo): ToolCallInfo {
+  if (call.status !== 'success' || !call.result) return call
+  const tool = getJaitMcpToolName(call.tool, undefined, call.args) ?? normalizeTool(call.tool)
+  if (!isBrowserAction(tool)) return call
+  const result = normalizeToolCallResult(call.result, tool)
+  return result?.ok === false ? { ...call, status: 'error', result } : call
+}
+
 function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: ToolCallGroupProps) {
-  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
+  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall).map(withBrowserOutcome))
   const [showAll, setShowAll] = useState(false)
   // null means restored collapsed history. Only a later close should slide in.
   const [groupOpen, setGroupOpen] = useState<boolean | null>(() => shouldInitiallyCollapseToolCallGroup(calls, collapsible) ? null : true)
@@ -5410,7 +5503,7 @@ export function shouldInitiallyCollapseAgentToolCallWrapper(calls: ToolCallInfo[
 }
 
 function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: AgentToolCallWrapperProps) {
-  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
+  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall).map(withBrowserOutcome))
   const [expansion, setExpansion] = useState<'restored' | 'open' | 'finished' | 'closed'>(() =>
     shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming) ? 'restored' : 'open')
   const [showAll, setShowAll] = useState(false)

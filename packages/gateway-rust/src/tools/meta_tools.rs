@@ -10,7 +10,10 @@ use super::{
 use crate::{contracts::bounded_json::Utf16Text, services::calendar::truthy};
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 pub fn metadata() -> &'static Value {
     static DATA: LazyLock<Value> = LazyLock::new(|| {
@@ -21,8 +24,39 @@ pub fn metadata() -> &'static Value {
 pub(crate) fn list_metadata() -> &'static Value {
     &metadata()[0]
 }
+const MAX_QUERIES: usize = 8;
+const MAX_QUERY_CHARS: usize = 512;
+const MAX_BATCH_HITS: usize = 40;
+const MAX_LIMIT: usize = 20;
+const DEFAULT_LIMIT: usize = 3;
+
+// Keep the reference metadata intact. All native registrations use this
+// definition, including the provider's initial schema and the MCP catalog.
 pub(crate) fn search_metadata() -> &'static Value {
-    &metadata()[1]
+    static SEARCH: LazyLock<Value> = LazyLock::new(|| {
+        let mut tool = metadata()[1].clone();
+        tool["description"] = json!(
+            "Find deferred tools. Reuse tools already found. Use query for one capability or queries for several independent searches in one call. Batches return ranked names per query in results. Each tool definition appears once in matches."
+        );
+        // Some providers only accept a flat object schema. Check the choice
+        // between query and queries in the handler as well as describing it.
+        let params = &mut tool["parameters"];
+        params["required"] = json!([]);
+        let fields = &mut params["properties"];
+        fields["limit"]["description"] =
+            json!("Single query only. Defaults to 3 and is capped at 20.");
+        fields["queries"] = json!({
+            "type":"array", "minItems":1, "maxItems":MAX_QUERIES,
+            "items":{"type":"string","minLength":1,"maxLength":MAX_QUERY_CHARS},
+            "description":"Instead of query, supply 1–8 independent tool names or capability descriptions."
+        });
+        fields["limitPerQuery"] = json!({
+            "type":"integer", "minimum":1, "maximum":MAX_LIMIT,
+            "description":"Batch only. Defaults to 3 per query. Request at most 40 hits in total (queries × limitPerQuery)."
+        });
+        tool
+    });
+    &SEARCH
 }
 
 #[derive(Clone)]
@@ -194,22 +228,166 @@ fn format_list(
         json!({"total":tools.len(),"categories":groups.iter().map(|(c,_)|c).collect::<Vec<_>>(),"catalogue":full.join("\n")}),
     )
 }
+struct SearchRequest<'a> {
+    queries: Vec<&'a str>,
+    limit: usize,
+    batch: bool,
+}
+
+impl<'a> SearchRequest<'a> {
+    fn parse(input: &'a Value) -> Result<Self, &'static str> {
+        if input["queries"].is_null() {
+            let query = input["query"]
+                .as_str()
+                .ok_or("Supply query for one search or queries for a batch.")?;
+            if !input["limitPerQuery"].is_null() {
+                return Err("Use limit with query. Use limitPerQuery with queries.");
+            }
+            // Preserve the single-query API, including its rounding and clamping.
+            let limit = input["limit"]
+                .as_f64()
+                .unwrap_or(DEFAULT_LIMIT as f64)
+                .floor()
+                .clamp(1.0, MAX_LIMIT as f64) as usize;
+            return Ok(Self {
+                queries: vec![query],
+                limit,
+                batch: false,
+            });
+        }
+        if !input["query"].is_null() || !input["limit"].is_null() {
+            return Err("Choose query with limit or queries with limitPerQuery. Do not mix them.");
+        }
+        let items = input["queries"]
+            .as_array()
+            .filter(|items| (1..=MAX_QUERIES).contains(&items.len()))
+            .ok_or("Supply 1–8 strings in queries. Split larger batches.")?;
+        let mut queries = Vec::with_capacity(items.len());
+        for item in items {
+            let query = item
+                .as_str()
+                .filter(|s| {
+                    s.chars().count() <= MAX_QUERY_CHARS && !crate::text::js_trim(s).is_empty()
+                })
+                .ok_or("Use nonblank strings of at most 512 characters in queries.")?;
+            queries.push(query);
+        }
+        let limit = if input["limitPerQuery"].is_null() {
+            DEFAULT_LIMIT
+        } else {
+            input["limitPerQuery"]
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && (1.0..=MAX_LIMIT as f64).contains(n))
+                .ok_or("Set limitPerQuery to a whole number from 1 to 20.")? as usize
+        };
+        if queries.len() * limit > MAX_BATCH_HITS {
+            return Err("Request at most 40 hits. Reduce limitPerQuery or split the batch.");
+        }
+        Ok(Self {
+            queries,
+            limit,
+            batch: true,
+        })
+    }
+
+    fn distinct(&self) -> impl Iterator<Item = &'a str> {
+        let mut seen = HashSet::new();
+        self.queries
+            .iter()
+            .copied()
+            .filter(move |q| seen.insert(*q))
+    }
+
+    fn format(&self, ranked: &HashMap<&str, Vec<DiscoveryMatch>>) -> MemoryToolResult {
+        if !self.batch {
+            let query = self.queries[0];
+            return format_search(query, &ranked[query]);
+        }
+        let mut results = Vec::new();
+        let mut matches = Vec::new();
+        let mut seen = HashSet::new();
+        let mut previews = Vec::new();
+        for &query in &self.queries {
+            let mut names = Vec::new();
+            for hit in ranked[query].iter().take(self.limit) {
+                let Some(name) = hit.tool["name"].as_str() else {
+                    continue;
+                };
+                names.push(name);
+                if seen.insert(name) {
+                    matches.push(match_schema(hit, rounded_score(hit.score)));
+                }
+            }
+            let summary = if names.is_empty() {
+                "No matches".to_owned()
+            } else {
+                names.join(", ")
+            };
+            previews.push(line("• ", &format!("{query} → {summary}")));
+            results.push(json!({"query":query,"names":names}));
+        }
+        let mut summary = format!(
+            "Found {} distinct {} across {} {}.",
+            matches.len(),
+            if matches.len() == 1 { "tool" } else { "tools" },
+            results.len(),
+            if results.len() == 1 {
+                "search"
+            } else {
+                "searches"
+            }
+        );
+        if matches.is_empty() {
+            summary.push_str(" Try broader terms or use tools.list.");
+        }
+        // Keep the compact query map ahead of the potentially large schemas.
+        // Chat activation still consumes only the shared matches list.
+        result(
+            summarize_with_preview(&units(&summary), &previews, None),
+            json!({"results":results,"matches":matches}),
+        )
+    }
+}
+
+fn invalid_search(reason: &str) -> MemoryToolResult {
+    MemoryToolResult {
+        ok: json!(false),
+        message: Utf16Text::from(reason.to_owned()),
+        data: None,
+        change_fields: None,
+    }
+}
+
 pub async fn search(
     registry: &dyn DiscoveryRegistry,
     input: &Value,
     context: &Value,
 ) -> Result<MemoryToolResult, HostError> {
-    let query = input["query"].as_str().expect("validated discovery query");
-    let limit = search_limit(input);
+    let request = match SearchRequest::parse(input) {
+        Ok(request) => request,
+        Err(reason) => return Ok(invalid_search(reason)),
+    };
     let candidates = if context["requestedBy"] == "mcp-client" {
         registry.list_for_mcp()
     } else {
         registry.list()
     };
-    let ranked = registry
-        .rank(query, Some(candidates), limit, context.get("apiKeys"))
-        .await?;
-    Ok(format_search(query, &ranked))
+    let queries = request.distinct().collect::<Vec<_>>();
+    let mut ranked = HashMap::new();
+    // The ranker takes ownership of its input. Move it on the last (or only) call.
+    let sets = std::iter::repeat_n(candidates, queries.len());
+    for (query, tools) in queries.into_iter().zip(sets) {
+        let hits = registry
+            .rank(
+                query,
+                Some(tools),
+                request.limit as f64,
+                context.get("apiKeys"),
+            )
+            .await?;
+        ranked.insert(query, hits);
+    }
+    Ok(request.format(&ranked))
 }
 
 pub(crate) fn search_registered<C: Clone>(
@@ -219,30 +397,57 @@ pub(crate) fn search_registered<C: Clone>(
     mcp: bool,
     user_id: Option<&str>,
 ) -> MemoryToolResult {
-    let query = input["query"].as_str().expect("validated discovery query");
+    let request = match SearchRequest::parse(input) {
+        Ok(request) => request,
+        Err(reason) => return invalid_search(reason),
+    };
     let options = SearchOptions {
         candidates: Some(registry.discovery_candidates(disabled, mcp, user_id)),
-        limit: Some(search_limit(input)),
+        limit: Some(request.limit as f64),
         disabled_tools: disabled.clone(),
     };
-    let ranked = registry
-        .rank_search(query, &options)
-        .into_iter()
-        .map(|matched| DiscoveryMatch {
-            tool: matched.tool.definition.clone(),
-            score: matched.score.get(),
-            matched_terms: matched.matched_terms.clone(),
-        })
-        .collect::<Vec<_>>();
-    format_search(query, &ranked)
+    let mut ranked = HashMap::new();
+    for query in request.distinct() {
+        let hits = registry
+            .rank_search(query, &options)
+            .into_iter()
+            .map(|matched| DiscoveryMatch {
+                tool: matched.tool.definition.clone(),
+                score: matched.score.get(),
+                matched_terms: matched.matched_terms.clone(),
+            })
+            .collect();
+        ranked.insert(query, hits);
+    }
+    request.format(&ranked)
 }
 
-fn search_limit(input: &Value) -> f64 {
-    input["limit"]
-        .as_f64()
-        .unwrap_or(3.0)
-        .floor()
-        .clamp(1.0, 20.0)
+fn rounded_score(score: f64) -> f64 {
+    // Math.round chooses the greater integer at ties, including negatives.
+    // Adding 0.5 first changes values just below a tie through f64 rounding.
+    let n = score * 100.0;
+    let lower = n.floor();
+    (if n - lower < 0.5 { lower } else { lower + 1.0 }) / 100.0
+}
+
+fn match_schema(hit: &DiscoveryMatch, score: f64) -> Value {
+    let tool = &hit.tool;
+    let score = if score.is_finite() {
+        serde_json::from_str::<Value>(ryu_js::Buffer::new().format(score))
+            .expect("finite discovery score")
+    } else {
+        Value::Null
+    };
+    json!({
+        "name": tool["name"],
+        "openai_name": text(tool, "name").replace('.', "_"),
+        "description": tool["description"],
+        "tier": tool["tier"].as_str().unwrap_or("standard"),
+        "category": tool["category"].as_str().unwrap_or("external"),
+        "score": score,
+        "matched_terms": hit.matched_terms,
+        "parameters": tool["parameters"],
+    })
 }
 
 fn format_search(query: &str, ranked: &[DiscoveryMatch]) -> MemoryToolResult {
@@ -254,23 +459,15 @@ fn format_search(query: &str, ranked: &[DiscoveryMatch]) -> MemoryToolResult {
             json!({"matches":[]}),
         );
     }
-    // Math.round chooses the greater integer at ties, including negatives.
-    // Adding 0.5 first changes values just below a tie through f64 rounding.
     let rounded = ranked
         .iter()
-        .map(|m| {
-            let n = m.score * 100.0;
-            let lower = n.floor();
-            (if n - lower < 0.5 { lower } else { lower + 1.0 }) / 100.0
-        })
+        .map(|m| rounded_score(m.score))
         .collect::<Vec<_>>();
-    let schemas = ranked.iter().zip(&rounded).map(|(m, score)| {
-        let t=&m.tool;
-        let score = if score.is_finite() {
-            serde_json::from_str::<Value>(ryu_js::Buffer::new().format(*score)).expect("finite discovery score")
-        } else { Value::Null };
-        json!({"name":t["name"],"openai_name":text(t,"name").replace('.',"_"),"description":t["description"],"tier":t.get("tier").filter(|v|!v.is_null()).cloned().unwrap_or(json!("standard")),"category":t.get("category").filter(|v|!v.is_null()).cloned().unwrap_or(json!("external")),"score":score,"matched_terms":m.matched_terms,"parameters":t["parameters"]})
-    }).collect::<Vec<_>>();
+    let schemas = ranked
+        .iter()
+        .zip(&rounded)
+        .map(|(hit, &score)| match_schema(hit, score))
+        .collect::<Vec<_>>();
     let summary = format!(
         "Found {} tool(s) matching \"{query}\". You can now call these tools directly.",
         ranked.len()
@@ -291,3 +488,6 @@ fn format_search(query: &str, ranked: &[DiscoveryMatch]) -> MemoryToolResult {
         json!({"matches":schemas}),
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -128,10 +128,10 @@ impl SessionRoutes {
             .route("/api/sessions", get(handle).post(handle))
             .route("/api/sessions/last-active", get(handle))
             .route("/api/sessions/unread-count", get(handle))
-            .route("/api/sessions/agent-chats", get(handle))
+            .route("/api/sessions/agent-chats", get(private_session_read))
             .route(
                 "/api/sessions/{id}",
-                get(handle).patch(handle).delete(handle),
+                get(private_session_read).patch(handle).delete(handle),
             )
             .route(
                 "/api/sessions/{id}/trajectory",
@@ -142,12 +142,12 @@ impl SessionRoutes {
             .route("/api/sessions/{id}/viewed", post(handle))
             .route("/api/sessions/{id}/move", post(handle))
             .route("/api/sessions/{id}/generate-title", post(handle))
-            .route("/api/tools/sessions.list", get(handle))
-            .route("/api/tools/sessions.status", get(handle));
+            .route("/api/tools/sessions.list", get(private_session_read))
+            .route("/api/tools/sessions.status", get(private_session_read));
         router = router.route(
             "/api/sessions/{id}/state",
             if state {
-                get(handle).patch(handle)
+                get(private_session_read).patch(handle)
             } else {
                 any(not_found)
             },
@@ -214,16 +214,6 @@ async fn export_trajectory(
     }
 }
 
-fn parser_error(error: Response) -> Response {
-    if error.status() == 415 {
-        response(
-            415,
-            json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}),
-        )
-    } else {
-        error
-    }
-}
 async fn not_found(State(state): State<Arc<SessionRoutes>>, request: Request) -> Response {
     if let Err(error) = auth::require_user(&state.auth, request.headers()).await {
         return *error;
@@ -231,7 +221,7 @@ async fn not_found(State(state): State<Arc<SessionRoutes>>, request: Request) ->
     let headers = request.headers().clone();
     let method = request.method().clone();
     if let Err(error) = auth::parse_body_for_method(&method, request.into_body(), &headers).await {
-        return parser_error(*error);
+        return *error;
     }
     response(404, json!({"error":"Not Found"}))
 }
@@ -345,6 +335,15 @@ fn unique_sharing_choice(text: &str) -> bool {
     serde_json::from_str::<Sharing>(text).is_ok()
 }
 
+async fn private_session_read(state: State<Arc<SessionRoutes>>, request: Request) -> Response {
+    let mut result = handle(state, request).await;
+    result.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-store"),
+    );
+    result
+}
+
 async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Response {
     if !state.auth.origin_allowed(request.headers()) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
@@ -409,7 +408,7 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
                     .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
                     .await
                 {
-                    Ok(true) => return parser_error(*r),
+                    Ok(true) => return *r,
                     Ok(false) => return auth::denied(),
                     Err(e) => return auth::database_failure(&e),
                 }

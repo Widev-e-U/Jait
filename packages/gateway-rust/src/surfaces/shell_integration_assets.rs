@@ -378,254 +378,51 @@ pub fn shell_integration_asset(key: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
-    // ---------------------------------------------------------------------
-    // Expected contents, copied verbatim from the TypeScript module
-    // (`packages/gateway/src/surfaces/shell-integration-assets.ts`). They are
-    // duplicated here on purpose: the tests below must fail if anyone edits a
-    // constant in this file even by one byte, and they must not need fixtures.
-    // ---------------------------------------------------------------------
+    // Pin the original script bytes independently of the embedded constants.
+    // These digests include the final newline and the UTF-8 prompt characters.
+    const BASH_SHA256: &str = "510d82c61c445ec216aeb842e34f491dcf3d95dfa14fd65c73e36b122f66906d";
+    const ZSH_SHA256: &str = "61ae7a816bd0d9240a1622b984e6fdf1f419f20bb07939167dddf2803c20c83a";
+    const PWSH_SHA256: &str = "0bf1a397b01c638717fe570a93ecaf3c993df327999d0d3bb58c09cca19d562b";
 
-    /// Contents of `shell-integration/bash.sh` (2197 bytes), as the
-    /// TypeScript module embeds it.
-    const EXPECTED_BASH: &str = r#"#!/bin/bash
-# Jait Terminal Shell Integration — Bash
-# Emits OSC 633 sequences so the host can detect prompt boundaries,
-# command start / finish, exit codes, and the current working directory.
-
-# Guard against double-sourcing in this shell, not an inherited environment flag.
-[[ "$JAIT_SHELL_INTEGRATION" == "1" ]] && declare -F __jait_prompt_cmd >/dev/null && return 2>/dev/null
-export JAIT_SHELL_INTEGRATION=1
-
-__jait_osc() {
-  printf '\e]633;%s\a' "$1"
-}
-
-# ── Prompt (PS1) ──────────────────────────────────────────────────
-# Wrap existing PS1 with A/B markers and D (exit code of last command).
-
-__jait_prompt_cmd() {
-  # $? MUST be read on the first line, and this function MUST be the first
-  # entry in PROMPT_COMMAND.  Any command running ahead of it — including a
-  # one-line helper like the old __jait_preexec_reset — overwrites $? with
-  # its own status, which made every command report "D;0" and reported every
-  # failing command as a success.
-  local ec=$?
-  # Re-arm the DEBUG-trap guard here rather than from a separate
-  # PROMPT_COMMAND entry, for the same reason.
-  __jait_preexec_fired=0
-  __jait_osc "D;$ec"
-  __jait_osc "P;Cwd=$PWD"
-  __jait_osc "A"
-}
-
-__jait_prompt_end() {
-  __jait_osc "B"
-}
-
-# Install into PROMPT_COMMAND
-if [[ -z "$PROMPT_COMMAND" ]]; then
-  PROMPT_COMMAND="__jait_prompt_cmd"
-else
-  PROMPT_COMMAND="__jait_prompt_cmd;$PROMPT_COMMAND"
-fi
-
-# Append B marker after PS1
-PS1="${PS1}\[$(__jait_prompt_end)\]"
-
-# ── Pre-exec hook (DEBUG trap) ────────────────────────────────────
-# Emit C (command started) + E (command text) before each command.
-__jait_preexec_fired=0
-
-__jait_preexec() {
-  # Avoid firing for PROMPT_COMMAND itself
-  if [[ "$__jait_preexec_fired" == "0" ]]; then
-    __jait_preexec_fired=1
-    local cmd
-    cmd=$(HISTTIMEFORMAT= history 1 | sed 's/^[ ]*[0-9]*[ ]*//')
-    # URI-encode the command
-    local encoded
-    encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$cmd" 2>/dev/null || echo "$cmd")
-    __jait_osc "E;$encoded"
-    __jait_osc "C"
-  fi
-}
-
-# The preexec flag is reset from __jait_prompt_cmd (see above) so that
-# nothing runs before it and clobbers $?.
-trap '__jait_preexec' DEBUG
-"#;
-
-    /// Contents of `shell-integration/zsh.sh` (1229 bytes), as the
-    /// TypeScript module embeds it.
-    const EXPECTED_ZSH: &str = r#"#!/bin/zsh
-# Jait Terminal Shell Integration — Zsh
-# Emits OSC 633 sequences so the host can detect prompt boundaries,
-# command start / finish, exit codes, and the current working directory.
-
-# Guard against double-sourcing in this shell, not an inherited environment flag.
-[[ "$JAIT_SHELL_INTEGRATION" == "1" ]] && (( $+functions[__jait_precmd] )) && return 2>/dev/null
-export JAIT_SHELL_INTEGRATION=1
-
-__jait_osc() {
-  printf '\e]633;%s\a' "$1"
-}
-
-# ── precmd (runs before each prompt) ─────────────────────────────
-__jait_precmd() {
-  local ec=$?
-  __jait_osc "D;$ec"
-  __jait_osc "P;Cwd=$PWD"
-  __jait_osc "A"
-}
-
-# ── preexec (runs before each command) ────────────────────────────
-__jait_preexec() {
-  local cmd="$1"
-  # URI-encode the command (zsh has built-in parameter expansion flags)
-  local encoded=${cmd//(#m)[^A-Za-z0-9_.~-]/%$(printf '%02X' "'$MATCH")}
-  __jait_osc "E;$encoded"
-  __jait_osc "C"
-}
-
-# Install hooks
-autoload -Uz add-zsh-hook
-add-zsh-hook precmd __jait_precmd
-add-zsh-hook preexec __jait_preexec
-
-# Append B marker after prompt
-precmd_functions+=(__jait_precmd_end)
-__jait_precmd_end() {
-  # We inject B at end of PS1 via precmd since zsh evaluates PS1 each time
-  PS1="${PS1}%{$(__jait_osc B)%}"
-}
-"#;
-
-    /// Contents of `shell-integration/pwsh.ps1` (3202 bytes), as the
-    /// TypeScript module embeds it.
-    const EXPECTED_PWSH: &str = r#"# Jait Terminal Shell Integration — PowerShell
-# Emits OSC 633 sequences so the host can detect prompt boundaries,
-# command start / finish, exit codes, and the current working directory.
-#
-# Protocol (compatible with VS Code terminal shell integration):
-#   ESC]633;A BEL   — Prompt start
-#   ESC]633;B BEL   — Prompt end (command line ready)
-#   ESC]633;C BEL   — Command execution started
-#   ESC]633;D;{exit} BEL — Command finished with exit code
-#   ESC]633;E;{cmd} BEL  — The command line text (best-effort)
-#   ESC]633;P;Cwd={cwd} BEL — Current working directory
-
-# Guard against double-sourcing
-if ($Global:__JaitShellIntegrationLoaded) { return }
-$Global:__JaitShellIntegrationLoaded = $true
-$env:JAIT_SHELL_INTEGRATION = '1'
-
-# ESC and BEL characters — compatible with PowerShell 5.1+
-$Global:__JaitESC = [char]0x1b
-$Global:__JaitBEL = [char]0x07
-
-function Global:__JaitOSC([string]$Payload) {
-    return "$Global:__JaitESC]633;$Payload$Global:__JaitBEL"
-}
-
-# Store the original prompt (if any)
-$Global:__JaitOrigPrompt = $function:prompt
-
-function Global:prompt {
-    # Read the completion state first — anything else in this function (or the
-    # prompt it invokes) would overwrite it.
-    #
-    # $LASTEXITCODE only tracks native (external) programs, so a cmdlet such as
-    # `echo` never clears it. Reporting it unconditionally made every command
-    # after `cmd /c exit 7` look like it failed with 7. $? on the other hand
-    # reflects cmdlets and scripts but carries no exit code, so combine both.
-    $succeeded = $global:?
-    $nativeExitCode = $global:LASTEXITCODE
-
-    if ($succeeded) {
-        $exitCode = 0
-    } elseif ($nativeExitCode -is [int] -and $nativeExitCode -ne 0) {
-        # Native command failure: its own exit code is the real result.
-        $exitCode = $nativeExitCode
-    } else {
-        # Cmdlet/script failure without a native exit code.
-        $exitCode = 1
+    fn assert_script(script: &str, expected: &str) {
+        assert_eq!(hex::encode(Sha256::digest(script.as_bytes())), expected);
     }
-
-    # D — previous command finished with exit code
-    $out = (__JaitOSC "D;$exitCode")
-
-    # P — current working directory
-    $out += (__JaitOSC "P;Cwd=$($PWD.Path)")
-
-    # A — prompt start
-    $out += (__JaitOSC "A")
-
-    # Original prompt text (or default)
-    if ($Global:__JaitOrigPrompt) {
-        $out += & $Global:__JaitOrigPrompt
-    } else {
-        $out += "PS $($PWD.Path)> "
-    }
-
-    # B — prompt end / command-line ready
-    $out += (__JaitOSC "B")
-
-    # Preserve exit code so user scripts see it unchanged
-    $global:LASTEXITCODE = $exitCode
-    return $out
-}
-
-# Hook Enter key via PSReadLine to emit C (command started) + E (command text)
-if (Get-Module -Name PSReadLine -ErrorAction SilentlyContinue) {
-    Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
-        $line = $null
-        $cursor = $null
-        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
-
-        # E — command text (URI-encode to keep it on one OSC line)
-        $encoded = [Uri]::EscapeDataString($line)
-        [Console]::Write("$Global:__JaitESC]633;E;$encoded$Global:__JaitBEL")
-
-        # C — execution started
-        [Console]::Write("$Global:__JaitESC]633;C$Global:__JaitBEL")
-
-        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-    }
-}
-"#;
-
-    // ---------------------------------------------------------------------
-    // Exact content, one assertion per asset.
-    // ---------------------------------------------------------------------
 
     #[test]
     fn bash_script_exact_content() {
         // asset: bash.sh
-        assert_eq!(BASH_INTEGRATION_SCRIPT, EXPECTED_BASH);
-        assert_eq!(ShellIntegrationAsset::Bash.content(), EXPECTED_BASH);
+        assert_script(BASH_INTEGRATION_SCRIPT, BASH_SHA256);
+        assert_eq!(
+            ShellIntegrationAsset::Bash.content(),
+            BASH_INTEGRATION_SCRIPT
+        );
     }
 
     #[test]
     fn zsh_script_exact_content() {
         // asset: zsh.sh
-        assert_eq!(ZSH_INTEGRATION_SCRIPT, EXPECTED_ZSH);
-        assert_eq!(ShellIntegrationAsset::Zsh.content(), EXPECTED_ZSH);
+        assert_script(ZSH_INTEGRATION_SCRIPT, ZSH_SHA256);
+        assert_eq!(ShellIntegrationAsset::Zsh.content(), ZSH_INTEGRATION_SCRIPT);
     }
 
     #[test]
     fn pwsh_script_exact_content() {
         // asset: pwsh.ps1
-        assert_eq!(PWSH_INTEGRATION_SCRIPT, EXPECTED_PWSH);
-        assert_eq!(ShellIntegrationAsset::Pwsh.content(), EXPECTED_PWSH);
+        assert_script(PWSH_INTEGRATION_SCRIPT, PWSH_SHA256);
+        assert_eq!(
+            ShellIntegrationAsset::Pwsh.content(),
+            PWSH_INTEGRATION_SCRIPT
+        );
     }
 
     #[test]
     fn record_holds_the_exact_contents() {
         // asset: all three, through the record lookup
-        assert_eq!(shell_integration_asset("bash.sh"), Some(EXPECTED_BASH));
-        assert_eq!(shell_integration_asset("zsh.sh"), Some(EXPECTED_ZSH));
-        assert_eq!(shell_integration_asset("pwsh.ps1"), Some(EXPECTED_PWSH));
+        assert_script(shell_integration_asset("bash.sh").unwrap(), BASH_SHA256);
+        assert_script(shell_integration_asset("zsh.sh").unwrap(), ZSH_SHA256);
+        assert_script(shell_integration_asset("pwsh.ps1").unwrap(), PWSH_SHA256);
     }
 
     // ---------------------------------------------------------------------
@@ -641,7 +438,7 @@ if (Get-Module -Name PSReadLine -ErrorAction SilentlyContinue) {
         let content = ShellIntegrationAsset::Bash.content();
         assert_eq!(content.chars().count(), 2197);
         assert_eq!(content.len(), 2383);
-        assert_eq!(content, EXPECTED_BASH);
+        assert_script(content, BASH_SHA256);
     }
 
     #[test]
@@ -650,7 +447,7 @@ if (Get-Module -Name PSReadLine -ErrorAction SilentlyContinue) {
         let content = ShellIntegrationAsset::Zsh.content();
         assert_eq!(content.chars().count(), 1229);
         assert_eq!(content.len(), 1353);
-        assert_eq!(content, EXPECTED_ZSH);
+        assert_script(content, ZSH_SHA256);
     }
 
     #[test]
@@ -659,7 +456,7 @@ if (Get-Module -Name PSReadLine -ErrorAction SilentlyContinue) {
         let content = ShellIntegrationAsset::Pwsh.content();
         assert_eq!(content.chars().count(), 3202);
         assert_eq!(content.len(), 3232);
-        assert_eq!(content, EXPECTED_PWSH);
+        assert_script(content, PWSH_SHA256);
     }
 
     // ---------------------------------------------------------------------

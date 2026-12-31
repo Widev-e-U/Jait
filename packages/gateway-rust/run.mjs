@@ -4,13 +4,20 @@ import { availableParallelism, homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { ownerCheckout, spawnRustCommand } from './tooling/rust-build-queue.mjs';
+import { ownerCheckout, queueStatus, spawnRustCommand } from './tooling/rust-build-queue.mjs';
 import { finishRun, startRun } from './tooling/run-evidence.mjs';
 import { cgroupLimitGiB, nativeBuildDefaults, SMALL_CGROUP_GIB } from './tooling/rust-build-resources.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = fileURLToPath(new URL('./Cargo.toml', import.meta.url));
 const [mode = 'run', ...args] = process.argv.slice(2);
+if (mode === 'queue') {
+  const rows = queueStatus(root);
+  if (args[0] === '--json') console.log(JSON.stringify(rows));
+  else if (rows.length) console.table(rows);
+  else console.log('No registered Rust jobs.');
+  process.exit(0);
+}
 // Only the single-package library invocation is independent. Extra Cargo flags
 // can select more packages or override the target, so keep those on the main queue.
 const libraryScope = new Map([
@@ -92,15 +99,18 @@ const cargoArgs = mode === 'fmt'
   : [mode, '--locked', '--manifest-path', manifest, ...args];
 const tracked = mode !== 'fmt' && mode !== 'run';
 const run = tracked ? startRun(root, 'cargo-runs', { mode, args }) : null;
-// Isolate native, filtered unit tests only. Nested callers own their lock.
+// Only explicit native gateway library selections can use the private copy.
+// Bare --lib may select additional workspace members. Preserve Cargo options.
+const filters = args[3] === '--' ? args.slice(4) : args.slice(3);
 const isolated = process.platform === 'linux' && process.env.JAIT_RUST_ISOLATE_FILTERS !== '0'
   && !process.env.JAIT_RUST_BUILD_QUEUE_HELD && !process.env.CARGO_BUILD_TARGET
   && !Object.keys(process.env).some(key => /^CARGO_TARGET_.*_RUNNER$/.test(key))
   && mode === 'test' && ['-p', '--package'].includes(args[0]) && args[1] === 'jait-gateway'
-  && args[2] === '--lib' && args[3] === '--' && args.length > 4
-  && args.slice(4).every(filter => /^[\w:]+$/.test(filter));
+  && args[2] === '--lib' && (args[3] === '--' || filters.length <= 1)
+  && filters.every(filter => /^[\w:]+$/.test(filter)
+    || ['--exact', '--nocapture', '--show-output', '--quiet'].includes(filter) && args[3] === '--');
 const invocation = isolated
-  ? [process.execPath, [fileURLToPath(new URL('./tooling/isolated-lib.mjs', import.meta.url)), cargo, manifest, ...args.slice(4)]]
+  ? [process.execPath, [fileURLToPath(new URL('./tooling/isolated-lib.mjs', import.meta.url)), cargo, manifest, ...filters]]
   : mode === 'snapshot'
   ? [process.execPath, [fileURLToPath(new URL('./tooling/snapshot-binary.mjs', import.meta.url)), cargo, manifest, run.directory]]
   : [cargo, cargoArgs];
@@ -112,15 +122,33 @@ if (mode === 'test' && !process.env.JAIT_PREVIEW_TEST_ARTIFACTS) {
   previewTestEnv.JAIT_PREVIEW_TEST_ARTIFACTS = artifacts;
 }
 const started = performance.now();
-const child = spawnRustCommand(root, ...invocation, {
-  cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-  env: { ...process.env, ...previewTestEnv, ...resources, CARGO_TARGET_DIR: target, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-}, isolated ? false : focused || (['check', 'clippy'].includes(mode) ? 'compile-only' : tracked));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
-if (run) {
-  process.exitCode = await finishRun(run, child, started);
+const env = { ...process.env, ...previewTestEnv, ...resources, CARGO_TARGET_DIR: target, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' };
+let shared;
+if (process.platform === 'linux' && ['test', 'build', 'check', 'clippy'].includes(mode)
+    && !env.JAIT_RUST_BUILD_QUEUE_HELD && env.JAIT_RUST_SHARE !== '0' && existsSync(join(root, '.git'))) {
+  const { joinRun, requestKey } = await import('./tooling/shared-cargo.mjs');
+  shared = joinRun(run, requestKey(root, invocation, env));
+}
+if (shared?.follow) {
+  let exit = 1;
+  try { exit = await shared.follow(); }
+  finally {
+    run.update({ status: 'finished', exit, shared: shared.directory, finished_at: new Date().toISOString(),
+      duration_ms: Math.round(performance.now() - started) });
+  }
+  process.exitCode = exit;
 } else {
-  child.on('error', error => { console.error(error.message); process.exitCode = 1; });
-  child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+  try {
+    const child = spawnRustCommand(root, ...invocation, {
+      cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit', env,
+    }, isolated ? false : focused || (['check', 'clippy'].includes(mode) ? 'compile-only' : tracked));
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+    if (run) {
+      process.exitCode = await finishRun(run, child, started, Boolean(shared));
+    } else {
+      child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+      child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+    }
+  } finally { shared?.release(); }
 }
 }

@@ -215,7 +215,10 @@ const rustPaths = [...new Set(rustCalls.map((c) => c.path))];
 const testedPaths = new Map(); // pattern -> { binary: Set<file>, inProcess: Set<file> }
 for (const file of walk("packages/gateway-rust/tests", (f) => f.endsWith(".rs"))) {
   const text = read(file);
-  const kind = text.includes("CARGO_BIN_EXE") ? "binary" : "inProcess";
+  // The shared process and fixture modules resolve Cargo's binary path on behalf of their callers.
+  const sharedLaunch = /^#\[path\s*=\s*"support\/(?:gateway|fixture)\.rs"\]\s*mod\s+\w+\s*;/m.test(text)
+    && /\b\w+::launch\s*\(/.test(text);
+  const kind = text.includes("CARGO_BIN_EXE") || sharedLaunch ? "binary" : "inProcess";
   for (const m of text.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
     const testPath = testPathOf(m[1]);
     if (!testPath) continue;

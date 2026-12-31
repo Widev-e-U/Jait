@@ -623,11 +623,22 @@ impl<'a> UserService<'a> {
                 [user_id],
                 |row| row.get::<_, Option<String>>(0),
             )
-            .optional()?;
-        match stored {
-            Some(disabled) => Ok(strings(disabled)),
-            None => Ok(self.get_settings(user_id)?.disabled_tools),
-        }
+            .optional()?
+            .flatten();
+        let Some(disabled) = stored else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_str(&disabled).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid account tool settings",
+                )
+                .into(),
+            )
+        })
     }
 
     pub(crate) fn get_settings_if_present(
@@ -643,11 +654,13 @@ impl<'a> UserService<'a> {
                 let action: String = r.get(4)?;
                 let runtime_mode: String = r.get(14)?;
                 let reasoning: Option<String> = r.get(9)?;
+                // Preferences remain editable when the enforcement reader rejects the policy.
+                let disabled_tools = r.get_ref(2)?.as_str().ok().map(str::to_owned);
                 Ok(UserSettings {
                     user_id: user_id.into(),
                     theme: fallback(r.get(0)?, "system"),
                     api_keys: api_keys(r.get(1)?),
-                    disabled_tools: strings(r.get(2)?),
+                    disabled_tools: strings(disabled_tools),
                     stt_provider: if ["gpt", "elevenlabs", "wyoming"].contains(&stt.as_str()) {
                         stt
                     } else {
@@ -708,7 +721,6 @@ impl<'a> UserService<'a> {
         update!(
             theme,
             api_keys,
-            disabled_tools,
             stt_provider,
             default_chat_runtime_mode,
             default_agent_sandbox,
@@ -735,8 +747,11 @@ impl<'a> UserService<'a> {
             .navigation_order
             .or(s.navigation_order)
             .unwrap_or_default();
-        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,default_agent_sandbox=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,model_favorites=?,model_recents=?,updated_at=? WHERE user_id=?",
-            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.default_agent_sandbox,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),serde_json::to_string(&model_favorites).expect("JSON model pins"),serde_json::to_string(&model_recents).expect("JSON model recents"),self.now()?,user_id])?;
+        let disabled_tools = patch
+            .disabled_tools
+            .map(|tools| serde_json::to_string(&tools).expect("JSON strings"));
+        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=COALESCE(?,disabled_tools),stt_provider=?,default_chat_runtime_mode=?,default_agent_sandbox=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,model_favorites=?,model_recents=?,updated_at=? WHERE user_id=?",
+            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),disabled_tools,s.stt_provider,s.default_chat_runtime_mode,s.default_agent_sandbox,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),serde_json::to_string(&model_favorites).expect("JSON model pins"),serde_json::to_string(&model_recents).expect("JSON model recents"),self.now()?,user_id])?;
         self.get_settings(user_id)
     }
     pub fn get_last_selection(

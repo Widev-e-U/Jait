@@ -2,11 +2,14 @@
 mod files;
 use super::{MailTools, ToolExecutionContext, ToolResult, denied, invalid};
 use crate::{
+    runtime::tools_mount::PairedSourceCheck,
+    security::project_source_restrictions::{ProjectSourceRestrictions, RESTRICTED},
     services::email::{EmailAccount, EmailProvider, outlook::DraftApproval},
     tools::email_tools::outlook::Spec,
+    ws::{FilesystemRequestError, ProviderDispatchCheck},
 };
 use serde_json::{Map, Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Default)]
 pub(super) struct Review {
@@ -31,6 +34,12 @@ impl MailTools {
             draft: None,
             file: if let Some((grant, _)) = &self.paired {
                 files::paired_path(preview.get("path").and_then(Value::as_str))?;
+                ProjectSourceRestrictions::require_unrestricted_reads(
+                    &self.auth.worker(),
+                    &ctx.user_id,
+                )
+                .await
+                .map_err(invalid)?;
                 preview.insert("projectRoot".into(), json!(grant.scope.project_root));
                 preview.insert("device".into(), json!(grant.scope.node));
                 None
@@ -85,6 +94,15 @@ impl MailTools {
                 if let Some((grant, hub)) = &self.paired {
                     let account = account.ok_or_else(denied)?;
                     let path = files::paired_path(args["path"].as_str())?;
+                    let authorize: ProviderDispatchCheck = {
+                        let service = self.clone();
+                        let ctx = ctx.clone();
+                        Arc::new(move || {
+                            let (service, ctx) = (service.clone(), ctx.clone());
+                            Box::pin(async move { service.authorize(name, &ctx).await.is_ok() })
+                        })
+                    };
+                    let source = PairedSourceCheck::new(&self.auth, &ctx.user_id, name, authorize);
                     let bytes = hub
                         .read_project_attachment(
                             &ctx.user_id,
@@ -92,10 +110,13 @@ impl MailTools {
                             &grant.scope.project_root,
                             path,
                             &ctx.cancellation,
+                            &source.authorize,
                         )
                         .await
-                        .map_err(|_| {
-                            invalid("Could not read the approved file on the paired device.")
+                        .map_err(|error| match error {
+                            FilesystemRequestError::SourcePolicy(reason) => invalid(reason),
+                            _ if source.denied() => invalid(RESTRICTED),
+                            _ => invalid("Could not read the approved file on the paired device."),
                         })?;
                     self.authorize(name, ctx).await?;
                     let target = self
@@ -103,7 +124,21 @@ impl MailTools {
                         .write_target(Some(&ctx.user_id), Some(&account.id), Some(account))
                         .await
                         .map_err(invalid)?;
-                    self.authorize(name, ctx).await?;
+                    let current = self
+                        .email
+                        .resolve_account(Some(&ctx.user_id), Some(&account.id))
+                        .await
+                        .map_err(invalid)?;
+                    if &current != account {
+                        return Err(denied());
+                    }
+                    if !(source.authorize)().await {
+                        return Err(if source.denied() {
+                            invalid(RESTRICTED)
+                        } else {
+                            denied()
+                        });
+                    }
                     return target
                         .add_attachment(
                             args["id"].as_str().ok_or_else(denied)?,

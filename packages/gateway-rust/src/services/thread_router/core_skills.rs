@@ -64,6 +64,16 @@ impl Domain {
         {
             return self.matches_topic(&super::without_matches(clean, &mask.pattern));
         }
+        if self.id == "memory" {
+            // Software terminology is not a request for saved facts. Mask
+            // just that phrase so "and check my saved memory" still works.
+            // has_personal_topic keeps the original text for the privacy gate.
+            static SOFTWARE: LazyLock<regex::Regex> = LazyLock::new(|| {
+                regex::Regex::new(r"(?i)\b(?:memory[ -](?:modules?|allocators?|buffers?|pools?|profilers?)|in-memory databases?)\b")
+                    .expect("software memory terms")
+            });
+            return self.matches_topic(&SOFTWARE.replace_all(clean, " "));
+        }
         self.matches_topic(clean)
     }
 
@@ -100,6 +110,15 @@ pub(super) fn reserved(id: &str) -> bool {
         .any(|d| d.id == id || d.alternative(id))
 }
 
+/// Reuse the discovery rules, but skip unrelated domains before running
+/// their patterns over a potentially large coding request.
+pub(crate) fn has_personal_topic(query: &str) -> bool {
+    RULES
+        .domains
+        .iter()
+        .any(|domain| super::personal_recall::is_source(&domain.id) && domain.matches_topic(query))
+}
+
 /// Offer related workflows in discovery without loading instructions.
 pub(crate) fn topics(query: &str) -> impl Iterator<Item = &'static str> + '_ {
     RULES
@@ -122,6 +141,22 @@ pub(super) struct Policy {
     active: Vec<&'static Domain>,
     preferred: Vec<&'static str>,
     selected_core: Vec<&'static str>,
+    code_map: bool,
+}
+
+/// The mapping workflow mentions many common programming terms. Require a
+/// request for a diagram or overview, in both cold and cached routing.
+pub(super) fn requests_map(clean: &str) -> bool {
+    static MAP: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)\b(?:floorplan|architectur(?:e|al) (?:overview|diagram|map)|",
+            r"(?:map|diagram|visuali[sz]e|overview of|understand|document) (?:of |out )?(?:(?:the|our|my|this|your|entire|whole|current) ){0,3}(?:repo(?:sitory)?|codebase|monorepo|architecture|app|system)|",
+            r"(?:codebase|repo(?:sitory)?|monorepo|architecture) (?:map|diagram|overview|blueprint)|",
+            r"(?:frontend|front end)\b.{0,40}\b(?:talks?|connects?)\b.{0,40}\b(?:backend|back end)|",
+            r"architektur(?:diagramm|übersicht)|codebasis (?:visualisieren|darstellen)|überblick über (?:das|die) (?:repo|codebasis|architektur))\b"
+        )).expect("static code map requests")
+    });
+    MAP.is_match(clean)
 }
 
 impl Policy {
@@ -152,11 +187,19 @@ impl Policy {
             active,
             preferred,
             selected_core,
+            code_map: requests_map(clean),
         }
     }
 
     pub(super) fn priority(&self, skill: &RoutingSkill) -> Priority {
         let id = skill.id.as_str();
+        if id == "floorplan" {
+            return if self.code_map {
+                Priority::Native
+            } else {
+                Priority::Excluded
+            };
+        }
         if self.preferred.contains(&id) {
             Priority::Native
         } else if RULES

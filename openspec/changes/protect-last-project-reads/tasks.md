@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript callback requests.
+- [x] Protect selection responses and test ownership, empty selections and anonymous denials through the binary.
+- [x] Verify independent gates, inventory, reviews, log and regenerated matrix.

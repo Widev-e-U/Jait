@@ -23,6 +23,7 @@ use crate::{
         consent_manager::ConsentManager,
         contracts::Risk,
         path_guard::PathGuard,
+        project_source_restrictions::ProjectSourceRestrictions,
         project_tool_batch,
         scoped_file::ScopedFileRoot,
         tool_permissions::{ConsentLevel, ToolPermission},
@@ -198,8 +199,9 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                 "read" => {
                     let root = ctx.capabilities.execution().project_root.clone();
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
+                    let sources = ctx.capabilities.project_sources().clone();
                     tokio::task::spawn_blocking(move || {
-                        let file = crate::security::scoped_file::ScopedFileRoot::open(&root)
+                        let file = sources.open_root(&root)
                             .and_then(|r| r.read(&path))
                             .map_err(|e| HostError::Error(format!("Cannot read file: {e}")))?;
                         String::from_utf8(file)
@@ -214,9 +216,10 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
                     let content = args["content"].as_str().unwrap_or_default().to_owned();
                     let owner = ctx.capabilities.execution().user_id.clone();
+                    let sources = ctx.capabilities.project_sources().clone();
                     tokio::task::spawn_blocking(move || {
                         let write = || -> std::io::Result<()> {
-                            let scoped = ScopedFileRoot::open(&root)?;
+                            let scoped = sources.open_root(&root)?;
                             let write = || scoped.write_file(&path, content.as_bytes());
                             match backups {
                                 Some(backups) => backups.write(
@@ -242,8 +245,9 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                 "list" => {
                     let root = ctx.capabilities.execution().project_root.clone();
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
+                    let sources = ctx.capabilities.project_sources().clone();
                     tokio::task::spawn_blocking(move || {
-                        let entries = crate::security::scoped_file::ScopedFileRoot::open(&root)
+                        let entries = sources.open_root(&root)
                             .and_then(|r| r.list_dir(&path))
                             .map_err(|e| HostError::Error(format!("Cannot list directory: {e}")))?;
                         Ok(Value::Array(
@@ -259,10 +263,10 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                 "stat" => {
                     let root = ctx.capabilities.execution().project_root.clone();
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
+                    let sources = ctx.capabilities.project_sources().clone();
                     tokio::task::spawn_blocking(move || {
                         let stat = || -> std::io::Result<Value> {
-                            let info = crate::security::scoped_file::ScopedFileRoot::open(&root)?
-                                .metadata(&path)?;
+                            let info = sources.open_root(&root)?.metadata(&path)?;
                             let modified = chrono::DateTime::<chrono::Utc>::from(info.modified()?);
                             Ok(json!({
                                 "size": info.len(),
@@ -281,8 +285,10 @@ fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> 
                     let search = args["search"].as_str().unwrap_or_default().to_owned();
                     let replace = args["replace"].as_str().unwrap_or_default().to_owned();
                     let owner = ctx.capabilities.execution().user_id.clone();
+                    let sources = ctx.capabilities.project_sources().clone();
                     tokio::task::spawn_blocking(move || {
-                        let scoped = crate::security::scoped_file::ScopedFileRoot::open(&root)
+                        let scoped = sources
+                            .open_root(&root)
                             .map_err(|e| HostError::Error(format!("Cannot patch file: {e}")))?;
                         let read = || {
                             String::from_utf8(scoped.read(&path)?).map_err(std::io::Error::other)
@@ -353,15 +359,25 @@ impl Drop for ProcessGroupGuard {
 /// owner sees it live. Without one it is a one-shot `sh -c` in the project root: bounded output,
 /// hard timeout, and cancellation through the effect token. Either way a command that is
 /// cancelled or outlives its timeout is stopped.
-fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> JaitPort<Ctx> {
+fn terminal_port(
+    terminals: Option<super::chat_terminal::ChatTerminals>,
+    source_db: Option<DatabaseWorker>,
+) -> JaitPort<Ctx> {
     Arc::new(move |method, args, ctx| {
         let terminals = terminals.clone();
+        let source_db = source_db.clone();
         Box::pin(async move {
             if method != "terminalRun" {
                 return Err(HostError::Error("Operation is not available".into()));
             }
             let spec = args.first().cloned().unwrap_or(Value::Null);
-            terminal_spec(terminals, spec, ctx.capabilities.execution()).await
+            terminal_spec(
+                terminals,
+                source_db.as_ref(),
+                spec,
+                ctx.capabilities.execution(),
+            )
+            .await
         })
     })
 }
@@ -370,10 +386,26 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+async fn check_local_process_source_policy(
+    source_db: Option<&DatabaseWorker>,
+    execution: &ToolExecutionContext,
+) -> Result<(), HostError> {
+    if let Some(database) = source_db {
+        ProjectSourceRestrictions::require_unrestricted_reads(database, &execution.user_id)
+            .await
+            .map_err(|error| HostError::Error(error.to_string()))?;
+    }
+    if execution.cancellation.is_cancelled() {
+        return Err(HostError::Error("Command was cancelled".into()));
+    }
+    Ok(())
+}
+
 pub(super) async fn terminal_spec(
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    source_db: Option<&DatabaseWorker>,
     spec: Value,
-    execution: &crate::security::consent_executor::ToolExecutionContext,
+    execution: &ToolExecutionContext,
 ) -> Result<Option<Value>, HostError> {
     let raw_command = spec["command"].as_str().unwrap_or_default().to_owned();
     let sudo = spec["sudo"].as_bool() == Some(true);
@@ -432,6 +464,7 @@ pub(super) async fn terminal_spec(
             "projectRoot": execution.project_root.to_string_lossy(),
             "aborted": execution.cancellation.is_cancelled(),
         });
+        check_local_process_source_policy(source_db, execution).await?;
         let cancellation = execution.cancellation.clone();
         let result = tokio::select! {
             biased;
@@ -510,6 +543,8 @@ pub(super) async fn terminal_spec(
             memory_limit_mb: Some(resolve_sandbox_memory_limit_mb(|k| std::env::var(k).ok())),
             cpu_limit: Some(resolve_sandbox_cpu_limit(|k| std::env::var(k).ok())),
         };
+        // Runtime discovery can wait after registry admission.
+        check_local_process_source_policy(source_db, execution).await?;
         let cancellation = execution.cancellation.clone();
         let result = tokio::select! {
             biased;
@@ -583,6 +618,7 @@ pub(super) async fn terminal_spec(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         process.creation_flags(CREATE_NO_WINDOW);
     }
+    check_local_process_source_policy(source_db, execution).await?;
     let child = process
         .spawn()
         .map_err(|e| HostError::Error(format!("Cannot run command: {e}")))?;
@@ -1521,6 +1557,20 @@ pub(super) fn rendered_result(out: Value) -> RegistryResult {
     }
 }
 
+static AGENT_GITHUB: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    json!({
+        "name":"agent.github","displayName":"Agent GitHub project","page":"agents",
+        "category":"agent","tier":"standard","source":"builtin","risk":"medium","defaultConsentLevel":"once",
+        "description":"Read an organization GitHub Projects board through this assigned agent's GitHub App. For project supply organization and number. Follow items.pageInfo.endCursor using after while hasNextPage. Use test to check the agent connection.",
+        "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
+            "action":{"type":"string","enum":["project","test"]},
+            "organization":{"type":"string","maxLength":39},
+            "number":{"type":"integer","minimum":1},
+            "after":{"type":"string","maxLength":1024}
+        }}
+    })
+});
+
 /// Cached static definitions of the tools the gateway can execute today.
 pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], String> {
     static DEFS: std::sync::LazyLock<Result<Vec<Value>, String>> = std::sync::LazyLock::new(|| {
@@ -1562,6 +1612,7 @@ pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], Stri
             decision::metadata().clone(),
             super::team_chat_mount::notify_definition(),
             crate::tools::team_chat::metadata().clone(),
+            AGENT_GITHUB.clone(),
         ]
         .into_iter()
         .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
@@ -1587,6 +1638,11 @@ pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], Stri
         .chain(
             crate::tools::conversation::definitions()
                 .into_iter()
+                .cloned(),
+        )
+        .chain(
+            crate::tools::ui_control::definitions()
+                .iter()
                 .cloned(),
         )
         .collect())
@@ -1841,6 +1897,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub chat_reviewer: Option<crate::security::consent_executor::ActionReviewer>,
     pub personal_tools: Option<super::tools_mount::PersonalTools>,
     pub external: Vec<super::external_mcp::BoundTool>,
+    pub plugin_tools: Vec<super::plugins_host::BoundPluginTool>,
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
     pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
@@ -1927,6 +1984,12 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             ConsentLevel::None,
             Risk::Low,
             "Post an owner-only update in the saved agent's direct chat",
+        ),
+        permission(
+            "agent.github",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Read a project board using the assigned agent’s GitHub App",
         ),
         permission(
             "team.chat",
@@ -2296,6 +2359,15 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             def["description"].as_str().unwrap_or_default(),
         ));
     }
+    for def in crate::tools::ui_control::definitions() {
+        let name = def["name"].as_str().expect("ui control name");
+        permissions.push(permission(
+            name,
+            ConsentLevel::None,
+            Risk::Low,
+            def["description"].as_str().unwrap_or_default(),
+        ));
+    }
     for def in super::query_tools::definitions() {
         let name = def["name"].as_str().expect("query name");
         let read = matches!(
@@ -2398,7 +2470,11 @@ pub(super) fn project_tools_for_call(
         && !options
             .external
             .iter()
-            .any(|entry| entry.definition["name"] == tool);
+            .any(|entry| entry.definition["name"] == tool)
+        && !options
+            .plugin_tools
+            .iter()
+            .any(|entry| entry.name == tool);
     let (_, executor) =
         build_project_tools(user_id, session_id, consent, options, direct_file_tool)?;
     Ok(executor)
@@ -2418,6 +2494,7 @@ fn build_project_tools(
         chat_reviewer,
         personal_tools,
         external,
+        plugin_tools,
         questions,
         question_resume,
         mut disabled_tools,
@@ -2506,6 +2583,11 @@ fn build_project_tools(
             crate::tools::terminal_execution::metadata(),
             "terminal.execution",
         ));
+        turn_tools.extend(
+            crate::tools::ui_control::definitions()
+                .iter()
+                .map(|def| borrowed_turn_tool(def, "")),
+        );
     }
     let device_reviewer = terminals
         .as_ref()
@@ -2535,6 +2617,7 @@ fn build_project_tools(
         );
     }
     if team_tools.is_some() {
+        turn_tools.push(borrowed_turn_tool(&AGENT_GITHUB, "agent.github"));
         turn_tools.push(borrowed_turn_tool(
             crate::tools::team_chat::metadata(),
             "team.chat",
@@ -2660,7 +2743,8 @@ fn build_project_tools(
     external_names.extend(
         external
             .iter()
-            .filter_map(|tool| tool.definition["name"].as_str().map(str::to_owned)),
+            .filter_map(|tool| tool.definition["name"].as_str().map(str::to_owned))
+            .chain(plugin_tools.iter().map(|tool| tool.name.clone())),
     );
     #[cfg(target_os = "linux")]
     let private: Option<&'static Value> = secret_files.as_ref().map(|_| &*SECRET_FILE_DEF);
@@ -2723,6 +2807,7 @@ fn build_project_tools(
                 .chain(utcp_def)
                 .chain(mail_defs.iter().flat_map(|s| s.iter()))
                 .chain(external.iter().map(|tool| &tool.definition))
+                .chain(plugin_tools.iter().map(|tool| &tool.definition))
                 .chain(active_utcp.iter().map(|tool| &tool.definition))
                 .filter(|definition| definition["tier"] != "core")
                 .filter_map(|definition| definition["name"].as_str().map(str::to_owned)),
@@ -2802,6 +2887,26 @@ fn build_project_tools(
         );
         turn_tools.push(entry);
     }
+    for tool in &plugin_tools {
+        if turn_tools.iter().any(|existing| existing.name == tool.name) {
+            continue;
+        }
+        let entry = turn_tool(&tool.definition, "");
+        permissions.insert(
+            entry.name.clone(),
+            ToolPermission {
+                tool_name: entry.name.clone(),
+                consent_level: tool.consent_level,
+                risk: tool.risk,
+                allowed_commands: None,
+                denied_commands: None,
+                allowed_paths: None,
+                denied_paths: None,
+                description: entry.description.clone(),
+            },
+        );
+        turn_tools.push(entry);
+    }
     configure_core_read(persona_read, &mut disabled_tools, &mut permissions);
     turn_tools.push(borrowed_turn_tool(
         &CODE_MODE_DEF,
@@ -2831,6 +2936,7 @@ fn build_project_tools(
         .map(super::browser_tools::BrowserTools::operation);
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     let review_cached_status = messenger.is_some() && reviewed_messenger.is_some();
+    let project_source_db = account_tool_db.clone();
     let start_registry = move || {
         std::thread::Builder::new()
         .name("jait-chat-tools".into())
@@ -2862,7 +2968,7 @@ fn build_project_tools(
                     let (owner, handle) =
                         RegistryOwner::new(registry, None, NonZeroUsize::new(8).unwrap());
                     let _ = handle_tx.send(handle);
-                    owner
+                    owner.with_project_source_db(project_source_db.clone())
                 };
                 if direct_file_tool {
                     start_owner(Rc::new(registry)).run().await;
@@ -2908,6 +3014,7 @@ fn build_project_tools(
                     }),
                 );
                 if let Some(terminals) = terminals.clone() {
+                    let ui_terminals = terminals.clone();
                     registry.register(
                         crate::tools::terminal_execution::metadata().clone(),
                         Rc::new(move |_definition, input, ctx| {
@@ -2918,17 +3025,51 @@ fn build_project_tools(
                             })
                         }),
                     );
+                    for definition in crate::tools::ui_control::definitions() {
+                        let ui_terminals = ui_terminals.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |def, input, ctx| {
+                                let ui_terminals = ui_terminals.clone();
+                                let name = def["name"].as_str().unwrap_or_default().to_owned();
+                                let args = input.value();
+                                let exec = ctx.capabilities.execution();
+                                let user_id = exec.user_id.clone();
+                                let session_id = exec.session_id.clone();
+                                Box::pin(async move {
+                                    let hub = ui_terminals.ui_control();
+                                    let out = crate::tools::ui_control::execute(
+                                        hub.as_ref(),
+                                        &user_id,
+                                        &session_id,
+                                        &name,
+                                        &args,
+                                    )
+                                    .await;
+                                    Ok(rendered_result(out))
+                                })
+                            }),
+                        );
+                    }
                 }
                 #[cfg(unix)]
                 registry.register(crate::tools::core_search::metadata().clone(),Rc::new(|_,input,ctx|{
                     let args=input.value();
                     Box::pin(async move{
                         let exec=ctx.capabilities.execution();
-                        let result=super::project_search_tool::execute(exec.project_root.clone(),&args,&exec.cancellation).await;
+                        let result = super::project_search_tool::execute(
+                            exec.project_root.clone(),
+                            &args,
+                            &exec.cancellation,
+                            ctx.capabilities.project_sources().clone(),
+                        ).await;
                         Ok(rendered_result(result))
                     })
                 }));
-                let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
+                let terminal = Rc::new(TerminalTools::new(terminal_port(
+                    terminals,
+                    project_source_db.clone(),
+                )));
                 registry.register(
                     terminal_definition.clone(),
                     Rc::new(move |_definition, input, ctx| {
@@ -3166,7 +3307,25 @@ fn build_project_tools(
                         Box::pin(async move {Ok(rendered_result(tool.execute(args,ctx.capabilities.execution()).await))})
                     }));
                 }
+                for tool in plugin_tools {
+                    if registry.has(&tool.name) {
+                        continue;
+                    }
+                    registry.register(tool.definition.clone(), Rc::new(move |_, input, ctx| {
+                        let tool = tool.clone();
+                        let args = input.value();
+                        Box::pin(async move {
+                            Ok(rendered_result(tool.execute(args, ctx.capabilities.execution()).await))
+                        })
+                    }));
+                }
                 if let Some(team_tools) = team_tools {
+                    let github=team_tools.clone();
+                    registry.register(AGENT_GITHUB.clone(),Rc::new(move |_,input,ctx|{
+                        let github=github.clone();
+                        let input=input.value();
+                        Box::pin(async move {Ok(rendered_result(github.github(input,ctx.capabilities.execution()).await))})
+                    }));
                     let notifications=team_tools.clone();
                     registry.register(super::team_chat_mount::notify_definition(),Rc::new(move |_,input,ctx|{
                         let notifications=notifications.clone();
@@ -4062,6 +4221,7 @@ mod terminal_cancellation_tests {
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).unwrap();
         let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
         let auth = AuthState::new(db, "terminal-deadline-test-secret".into()).unwrap();
         let control = LocalTerminalControl::new();
         let routes = TerminalRoutes::new(auth.clone()).with_control(control);
@@ -4086,6 +4246,7 @@ mod terminal_cancellation_tests {
         };
         let result = terminal_spec(
             Some(terminals),
+            None,
             json!({
                 "command": "touch started; while [ ! -f release ]; do sleep 0.02; done; printf 'finished\n'",
                 "timeoutMs": 180_000,

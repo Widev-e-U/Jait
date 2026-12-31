@@ -1,0 +1,3 @@
+- [x] Compare stored bytes on denial and names after one-time approval offline.
+- [x] Guard both snapshot checks and test malformed names, a matching target and unrelated data.
+- [x] Verify warm tests, isolated binaries, migration checks, improvement log and matrix.

@@ -11,3 +11,9 @@
 
 - [x] 3.3 Verify queue cancellation and deadline release on Linux.
 - [ ] 3.4 Verify native startup, calendar and session contracts.
+
+## 4. Repair and verify
+- [x] 4.1 Repair Rust compilation and lint.
+- [x] 4.2 Refresh prompt and contract fixtures.
+- [ ] 4.3 Run permitted verification checks.
+- [ ] 4.4 Verify unread notification receipts.

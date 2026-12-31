@@ -1,0 +1,3 @@
+- [x] Compare six isolated reference responses.
+- [x] Protect device lists and verify ownership, token omission, anonymous rejection and empty HEAD bodies offline.
+- [x] Run native preflight and contract coverage separately, review frozen inputs and check the regenerated matrix.

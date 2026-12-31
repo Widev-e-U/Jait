@@ -25,12 +25,12 @@ use base64::Engine as _;
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
+use super::adapter::{fail, host_error_message, validated_first};
 use crate::integrations::os_control::contracts::{
     MouseButton, OsClickOptions, OsControlDriver, OsExecOptions, OsKeyOptions, OsScrollOptions,
     OsTypeOptions,
 };
 use crate::tools::core_io::HostError;
-use crate::tools::validate::{ToolInput, validate_tool_input};
 
 pub const OS_SCREENSHOT: &str = "os.screenshot";
 pub const OS_CLICK: &str = "os.click";
@@ -233,17 +233,6 @@ pub fn tool_names() -> Vec<&'static str> {
     ]
 }
 
-fn host_error_message(error: &HostError) -> String {
-    match error {
-        HostError::Error(message) => message.clone(),
-        HostError::Thrown(value) => value
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| value.to_string()),
-    }
-}
-
 fn success(message: impl Into<String>, data: Option<Value>) -> Value {
     let mut object = Map::new();
     object.insert("ok".to_string(), Value::Bool(true));
@@ -252,10 +241,6 @@ fn success(message: impl Into<String>, data: Option<Value>) -> Value {
         object.insert("data".to_string(), data);
     }
     Value::Object(object)
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
 }
 
 fn base64_utf8(bytes: &[u8]) -> String {
@@ -326,25 +311,12 @@ impl OsControlTools {
         };
         match result {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
     fn validated(&self, name: &str, input: &Value) -> Result<Value, HostError> {
-        let mut tool_input = ToolInput::new(input);
-        let validation = validate_tool_input(&definition(name)["parameters"], &mut tool_input)
-            .expect("static os control tool schema");
-        if validation.valid {
-            Ok(tool_input.value())
-        } else {
-            Err(HostError::Error(
-                validation
-                    .errors
-                    .first()
-                    .map(|error| String::from_utf16_lossy(&error.0))
-                    .unwrap_or_else(|| format!("Invalid input for {name}.")),
-            ))
-        }
+        validated_first(definition(name), input).map_err(HostError::Error)
     }
 
     async fn resolve_binding(&self, input: &Value) -> Result<OsBinding, HostError> {
@@ -363,7 +335,7 @@ impl OsControlTools {
             return Err(HostError::Error(format!(
                 "{verb} failed on sandbox \"{}\": {}",
                 binding.container_name,
-                host_error_message(&error)
+                host_error_message(error)
             )));
         }
         match binding.driver.screenshot().await {
@@ -390,7 +362,7 @@ impl OsControlTools {
     pub async fn os_screenshot(&self, input: &Value) -> Value {
         match self.os_screenshot_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -401,7 +373,7 @@ impl OsControlTools {
             HostError::Error(format!(
                 "Screenshot failed on sandbox \"{}\": {}",
                 binding.container_name,
-                host_error_message(&error)
+                host_error_message(error)
             ))
         })?;
         Ok(success(
@@ -422,7 +394,7 @@ impl OsControlTools {
     pub async fn os_click(&self, input: &Value) -> Value {
         match self.os_click_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -465,7 +437,7 @@ impl OsControlTools {
     pub async fn os_mouse(&self, input: &Value) -> Value {
         match self.os_mouse_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -484,7 +456,7 @@ impl OsControlTools {
     pub async fn os_type(&self, input: &Value) -> Value {
         match self.os_type_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -507,7 +479,7 @@ impl OsControlTools {
     pub async fn os_keyboard(&self, input: &Value) -> Value {
         match self.os_keyboard_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -530,7 +502,7 @@ impl OsControlTools {
     pub async fn os_scroll(&self, input: &Value) -> Value {
         match self.os_scroll_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -569,7 +541,7 @@ impl OsControlTools {
     pub async fn os_exec(&self, input: &Value) -> Value {
         match self.os_exec_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -630,7 +602,7 @@ impl OsControlTools {
                 HostError::Error(format!(
                     "Exec failed on sandbox \"{}\": {}",
                     binding.container_name,
-                    host_error_message(&error)
+                    host_error_message(error)
                 ))
             })?;
 
@@ -669,7 +641,7 @@ impl OsControlTools {
     pub async fn os_sandbox_list(&self, input: &Value) -> Value {
         match self.os_sandbox_list_inner(input).await {
             Ok(value) => value,
-            Err(error) => fail(host_error_message(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 

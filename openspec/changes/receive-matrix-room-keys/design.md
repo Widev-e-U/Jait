@@ -1,0 +1,1 @@
+Use vodozemac for Olm with existing account seeds. Persist bounded sessions per sender. Validate recipient, sender, signed room key and session ID before importing. Retry cached ciphertext on startup and after key delivery. Preserve legacy input and assistant access.

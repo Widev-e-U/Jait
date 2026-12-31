@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript callback offline.
+- [x] Protect email HTML and test GET, HEAD, replay and Teams behavior through the binary.
+- [x] Check preflight and coverage separately, review frozen inputs, regenerate and check the matrix.

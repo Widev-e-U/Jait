@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     execution::process_runner::ProcessCancellation,
-    runtime::chat_acp::{AcpModel, WorkflowApproval},
+    runtime::chat_acp::{AcpModel, AcpProjectSources, WorkflowApproval},
     services::{plan_runs::workers::launch, users::UserService},
 };
 use serde_json::json;
@@ -68,6 +68,11 @@ impl PlanWorker {
         if cancel.is_cancelled() || !authority().await {
             return Err(WORKER_STOPPED);
         }
+        let project_sources = AcpProjectSources::for_owner(self.database.clone(), &attempt.owner);
+        project_sources
+            .check()
+            .await
+            .map_err(|_| "The ACP worker cannot verify account source restrictions.")?;
         let start = tokio::time::Instant::now();
         let deadline = start + Duration::from_secs(attempt.task.timeout_seconds.clamp(1, 3600));
         tokio::select! {
@@ -95,7 +100,7 @@ impl PlanWorker {
             env: launch.env,
             account: launch.account,
             pool: None,
-            owner_id: None,
+            project_sources,
             cwd: workspace.path.clone(),
             consent: self.consent.clone(),
             session_id: format!("workflow:{}", attempt.run),

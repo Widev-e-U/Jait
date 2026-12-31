@@ -1,0 +1,1 @@
+Use the existing private read handler at the event list mount. It sets Cache-Control after authentication and dispatch, including early errors. Use the synced phone in the offline binary test and fixed timestamps to verify ordering without provider calls.

@@ -30,3 +30,22 @@ The corpus SHALL include every numbered migration.
 #### Scenario: Upgrade to agent responsibilities
 - **WHEN** a database at any supported prefix upgrades through version 100
 - **THEN** its schema matches the canonical database and its original snapshot can be restored
+
+### Requirement: Rust checks follow current contracts
+The Rust verification jobs SHALL check current fixture shapes and prompt assets with the existing gates enabled.
+
+#### Scenario: Compile verification targets
+- **WHEN** Clippy checks Messenger and the contract targets
+- **THEN** the key result type and skill initializers compile without suppressions
+
+#### Scenario: Validate reference data
+- **WHEN** the registry and saved profile defaults change
+- **THEN** the embedded prompt matches the registry and the reviewed cases assert normalized fields on save and response
+
+#### Scenario: Check terminal and thread behavior
+- **WHEN** the reference client starts or a running thread receives legacy approval activity
+- **THEN** the fixture follows the current provider shortcut and expects the thread to remain running
+
+#### Scenario: Acknowledge notifications
+- **WHEN** an owner reads a user notification or external delivery
+- **THEN** the matching unread check changes from true to false and another owner cannot see the delivery

@@ -1,73 +1,15 @@
 //! Mobile device and mobile consent routes through the production binary.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
-
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+use std::time::Duration;
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-mobile-routes-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("mobile-routes", "isolated-repos-secret", |directory, _| {
+            std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        })
     }
 }
 #[tokio::test]
@@ -124,6 +66,9 @@ async fn mobile_routes_through_the_binary() {
                 request = request.json(&body);
             }
             let response = request.send().await.unwrap();
+            if path == "/api/mobile/consent/pending" || path == "/api/mobile/devices" {
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+            }
             let status = response.status().as_u16();
             let text = response.text().await.unwrap();
             (
@@ -321,23 +266,29 @@ async fn mobile_routes_through_the_binary() {
     )
     .unwrap();
     drop(db);
-    assert_eq!(
-        client
-            .get(url("/api/mobile/os-tool/sessions"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
+    let sessions_path = "/api/mobile/os-tool/sessions";
+    let anonymous = client.get(url(sessions_path)).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(anonymous.headers()["cache-control"], "private, no-store");
+    for token in [Some(&owner), Some(&other), None] {
+        let mut request = client.head(url(sessions_path));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), if token.is_some() { 200 } else { 401 });
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     for (token, expected) in [(&owner, &ids[0]), (&other, &ids[2])] {
         let response = client
-            .get(url("/api/mobile/os-tool/sessions"))
+            .get(url(sessions_path))
             .bearer_auth(token)
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
         let body: Value = response.json().await.unwrap();
         let rows = body["sessions"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{body}");
@@ -358,6 +309,24 @@ async fn mobile_routes_through_the_binary() {
     assert!(st == 200 && b["devices"] == json!([]), "{b}");
     let r = client.get(url("/api/mobile/devices")).send().await.unwrap();
     assert_eq!(r.status(), 401);
+    assert_eq!(r.headers()["cache-control"], "private, no-store");
+    let device_head = |token: Option<&String>| {
+        let mut request = client.head(url("/api/mobile/devices"));
+        let status = if let Some(token) = token {
+            request = request.bearer_auth(token);
+            200
+        } else {
+            401
+        };
+        async move {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            assert!(response.bytes().await.unwrap().is_empty());
+        }
+    };
+    device_head(None).await;
+    device_head(Some(&owner)).await;
     let (st, _) = call(
         M::POST,
         "/api/mobile/devices/register".into(),
@@ -383,6 +352,8 @@ async fn mobile_routes_through_the_binary() {
         st == 200 && b["devices"].as_array().unwrap().len() == 1,
         "{b}"
     );
+    assert_eq!(b["devices"][0]["id"], "d1");
+    device_head(Some(&owner)).await;
     let (st, b) = call(
         M::POST,
         "/api/mobile/devices/d1/heartbeat".into(),
@@ -420,6 +391,20 @@ async fn mobile_routes_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(r.status(), 401);
+    assert_eq!(r.headers()["cache-control"], "private, no-store");
+    let pending = "/api/mobile/consent/pending";
+    let (st, b) = call(M::GET, pending.into(), other.clone(), None).await;
+    assert!(st == 200 && b["requests"] == json!([]), "{b}");
+    for token in [Some(&owner), Some(&other), None] {
+        let mut request = client.head(url(pending));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), if token.is_some() { 200 } else { 401 });
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     for action in ["approve", "reject"] {
         let (st, _) = call(
             M::POST,
@@ -480,6 +465,7 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
         .unwrap();
     let other = register("other", Some(invite["invitation"].clone())).await;
     let call = |method: reqwest::Method, path: &str, token: &str, body: Option<Value>| {
+        let listing = matches!(path, "/api/mobile/push-devices" | "/api/mobile/routines");
         let mut request = client.request(method, url(path));
         if !token.is_empty() {
             request = request.bearer_auth(token);
@@ -489,6 +475,9 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
         }
         async move {
             let response = request.send().await.unwrap();
+            if listing {
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+            }
             let status = response.status().as_u16();
             let text = response.text().await.unwrap();
             (
@@ -540,11 +529,19 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
         .await;
         assert_eq!(status, 200, "{body}");
     }
+    for (token, expected) in [(owner.as_str(), 200), (other.as_str(), 200), ("", 401)] {
+        let (status, body) = call(M::HEAD, "/api/mobile/push-devices", token, None).await;
+        assert_eq!((status, body), (expected, json!("")));
+    }
     let devices = |token: &'static str| {
         let call = &call;
         async move {
             let (status, body) = call(M::GET, "/api/mobile/push-devices", token, None).await;
             assert_eq!(status, 200, "{body}");
+            assert_eq!(body.as_object().unwrap().len(), 1);
+            for device in body["devices"].as_array().unwrap() {
+                assert_eq!(device, &json!({"deviceId": device["deviceId"]}));
+            }
             let mut ids: Vec<String> = body["devices"]
                 .as_array()
                 .unwrap()
@@ -602,6 +599,10 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
     assert_eq!(stored.len(), 2, "{stored:?}");
 
     // Routines.
+    for (token, expected) in [(owner.as_str(), 200), (other.as_str(), 200), ("", 401)] {
+        let (status, body) = call(M::HEAD, "/api/mobile/routines", token, None).await;
+        assert_eq!((status, body), (expected, json!("")));
+    }
     let (status, body) = call(M::GET, "/api/mobile/routines", &owner, None).await;
     assert_eq!((status, body), (200, json!({"routines": []})));
     for (kind, body, error) in [
@@ -687,7 +688,8 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
     let (status, jobs) = call(M::GET, "/api/jobs", &owner, None).await;
     assert_eq!(status, 200, "{jobs}");
     assert!(jobs.to_string().contains(&routine_id), "{jobs}");
-    let (_, listed) = call(M::GET, "/api/mobile/routines", &other, None).await;
+    let (status, listed) = call(M::GET, "/api/mobile/routines", &other, None).await;
+    assert_eq!(status, 200);
     assert_eq!(listed, json!({"routines": []}));
     let (_, jobs) = call(M::GET, "/api/jobs", &other, None).await;
     assert!(!jobs.to_string().contains(&routine_id), "{jobs}");

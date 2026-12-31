@@ -357,6 +357,29 @@ fn exported_action_and_surface_helpers_match() {
 }
 
 #[test]
+fn unread_receipts_are_owner_scoped_and_clear_on_read() {
+    use notification_delivery::{external_is_unread, publish, read, track, user_is_unread};
+
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db::migrate_database(&db).unwrap();
+    let notice = json!({"id":"local","title":"Ready"});
+    assert!(publish(&db, "owner", "local", &notice).unwrap());
+    assert!(track(&db, "owner", "external").unwrap());
+
+    let payload = notice.as_object().unwrap();
+    assert!(user_is_unread(&db, "owner", payload).unwrap());
+    assert!(external_is_unread(&db, "owner", "external").unwrap());
+    assert!(!user_is_unread(&db, "other", payload).unwrap());
+    assert!(!external_is_unread(&db, "other", "external").unwrap());
+
+    assert!(read(&db, "owner", "local").unwrap());
+    assert!(!user_is_unread(&db, "owner", payload).unwrap());
+    assert!(external_is_unread(&db, "owner", "external").unwrap());
+    assert!(read(&db, "owner", "external").unwrap());
+    assert!(!external_is_unread(&db, "owner", "external").unwrap());
+}
+
+#[test]
 fn persisted_notification_inbox_matches_reference_for_expiry_deduplication_and_receipts() {
     use jait_gateway::db::open_database;
     use notification_delivery::{publish, read, track, visible};

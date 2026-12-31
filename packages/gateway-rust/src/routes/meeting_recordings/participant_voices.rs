@@ -1,13 +1,13 @@
 use super::{
-    MeetingConfiguration, MeetingRecordingRoutes, VoiceLabel, auth, internal_error, job_error,
-    response, settings_saved, valid_id,
+    MeetingConfiguration, MeetingOwner, MeetingRecordingRoutes, ParsedBody, VoiceLabel,
+    internal_error, job_error, response, settings_saved, valid_id,
 };
 use crate::services::meeting_recordings::ParticipantVoices;
 use axum::{
     Router,
     body::Body,
-    extract::{Path, Request, State},
-    http::{HeaderMap, header},
+    extract::{Path, State},
+    http::header,
     response::Response,
     routing::{get, patch, put},
 };
@@ -31,11 +31,10 @@ pub(super) fn router() -> Router<MeetingRecordingRoutes> {
         )
 }
 
-async fn list(State(state): State<MeetingRecordingRoutes>, headers: HeaderMap) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
+async fn list(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+) -> Response {
     let secrets = state.secrets;
     match state
         .auth
@@ -67,16 +66,11 @@ struct CollectionUpdate {
     enabled: bool,
 }
 
-async fn collection(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 256).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
+async fn collection(
+    State(state): State<MeetingRecordingRoutes>,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<256>,
+) -> Response {
     let Ok(update) = serde_json::from_value::<CollectionUpdate>(body) else {
         return job_error(400, "Invalid voice collection setting.");
     };
@@ -98,12 +92,8 @@ async fn collection(State(state): State<MeetingRecordingRoutes>, request: Reques
 async fn sample(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     if !valid_id(&id) {
         return job_error(404, "Voice sample not found.");
     }
@@ -140,17 +130,9 @@ struct RenameProfile {
 async fn rename(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    MeetingOwner(owner): MeetingOwner,
+    ParsedBody(body): ParsedBody<1024>,
 ) -> Response {
-    let owner = match state.owner(request.headers()).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 1024).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     let Ok(rename) = serde_json::from_value::<RenameProfile>(body) else {
         return job_error(400, "Enter a valid speaker name.");
     };
@@ -164,12 +146,8 @@ async fn rename(
 async fn remove(
     State(state): State<MeetingRecordingRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    MeetingOwner(owner): MeetingOwner,
 ) -> Response {
-    let owner = match state.owner(&headers).await {
-        Ok(owner) => owner,
-        Err(error) => return *error,
-    };
     update(state, owner, id, None).await
 }
 

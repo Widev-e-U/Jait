@@ -1,6 +1,9 @@
 //! Descriptor-relative filesystem access. No content is executed or interpreted.
 use super::{Error, Result, walk::Operation};
-use crate::{security::path_guard::PathGuard, services::code_graph::engine::path_join};
+use crate::{
+    security::{path_guard::PathGuard, project_source_restrictions::ProjectSourceRestrictions},
+    services::code_graph::engine::path_join,
+};
 use std::{
     fs::{File, Metadata},
     io::{self, Read},
@@ -16,6 +19,7 @@ pub struct ProjectRoot {
     directory: Arc<File>,
     identity: (u64, u64),
     access: Option<AccessCheck>,
+    sources: ProjectSourceRestrictions,
 }
 impl std::fmt::Debug for ProjectRoot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,6 +58,7 @@ impl ProjectRoot {
             directory: Arc::new(directory),
             identity,
             access: None,
+            sources: ProjectSourceRestrictions::default(),
         })
     }
     /// Narrow an already pinned root with the concrete surface policy. This never
@@ -62,11 +67,30 @@ impl ProjectRoot {
         self.access = Some(access);
         self
     }
+    pub(crate) fn with_source_restrictions(
+        mut self,
+        sources: ProjectSourceRestrictions,
+    ) -> Result<Self> {
+        self.sources = sources;
+        self.check_open_source(&self.path, &self.directory)?;
+        Ok(self)
+    }
+    pub(super) fn same_directory(&self, other: &Self) -> bool {
+        self.path == other.path && self.identity == other.identity
+    }
+    pub(super) fn has_source_restrictions(&self) -> bool {
+        !self.sources.is_empty()
+    }
+    fn check_open_source(&self, path: &Path, file: &File) -> Result<()> {
+        self.sources
+            .check_open_source(path, file)
+            .map_err(|_| Error::Excluded)
+    }
     fn permitted(&self, path: &Path) -> Result<()> {
         if self.access.as_ref().is_some_and(|allowed| !allowed(path)) {
             return Err(Error::Excluded);
         }
-        Ok(())
+        self.sources.check_path(path).map_err(|_| Error::Excluded)
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -77,7 +101,7 @@ impl ProjectRoot {
         if identity(&current.metadata()?) != self.identity {
             return Err(Error::RootChanged);
         }
-        Ok(())
+        self.check_open_source(&self.path, &self.directory)
     }
     pub(crate) fn validate(&self, relative: &str) -> Result<PathBuf> {
         if relative.len() > 4096
@@ -116,19 +140,24 @@ impl ProjectRoot {
                 if fd < 0 {
                     return Err(Error::Io(io::Error::last_os_error()));
                 }
-                return Ok(unsafe { File::from_raw_fd(fd) });
+                let file = unsafe { File::from_raw_fd(fd) };
+                self.check_open_source(&self.path, &file)?;
+                return Ok(file);
             }
             #[cfg(not(unix))]
             {
                 return Err(Error::Unsupported);
             }
         }
-        self.validate(relative)?;
-        open_relative(&self.directory, relative, true).map_err(Error::Io)
+        let path = self.validate(relative)?;
+        let file = open_relative(&self.directory, relative, true)?;
+        self.check_open_source(&path, &file)?;
+        Ok(file)
     }
     pub(crate) fn open_file(&self, relative: &str) -> Result<File> {
-        self.validate(relative)?;
+        let path = self.validate(relative)?;
         let file = open_relative(&self.directory, relative, false)?;
+        self.check_open_source(&path, &file)?;
         let metadata = file.metadata()?;
         #[cfg(unix)]
         if self.access.is_some() && std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
@@ -140,9 +169,10 @@ impl ProjectRoot {
         Ok(file)
     }
     pub(crate) fn metadata(&self, relative: &str) -> Result<Metadata> {
-        self.validate(relative)?;
+        let path = self.validate(relative)?;
         // O_NONBLOCK prevents a replacement FIFO from hanging a reader.
         let file = open_relative(&self.directory, relative, false)?;
+        self.check_open_source(&path, &file)?;
         Ok(file.metadata()?)
     }
     pub(crate) fn names(
@@ -192,6 +222,7 @@ impl ProjectRoot {
         }
         operation.check()?;
         let after = file.metadata()?;
+        self.check_open_source(&self.path.join(relative), &file)?;
         #[cfg(unix)]
         if self.access.is_some() && std::os::unix::fs::MetadataExt::nlink(&after) != 1 {
             return Err(Error::Excluded);

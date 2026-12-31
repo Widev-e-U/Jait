@@ -1,0 +1,179 @@
+.guide-surface {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  padding-top: env(safe-area-inset-top, 0px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 36;
+}
+.guide-surface > * { min-width: 0; }
+.guide-panel {
+  position: fixed;
+  z-index: 38;
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  right: max(1rem, env(safe-area-inset-right, 0px));
+  width: min(28rem, calc(100vw - 2rem));
+  height: min(34rem, 74dvh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 16px 48px #02061730, 0 2px 6px #02061718;
+}
+.guide-panel[data-side=left] { right: auto; left: max(1rem, env(safe-area-inset-left, 0px)); }
+.guide-panel > :not(.guide-bar) { min-width: 0 !important; width: 100% !important; flex: 1; min-height: 0; }
+.guide-panel[data-mini=true] { height: auto; }
+.guide-panel[data-mini=true] > :not(.guide-bar) { display: none; }
+
+.guide-bar {
+  flex: none;
+  background: hsl(var(--background));
+  border-bottom: 1px solid hsl(var(--border));
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+.guide-bar[data-floating=false] {
+  position: fixed;
+  top: .75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 38;
+  border-radius: .875rem;
+  border: 1px solid hsl(var(--border));
+  width: min(23rem, calc(100vw - 1rem));
+  box-shadow: 0 4px 20px #02061726;
+}
+.guide-panel[data-mini=true] .guide-bar { border-bottom: 0; }
+.guide-controls,
+.guide-hint {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .375rem .5rem;
+  background: hsl(var(--primary) / .06);
+}
+.guide-controls { flex-wrap: wrap; }
+.guide-controls strong { padding-inline: .25rem; }
+.guide-controls button { flex-shrink: 0; }
+.guide-controls button[aria-pressed=true] { background: hsl(var(--primary) / .15); }
+.guide-picker {
+  position: relative;
+  min-width: 5rem;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+.guide-picker select {
+  width: 100%;
+  appearance: none;
+  padding: .375rem 1.25rem .375rem .5rem;
+  min-height: 2rem;
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  border: 1px solid hsl(var(--border));
+  font-size: .8125rem;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.guide-picker select:focus-visible { outline: 2px solid hsl(var(--ring)); }
+.guide-hint { padding: 0 .75rem .5rem; gap: .5rem; font-size: .8125rem; overflow-wrap: anywhere; }
+.guide-hint svg { color: hsl(var(--primary)); }
+.guide-hint:empty { display: none; }
+
+:is(.guide-surface, [data-guide-home]) [data-pointed] {
+  outline: 3px solid hsl(var(--primary));
+  outline-offset: 1px;
+  box-shadow: 0 0 0 7px hsl(var(--primary) / .18), 0 0 22px hsl(var(--primary) / .35);
+}
+/* Search bars can sit flush against the top of a scrollable toolbar. */
+.guide-surface [data-guide="search"][data-pointed] {
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px hsl(var(--primary) / .16), 0 0 16px hsl(var(--primary) / .3);
+}
+@media (forced-colors: active) {
+  :is(.guide-surface, [data-guide-home]) [data-pointed] { outline: 3px dashed Highlight; }
+}
+@media (pointer: coarse) {
+  .guide-picker select { min-height: 44px; font-size: 1rem; }
+  .guide-controls button { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 640px) {
+  .guide-bar[data-floating=false] { top: calc(3.5rem + env(safe-area-inset-top, 0px)); }
+  .guide-panel, .guide-panel[data-side=left] {
+    inset-inline: .5rem;
+    bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
+    width: auto;
+    height: 48dvh;
+  }
+  .guide-controls .guide-move { display: none; }
+  .guide-surface {
+    bottom: calc(var(--guide-height, 4rem) + max(.5rem, env(safe-area-inset-bottom, 0px)) + .5rem);
+  }
+  .guide-controls { padding: .25rem; gap: .125rem; }
+}
+
+/* Only the guided layers participate. Leave the rest of the app live. */
+:root[data-guide-motion] { view-transition-name: none; }
+/* Side switches and resizing move just the panel. Keep the underlying page still. */
+:root:is([data-guide-motion=move], [data-guide-motion=page]) .guide-surface { view-transition-name: guide-page; }
+:root[data-guide-motion] :is([data-guide-home] > :last-child, .guide-panel) {
+  view-transition-name: guide-chat;
+}
+:root[data-guide-motion]::view-transition { pointer-events: none; }
+:root[data-guide-motion]::view-transition-group(guide-chat) { z-index: 1; }
+:root[data-guide-motion]::view-transition-group(guide-page) { animation-duration: 250ms; }
+:root[data-guide-motion]::view-transition-old(guide-page),
+:root[data-guide-motion]::view-transition-new(guide-page) {
+  animation-duration: 250ms;
+  animation-timing-function: ease-out;
+}
+:root[data-guide-motion]::view-transition-old(guide-page):only-child { animation-duration: 150ms; }
+/* The chat sits above both page snapshots. Show it once when only the page changes. */
+:root[data-guide-motion=page]::view-transition-old(guide-chat) { display: none; }
+:root[data-guide-motion=page]::view-transition-new(guide-chat) { animation: none; mix-blend-mode: normal; }
+:root[data-guide-motion=page]::view-transition-group(guide-chat) { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-guide-motion=move], [data-guide-motion=panel])::view-transition-group(guide-chat) {
+    animation-duration: 450ms;
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    background: hsl(var(--background));
+    border-radius: 1rem;
+    box-shadow: 0 16px 48px #02061730;
+  }
+  :root[data-guide-motion]::view-transition-image-pair(guide-chat) {
+    isolation: isolate;
+    overflow: clip;
+    border-radius: 1rem;
+  }
+  :root:is([data-guide-motion=move], [data-guide-motion=panel])::view-transition-old(guide-chat),
+  :root:is([data-guide-motion=move], [data-guide-motion=panel])::view-transition-new(guide-chat) {
+    animation: guide-content-in 100ms 110ms ease-out both;
+    mix-blend-mode: normal;
+    /* Crop the snapshots as the frame resizes so glyphs keep their natural size. */
+    object-fit: none;
+    object-position: left top;
+    height: 100%;
+    width: 100%;
+  }
+  :root:is([data-guide-motion=move], [data-guide-motion=panel])::view-transition-old(guide-chat) {
+    animation-direction: reverse;
+  }
+  @keyframes guide-content-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+:root[data-guide-motion=fade] { view-transition-name: root; }
+:root[data-guide-motion=fade] :is(.guide-panel, .guide-surface, [data-guide-home] > :last-child) {
+  view-transition-name: none;
+}
+:root[data-guide-motion=fade]::view-transition-group(root) { animation-duration: 150ms; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.guide-surface, [data-guide-home]) [data-pointed] {
+    transition: box-shadow var(--motion-overlay) var(--motion-ease-out), outline-color var(--motion-overlay) var(--motion-ease-out);
+  }
+}

@@ -553,44 +553,18 @@ fn patch_job(body: &Value, job: &ScheduledJobRecord) -> Result<Value, Box<Respon
     patch["input"] = Value::Object(payload);
     Ok(patch)
 }
-fn valid_url_component(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    for (i, byte) in bytes.iter().enumerate() {
-        if *byte == b'%'
-            && (bytes.get(i + 1).is_none_or(|v| !v.is_ascii_hexdigit())
-                || bytes.get(i + 2).is_none_or(|v| !v.is_ascii_hexdigit()))
-        {
-            return false;
-        }
-    }
-    percent_encoding::percent_decode_str(path)
-        .decode_utf8()
-        .is_ok()
-}
 async fn handle(State(state): State<JobRoutes>, request: Request) -> Response {
     let path = request.uri().path();
-    if !valid_url_component(path) {
-        return response(
-            400,
-            json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-        );
+    if auth::decode_url_component(path).is_none() {
+        return auth::bad_url(path);
     }
     let mut result = dispatch(state, request).await;
     if result.status() == axum::http::StatusCode::NO_CONTENT {
         result
             .headers_mut()
             .remove(axum::http::header::CONTENT_TYPE);
-    } else if result
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|v| v == "application/json")
-    {
-        result.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
     }
-    result
+    auth::with_json_charset(result)
 }
 async fn dispatch(state: JobRoutes, request: Request) -> Response {
     let headers = request.headers().clone();
@@ -603,12 +577,6 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
     let query = query(request.uri().query().unwrap_or(""));
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
-        Err(error) if error.status() == axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE => {
-            return response(
-                415,
-                json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}),
-            );
-        }
         Err(error) => return *error,
     };
     let result: Result<Response, Box<Response>> = async {

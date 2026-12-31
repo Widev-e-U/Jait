@@ -10,7 +10,7 @@ const call: ToolCallInfo = {
   callId: 'navigate', startedAt: Date.now(), tool: 'mcp__jait__browser_navigate', args: { url: 'https://example.com/login' }, status: 'success',
   result: { ok: true, message: 'Navigated', data: { browserId: 'browser-chat-fixture', title: 'Sign in', url: 'https://example.com/login', browserSession: { sessionId: 'chat-fixture', controller: 'agent', previewUrl: '/noVNC/vnc_lite.html?path=api/live-view/6080/websockify' } } },
 }
-const fixture = Reflect.get(window, '__chatBrowserFixture') as { sessionId: string; call: ToolCallInfo; initiallyUnused?: boolean; messageCount?: number } | undefined
+const fixture = Reflect.get(window, '__chatBrowserFixture') as { sessionId: string; call: ToolCallInfo; initiallyUnused?: boolean; initiallyRunning?: boolean; messageCount?: number } | undefined
 function BrowserChatFixture() {
   const mobileHeader = new URLSearchParams(location.search).has('mobile-header')
   const workspace = new URLSearchParams(location.search).has('workspace')
@@ -19,7 +19,11 @@ function BrowserChatFixture() {
   const [otherChat, setOtherChat] = useState(false)
   const [userSends, setUserSends] = useState(0)
   const sessionId = fixture?.sessionId ?? 'chat-fixture'
-  const firstCall = fixture?.call ?? call
+  const [running, setRunning] = useState(!!fixture?.initiallyRunning)
+  const completedCall = fixture?.call ?? call
+  const firstCall: ToolCallInfo = running
+    ? { ...completedCall, status: 'running', result: undefined, completedAt: undefined }
+    : completedCall
   const token = new URLSearchParams(location.search).has('handoff') ? 'fixture-token' : null
   const activeSessionId = otherChat ? 'other-chat' : sessionId
   useUICommands({ listeners: {}, token, sessionId: activeSessionId })
@@ -35,6 +39,7 @@ function BrowserChatFixture() {
     {!mobileHeader && <h1 className="mb-4 text-xl">Browser in chat</h1>}
     <div className={mobileHeader ? 'hidden' : 'flex gap-3 pb-2'}>
       <button onClick={() => { setStarted(true); setExtraActions(value => value + 1) }}>{started ? 'Another browser action' : 'Open browser'}</button>
+      {running && <button onClick={() => setRunning(false)}>Finish browser action</button>}
       <button onClick={() => setUserSends(value => value + 1)}>Send user message</button>
       <button onClick={() => setOtherChat(value => !value)}>Switch chat</button>
     </div>

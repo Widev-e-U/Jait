@@ -176,6 +176,10 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Self {
+        Self::start_with_gateway(Gateway::spawn).await
+    }
+
+    async fn start_with_gateway(spawn: impl FnOnce(&str) -> Gateway) -> Self {
         let graph = Graph::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -186,7 +190,7 @@ impl Fixture {
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        let gw = Gateway::spawn(&base);
+        let gw = spawn(&base);
         let http = reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(30))
@@ -584,6 +588,96 @@ async fn mail_tools_outlook_files_bind_the_project_and_only_publish_new_files() 
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_tools_outlook_enforces_local_attachment_source_restrictions() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    use std::{fs, os::unix::fs::MetadataExt, path::Path};
+
+    let f = Fixture::start().await;
+    let db = rusqlite::Connection::open(f.gw.directory.join("state/gateway.sqlite")).unwrap();
+    let (owner, project): (String, String) = db
+        .query_row(
+            "SELECT user_id, project_id FROM sessions WHERE id = ?1",
+            [&f.session],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    let restrict = |file: &Path| {
+        let metadata = fs::metadata(file).unwrap();
+        db.execute(
+            "INSERT INTO project_source_restrictions
+             (user_id, project_id, source_path, is_directory, device, inode)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5)",
+            rusqlite::params![
+                owner,
+                project,
+                file.to_str().unwrap(),
+                metadata.dev() as i64,
+                metadata.ino() as i64
+            ],
+        )
+        .unwrap();
+    };
+    let add = "email_draft_attachment_add";
+    let args = |path| json!({"id":"draft","path":path});
+    let restricted = "Reading this project source is restricted by account policy";
+    let original = f.project.join("blocked.dat");
+    fs::write(&original, ATTACHMENT).unwrap();
+    restrict(&original);
+
+    for path in ["blocked.dat", "renamed.dat"] {
+        if path == "renamed.dat" {
+            fs::rename(&original, f.project.join(path)).unwrap();
+        }
+        let result = f.run(add, args(path)).await;
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["message"], restricted);
+        assert!(result["data"]["file"].is_null(), "{result}");
+        let pending = f
+            .http
+            .get(format!("{}/api/consent/pending", f.gw.base))
+            .bearer_auth(&f.owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(pending["requests"], json!([]));
+        assert!(f.graph.writes.lock().unwrap().is_empty());
+    }
+
+    let held = f.project.join("held.dat");
+    fs::write(&held, ATTACHMENT).unwrap();
+    let digest = hex::encode(Sha256::digest(ATTACHMENT));
+    let refused = f
+        .reviewed(add, args("held.dat"), true, |preview| {
+            assert_eq!(preview["file"]["sha256"], digest);
+            restrict(&held);
+        })
+        .await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["message"], restricted);
+    assert!(f.graph.writes.lock().unwrap().is_empty());
+
+    fs::write(f.project.join("allowed.dat"), ATTACHMENT).unwrap();
+    let allowed = f
+        .reviewed(add, args("allowed.dat"), true, |preview| {
+            assert_eq!(preview["file"]["sha256"], digest);
+        })
+        .await;
+    assert_eq!(allowed["data"]["id"], "attached", "{allowed}");
+    let writes = f.graph.writes.lock().unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].0, "/messages/draft/attachments");
+    assert_eq!(writes[0].1["name"], "allowed.dat");
+    assert_eq!(writes[0].1["contentBytes"], STANDARD.encode(ATTACHMENT));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mail_tools_outlook_uploads_exact_ranges_or_cancels_the_session() {
     let f = Fixture::start().await;
     std::fs::write(f.project.join("big.bin"), vec![12u8; 3_000_000]).unwrap();
@@ -610,4 +704,324 @@ async fn mail_tools_outlook_uploads_exact_ranges_or_cancels_the_session() {
     let writes = f.graph.writes.lock().unwrap();
     assert_eq!(writes.len(), 6);
     assert_eq!(writes[5].0, "cancel");
+}
+
+#[cfg(target_os = "linux")]
+mod paired {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use futures_util::{SinkExt, StreamExt};
+    use std::os::unix::fs::MetadataExt;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+
+    struct Socket(WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>);
+
+    impl Socket {
+        async fn connect(fixture: &Fixture, token: &str) -> Self {
+            let url = format!("{}/ws", fixture.gw.base.replacen("http://", "ws://", 1));
+            let url = reqwest::Url::parse_with_params(&url, [("token", token)]).unwrap();
+            let (socket, _) = connect_async(url.as_str()).await.unwrap();
+            let mut socket = Self(socket);
+            assert_eq!(
+                socket.receive("session.created").await["authenticated"],
+                true
+            );
+            socket
+        }
+
+        async fn send(&mut self, kind: &str, payload: Value) {
+            let frame = json!({"type":kind,"payload":payload});
+            self.0
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .unwrap();
+        }
+
+        async fn receive(&mut self, kind: &str) -> Value {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                while let Some(frame) = self.0.next().await {
+                    if let Message::Text(text) = frame.unwrap() {
+                        let frame: Value = serde_json::from_str(&text).unwrap();
+                        if frame["type"] == kind {
+                            return frame["payload"].clone();
+                        }
+                    }
+                }
+                panic!("Socket closed before {kind}");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("No socket frame for {kind}"))
+        }
+    }
+
+    async fn approve(
+        fixture: &Fixture,
+        pending: &tokio::task::JoinHandle<Value>,
+        before: impl FnOnce(),
+    ) {
+        let prompt = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let response: Value = fixture
+                    .http
+                    .get(format!("{}/api/consent/pending", fixture.gw.base))
+                    .bearer_auth(&fixture.owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(prompt) = response["requests"]
+                    .as_array()
+                    .and_then(|list| list.first())
+                {
+                    break prompt.clone();
+                }
+                assert!(!pending.is_finished(), "Upload ended before approval");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(prompt["sessionId"], "paired-chat");
+        assert_eq!(prompt["toolName"], "email_draft_attachment_add");
+        assert_eq!(prompt["individualApproval"], true);
+        assert_eq!(prompt["preview"]["accountId"], fixture.account);
+        assert_eq!(prompt["preview"]["projectRoot"], "/remote/work");
+        assert_eq!(prompt["preview"]["path"], "report.dat");
+        before();
+        fixture
+            .post(&format!(
+                "consent/{}/approve",
+                prompt["id"].as_str().unwrap()
+            ))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+
+    async fn chunk(device: &mut Socket, request: &Value, size: usize, bytes: &[u8]) {
+        device
+            .send(
+                "fs.op-response",
+                json!({"requestId":request["requestId"],"result":{
+                    "offset":request["offset"],"revision":"fixture-version",
+                    "size":size,"content":STANDARD.encode(bytes),
+                }}),
+            )
+            .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn outlook_paired_upload_rechecks_sources_during_device_transfer() {
+        let fixture = Fixture::start_with_gateway(|base| {
+            Gateway::spawn_with(base, |command| {
+                command.env("JAIT_PUBLIC_URL", "https://gateway.example");
+            })
+        })
+        .await;
+        let mut issuer = Socket::connect(&fixture, &fixture.owner).await;
+        let hello = json!({"id":"outlook-device","name":"Outlook device","platform":"linux",
+            "role":"remote","capabilities":{"surfaces":["filesystem"],"providers":["codex"]}});
+        let mut pairing = hello.clone();
+        pairing["pairCredential"] = true.into();
+        issuer.send("node.hello", pairing).await;
+        let credential = issuer.receive("node.credential").await;
+        drop(issuer);
+        let mut device =
+            Socket::connect(&fixture, credential["credential"].as_str().unwrap()).await;
+        device.send("node.hello", hello).await;
+        device
+            .send(
+                "fs.register-node",
+                json!({
+                    "id":"outlook-device","name":"Outlook device","platform":"linux",
+                    "providers":["codex"],"confirmRegistration":true,
+                }),
+            )
+            .await;
+        assert_eq!(device.receive("node.registration").await["ok"], true);
+        let mut browser = Socket::connect(&fixture, &fixture.owner).await;
+        browser
+            .send(
+                "nodes.update-permissions",
+                json!({
+                    "nodeId":"outlook-device","grants":{"filesystem":true,"agent":true},
+                }),
+            )
+            .await;
+        browser.receive("nodes.permissions").await;
+
+        let db =
+            rusqlite::Connection::open(fixture.gw.directory.join("state/gateway.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status)
+             SELECT 'paired-project', user_id, 'Paired', '/remote/work', 'outlook-device',
+                    'old','old','active' FROM sessions WHERE id=?1",
+            [&fixture.session],
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO sessions (id,user_id,project_id,project_path,created_at,last_active_at,status)
+             SELECT 'paired-chat',user_id,id,root_path,'old','old','active'
+             FROM projects WHERE id='paired-project';
+             INSERT INTO agent_threads
+                (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at)
+             SELECT 'upload-thread',user_id,id,'Upload','codex','outlook-device',project_path,'idle','old','old'
+             FROM sessions WHERE id='paired-chat';",
+        )
+        .unwrap();
+
+        let thread = tokio::spawn(
+            fixture
+                .post("threads/upload-thread/start")
+                .json(&json!({"message":"Prepare a draft attachment"}))
+                .send(),
+        );
+        let start = device.receive("provider.op-request").await;
+        assert_eq!(start["op"], "start-session");
+        let core = &start["mcpServers"][0];
+        let advertised = reqwest::Url::parse(core["url"].as_str().unwrap()).unwrap();
+        assert_eq!(advertised.query(), Some("toolSet=core"));
+        let mut endpoint = reqwest::Url::parse(&fixture.gw.base).unwrap();
+        endpoint.set_path(advertised.path());
+        endpoint.set_query(advertised.query());
+        let grant = core["headers"]["Authorization"].as_str().unwrap();
+        device
+            .send(
+                "provider.op-response",
+                json!({
+                    "requestId":start["requestId"],"result":{"providerThreadId":"upload-provider"},
+                }),
+            )
+            .await;
+        let turn = device.receive("provider.op-request").await;
+        assert_eq!(turn["op"], "send-turn");
+
+        let source = fixture.project.join("standing-restriction.dat");
+        std::fs::write(&source, ATTACHMENT).unwrap();
+        let identity = source.metadata().unwrap();
+        let restrict = || {
+            db.execute(
+                "INSERT INTO project_source_restrictions
+                 (user_id,project_id,source_path,is_directory,device,inode)
+                 SELECT user_id,project_id,?1,0,?2,?3 FROM sessions WHERE id=?4",
+                rusqlite::params![
+                    source.to_str().unwrap(),
+                    identity.dev() as i64,
+                    identity.ino() as i64,
+                    fixture.session
+                ],
+            )
+            .unwrap();
+        };
+        let clear = || {
+            db.execute(
+                "DELETE FROM project_source_restrictions WHERE source_path=?1",
+                [source.to_str().unwrap()],
+            )
+            .unwrap();
+        };
+        let upload =
+            || {
+                let call = fixture.http.post(endpoint.clone())
+                .header("authorization", grant)
+                .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                    "name":"email_draft_attachment_add",
+                    "arguments":{"accountId":fixture.account,"id":"draft","path":"report.dat"},
+                }}));
+                tokio::spawn(async move {
+                    let rpc: Value = call
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    let result = &rpc["result"];
+                    let text = result["content"][0]["text"]
+                        .as_str()
+                        .expect("MCP tool result");
+                    let outcome: Value = serde_json::from_str(text).unwrap_or_else(|_| {
+                        panic!("Expected a structured upload result, received {text}")
+                    });
+                    assert_eq!(result["isError"], outcome["ok"] == false);
+                    outcome
+                })
+            };
+        let denied = |result: Value| {
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(
+                result["message"],
+                "Reading this project source is restricted by account policy"
+            );
+            assert!(fixture.graph.writes.lock().unwrap().is_empty());
+        };
+
+        restrict();
+        let result = tokio::select! {
+            biased;
+            frame = device.receive("fs.op-request") => panic!("Restricted upload reached the device: {}", frame["op"]),
+            result = upload() => result.unwrap(),
+        };
+        denied(result);
+        clear();
+
+        let mut pending = upload();
+        approve(&fixture, &pending, restrict).await;
+        let result = tokio::select! {
+            biased;
+            frame = device.receive("fs.op-request") => panic!("Restricted upload reached the device: {}", frame["op"]),
+            result = &mut pending => result.unwrap(),
+        };
+        denied(result);
+        clear();
+
+        let pending = upload();
+        approve(&fixture, &pending, || {}).await;
+        let first = device.receive("fs.op-request").await;
+        assert_eq!(first["op"], "readProjectBinaryChunk");
+        assert_eq!(first["projectRoot"], "/remote/work");
+        assert_eq!(first["path"], "report.dat");
+        assert_eq!(first["offset"], 0);
+        const CHUNK: usize = 4 * 1024 * 1024;
+        chunk(&mut device, &first, CHUNK + 1, &vec![12; CHUNK]).await;
+        let second = device.receive("fs.op-request").await;
+        assert_eq!(second["offset"], CHUNK);
+        assert_eq!(second["revision"], "fixture-version");
+        restrict();
+        chunk(&mut device, &second, CHUNK + 1, &[12]).await;
+        denied(pending.await.unwrap());
+        clear();
+
+        let pending = upload();
+        approve(&fixture, &pending, || {}).await;
+        let read = device.receive("fs.op-request").await;
+        assert_eq!(read["offset"], 0);
+        chunk(&mut device, &read, ATTACHMENT.len(), ATTACHMENT).await;
+        assert_eq!(pending.await.unwrap()["data"]["id"], "attached");
+        {
+            let writes = fixture.graph.writes.lock().unwrap();
+            assert_eq!(writes.len(), 1);
+            assert_eq!(writes[0].0, "/messages/draft/attachments");
+            assert_eq!(writes[0].1["name"], "report.dat");
+            assert_eq!(writes[0].1["contentBytes"], STANDARD.encode(ATTACHMENT));
+        }
+        device
+            .send(
+                "provider.op-response",
+                json!({
+                    "requestId":turn["requestId"],"result":{"completed":true},
+                }),
+            )
+            .await;
+        assert_eq!(thread.await.unwrap().unwrap().status(), 200);
+    }
 }

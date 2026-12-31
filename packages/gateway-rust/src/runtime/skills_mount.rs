@@ -4,20 +4,21 @@
 //! (throttled), so skills added or removed on disk need no restart. Enabled flags are in-memory,
 //! as in the Node registry, and survive rescans. Tool installation validates npm package specs
 //! and runs `npm install -g -- <package>` in an isolated environment via a bounded process pool.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest};
-use crate::integrations::skills::ScopedSkillFileReader;
 use crate::integrations::skills::install::{
     SkillAuthority, SkillEffect, SkillEffectResource, run_skill_tool_install, tool_install_request,
 };
 use crate::integrations::skills::{BinCache, Skill, SkillRegistry, SkillSource, user_skills_dir};
+use crate::integrations::skills::{ScopedSkillFileReader, parse_frontmatter};
 use crate::routes::auth::AuthState;
 use crate::routes::skills::{SkillRecord, SkillRoutes, ToolStatus};
+use crate::security::project_source_restrictions::ProjectSourceRestrictions;
 use crate::services::provider_updates::{UpdateError, resolve_command_path};
 use crate::services::{system_one, thread_router, users::UserService};
 use crate::tools::skill_discovery::SkillFileReader;
@@ -66,7 +67,36 @@ struct LiveSkills {
     scanned: Option<Instant>,
 }
 
+// A leading /id is deliberate. A word in a stack trace, a plugin alias,
+// an agent task or a pin cannot invoke a user's manual workflow.
+fn manual_commands(message: &str) -> HashSet<String> {
+    message
+        .split_whitespace()
+        .map_while(|word| {
+            word.strip_prefix('/').filter(|id| {
+                !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
+        })
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn eligible(skill: &Skill, commands: &HashSet<String>) -> bool {
+    !skill.disable_model_invocation || commands.contains(&skill.id.to_ascii_lowercase())
+}
+
 impl LiveSkills {
+    fn new(dirs: Vec<(PathBuf, SkillSource)>) -> Self {
+        Self {
+            dirs,
+            records: Vec::new(),
+            cached_skills: Vec::new(),
+            precomputed_routing: Vec::new(),
+            enabled: HashMap::new(),
+            scanned: None,
+        }
+    }
+
     fn is_fresh(&self) -> bool {
         self.scanned
             .is_some_and(|at| at.elapsed() < RESCAN_INTERVAL)
@@ -107,30 +137,74 @@ impl LiveSkills {
         self.scanned = Some(Instant::now());
     }
 
-    fn installed(&mut self) -> Vec<Skill> {
-        self.refresh_if_stale();
-        self.cached_skills
-            .iter()
-            .filter(|skill| {
-                self.enabled
-                    .get(&skill.id)
-                    .copied()
-                    .unwrap_or(skill.enabled)
-            })
-            .cloned()
-            .collect()
+    fn enabled(&self, skill: &Skill) -> bool {
+        self.enabled
+            .get(&skill.id)
+            .copied()
+            .unwrap_or(skill.enabled)
     }
 
-    fn routing_candidates(&mut self) -> Vec<thread_router::RoutingSkill> {
-        self.refresh_if_stale();
-        self.cached_skills
+    fn discover_scoped(
+        &self,
+        sources: &ProjectSourceRestrictions,
+        cancel: &ProcessCancellation,
+    ) -> Result<SkillRegistry, String> {
+        let mut registry = SkillRegistry::default();
+        registry.discover_with_sources(&self.dirs, cancel, sources)?;
+        Ok(registry)
+    }
+
+    fn installed(
+        &mut self,
+        sources: &ProjectSourceRestrictions,
+        cancel: &ProcessCancellation,
+    ) -> Result<Vec<Skill>, String> {
+        let scoped;
+        let skills = if sources.is_empty() {
+            self.refresh_if_stale();
+            &self.cached_skills[..]
+        } else {
+            // A shared snapshot can contain frontmatter from newly restricted sources.
+            scoped = self.discover_scoped(sources, cancel)?;
+            scoped.list()
+        };
+        Ok(skills
             .iter()
-            .filter(|skill| {
-                self.enabled
-                    .get(&skill.id)
-                    .copied()
-                    .unwrap_or(skill.enabled)
-            })
+            .filter(|skill| self.enabled(skill))
+            .cloned()
+            .collect())
+    }
+
+    fn candidates(
+        &mut self,
+        commands: &HashSet<String>,
+        sources: &ProjectSourceRestrictions,
+        cancel: &ProcessCancellation,
+    ) -> Result<Vec<thread_router::RoutingSkill>, String> {
+        if sources.is_empty() {
+            return Ok(self.routing_candidates(commands));
+        }
+        let skills = self.discover_scoped(sources, cancel)?;
+        Ok(self.routing_from(skills.list(), commands))
+    }
+
+    fn routing_candidates(
+        &mut self,
+        commands: &HashSet<String>,
+    ) -> Vec<thread_router::RoutingSkill> {
+        self.refresh_if_stale();
+        self.routing_from(&self.cached_skills, commands)
+    }
+
+    fn routing_from(
+        &self,
+        skills: &[Skill],
+        commands: &HashSet<String>,
+    ) -> Vec<thread_router::RoutingSkill> {
+        skills
+            .iter()
+            .filter(|skill| self.enabled(skill))
+            .filter(|skill| eligible(skill, commands))
             .map(|skill| thread_router::RoutingSkill {
                 id: skill.id.clone(),
                 name: skill.name.clone(),
@@ -139,12 +213,58 @@ impl LiveSkills {
             .collect()
     }
 
-    fn find(&mut self, id: &str) -> Option<SkillRecord> {
-        self.refresh_if_stale();
-        self.records
+    fn scoped_record(&self, skill: &Skill) -> Result<SkillRecord, String> {
+        let mut value = serde_json::to_value(skill).map_err(|error| error.to_string())?;
+        value["enabled"] = json!(self.enabled(skill));
+        Ok(Arc::new(Mutex::new(value)))
+    }
+
+    fn records(&mut self, sources: &ProjectSourceRestrictions) -> Result<Vec<SkillRecord>, String> {
+        if sources.is_empty() {
+            self.refresh_if_stale();
+            return Ok(self
+                .records
+                .iter()
+                .map(|(_, value)| value.clone())
+                .collect());
+        }
+        let registry = self.discover_scoped(sources, &ProcessCancellation::default())?;
+        registry
+            .list()
             .iter()
-            .find(|(k, _)| k == id)
-            .map(|(_, v)| v.clone())
+            .map(|skill| self.scoped_record(skill))
+            .collect()
+    }
+
+    fn find(
+        &mut self,
+        id: &str,
+        sources: &ProjectSourceRestrictions,
+    ) -> Result<Option<SkillRecord>, String> {
+        if sources.is_empty() {
+            self.refresh_if_stale();
+            return Ok(self
+                .records
+                .iter()
+                .find(|(key, _)| key == id)
+                .map(|(_, value)| value.clone()));
+        }
+        let registry = self.discover_scoped(sources, &ProcessCancellation::default())?;
+        registry
+            .get(id)
+            .map(|skill| self.scoped_record(skill))
+            .transpose()
+    }
+
+    fn set_enabled(&mut self, id: &str, record: &SkillRecord, enabled: bool) -> Result<(), String> {
+        record.lock().map_err(|_| "Skill record lock poisoned")?["enabled"] = json!(enabled);
+        if let Some((_, cached)) = self.records.iter().find(|(key, _)| key == id)
+            && !Arc::ptr_eq(record, cached)
+        {
+            cached.lock().map_err(|_| "Skill record lock poisoned")?["enabled"] = json!(enabled);
+        }
+        self.enabled.insert(id.to_string(), enabled);
+        Ok(())
     }
 }
 
@@ -266,7 +386,10 @@ pub(crate) struct LoadedTurnSkills {
     pub(crate) card: super::chat_events::SkillCard,
 }
 
-const TURN_SKILL_MAX_UTF16: usize = 12_000;
+// Include the full checklist and privacy rules for an intentionally selected
+// workflow. Keep the aggregate byte budget even when several are requested.
+const TURN_SKILL_MAX_UTF16: usize = 16_000;
+const REQUESTED_SKILL_MAX_UTF16: usize = 32_000;
 const TURN_SKILL_BLOCK_BYTES: usize = 96 * 1024;
 const TURN_SKILL_HEADER: &str = "Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):";
 
@@ -313,16 +436,28 @@ impl WorkerSkillScope {
         })
     }
 
-    fn select(&self, message: &str, live: &mut LiveSkills) -> WorkerSelection {
+    fn select(
+        &self,
+        message: &str,
+        live: &mut LiveSkills,
+        sources: &ProjectSourceRestrictions,
+        cancel: &ProcessCancellation,
+    ) -> Result<WorkerSelection, String> {
+        if self.pins.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(WorkerSelection::default());
+        }
+        let installed = live.installed(sources, cancel)?;
         let ids = match &self.pins {
-            Some(pins) if pins.is_empty() => return WorkerSelection::default(),
             Some(pins) => pins.clone(),
-            None => thread_router::match_skills(message, &live.routing_candidates()),
+            None => thread_router::match_skills(
+                message,
+                &live.routing_from(&installed, &HashSet::new()),
+            ),
         };
-        let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+        let ids: HashSet<_> = ids.into_iter().collect();
         let mut selected = WorkerSelection::default();
-        for skill in live.installed() {
-            if !ids.contains(&skill.id) {
+        for skill in installed {
+            if skill.disable_model_invocation || !ids.contains(&skill.id) {
                 continue;
             }
             if !thread_router::is_core_skill(&skill.id) {
@@ -335,7 +470,7 @@ impl WorkerSkillScope {
                 selected.bundled.push(skill);
             }
         }
-        selected
+        Ok(selected)
     }
 }
 
@@ -351,7 +486,7 @@ impl WorkerSelection {
         reader: &ScopedSkillFileReader,
         cancel: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
-        let loaded = read_turn_skills(self.bundled.iter(), reader, cancel);
+        let loaded = read_turn_skills(self.bundled.iter(), reader, cancel, &HashSet::new());
         if cancel.is_cancelled() {
             return None;
         }
@@ -384,6 +519,32 @@ impl WorkerSelection {
     }
 }
 
+/// Skill ranking is a separate model request. The main chat provider
+/// and access checks for the selected tools are independent of this gate.
+fn local_selection(message: &str, commands: &HashSet<String>) -> bool {
+    commands
+        .iter()
+        .any(|id| thread_router::personal_recall::is_source(id))
+        || thread_router::personal_recall::needs_personal_sources(message)
+        || ["session.search", "chat.traces"]
+            .iter()
+            .any(|name| message.contains(name))
+        || thread_router::has_personal_topic(message)
+}
+
+fn may_rank_session(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+) -> rusqlite::Result<bool> {
+    let ordinary: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND isolated_context=0)",
+        [session, owner],
+        |row| row.get(0),
+    )?;
+    Ok(ordinary && !super::chat_store::fresh_context_pending(db, owner, session)?)
+}
+
 impl TurnSkills {
     pub(crate) async fn load_worker(
         &self,
@@ -398,16 +559,21 @@ impl TurnSkills {
         let owner = context.user_id.clone();
         let session = context.session_id.clone();
         let thread = thread.to_owned();
-        let scope = auth
-            .with_read_database(move |db| WorkerSkillScope::read(db, &owner, &session, &thread))
+        let (scope, sources) = auth
+            .with_read_database(move |db| {
+                let scope = WorkerSkillScope::read(db, &owner, &session, &thread)?;
+                Ok((scope, ProjectSourceRestrictions::load(db, &owner)?))
+            })
             .await
             .ok()?;
         let live = self.live.clone();
-        let reader = self.reader.clone();
+        let reader = self.reader.with_sources(sources.clone());
         let cancellation = context.cancellation.clone();
         let message = message.to_owned();
         tokio::task::spawn_blocking(move || {
-            let selected = scope.select(&message, &mut *live.lock().ok()?);
+            let selected = scope
+                .select(&message, &mut *live.lock().ok()?, &sources, &cancellation)
+                .ok()?;
             selected.load(&reader, &cancellation)
         })
         .await
@@ -418,116 +584,90 @@ impl TurnSkills {
     pub(crate) async fn load(
         &self,
         auth: &AuthState,
-        owner: &str,
+        context: &crate::security::consent_executor::ToolExecutionContext,
         persona: Option<&str>,
         message: &str,
-        cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
         tokio::select! { biased;
-            _ = cancellation.wait_cancelled() => None,
-            block = self.load_for_session(auth, owner, persona, message, cancellation) => block,
+            _ = context.cancellation.wait_cancelled() => None,
+            block = self.load_for_session(auth, context, persona, message) => block,
         }
     }
 
     async fn load_for_session(
         &self,
         auth: &AuthState,
-        owner: &str,
+        context: &crate::security::consent_executor::ToolExecutionContext,
         persona: Option<&str>,
         message: &str,
-        cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
         if message == super::execution_sessions::RECOVERY_PROMPT {
             return None;
         }
-        // Fast path for ordinary chats with a fresh skill cache.
-        // check precomputed skill words in O(prompt_words) before allocating or hitting SQLite.
-        let preloaded_candidates: Option<Vec<thread_router::RoutingSkill>> = if persona.is_none() {
-            if let Ok(mut live) = self.live.try_lock() {
-                if live.is_fresh() {
-                    if live.records.is_empty() {
-                        return None;
-                    }
-                    let enabled_iter = live
-                        .cached_skills
-                        .iter()
-                        .zip(live.precomputed_routing.iter())
-                        .filter(|(skill, _)| {
-                            live.enabled
-                                .get(&skill.id)
-                                .copied()
-                                .unwrap_or(skill.enabled)
-                        })
-                        .map(|(_, pre)| pre);
-                    if !thread_router::precomputed_may_match_any(message, enabled_iter) {
-                        return None;
-                    }
-                    let cands = live.routing_candidates();
-                    if cands.is_empty() {
-                        return None;
-                    }
-                    Some(cands)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            if self
-                .live
-                .try_lock()
-                .is_ok_and(|live| live.is_fresh() && live.records.is_empty())
-            {
-                return None;
-            }
-            None
-        };
-        let owner = owner.to_owned();
-        // The new agent is not persisted until the first event commits.
-        // Use the choice resolved for this turn at both checks, never the
-        // session's previous agent, including when switching or detaching.
+        let commands = manual_commands(message);
+        let owner = context.user_id.clone();
+        let session = context.session_id.clone();
+        let local = self.system_one.is_none() || local_selection(message, &commands);
+        // Use the choice resolved for this turn at both checks. The new
+        // agent is only persisted when the first event commits.
         let persona = persona.map(str::to_owned);
         let lookup = (owner.clone(), persona.clone());
-        let settings = auth
+        let (sources, settings) = auth
             .with_read_database(move |db| {
                 let (owner, persona) = lookup;
                 check_turn_profile(db, &owner, persona.as_deref())?;
-                Ok(UserService::new(db).get_settings_if_present(&owner)?)
+                let sources = ProjectSourceRestrictions::load(db, &owner)?;
+                let settings = if local || !may_rank_session(db, &owner, &session)? {
+                    None
+                } else {
+                    UserService::new(db).get_settings_if_present(&owner)?
+                };
+                Ok((sources, settings))
             })
             .await
             .ok()?;
-        let api_keys = settings.map(|s| s.api_keys).unwrap_or_default();
-        // When the skill snapshot is fresh, filter the cached metadata inline without
-        // spawning a blocking task or re-deserializing JSON on every turn.
-        let candidates: Vec<_> = match preloaded_candidates {
-            Some(cands) => cands,
-            None => {
-                let fast = self
-                    .live
-                    .try_lock()
-                    .ok()
-                    .and_then(|mut live| live.is_fresh().then(|| live.routing_candidates()));
-                match fast {
-                    Some(candidates) => candidates,
-                    None => {
-                        let live = self.live.clone();
-                        tokio::task::spawn_blocking(move || {
-                            Some(live.lock().ok()?.routing_candidates())
-                        })
-                        .await
-                        .ok()
-                        .flatten()?
-                    }
-                }
-            }
-        };
+        let mut candidates = self
+            .discover_candidates(
+                message,
+                &commands,
+                &context.cancellation,
+                &sources,
+                persona.is_none(),
+            )
+            .await?;
         if candidates.is_empty() {
             return None;
         }
-        let keys = api_keys.into_iter().collect();
-        let ranked = if let Some(system_one) = &self.system_one
-            && let Some(endpoint) = system_one::resolve_system_one(Some(&keys))
+        let keys: Option<HashMap<String, String>> =
+            settings.map(|s| s.api_keys.into_iter().collect());
+        let endpoint = keys
+            .as_ref()
+            .and_then(|keys| system_one::resolve_system_one(Some(keys)));
+        let endpoint = if endpoint.is_some() {
+            // Discovery can take time on a cold cache. If the policy moved,
+            // rebuild the candidate set for local selection before model handoff.
+            let latest = ProjectSourceRestrictions::for_owner(&auth.worker(), &owner)
+                .await
+                .ok()?;
+            if latest != sources {
+                candidates = self
+                    .discover_candidates(
+                        message,
+                        &commands,
+                        &context.cancellation,
+                        &latest,
+                        persona.is_none(),
+                    )
+                    .await?;
+                None
+            } else {
+                endpoint
+            }
+        } else {
+            None
+        };
+        let ranked = if let (Some(keys), Some(system_one), Some(endpoint)) =
+            (keys, &self.system_one, endpoint)
         {
             // Preserve priority through System One's 48-candidate input limit.
             let by_id: HashMap<_, _> = candidates.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -536,61 +676,105 @@ impl TurnSkills {
                 .filter_map(|id| by_id.get(id.as_str()))
                 .map(|skill| json!({"id": skill.id, "description": format!("{}: {}", skill.name, skill.description)}))
                 .collect();
-            let ranked = system_one
-                .rank(
-                    Some(&keys),
-                    message,
-                    &entries,
-                    |skill| Ok(skill["description"].as_str().unwrap_or_default().to_owned()),
-                    "skill to load into the system prompt",
-                    None,
-                    |skill, score| {
-                        eprintln!(
-                            "[turn-skills] model={:?} id={} score={score}",
-                            endpoint.model, skill["id"]
-                        );
-                        Ok(())
-                    },
-                    Some(thread_router::TURN_SKILL_MIN_RELEVANCE),
+            if entries.is_empty() {
+                Some(Vec::new())
+            } else {
+                let ranked = system_one
+                    .rank(
+                        Some(&keys),
+                        message,
+                        &entries,
+                        |skill| Ok(skill["description"].as_str().unwrap_or_default().to_owned()),
+                        "skill to load into the system prompt",
+                        None,
+                        |skill, score| {
+                            eprintln!(
+                                "[turn-skills] model={:?} id={} score={score}",
+                                endpoint.model, skill["id"]
+                            );
+                            Ok(())
+                        },
+                        Some(thread_router::TURN_SKILL_MIN_RELEVANCE),
+                    )
+                    .await
+                    .unwrap_or_default();
+                Some(
+                    ranked
+                        .iter()
+                        .filter_map(|skill| skill["id"].as_str().map(str::to_owned))
+                        .collect::<Vec<_>>(),
                 )
-                .await
-                .ok()?;
-            Some(
-                ranked
-                    .iter()
-                    .filter_map(|skill| skill["id"].as_str().map(str::to_owned))
-                    .collect::<Vec<_>>(),
-            )
+            }
         } else {
             None
         };
         let ids = thread_router::select_turn_skills(message, &candidates, ranked.as_deref());
-        if !ids.is_empty() {
-            let explicit = thread_router::match_explicit_skill_invocations(message, &candidates);
-            let mode = if ranked.is_some() {
-                "system-one"
-            } else {
-                "keyword"
-            };
-            eprintln!("[turn-skills] mode={mode} explicit={explicit:?} selected={ids:?}");
-        }
         if ids.is_empty() {
             return None;
         }
-        // Ranking can wait on a remote model. Recheck the persona and enabled
-        // registry before reading any selected instruction files.
-        auth.with_database(move |db| check_turn_profile(db, &owner, persona.as_deref()))
+        // Ranking can wait on a remote model. Recheck the owner rule,
+        // persona and enabled registry before opening selected instructions.
+        let sources = auth
+            .with_database(move |db| {
+                check_turn_profile(db, &owner, persona.as_deref())?;
+                Ok(ProjectSourceRestrictions::load(db, &owner)?)
+            })
             .await
             .ok()?;
         let live = self.live.clone();
-        let reader = self.reader.clone();
-        let cancellation = cancellation.clone();
+        let reader = self.reader.with_sources(sources.clone());
+        let cancellation = context.cancellation.clone();
+        let personal = thread_router::personal_recall::needs_personal_sources(message);
         tokio::task::spawn_blocking(move || {
-            let installed = live.lock().ok()?.installed();
+            let installed = live.lock().ok()?.installed(&sources, &cancellation).ok()?;
             let selected = ids
                 .iter()
                 .filter_map(|id| installed.iter().find(|skill| &skill.id == id));
-            read_turn_skills(selected, &reader, &cancellation)
+            let mut loaded = read_turn_skills(selected, &reader, &cancellation, &commands)?;
+            if personal && loaded.card.0.iter().any(|entry| entry.id == "history") {
+                loaded.block.push_str("\nFor personal reflection, use session.search with userEvidence=true when available. Start with the original broad question or specific topic words. Verify relevant excerpts against dated originals and later corrections. Cite sources, distinguish user statements from inference and flag missing or conflicting evidence. Stay within scope.");
+            }
+            Some(loaded)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn discover_candidates(
+        &self,
+        message: &str,
+        commands: &HashSet<String>,
+        cancel: &ProcessCancellation,
+        sources: &ProjectSourceRestrictions,
+        keyword_prefilter: bool,
+    ) -> Option<Vec<thread_router::RoutingSkill>> {
+        if sources.is_empty()
+            && let Ok(mut live) = self.live.try_lock()
+            && live.is_fresh()
+        {
+            let eligible_words = live
+                .cached_skills
+                .iter()
+                .zip(&live.precomputed_routing)
+                .filter(|(skill, _)| live.enabled(skill) && eligible(skill, commands))
+                .map(|(_, words)| words);
+            if keyword_prefilter
+                && !thread_router::precomputed_may_match_any(message, eligible_words)
+            {
+                return None;
+            }
+            return Some(live.routing_candidates(commands));
+        }
+        let live = self.live.clone();
+        let commands = commands.clone();
+        let cancel = cancel.clone();
+        let sources = sources.clone();
+        tokio::task::spawn_blocking(move || {
+            live.lock()
+                .ok()?
+                .candidates(&commands, &sources, &cancel)
+                .ok()
         })
         .await
         .ok()
@@ -598,16 +782,35 @@ impl TurnSkills {
     }
 }
 
+/// A prefix may omit required safety checks at the end of a large skill.
+/// Send a bounded reference instead of presenting it as complete instructions.
+fn bounded_instructions(content: &str, requested: bool) -> &str {
+    let budget = if requested {
+        REQUESTED_SKILL_MAX_UTF16
+    } else {
+        TURN_SKILL_MAX_UTF16
+    };
+    if content.encode_utf16().nth(budget).is_some() {
+        "This skill exceeds the inline limit. Read the complete SKILL.md in baseDirectory through an authorized reader before applying it. Discover skills.read if available. If inaccessible, report the limitation and do not apply partial instructions."
+    } else {
+        content
+    }
+}
+
 fn read_turn_skills<'a>(
     selected: impl Iterator<Item = &'a Skill>,
     reader: &ScopedSkillFileReader,
     cancellation: &ProcessCancellation,
+    commands: &HashSet<String>,
 ) -> Option<LoadedTurnSkills> {
     let mut block = String::from(TURN_SKILL_HEADER);
     let mut entries = Vec::new();
     for skill in selected {
         if cancellation.is_cancelled() {
             return None;
+        }
+        if !eligible(skill, commands) {
+            continue;
         }
         let id = skill.id.clone();
         let Some(base) = skill.file_path.parent() else {
@@ -616,8 +819,17 @@ fn read_turn_skills<'a>(
         let Ok(content) = reader.read_utf8(&skill.file_path) else {
             continue;
         };
-        let units: Vec<_> = content.encode_utf16().take(TURN_SKILL_MAX_UTF16).collect();
-        let content = String::from_utf16_lossy(&units);
+        // The file can change during ranking or inside the rescan interval.
+        // Recheck the same bytes we will use, never reopen a model-supplied path.
+        let Ok(current) = parse_frontmatter(&content) else {
+            continue;
+        };
+        if current.disable_model_invocation && !commands.contains(&id.to_ascii_lowercase()) {
+            continue;
+        }
+        let requested = commands.contains(&id.to_ascii_lowercase())
+            || (id == "floorplan" && skill.source == SkillSource::Bundled);
+        let content = bounded_instructions(&content, requested);
         let part = format!(
             "\n<skill id=\"{id}\" baseDirectory=\"{}\">\n{content}\n</skill>",
             base.display()
@@ -651,14 +863,7 @@ pub(crate) fn composed_skill_routes(
         .filter(|root| root.is_absolute())
         .cloned()
         .collect();
-    let live = Arc::new(Mutex::new(LiveSkills {
-        dirs,
-        records: Vec::new(),
-        cached_skills: Vec::new(),
-        precomputed_routing: Vec::new(),
-        enabled: HashMap::new(),
-        scanned: None,
-    }));
+    let live = Arc::new(Mutex::new(LiveSkills::new(dirs)));
     let turn_skills = ScopedSkillFileReader::new(roots)
         .ok()
         .map(|reader| TurnSkills {
@@ -677,10 +882,7 @@ pub(crate) fn composed_skill_routes(
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf());
     let install_pool = ProcessPool::new(NonZeroU16::MIN);
-    let find = {
-        let live = live.clone();
-        move |id: &str| live.lock().ok().and_then(|mut live| live.find(id))
-    };
+    let get_live = live.clone();
     let set_enabled_live = live.clone();
     let check_bins = bins.clone();
     let install_bins = bins;
@@ -688,25 +890,23 @@ pub(crate) fn composed_skill_routes(
         auth,
         list: {
             let live = live.clone();
-            Arc::new(move || {
-                let mut live = live.lock().map_err(|_| "Skill registry lock poisoned")?;
-                live.refresh_if_stale();
-                Ok(live.records.iter().map(|(_, v)| v.clone()).collect())
+            Arc::new(move |sources| {
+                live.lock()
+                    .map_err(|_| "Skill registry lock poisoned")?
+                    .records(sources)
             })
         },
-        get: {
-            let find = find.clone();
-            Arc::new(move |id| Ok(find(id)))
-        },
-        set_enabled: Arc::new(move |id, enabled| {
-            let mut live = set_enabled_live
+        get: Arc::new(move |id, sources| {
+            get_live
                 .lock()
-                .map_err(|_| "Skill registry lock poisoned")?;
-            let record = live.find(id).ok_or("Skill not found")?;
-            record.lock().map_err(|_| "Skill record lock poisoned")?["enabled"] =
-                serde_json::json!(enabled);
-            live.enabled.insert(id.to_string(), enabled);
-            Ok(())
+                .map_err(|_| "Skill registry lock poisoned")?
+                .find(id, sources)
+        }),
+        set_enabled: Arc::new(move |id, record, enabled| {
+            set_enabled_live
+                .lock()
+                .map_err(|_| "Skill registry lock poisoned")?
+                .set_enabled(id, record, enabled)
         }),
         check_tools: Arc::new(move |value| {
             let skill: Skill = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
@@ -817,28 +1017,431 @@ pub(crate) fn composed_skill_routes(
 mod worker_skill_tests {
     use super::*;
 
+    impl WorkerSkillScope {
+        fn select_unrestricted(&self, message: &str, live: &mut LiveSkills) -> WorkerSelection {
+            self.select(
+                message,
+                live,
+                &ProjectSourceRestrictions::default(),
+                &ProcessCancellation::default(),
+            )
+            .unwrap()
+        }
+    }
+
     fn registry() -> (LiveSkills, ScopedSkillFileReader) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .join("gateway/skills");
-        let mut live = LiveSkills {
-            dirs: vec![(root.clone(), SkillSource::Bundled)],
-            records: Vec::new(),
-            cached_skills: Vec::new(),
-            precomputed_routing: Vec::new(),
-            enabled: HashMap::new(),
-            scanned: None,
-        };
+        let mut live = LiveSkills::new(vec![(root.clone(), SkillSource::Bundled)]);
         live.refresh_if_stale();
         (live, ScopedSkillFileReader::new(vec![root]).unwrap())
+    }
+
+    #[test]
+    fn manual_only_is_checked_before_ranking_against_live_settings_and_on_worker_pins() {
+        let (mut live, _) = registry();
+        let item = live
+            .cached_skills
+            .iter_mut()
+            .find(|item| item.id == "debugging")
+            .unwrap();
+        item.disable_model_invocation = true;
+        let has_debugging = |live: &mut LiveSkills, message: &str| {
+            live.routing_candidates(&manual_commands(message))
+                .iter()
+                .any(|skill| skill.id == "debugging")
+        };
+        for ask in [
+            "debugging errors",
+            "discuss /debugging",
+            "https://x/debugging",
+            "/debugging/src",
+            "/src/lib.rs /debugging",
+        ] {
+            assert!(!has_debugging(&mut live, ask));
+        }
+        assert!(has_debugging(&mut live, "/DEBUGGING help"));
+        let scope = WorkerSkillScope {
+            pins: Some(vec!["debugging".into()]),
+        };
+        assert!(
+            scope
+                .select_unrestricted("/debugging", &mut live)
+                .discoverable
+                .is_empty()
+        );
+        live.enabled.insert("debugging".into(), false);
+        assert!(!has_debugging(&mut live, "/debugging"));
+    }
+
+    #[test]
+    fn skill_ranking_respects_context_and_direct_recall() {
+        let db = crate::db::open_database(Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO sessions(id,user_id,created_at,last_active_at,isolated_context) VALUES
+              ('normal','owner','1','1',0),('fresh','owner','1','1',0),('isolated','owner','1','1',1);
+             INSERT INTO fresh_chat_contexts(session_id) VALUES('fresh');"
+        ).unwrap();
+        assert!(may_rank_session(&db, "owner", "normal").unwrap());
+        for id in ["fresh", "isolated", "missing"] {
+            assert!(!may_rank_session(&db, "owner", id).unwrap());
+        }
+        assert!(!may_rank_session(&db, "other", "normal").unwrap());
+        for query in [
+            "What do you know about me?",
+            "Search my previous chats",
+            "Was weißt du über mich?",
+            "Search session.search for my trip",
+            "Check my memory",
+            "/history check earlier editor choices",
+            "/MEMORY check the preferences",
+            "How has my coding style changed?",
+        ] {
+            assert!(local_selection(query, &manual_commands(query)), "{query}");
+        }
+        for query in [
+            "Debug a memory leak",
+            "Profile memory usage in the renderer",
+            "Implement this request",
+        ] {
+            assert!(!local_selection(query, &manual_commands(query)), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn private_turns_skip_the_ranker_while_regular_code_reviews_still_reach_it() {
+        use crate::security::consent_executor::{
+            ExecutionOrigin, RuntimeMode, ToolExecutionContext,
+        };
+        use crate::services::system_one::{
+            DecisionHttpResponse, DecisionRequest, DecisionTransport,
+        };
+
+        // An in-process recorder is the only transport. Include a positive
+        // control so that disabled ranking cannot give a false pass.
+        #[derive(Default)]
+        struct Recorder(Mutex<Vec<String>>);
+        impl DecisionTransport for Recorder {
+            fn send<'a>(
+                &'a self,
+                request: DecisionRequest,
+            ) -> futures_util::future::BoxFuture<'a, Result<DecisionHttpResponse, String>>
+            {
+                self.0.lock().unwrap().push(request.body);
+                Box::pin(async { Err("offline fixture".into()) })
+            }
+        }
+
+        let db = crate::db::open_database(Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                VALUES ('owner','owner','fixture','1','1');
+            INSERT INTO user_settings(user_id,theme,api_keys,updated_at)
+                VALUES ('owner','system','{"SYSTEM_ONE_BASE_URL":"http://localhost/v1","SYSTEM_ONE_MODEL":"test"}','1');
+            INSERT INTO sessions(id,user_id,created_at,last_active_at,isolated_context) VALUES
+                ('normal','owner','1','1',0),('fresh','owner','1','1',0),('isolated','owner','1','1',1);
+            INSERT INTO fresh_chat_contexts(session_id) VALUES('fresh');
+        "#).unwrap();
+        let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+        let (live, reader) = registry();
+        let recorder = Arc::new(Recorder::default());
+        let skills = TurnSkills {
+            live: Arc::new(Mutex::new(live)),
+            reader: Arc::new(reader),
+            system_one: Some(Arc::new(system_one::SystemOne::new(recorder.clone()))),
+        };
+        let mut context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "normal".into(),
+            action_id: "fixture".into(),
+            project_root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        for ask in [
+            "What do you know about me?",
+            "How has my coding style changed?",
+            "What kind of programmer am I?",
+            "Was für ein Programmierer bin ich?",
+            "What did I say about my editor?",
+            "How would you describe me?",
+        ] {
+            let loaded = skills.load(&auth, &context, None, ask).await.unwrap();
+            assert!(loaded.block.contains("userEvidence=true"));
+        }
+        let review = "Review the pull request for design regressions and accessibility problems.";
+        for id in ["fresh", "isolated"] {
+            context.session_id = id.into();
+            skills.load(&auth, &context, None, review).await;
+        }
+        context.session_id = "normal".into();
+        skills
+            .load(&auth, &context, None, &format!("/history {review}"))
+            .await;
+        // A fast keyword hit at the start must not hide a private question
+        // after pasted source, even beyond the ranker's input limit.
+        for question in [
+            "Search my previous chats",
+            "Check my memory",
+            "Durchsuche meinen Chatverlauf",
+        ] {
+            let code = "fn fix() {}\n".repeat(700);
+            let mixed = format!("{review}\n{code}{question}");
+            assert!(local_selection(&mixed, &manual_commands(&mixed)));
+            skills.load(&auth, &context, None, &mixed).await;
+        }
+        assert!(recorder.0.lock().unwrap().is_empty());
+        skills.load(&auth, &context, None, review).await;
+        let calls = recorder.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains(review));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn named_source_restrictions_recheck_managed_skills_during_ranking() {
+        use crate::security::{
+            consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
+            project_source_restrictions::insert_fixture_source,
+        };
+        use crate::services::system_one::{
+            DecisionHttpResponse, DecisionRequest, DecisionTransport,
+        };
+
+        struct FixtureDirectory(PathBuf);
+
+        impl Drop for FixtureDirectory {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        struct Ranker {
+            auth: AuthState,
+            restrict: Mutex<Option<PathBuf>>,
+            requests: Mutex<Vec<String>>,
+        }
+
+        impl DecisionTransport for Ranker {
+            fn send<'a>(
+                &'a self,
+                request: DecisionRequest,
+            ) -> futures_util::future::BoxFuture<'a, Result<DecisionHttpResponse, String>>
+            {
+                let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+                let (_, questions) = body["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .split_once("\n\nQuestions:\n")
+                    .unwrap();
+                let answers = questions
+                    .lines()
+                    .map(|question| {
+                        let (id, _) = question.split_once(" (yes/no): ").unwrap();
+                        (id.to_owned(), json!({"type":"noul","noul":1.0}))
+                    })
+                    .collect::<serde_json::Map<String, serde_json::Value>>();
+                self.requests.lock().unwrap().push(request.body);
+                let restrict = self.restrict.lock().unwrap().take();
+                Box::pin(async move {
+                    if let Some(path) = restrict {
+                        self.auth
+                            .with_database(move |db| {
+                                insert_fixture_source(db, "owner", "project", &path)?;
+                                Ok(())
+                            })
+                            .await
+                            .unwrap();
+                    }
+                    Ok(DecisionHttpResponse {
+                        status: 200,
+                        body: Ok(json!({"choices":[{"message":{"content":{"answers":answers}}}]})),
+                    })
+                })
+            }
+        }
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("skill-source-policy-{}", uuid::Uuid::new_v4()));
+        let skills_root = root.join("skills");
+        for id in ["observability", "deployment"] {
+            std::fs::create_dir_all(skills_root.join(id)).unwrap();
+        }
+        let root = FixtureDirectory(root.canonicalize().unwrap());
+        let skills_root = root.0.join("skills");
+        let primary = root.0.join("original.md");
+        let alternate = skills_root.join("observability/SKILL.md");
+        std::fs::write(
+            &primary,
+            "---\nname: Observability\ndescription: Check internal observability notes\n---\nprivate observability instructions",
+        ).unwrap();
+        std::fs::hard_link(&primary, &alternate).unwrap();
+        std::fs::write(
+            skills_root.join("deployment/SKILL.md"),
+            "---\nname: Deployment\ndescription: Check deployment readiness\n---\nallowed deployment instructions",
+        ).unwrap();
+
+        let db = crate::db::open_database(Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                VALUES ('owner','owner','fixture','1','1'),('neighbor','neighbor','fixture','1','1');
+            INSERT INTO user_settings(user_id,theme,api_keys,updated_at)
+                VALUES ('owner','system','{"SYSTEM_ONE_BASE_URL":"http://localhost/v1","SYSTEM_ONE_MODEL":"test"}','1');
+            INSERT INTO sessions(id,user_id,created_at,last_active_at,isolated_context)
+                VALUES ('normal','owner','1','1',0);
+        "#).unwrap();
+        let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+        let mut live = LiveSkills::new(vec![(skills_root.clone(), SkillSource::Project)]);
+        live.refresh_if_stale();
+        assert_eq!(live.cached_skills.len(), 2, "warm cache before the rule");
+        let cached = live.cached_skills.clone();
+        let reader = Arc::new(ScopedSkillFileReader::new(vec![skills_root]).unwrap());
+        let transport = Arc::new(Ranker {
+            auth: auth.clone(),
+            restrict: Mutex::new(Some(primary)),
+            requests: Mutex::new(Vec::new()),
+        });
+        let skills = TurnSkills {
+            live: Arc::new(Mutex::new(live)),
+            reader: reader.clone(),
+            system_one: Some(Arc::new(system_one::SystemOne::new(transport.clone()))),
+        };
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "normal".into(),
+            action_id: "fixture".into(),
+            project_root: root.0.clone(),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let query = "Review the observability and deployment checklist.";
+        let loaded = skills.load(&auth, &context, None, query).await.unwrap();
+        assert_eq!(loaded.card.0.len(), 1);
+        assert_eq!(loaded.card.0[0].id, "deployment");
+        assert!(loaded.block.contains("allowed deployment instructions"));
+        assert!(!loaded.block.contains("private observability instructions"));
+
+        let sources = ProjectSourceRestrictions::for_owner(&auth.worker(), "owner")
+            .await
+            .unwrap();
+        let reader = reader.with_sources(sources.clone());
+        assert_eq!(
+            reader.read_utf8(&alternate).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        let selected = read_turn_skills(
+            cached.iter(),
+            &reader,
+            &context.cancellation,
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(selected.card.0.len(), 1);
+        assert_eq!(selected.card.0[0].id, "deployment");
+
+        let loaded = skills
+            .load(&auth, &context, None, &format!("{query} Verify readiness."))
+            .await
+            .unwrap();
+        assert_eq!(loaded.card.0.len(), 1);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("internal observability notes"));
+        assert!(requests[0].contains("deployment readiness"));
+        assert!(!requests[1].contains("internal observability notes"));
+        assert!(requests[1].contains("deployment readiness"));
+        drop(requests);
+
+        let pins = WorkerSkillScope {
+            pins: Some(vec!["observability".into(), "deployment".into()]),
+        };
+        let neighbor = ProjectSourceRestrictions::for_owner(&auth.worker(), "neighbor")
+            .await
+            .unwrap();
+        let mut live = skills.live.lock().unwrap();
+        let scoped = pins
+            .select("continue", &mut live, &sources, &context.cancellation)
+            .unwrap();
+        assert_eq!(scoped.discoverable.len(), 1);
+        assert_eq!(scoped.discoverable[0].id, "deployment");
+        let allowed = pins
+            .select("continue", &mut live, &neighbor, &context.cancellation)
+            .unwrap();
+        assert_eq!(allowed.discoverable.len(), 2);
+    }
+
+    #[test]
+    fn edited_skill_is_checked_again_after_ranking() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("skill-metadata-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("fixture");
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = dir.join("SKILL.md");
+        let write = |flag: bool| {
+            std::fs::write(&file, format!(
+            "---\nname: Fixture\ndescription: Check routing\ndisable-model-invocation: {flag}\n---\nOnly use the permitted instructions."
+        )).unwrap()
+        };
+        let cancel = ProcessCancellation::default();
+        let reader = ScopedSkillFileReader::new(vec![root.clone()]).unwrap();
+        let scan = || {
+            crate::integrations::skills::scan_skill_dir(&root, SkillSource::Project, &cancel)
+                .unwrap()
+        };
+        write(false);
+        let cached = scan();
+        assert_eq!(cached.len(), 1);
+        assert!(read_turn_skills(cached.iter(), &reader, &cancel, &HashSet::new()).is_some());
+        write(true);
+        assert!(read_turn_skills(cached.iter(), &reader, &cancel, &HashSet::new()).is_none());
+        let latest = scan();
+        assert!(latest[0].disable_model_invocation);
+        assert!(read_turn_skills(latest.iter(), &reader, &cancel, &HashSet::new()).is_none());
+        let manual = read_turn_skills(
+            latest.iter(),
+            &reader,
+            &cancel,
+            &manual_commands("/fixture"),
+        )
+        .unwrap();
+        assert!(
+            manual
+                .block
+                .contains("Only use the permitted instructions.")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn oversized_skills_are_referenced_instead_of_silently_truncated() {
+        let complete = "🐞".repeat(TURN_SKILL_MAX_UTF16 / 2);
+        assert_eq!(bounded_instructions(&complete, false), complete);
+        let oversized = format!("{complete}x");
+        assert_eq!(bounded_instructions(&oversized, true), oversized);
+        let text = bounded_instructions(&oversized, false);
+        assert!(text.contains("complete SKILL.md") && text.contains("skills.read"));
+        assert!(!text.contains("🐞"));
     }
 
     #[test]
     fn worker_skill_delivery_reads_only_selected_native_files() {
         let (mut live, reader) = registry();
         let scope = WorkerSkillScope { pins: None };
-        let selected = scope.select("Lies meine E-Mails", &mut live);
+        let selected = scope.select_unrestricted("Lies meine E-Mails", &mut live);
         let loaded = selected
             .load(&reader, &ProcessCancellation::default())
             .unwrap();
@@ -847,16 +1450,16 @@ mod worker_skill_tests {
         assert!(loaded.block.contains("email_accounts"));
         assert!(!loaded.block.contains("calendar_events"));
         assert_eq!(
-            scope.select("/calendar", &mut live).bundled[0].id,
+            scope.select_unrestricted("/calendar", &mut live).bundled[0].id,
             "calendar"
         );
         assert!(
             scope
-                .select("/himalaya read my inbox", &mut live)
+                .select_unrestricted("/himalaya read my inbox", &mut live)
                 .bundled
                 .is_empty()
         );
-        let plugin = scope.select("/debugging", &mut live);
+        let plugin = scope.select_unrestricted("/debugging", &mut live);
         assert!(plugin.bundled.is_empty());
         assert_eq!(plugin.discoverable[0].id, "debugging");
     }
@@ -865,9 +1468,14 @@ mod worker_skill_tests {
     fn worker_skill_pins_respect_registry_and_root() {
         let (mut live, _) = registry();
         let mut scope = WorkerSkillScope { pins: Some(vec![]) };
-        assert!(scope.select("/email", &mut live).bundled.is_empty());
+        assert!(
+            scope
+                .select_unrestricted("/email", &mut live)
+                .bundled
+                .is_empty()
+        );
         scope.pins = Some(vec!["calendar".into(), "email".into(), "debugging".into()]);
-        let pinned = scope.select("continue", &mut live);
+        let pinned = scope.select_unrestricted("continue", &mut live);
         let mut bundled: Vec<_> = pinned
             .bundled
             .iter()
@@ -878,7 +1486,12 @@ mod worker_skill_tests {
         assert_eq!(pinned.discoverable[0].id, "debugging");
         scope.pins = Some(vec!["email".into(), "debugging".into()]);
         live.enabled.insert("email".into(), false);
-        assert!(scope.select("/email", &mut live).bundled.is_empty());
+        assert!(
+            scope
+                .select_unrestricted("/email", &mut live)
+                .bundled
+                .is_empty()
+        );
         live.enabled.insert("email".into(), true);
         let index = live
             .cached_skills
@@ -886,10 +1499,20 @@ mod worker_skill_tests {
             .position(|s| s.id == "email")
             .unwrap();
         live.cached_skills[index].source = SkillSource::Plugin;
-        assert!(scope.select("/email", &mut live).bundled.is_empty());
+        assert!(
+            scope
+                .select_unrestricted("/email", &mut live)
+                .bundled
+                .is_empty()
+        );
         live.cached_skills[index].source = SkillSource::Bundled;
         live.cached_skills[index].file_path = PathBuf::from("other/email/SKILL.md");
-        assert!(scope.select("/email", &mut live).bundled.is_empty());
+        assert!(
+            scope
+                .select_unrestricted("/email", &mut live)
+                .bundled
+                .is_empty()
+        );
     }
 
     #[test]
@@ -897,18 +1520,18 @@ mod worker_skill_tests {
         let (mut live, _) = registry();
         let mut scope = WorkerSkillScope { pins: Some(vec![]) };
 
-        let selected = scope.select("check my email inbox", &mut live);
+        let selected = scope.select_unrestricted("check my email inbox", &mut live);
         assert!(selected.bundled.is_empty());
         assert!(selected.discoverable.is_empty());
 
         scope.pins = Some(vec!["calendar".into()]);
-        let selected = scope.select("check my email inbox", &mut live);
+        let selected = scope.select_unrestricted("check my email inbox", &mut live);
         assert_eq!(selected.bundled.len(), 1);
         assert_eq!(selected.bundled[0].id, "calendar");
 
         scope.pins = None;
         live.enabled.insert("email".into(), false);
-        let selected = scope.select("check my email inbox", &mut live);
+        let selected = scope.select_unrestricted("check my email inbox", &mut live);
         assert!(selected.bundled.iter().all(|skill| skill.id != "email"));
         assert!(
             selected
@@ -916,11 +1539,11 @@ mod worker_skill_tests {
                 .iter()
                 .all(|skill| skill.id != "email")
         );
-        let selected = scope.select("show my calendar events", &mut live);
+        let selected = scope.select_unrestricted("show my calendar events", &mut live);
         assert!(selected.bundled.iter().any(|skill| skill.id == "calendar"));
 
         live.enabled.insert("email".into(), true);
-        let selected = scope.select("check my email inbox", &mut live);
+        let selected = scope.select_unrestricted("check my email inbox", &mut live);
         assert!(selected.bundled.iter().any(|skill| skill.id == "email"));
     }
 
@@ -931,7 +1554,7 @@ mod worker_skill_tests {
         let mut scope = WorkerSkillScope {
             pins: Some(vec!["debugging".into(), "email".into(), "debugging".into()]),
         };
-        let selection = scope.select("continue", &mut live);
+        let selection = scope.select_unrestricted("continue", &mut live);
         let loaded = selection.load(&reader, &cancel).unwrap();
         assert_eq!(
             loaded
@@ -947,14 +1570,14 @@ mod worker_skill_tests {
         assert!(!loaded.block.contains("debugging"));
 
         scope.pins = Some(vec!["debugging".into()]);
-        let selected = scope.select("continue", &mut live);
+        let selected = scope.select_unrestricted("continue", &mut live);
         let only_discovery = selected.load(&reader, &cancel).unwrap();
         assert!(only_discovery.block.contains("<skillDiscovery>"));
         assert!(!only_discovery.block.contains("<skill id="));
         live.enabled.insert("debugging".into(), false);
         assert!(
             scope
-                .select("continue", &mut live)
+                .select_unrestricted("continue", &mut live)
                 .load(&reader, &cancel)
                 .is_none()
         );

@@ -814,7 +814,13 @@ impl SseDecoder {
                 if let Some(name) = function["name"].as_str().filter(|s| !s.is_empty()) {
                     event["name_delta"] = json!(name);
                 }
-                if let Some(args) = function["arguments"].as_str().filter(|s| !s.is_empty()) {
+                // Names and arguments can arrive in fragments. Wait for the
+                // sanitized tool start while this could still be browser.type.
+                let name = existing.function.name.as_str();
+                if !"browser_type".starts_with(name)
+                    && !"browser.type".starts_with(name)
+                    && let Some(args) = function["arguments"].as_str().filter(|s| !s.is_empty())
+                {
                     event["args_delta"] = json!(args);
                 }
                 events.push(event);
@@ -1025,6 +1031,26 @@ data: "usage":{"prompt_tokens":4,"completion_tokens":2}}
         assert!(decoder.done);
         assert!(decoder.feed(b"not SSE").unwrap().is_empty());
     }
+    #[test]
+    fn password_entry_never_streams_partial_browser_arguments() {
+        let mut decoder = SseDecoder::default();
+        for (name, args) in [
+            ("browser_", r##"{"selector":"#login","password":"fixture-"##),
+            ("type", r#"secret"}"#),
+        ] {
+            let events = decoder
+                .feed(&frame(json!({"tool_calls":[{
+                    "index":0,"id":"fill","function":{"name":name,"arguments":args}
+                }]})))
+                .unwrap();
+            assert!(events.iter().all(|event| event.get("args_delta").is_none()));
+        }
+        let call = &decoder.result().tool_calls[0];
+        assert_eq!(call.function.name, "browser_type");
+        let args: Value = serde_json::from_str(&call.function.arguments).unwrap();
+        assert_eq!(args["password"], "fixture-secret");
+    }
+
     #[test]
     fn interleaved_sparse_tool_slots_do_not_overwrite_calls() {
         let mut decoder = SseDecoder::default();

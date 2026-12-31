@@ -1,3 +1,4 @@
+import { useGuidedPage } from '@/components/app-shell/guide-targets'
 import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
 import type { ActivityEvent } from '@jait/ui-shared'
 import type { ChatStreamingAction, JaitBackend, SttProvider } from '@/hooks/useAuth'
@@ -75,8 +76,9 @@ function PageFrame({
   isMobile: boolean
   mobileOffset?: 'padding' | 'margin'
 }) {
+  const guided = useGuidedPage()
   return (
-    <div className={`flex-1 overflow-y-auto ${isMobile ? (mobileOffset === 'margin' ? 'mt-12' : 'pt-12') : ''}`}>
+    <div className={`flex-1 overflow-y-auto ${isMobile && !guided ? (mobileOffset === 'margin' ? 'mt-12' : 'pt-12') : ''}`}>
       {children}
     </div>
   )
@@ -131,8 +133,9 @@ export function AppPageOutlet({
   voiceRecording,
   voiceTranscribing,
 }: AppPageOutletProps) {
+  const guided = useGuidedPage()
   if (currentView === 'messenger') {
-    return <div data-desktop-panel-layout className={'flex min-h-0 flex-1 overflow-hidden ' + (isMobile ? 'pt-12' : '')}>
+    return <div data-desktop-panel-layout className={'flex min-h-0 flex-1 overflow-hidden ' + (isMobile && !guided ? 'pt-12' : '')}>
       <LazyContent name="Messenger" className="h-full w-full" resetKeys={[currentView, token]}>
         <MessengerPage token={token} sttProvider={sttProvider} />
       </LazyContent>
@@ -225,7 +228,7 @@ export function AppPageOutlet({
     <PageFrame key={currentView} isMobile={isMobile} mobileOffset="margin">
       <LazyContent name="Settings" className="min-h-full" resetKeys={[currentView, token]}>
         <SettingsPage
-          focusNodeId={nodeSettingsTargetId}
+          focusNodeId={guided ? null : nodeSettingsTargetId}
           username={username}
           token={token}
           apiKeys={apiKeys}

@@ -48,6 +48,32 @@ export class SettingsSelectorComponent implements Component {
 
   invalidate(): void {}
 
+  get guideClosed() { return this.closed; }
+  get guideSelection() { return this.selected; }
+
+  guideTargets() {
+    return this.rows(this.options.current()).map(row => row.id).filter(id => id !== "once" && id !== "remember");
+  }
+
+  guideActions() {
+    return this.guideTargets().filter((id): id is ChatPicker => id === "provider" || id === "model" || id === "mode" || id === "effort");
+  }
+
+  guideTo(target: unknown) {
+    const row = this.guideTargets().find(id => id === target);
+    if (!row || this.closed || this.saving) return false;
+    this.selected = row;
+    this.options.requestRender();
+    return true;
+  }
+
+  openGuidedPicker() {
+    const picker = this.guideActions().find(id => id === this.selected);
+    if (picker && !this.closed) this.options.open(picker);
+  }
+
+  leaveGuide() { this.options.done(); }
+
   close(): void {
     this.closed = true;
   }

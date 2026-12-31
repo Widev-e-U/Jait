@@ -233,6 +233,23 @@ async fn utcp_manual_write_remains_unmounted_after_owner_consent() {
     )
     .await;
     let token = owner["access_token"].as_str().unwrap();
+    let invitation = post(
+        http.post(format!("{base}/api/auth/invitations"))
+            .bearer_auth(token),
+        json!({}),
+    )
+    .await;
+    let second_owner = post(
+        http.post(format!("{base}/api/auth/register")),
+        json!({
+            "username": "second-owner",
+            "password": "fixture-password-123",
+            "invitation": invitation["invitation"],
+        }),
+    )
+    .await;
+    let second_token = second_owner["access_token"].as_str().unwrap();
+    assert_ne!(owner["user"]["id"], second_owner["user"]["id"]);
     let session = post(
         http.post(format!("{base}/api/sessions")).bearer_auth(token),
         json!({}),
@@ -316,6 +333,24 @@ async fn utcp_manual_write_remains_unmounted_after_owner_consent() {
     })
     .await
     .unwrap();
+    let denied = http
+        .post(format!("{base}/api/consent/{request_id}/approve"))
+        .bearer_auth(second_token)
+        .json(&json!({"scope":"once"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
+    let remaining = pending().await;
+    assert_eq!(remaining["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["requests"][0]["id"], request_id);
+    assert!(!attempt.is_finished());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(
+        discovery.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
     let approved = post(
         http.post(format!("{base}/api/consent/{request_id}/approve"))
             .bearer_auth(token),
@@ -327,6 +362,15 @@ async fn utcp_manual_write_remains_unmounted_after_owner_consent() {
         attempt.await.unwrap(),
         json!({"ok":false,"message":"Unknown tool: utcp.add_manual"})
     );
+    assert_eq!(pending().await["requests"], json!([]));
+    let replay = http
+        .post(format!("{base}/api/consent/{request_id}/approve"))
+        .bearer_auth(token)
+        .json(&json!({"scope":"once"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), reqwest::StatusCode::NOT_FOUND);
     assert_eq!(pending().await["requests"], json!([]));
     assert_eq!(list().await, listed);
 

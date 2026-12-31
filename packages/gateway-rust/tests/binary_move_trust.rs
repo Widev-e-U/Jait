@@ -1,73 +1,15 @@
 //! Repository routes through the production binary.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
-
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+use std::time::Duration;
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-move-trust-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("move-trust", "isolated-repos-secret", |directory, _| {
+            std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        })
     }
 }
 #[tokio::test]
@@ -315,6 +257,36 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     )
     .await;
     assert_eq!(found["projects"], json!([]), "{found}");
+
+    for (query, token, expected) in [
+        ("q=%20Zebra%20", Some(&owner), 200),
+        ("q=Zebra&q=Zebra", Some(&owner), 200),
+        ("q=Zebra&%71=Zebra", Some(&owner), 200),
+        ("q=%20", Some(&owner), 200),
+        ("search=Zebra", Some(&owner), 200),
+        ("q=Zebra", None, 401),
+    ] {
+        for method in [M::GET, M::HEAD] {
+            let path = format!("/api/projects/search?{query}");
+            let mut request = client.request(method.clone(), url(&path));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            } else if expected == 200 {
+                let body = response.json::<Value>().await.unwrap();
+                if query == "q=%20Zebra%20" {
+                    assert!(body.to_string().contains(&pid));
+                } else {
+                    assert_eq!(body, json!({"projects":[],"personalSessions":[]}));
+                }
+            }
+        }
+    }
 
     // Trust level read and reset.
     let detail = "/api/trust/levels/file.write";

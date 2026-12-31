@@ -1,0 +1,3 @@
+- [x] Verify the original source, exact identity change, extraction and serial contract.
+- [x] Test refusal on drift and preserve historical evidence in the single ledger record.
+- [x] Check native preflight, contract coverage, inventory and matrix separately.

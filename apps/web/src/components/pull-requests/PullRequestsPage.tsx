@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -512,7 +513,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
       <div className="mx-auto flex min-h-full max-w-2xl items-center justify-center p-6">
         <div className="ui-inset-surface rounded-xl border p-8 text-center">
           <GitPullRequest className="mx-auto h-12 w-12 text-muted-foreground/50" />
-          <h1 className="workspace-title mt-4">Pull Requests</h1>
+          <h1 {...guideTarget('pulls', 'setup')} className="workspace-title mt-4">Pull Requests</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Add a GitHub URL to one of your Jait repositories to review and control its pull requests here.
           </p>
@@ -546,7 +547,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                 setDetail(null)
               }}
             >
-              <SelectTrigger aria-label="Repository" className="h-8 min-w-0 flex-1 basis-full sm:min-w-52 sm:max-w-80 sm:basis-auto [@media(pointer:coarse)]:h-11">
+              <SelectTrigger {...guideTarget('pulls', 'repository')} aria-label="Repository" className="h-8 min-w-0 flex-1 basis-full sm:min-w-52 sm:max-w-80 sm:basis-auto [@media(pointer:coarse)]:h-11">
                 <SelectValue placeholder="Choose repository" />
               </SelectTrigger>
               <SelectContent>
@@ -565,7 +566,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                   aria-pressed={listState === value}
                   size="panel"
                   className="capitalize"
-                  onClick={() => setListState(value)}
+                  {...guideButton('pulls', value, () => setListState(value))}
                 >
                   {value}
                 </Button>

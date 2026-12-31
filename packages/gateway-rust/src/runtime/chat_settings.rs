@@ -10,6 +10,7 @@
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
 pub(crate) mod terminal_node;
 
+use super::chat_acp::AcpProjectSources;
 use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_instructions::{self, Instructions};
 use super::chat_turn::{
@@ -79,6 +80,7 @@ pub struct SettingsChatFactory {
     acp_mcp: Option<super::acp_mcp::Grants>,
     acp_sessions: Option<super::chat_acp::AcpSessionPool>,
     external_mcp: Option<super::external_mcp::Hub>,
+    plugins: Option<super::plugins_host::PluginHub>,
     personal_tools: Option<super::tools_mount::PersonalTools>,
     #[cfg(target_os = "linux")]
     secret_files: Option<super::secret_files::SecretFiles>,
@@ -212,6 +214,11 @@ impl SettingsChatFactory {
         self
     }
 
+    pub(crate) fn with_plugins(mut self, plugins: super::plugins_host::PluginHub) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
     /// Run `terminal.run` in the session's terminal instead of a hidden one-shot shell. `None`
     /// keeps the one-shot runner, for builds without a local terminal runtime.
     pub(crate) fn with_terminals(
@@ -238,6 +245,7 @@ impl SettingsChatFactory {
             acp_mcp: None,
             acp_sessions: None,
             external_mcp: None,
+            plugins: None,
             personal_tools: None,
             #[cfg(target_os = "linux")]
             secret_files: None,
@@ -480,6 +488,7 @@ impl SettingsChatFactory {
                 chat_reviewer: None,
                 personal_tools: None,
                 external: Vec::new(),
+                plugin_tools: Vec::new(),
                 questions: self.questions.clone(),
                 disabled_tools,
                 account_tool_db: Some(self.auth.worker()),
@@ -582,7 +591,7 @@ impl SettingsChatFactory {
                 workflow: None,
                 account: launch.account,
                 pool: self.acp_sessions.clone(),
-                owner_id: Some(user.id.clone()),
+                project_sources: AcpProjectSources::for_owner(self.auth.worker(), &user.id),
                 config: launch.config,
                 env: launch.env,
                 cwd,
@@ -650,6 +659,10 @@ impl SettingsChatFactory {
         } else {
             (adapter.acp_launch().ok_or_else(not_configured)?, None)
         };
+        AcpProjectSources::for_owner(self.auth.worker(), &user.id)
+            .check()
+            .await
+            .map_err(|_| PrepareError::refused(403, "PROJECT_SOURCE_RESTRICTED"))?;
         if adapter.check_availability().await.is_err() {
             return Err(PrepareError::refused(409, "PROVIDER_UNAVAILABLE"));
         }
@@ -707,6 +720,44 @@ fn checkpoint_review(messages: &[Value], checkpoint: RequestCheckpoint<'_>) -> O
         "shortened": content.encode_utf16().count() < checkpoint.source.original_units,
         "estimatedTokens": estimate_message_tokens(message),
     }))
+}
+
+/// The base prompt includes all required safeguards. Drop optional examples
+/// before cutting into the user's code, conversation or callable tools.
+fn add_request_instructions(
+    messages: &mut Vec<Value>,
+    tools: &[Value],
+    base: &str,
+    extra: Option<&str>,
+    window: f64,
+    limit: f64,
+) -> (Value, Option<Value>) {
+    let instructions = match extra {
+        Some(examples) => format!("{base}\n\n{examples}"),
+        None => base.to_owned(),
+    };
+    messages.insert(
+        0,
+        json!({"role":"system","content":Value::String(instructions)}),
+    );
+    let mut usage = compute_context_usage(messages, tools, window);
+    let Some(_) = extra else {
+        return (usage, None);
+    };
+    let included = usage["total"].as_u64().unwrap_or_default() as f64 <= limit;
+    let cost = if included {
+        let base_cost = 4 + crate::tools::token_estimator::estimate_tokens(base);
+        estimate_message_tokens(&messages[0]).saturating_sub(base_cost)
+    } else {
+        messages[0]["content"] = Value::String(base.to_owned());
+        usage = compute_context_usage(messages, tools, window);
+        0
+    };
+    let detail = json!({
+        "selectionReason": if included { "requested-presentation" } else { "omitted-for-budget" },
+        "estimatedTokens": cost,
+    });
+    (usage, Some(detail))
 }
 
 // JSON byte lengths include each message envelope, never the message itself.
@@ -781,7 +832,8 @@ fn request_composition(body: &Value, excerpts: Option<ToolExcerptReferences<'_>>
             .and_then(|v| json_encoded_len(v).ok())
             .unwrap_or_default(),
     );
-    let mut composition = json!({"bytes":sizes,"largestResults":tools});
+    let count = body["tools"].as_array().map_or(0, Vec::len);
+    let mut composition = json!({"bytes":sizes,"largestResults":tools,"toolCount":count});
     if !tool_sources.is_empty() {
         composition["toolSources"] = json!(tool_sources);
     }
@@ -793,12 +845,63 @@ fn request_composition(body: &Value, excerpts: Option<ToolExcerptReferences<'_>>
 
 #[cfg(test)]
 #[test]
+fn optional_examples_yield_to_code_at_the_input_limit() {
+    let history = vec![
+        json!({"role":"user","content":"private code"}),
+        json!({"role":"user","content":"show a chart"}),
+    ];
+    let tools = [json!({"type":"function","function":{"name":"file_read"}})];
+    let base = "Preserve authority and scope.";
+    let extra = "Formatting examples.";
+    let assemble = |limit, extra| {
+        let mut messages = history.clone();
+        let (usage, detail) =
+            add_request_instructions(&mut messages, &tools, base, extra, 4096.0, limit);
+        assert_eq!(messages[1..], history);
+        assert_eq!(usage, compute_context_usage(&messages, &tools, 4096.0));
+        assert!(
+            !detail
+                .as_ref()
+                .is_some_and(|d| d.to_string().contains("private"))
+        );
+        (messages, usage["total"].as_u64().unwrap(), detail)
+    };
+    let (ordinary, min, none) = assemble(4096.0, None);
+    assert!(none.is_none());
+    let (with_examples, total, included) = assemble(4096.0, Some(extra));
+    assert!(
+        with_examples[0]["content"]
+            .as_str()
+            .unwrap()
+            .ends_with(extra)
+    );
+    assert!(total > min);
+    assert_eq!(included.unwrap()["estimatedTokens"], total - min);
+    let (limited, cost, omitted) = assemble(min as f64, Some(extra));
+    assert_eq!(limited, ordinary);
+    assert_eq!(cost, min);
+    assert_eq!(
+        omitted.unwrap(),
+        json!({"selectionReason":"omitted-for-budget","estimatedTokens":0})
+    );
+    assert_eq!(assemble(total as f64, Some(extra)).0, with_examples);
+}
+
+#[cfg(test)]
+#[test]
 fn supervision_counts_messages_without_recording_text() {
     let metrics = request_composition(
         &json!({"messages":[{"role":"system","content":"secret"},{"role":"system","content":"secret"},{"role":"assistant","tool_calls":[{"id":"1","function":{"name":"read"}}]},{"role":"tool","tool_call_id":"1","content":"secret"}]}),
         None,
     );
     assert_eq!(metrics["largestResults"][0][0], "read");
+    assert_eq!(metrics["toolCount"], 0);
+    let tools = request_composition(
+        &json!({"messages":[], "tools":[{"description":"secret"}]}),
+        None,
+    );
+    assert_eq!(tools["toolCount"], 1);
+    assert!(!tools.to_string().contains("secret"));
     assert_eq!(
         metrics["bytes"]["instructions"],
         metrics["bytes"]["dynamic"]
@@ -920,24 +1023,9 @@ impl TurnProvider for Model {
             });
             let current_prompt = prompts.current.min(messages.len()) + 1;
             let prior_prompt = prompts.prior.map(|index| index + 1);
-            // Only consult the current user's request. Never scan recovered history,
-            // tool output or private project instructions for presentation cues.
-            let extra = self.workflow.and_then(|workflow| {
-                let message = messages.get(prompts.current)?;
-                if message["role"] != "user" || message["synthetic"] == true {
-                    return None;
-                }
-                workflow.details(&crate::tools::agent_loop::conversation_text(
-                    &message["content"],
-                ))
-            });
-            let mut system = self.system.clone();
-            if let Some(extra) = extra {
-                system.push_str("\n\n");
-                system.push_str(&extra);
-            }
-            // Include the additional guidance in the actual request budget.
-            messages.insert(0, json!({"role":"system","content":system}));
+            let extra = self
+                .workflow
+                .and_then(|workflow| workflow.details(sources.presentation));
             let (window, scale) = self.context_capacity();
             let window_budget = if window > 0.0 {
                 (window * INPUT_WINDOW_SHARE).floor()
@@ -945,7 +1033,14 @@ impl TurnProvider for Model {
                 f64::INFINITY
             };
             let token_limit = input_budget.min(window_budget) / scale;
-            let mut usage = compute_context_usage(messages, &tools, window);
+            let (mut usage, guidance) = add_request_instructions(
+                messages,
+                &tools,
+                &self.system,
+                extra.as_deref(),
+                window,
+                token_limit,
+            );
             let total = usage["total"].as_u64().unwrap_or_default() as f64;
             if total > token_limit || token_limit.is_nan() {
                 if !fit_request_context_with_prior(
@@ -980,6 +1075,9 @@ impl TurnProvider for Model {
             }
             {
                 usage["composition"] = request_composition(&body, sources.excerpts);
+                if let Some(guidance) = guidance {
+                    usage["composition"]["presentationGuidance"] = guidance;
+                }
                 if let Some(checkpoint) = checkpoint {
                     usage["composition"]["checkpointSource"] = checkpoint;
                 }
@@ -1450,6 +1548,12 @@ impl ChatFactory for SettingsChatFactory {
                         },
                         external: match &self.external_mcp {
                             Some(hub) if interactive && is_owner && hub.has_servers() => {
+                                hub.tools(&user.id).await
+                            }
+                            _ => Vec::new(),
+                        },
+                        plugin_tools: match &self.plugins {
+                            Some(hub) if interactive && is_owner && hub.has_tools() => {
                                 hub.tools(&user.id).await
                             }
                             _ => Vec::new(),

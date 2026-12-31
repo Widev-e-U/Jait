@@ -47,6 +47,19 @@ reviewed revision and input. Scheduling grants no extra consent; a login
 checkpoint or pending approval needs an operator. Updating a definition makes
 jobs pinned to the previous revision fail until they are explicitly updated.
 
+## Passwords in the shared browser
+
+If you have already supplied a password and authorized its use, Jait can fill a
+password field for you. It checks the site, account, purpose and potential harm
+first. A password field alone does not interrupt the session. You can still
+choose private entry with `browser.handoff`. A password you type in chat can
+remain in the conversation.
+
+For a single authorized fill, call `browser.type` directly with the field
+selector and the `password` argument. Use `text` for ordinary fields. Keep
+credentials out of scripts, saved workflows and task descriptions. A fill
+does not click Submit or grant approval for the next action.
+
 ## Model and browser setup
 
 Discovery and extraction require an API key for OpenAI, Anthropic or Gemini in

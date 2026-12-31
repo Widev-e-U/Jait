@@ -1,1 +1,12 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Chat browser</title><script type="module" src="/src/repro/chat-browser-repro.tsx"></script></head><body><div id="root"></div></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Keep the external development inspector from intercepting chat keyboard events. -->
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chat browser</title>
+    <script type="module" src="/src/repro/chat-browser-repro.tsx"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>

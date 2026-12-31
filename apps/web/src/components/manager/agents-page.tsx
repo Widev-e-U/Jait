@@ -1,3 +1,4 @@
+import { guideButton, guideTarget, useGuidedPage } from '@/components/app-shell/guide-targets'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Loader2, Maximize2, Minimize2, Plus, RefreshCw, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
@@ -78,6 +79,7 @@ function AgentTemplatePicker({ apply, hasText }: {
 }
 
 export function AgentsPage({ token, repositories, availableSkills, threads, onOpenThread, onRefreshThreads, onRefreshSkills }: AgentsPageProps) {
+  const guided = useGuidedPage()
   const [agents, setAgents] = useState<PersonaAgentDraft[]>([])
   const providerSaveRevision = useRef(0)
   const providerSavePending = useRef(0)
@@ -88,12 +90,12 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadVersion, setLoadVersion] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null
+    if (guided || typeof window === 'undefined') return null
     try { return JSON.parse(window.sessionStorage.getItem(AGENT_VIEW_KEY) ?? 'null')?.id ?? null } catch { return null }
   })
   const [creating, setCreating] = useState<PersonaAgentDraft | null>(null)
   const [tab, setTab] = useState<AgentDetailTab>(() => {
-    if (typeof window === 'undefined') return 'chat'
+    if (guided || typeof window === 'undefined') return 'chat'
     try {
       const savedTab = JSON.parse(window.sessionStorage.getItem(AGENT_VIEW_KEY) ?? 'null')?.tab
       return ['chat', 'runs', 'profile'].includes(savedTab) ? savedTab : 'chat'
@@ -161,15 +163,15 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   }, [linkedAgentId])
 
   useEffect(() => {
-    if (typeof window !== 'undefined') window.sessionStorage.setItem(AGENT_VIEW_KEY, JSON.stringify({ id: selectedId, tab }))
-  }, [selectedId, tab])
+    if (!guided && typeof window !== 'undefined') window.sessionStorage.setItem(AGENT_VIEW_KEY, JSON.stringify({ id: selectedId, tab }))
+  }, [guided, selectedId, tab])
 
   useEffect(() => { if (token) onRefreshSkills() }, [token, onRefreshSkills])
 
   // GitHub returns the browser to /agents?github=<status>&agentId=<id> after the
   // App manifest flow or an installation redirect. Report it once and clean the URL.
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (guided || typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
     const status = params.get('github')
     if (!status) return
@@ -182,7 +184,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     for (const key of ['github', 'agentId', 'reason']) params.delete(key)
     const query = params.toString()
     window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
-  }, [])
+  }, [guided])
 
   useEffect(() => {
     if (!token) return
@@ -190,7 +192,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     setLoading(true)
     agentsApi.listPersonaAgents().then(async (saved) => {
       if (cancelled) return
-      const legacy = readPersonaAgentDrafts()
+      const legacy = guided ? [] : readPersonaAgentDrafts()
       const known = new Set(saved.map((agent) => agent.id))
       const migrated = await Promise.all(legacy.filter((agent) => !known.has(agent.id)).map((agent) => agentsApi.savePersonaAgent(agent)))
       if (cancelled) return
@@ -201,7 +203,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Couldn’t load agents.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [token, loadVersion])
+  }, [guided, token, loadVersion])
 
   useEffect(() => {
     if (!chatFullscreen) return
@@ -420,15 +422,15 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       <h1 className="ui-workspace-heading flex items-center gap-2"><UsersRound aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
       <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} {agents.length === 1 ? 'agent' : 'agents'}</span>
       <div className="ml-auto flex flex-wrap items-center gap-1">
-        <Button size="panel" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph') }}>Graph</Button>
-        <Button size="panel" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list') }}>List</Button>
+        <Button size="panel" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} {...guideButton('agents', 'graph', () => setOrganizationView('graph'))}>Graph</Button>
+        <Button size="panel" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} {...guideButton('agents', 'list', () => setOrganizationView('list'))}>List</Button>
         <TooltipHint content="Run a self-check for all unpaused agents now">
-          <Button size="panel" variant="outline" disabled={busy || selfCheckingAll || agents.length === 0} onClick={() => void runAllSelfChecks()}>
+          <Button size="panel" variant="outline" disabled={busy || selfCheckingAll || agents.length === 0} {...guideTarget('agents', 'self-checks')} onClick={() => void runAllSelfChecks()}>
             {selfCheckingAll ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}
             {selfCheckingAll ? 'Starting…' : 'Run self-checks'}
           </Button>
         </TooltipHint>
-        <Button size="panel" onClick={() => { setCreating(newPersonaAgentDraft()) }}><Plus aria-hidden="true" />New agent</Button>
+        <Button size="panel" {...guideTarget('agents', 'new-agent')} onClick={() => { setCreating(newPersonaAgentDraft()) }}><Plus aria-hidden="true" />New agent</Button>
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">

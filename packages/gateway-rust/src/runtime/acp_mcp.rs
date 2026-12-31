@@ -136,6 +136,15 @@ impl Grants {
         let _ = self.0.endpoint.set(addr);
     }
 
+    /// Skills are selected before issuing the transport lease. Match the
+    /// interactive project scope required by the lease's instructions.
+    pub(super) fn permits_project_skills(&self, branch: bool, scope: &QuestionResume) -> bool {
+        self.0.endpoint.get().is_some()
+            && ordinary_turn(branch, scope)
+            && terminal_allowed(branch, scope)
+            && !scope.project_root.trim().is_empty()
+    }
+
     pub(crate) fn issue(
         &self,
         owner: String,
@@ -286,10 +295,10 @@ impl Lease {
 
     /// These examples may change between requests in the same live session.
     /// Always consult the current turn lease, including after reuse.
-    pub(crate) fn turn_details(
+    pub(super) fn turn_details(
         &self,
         tools: super::chat_instructions::WorkflowTools,
-        request: &str,
+        request: super::chat_instructions::Presentation,
     ) -> Option<String> {
         let grant = self.grants.lookup(&self.token)?;
         if !grant.project_tools() || !grant.attachments {
@@ -442,6 +451,7 @@ mod tests {
                     .issue("owner".into(), "chat".into(), scope.clone(), false)
                     .is_none()
             );
+            assert!(!grants.permits_project_skills(false, &scope));
             grants.set_endpoint(SocketAddr::new(host.parse().unwrap(), port));
             let lease = grants
                 .issue("owner".into(), "chat".into(), scope, false)
@@ -485,6 +495,10 @@ mod tests {
                 selection: Default::default(),
             };
             scope.selection.ask_mode = ask;
+            assert_eq!(grants.permits_project_skills(branch, &scope), allowed);
+            let mut unbound = scope.clone();
+            unbound.project_root.clear();
+            assert!(!grants.permits_project_skills(branch, &unbound));
             let lease = grants
                 .issue("owner".into(), "current".into(), scope, branch)
                 .unwrap();
@@ -499,6 +513,7 @@ mod tests {
                     screenshot: true,
                     record: true,
                     task: true,
+                    browser_type: true,
                 };
                 let prompt = lease.instructions(provider, tools).unwrap();
                 let disabled = lease.instructions(provider, Default::default()).unwrap();
@@ -506,16 +521,28 @@ mod tests {
                     "browser.record",
                     "browser.screenshot",
                     "browser.task",
+                    "browser.type",
                     "jait.terminal",
                 ] {
                     assert!(!disabled.contains(hint), "{provider}: {hint}");
                 }
-                for hint in ["browser.record", "jait.terminal", "chat.attachment.list"] {
+                for hint in [
+                    "browser.record",
+                    "browser.type",
+                    "jait.terminal",
+                    "chat.attachment.list",
+                ] {
                     assert_eq!(prompt.contains(hint), allowed, "{provider}: {hint}");
                 }
                 assert!(prompt.contains("<openUI>"));
-                assert!(lease.turn_details(tools, "fix a parser").is_none());
-                let follow_up = lease.turn_details(tools, "show a GIF in the browser");
+                let details = |text| {
+                    lease.turn_details(
+                        tools,
+                        super::super::chat_instructions::Presentation::for_request(text, false),
+                    )
+                };
+                assert!(details("fix a parser").is_none());
+                let follow_up = details("show a GIF in the browser");
                 assert_eq!(follow_up.is_some(), allowed);
                 if let Some(details) = follow_up {
                     assert!(details.contains("Before showing visual evidence"));

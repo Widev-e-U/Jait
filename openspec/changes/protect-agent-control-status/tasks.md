@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript responses using synthetic authentication and state.
+- [x] Protect reads and test owner separation, resume, anonymous denial and HEAD responses through the binary.
+- [x] Check native preflight and contract coverage separately, review the frozen build and regenerate and verify the matrix.

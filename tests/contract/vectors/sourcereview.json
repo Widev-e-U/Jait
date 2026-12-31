@@ -26960,7 +26960,8 @@
                   ],
                   "name": "New",
                   "providerId": "local",
-                  "id": "generated-profile"
+                  "id": "generated-profile",
+                  "usesAllSkills": true
                 },
                 "destinationLinks": [
                   {
@@ -27002,7 +27003,8 @@
                   ],
                   "name": "New",
                   "providerId": "local",
-                  "id": "generated-profile"
+                  "id": "generated-profile",
+                  "usesAllSkills": true
                 }
               ]
             ]
@@ -27029,13 +27031,9 @@
                   "repositoryIds": [
                     "repo"
                   ],
-                  "skillIds": [
-                    "skill"
-                  ],
-                  "usesAllSkills": false,
-                  "allowedTools": [
-                    "read"
-                  ],
+                  "skillIds": [],
+                  "usesAllSkills": true,
+                  "allowedTools": [],
                   "requiresApproval": false,
                   "paused": true,
                   "schedule": {
@@ -27082,13 +27080,9 @@
                   "repositoryIds": [
                     "repo"
                   ],
-                  "skillIds": [
-                    "skill"
-                  ],
-                  "usesAllSkills": false,
-                  "allowedTools": [
-                    "read"
-                  ],
+                  "skillIds": [],
+                  "usesAllSkills": true,
+                  "allowedTools": [],
                   "requiresApproval": false,
                   "paused": true,
                   "schedule": {
@@ -27274,7 +27268,8 @@
                   ],
                   "name": "New",
                   "providerId": "local",
-                  "id": "generated-profile"
+                  "id": "generated-profile",
+                  "usesAllSkills": true
                 }
               ]
             ]
@@ -27315,7 +27310,8 @@
                   ],
                   "name": "New",
                   "providerId": "local",
-                  "id": "generated-profile"
+                  "id": "generated-profile",
+                  "usesAllSkills": true
                 }
               ]
             ]

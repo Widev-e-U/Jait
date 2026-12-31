@@ -7,6 +7,8 @@ pub mod terminal_output;
 
 #[cfg(unix)]
 pub mod local_terminal;
+#[cfg(unix)]
+pub mod pty_holder;
 
 pub mod contracts;
 

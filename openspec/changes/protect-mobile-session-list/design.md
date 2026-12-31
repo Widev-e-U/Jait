@@ -1,0 +1,1 @@
+Apply the existing private mobile response middleware to this route so authentication errors also receive the header. Keep the active status and owner filters. Compare cache behavior with isolated handler requests using synthetic identities. Check real owner separation and archived session filtering through the Rust binary. Remove the route layer to roll back.

@@ -49,12 +49,26 @@ pub struct MaintenanceRoutes {
 impl MaintenanceRoutes {
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/maintenance/runs", get(handle))
-            .route("/api/maintenance/runs/{id}", get(handle))
+            .route(
+                "/api/maintenance/runs",
+                get(handle).route_layer(axum::middleware::map_response(private_run_response)),
+            )
+            .route(
+                "/api/maintenance/runs/{id}",
+                get(handle).route_layer(axum::middleware::map_response(private_run_response)),
+            )
             .route("/api/maintenance/run", post(handle))
             .with_state(self)
     }
 }
+async fn private_run_response(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
 fn error_text(e: MaintenanceError) -> String {
     match e {
         MaintenanceError::Message(s) => s,
@@ -120,40 +134,12 @@ fn number(text: &str) -> f64 {
     }
     s.parse::<f64>().unwrap_or(f64::NAN)
 }
-fn valid_url_component(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    for (i, byte) in bytes.iter().enumerate() {
-        if *byte == b'%'
-            && (bytes.get(i + 1).is_none_or(|v| !v.is_ascii_hexdigit())
-                || bytes.get(i + 2).is_none_or(|v| !v.is_ascii_hexdigit()))
-        {
-            return false;
-        }
-    }
-    percent_encoding::percent_decode_str(path)
-        .decode_utf8()
-        .is_ok()
-}
 async fn handle(State(state): State<MaintenanceRoutes>, request: Request) -> Response {
     let path = request.uri().path();
-    if !valid_url_component(path) {
-        return response(
-            400,
-            json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-        );
+    if auth::decode_url_component(path).is_none() {
+        return auth::bad_url(path);
     }
-    let mut response = dispatch(state, request).await;
-    if response
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|v| v == "application/json")
-    {
-        response.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-    }
-    response
+    auth::with_json_charset(dispatch(state, request).await)
 }
 async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
     let method = request.method().clone();
@@ -166,13 +152,7 @@ async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
     let query = request.uri().query().unwrap_or("").to_owned();
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
-        Err(r) if r.status() == axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE => {
-            return response(
-                415,
-                json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}),
-            );
-        }
-        Err(r) => return *r,
+        Err(error) => return *error,
     };
     if path == "/api/maintenance/runs" {
         let raw = query_string(&query, "limit")

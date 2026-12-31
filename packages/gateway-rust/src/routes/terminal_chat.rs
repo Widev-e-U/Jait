@@ -8,8 +8,12 @@ use super::{
 };
 use crate::{
     providers::paired_mcp::path_within_root,
-    security::http_auth::{AuthUser, extract_bearer_token, verify_auth_token},
+    security::{
+        consent_manager::{ApprovalScope, ApproveForeverOutcome, ConsentManager, ConsentStatus, DecisionVia},
+        http_auth::{AuthUser, extract_bearer_token, verify_auth_token},
+    },
     services::{
+        input_requests::{SubmitOutcome, UserQuestionService},
         node_credentials::{NodeCredentialsService, NodeIdentity},
         projects::{ProjectRecord, ProjectService},
         sessions::{SessionRecord, SessionService},
@@ -38,6 +42,8 @@ pub(crate) struct TerminalChatRoutes {
     pub chat: Option<ChatRoutes>,
     pub providers: ProviderRoutes,
     pub skills: SkillRoutes,
+    pub consent: Option<ConsentManager>,
+    pub questions: Option<UserQuestionService>,
 }
 
 #[derive(Clone)]
@@ -58,6 +64,13 @@ impl TerminalChatRoutes {
                 "/api/terminal-chat/sessions/{id}",
                 get(session).patch(update_selection),
             )
+            .route("/api/terminal-chat/sessions/{id}/messages", get(session_messages))
+            .route("/api/terminal-chat/consent/pending/{session}", get(pending_consent))
+            .route("/api/terminal-chat/consent/{id}/approve", post(approve_consent))
+            .route("/api/terminal-chat/consent/{id}/reject", post(reject_consent))
+            .route("/api/terminal-chat/user-questions/requests", get(list_questions))
+            .route("/api/terminal-chat/user-questions/requests/{id}/submit", post(submit_question))
+            .route("/api/terminal-chat/user-questions/requests/{id}/cancel", post(cancel_question))
             .route("/api/terminal-chat/projects/{id}", get(project))
             .route("/api/terminal-chat/providers", get(providers))
             .route("/api/terminal-chat/providers/{id}/models", get(models))
@@ -490,8 +503,11 @@ async fn models(
         .await
 }
 
-async fn skills(State(state): State<Arc<TerminalChatRoutes>>) -> Response {
-    state.skills.terminal_catalog()
+async fn skills(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+) -> Response {
+    state.skills.terminal_catalog(&device.user.id).await
 }
 
 async fn send(
@@ -548,6 +564,200 @@ async fn cancel(
         return *error;
     }
     chat.terminal_cancel(&device.user.id, session).await
+}
+
+async fn session_messages(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Response {
+    let Some(chat) = state.chat.as_ref() else {
+        return missing();
+    };
+    if let Err(error) = require_session(&state.auth, &device, &id).await {
+        return *error;
+    }
+    let mut limit = 50usize;
+    for (name, value) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
+        if name == "limit"
+            && let Ok(parsed) = value.parse::<usize>()
+        {
+            limit = parsed.clamp(1, 100);
+        }
+    }
+    match chat.owner_snapshot(&device.user.id, &id, limit).await {
+        Ok(Some(snapshot)) => response(200, snapshot),
+        Ok(None) => missing(),
+        Err(_) => response(500, json!({"error":"HISTORY_UNAVAILABLE"})),
+    }
+}
+
+async fn pending_consent(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(session): Path<String>,
+) -> Response {
+    let Some(consent) = state.consent.as_ref() else {
+        return response(200, json!({"requests":[]}));
+    };
+    if let Err(error) = require_session(&state.auth, &device, &session).await {
+        return *error;
+    }
+    let requests: Vec<Value> = consent
+        .list_pending(Some(&session))
+        .into_iter()
+        .filter_map(|req| serde_json::to_value(req.snapshot()).ok())
+        .collect();
+    response(200, json!({"requests":requests}))
+}
+
+async fn approve_consent(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    decide_terminal_consent(state, device, id, true, body).await
+}
+
+async fn reject_consent(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    decide_terminal_consent(state, device, id, false, body).await
+}
+
+async fn decide_terminal_consent(
+    state: Arc<TerminalChatRoutes>,
+    device: Device,
+    id: String,
+    approve: bool,
+    body: Value,
+) -> Response {
+    let Some(consent) = state.consent.clone() else {
+        return missing();
+    };
+    let Some(req) = consent.get_request(&id).map(|r| r.snapshot()) else {
+        return missing();
+    };
+    if req.status != ConsentStatus::Pending {
+        return missing();
+    }
+    if let Err(error) = require_session(&state.auth, &device, &req.session_id).await {
+        return *error;
+    }
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let scope = if approve {
+        match body.get("scope") {
+            None => None,
+            Some(Value::String(v)) if v == "once" => Some(ApprovalScope::Once),
+            Some(Value::String(v)) if v == "forever" => Some(ApprovalScope::Forever),
+            _ => return response(400, json!({"error":"INVALID_APPROVAL_SCOPE"})),
+        }
+    } else {
+        None
+    };
+    let user_id = device.user.id;
+    let outcome = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        if approve && scope == Some(ApprovalScope::Forever) {
+            match consent.approve_forever(&id, &user_id, reason)? {
+                ApproveForeverOutcome::Approved => Ok((200, json!({"ok":true,"decision":"approved"}))),
+                ApproveForeverOutcome::Missing => Ok((404, json!({"error":"NOT_FOUND"}))),
+                ApproveForeverOutcome::Unavailable => Ok((409, json!({"error":"TOOL_APPROVAL_UNAVAILABLE"}))),
+            }
+        } else if approve {
+            let ok = consent.approve_with_scope(&id, Some(DecisionVia::Click), reason, scope)?;
+            Ok(if ok {
+                (200, json!({"ok":true,"decision":"approved"}))
+            } else {
+                (404, json!({"error":"NOT_FOUND"}))
+            })
+        } else {
+            let ok = consent.reject(&id, Some(DecisionVia::Click), Some(reason.unwrap_or_else(|| "User rejected".into())))?;
+            Ok(if ok {
+                (200, json!({"ok":true,"decision":"rejected"}))
+            } else {
+                (404, json!({"error":"NOT_FOUND"}))
+            })
+        }
+    })
+    .await;
+    match outcome {
+        Ok(Ok((status, payload))) => response(status, payload),
+        _ => response(500, json!({"error":"CONSENT_ERROR"})),
+    }
+}
+
+async fn list_questions(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    uri: Uri,
+) -> Response {
+    let Some(questions) = state.questions.as_ref() else {
+        return response(200, json!({"requests":[]}));
+    };
+    let session = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
+        .find(|(k, _)| k == "sessionId")
+        .map(|(_, v)| v.into_owned());
+    let Some(session_id) = session.filter(|s| !s.is_empty()) else {
+        return response(200, json!({"requests":[]}));
+    };
+    if let Err(error) = require_session(&state.auth, &device, &session_id).await {
+        return *error;
+    }
+    response(
+        200,
+        json!({"requests": questions.list_owned_pending(Some(&session_id), &device.user.id)}),
+    )
+}
+
+async fn submit_question(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(answers) = super::user_questions::normalize_answers(&body["answers"]) else {
+        return response(400, json!({"error":"answers object is required"}));
+    };
+    resolve_terminal_question(state, device, id, Some(json!({"answers": answers}))).await
+}
+
+async fn cancel_question(
+    State(state): State<Arc<TerminalChatRoutes>>,
+    Extension(device): Extension<Device>,
+    Path(id): Path<String>,
+) -> Response {
+    resolve_terminal_question(state, device, id, None).await
+}
+
+async fn resolve_terminal_question(
+    state: Arc<TerminalChatRoutes>,
+    device: Device,
+    id: String,
+    result: Option<Value>,
+) -> Response {
+    let Some(questions) = state.questions.as_ref() else {
+        return missing();
+    };
+    let pending = questions.list_owned_pending(None, &device.user.id);
+    let Some(req) = pending.into_iter().find(|entry| entry.id == id) else {
+        return missing();
+    };
+    if let Err(error) = require_session(&state.auth, &device, &req.session_id).await {
+        return *error;
+    }
+    match questions.resolve_owned(&id, result, &device.user.id) {
+        SubmitOutcome::Submitted => response(200, json!({"ok":true})),
+        SubmitOutcome::Forbidden => response(403, json!({"error":"Question request belongs to another user"})),
+        SubmitOutcome::Answered => response(409, json!({"error":"Question request already resolved"})),
+    }
 }
 
 async fn require_session(auth: &AuthState, device: &Device, id: &str) -> Result<(), Box<Response>> {

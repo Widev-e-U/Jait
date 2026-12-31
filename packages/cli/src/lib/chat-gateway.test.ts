@@ -355,3 +355,89 @@ test("only scoped node session lists send the project path to the terminal gatew
     expect(url.searchParams.get("limit")).toBe(scoped ? "50" : "1");
   }
 });
+
+test("replays sanitized session history and resolves inline approval and question APIs", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({
+      messages: [
+        { id: "m1", role: "user", content: `Check ${token}` },
+        { id: "m2", role: "assistant", content: "\x1b[31mAll clear" },
+        { id: "m3", role: "tool", content: "ignored tool role" },
+      ],
+    }))
+    .mockResolvedValueOnce(Response.json({
+      requests: [{
+        id: "req-42",
+        toolName: "jait.terminal",
+        summary: "Run tests",
+        risk: "medium",
+        canApproveForever: true,
+        preview: { command: "cargo test" },
+      }],
+    }))
+    .mockResolvedValueOnce(Response.json({ ok: true, decision: "approved" }))
+    .mockResolvedValueOnce(Response.json({
+      requests: [{
+        id: "q-9",
+        title: "Choose target",
+        questions: [{
+          id: "target",
+          question: "Where should we deploy?",
+          options: [{ label: "Staging", recommended: true }],
+        }],
+      }],
+    }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(stream([
+      event({ type: "approval_required", request_id: "req-99", tool: "file.write", args: { path: "a.txt" } }),
+      event({ type: "user_question", request_id: "q-99", title: "Confirm", questions: [{ id: "ok", question: "Proceed?" }] }),
+      event({ type: "token", content: "Done" }),
+      event({ type: "done" }),
+    ].join("")));
+  vi.stubGlobal("fetch", fetch);
+  const gateway = new ChatGateway(chatGatewayUrl(origin), token);
+
+  const history = await gateway.getSessionMessages(sessionId, 25);
+  expect(history).toEqual([
+    { id: "m1", role: "user", content: "Check [redacted]", createdAt: undefined },
+    { id: "m2", role: "assistant", content: "All clear", createdAt: undefined },
+  ]);
+
+  const approvals = await gateway.listPendingApprovals(sessionId);
+  expect(approvals).toEqual([{
+    id: "req-42",
+    toolName: "jait.terminal",
+    summary: "Run tests",
+    risk: "medium",
+    previewText: "command: cargo test",
+    canApproveForever: true,
+    individualApproval: false,
+  }]);
+  await gateway.decideApproval("req-42", "approve-forever");
+  assertRequest(fetch.mock.calls[2]![0], fetch.mock.calls[2]![1], "/api/consent/req-42/approve", { scope: "forever" });
+
+  const questions = await gateway.listPendingQuestions(sessionId);
+  expect(questions).toHaveLength(1);
+  expect(questions[0]!.id).toBe("q-9");
+  await gateway.submitQuestion("q-9", { target: { selected: ["Staging"], skipped: false } });
+  assertRequest(fetch.mock.calls[4]![0], fetch.mock.calls[4]![1], "/api/user-questions/requests/q-9/submit", {
+    answers: { target: { selected: ["Staging"], skipped: false } },
+  });
+  await gateway.cancelQuestion("q-9");
+  assertRequest(fetch.mock.calls[5]![0], fetch.mock.calls[5]![1], "/api/user-questions/requests/q-9/cancel", {});
+
+  const onApprovalRequired = vi.fn();
+  const onUserQuestion = vi.fn();
+  await gateway.send(sessionId, "Go", { ...options(), onApprovalRequired, onUserQuestion });
+  expect(onApprovalRequired).toHaveBeenCalledWith(expect.objectContaining({
+    id: "req-99",
+    toolName: "file.write",
+    previewText: "path: a.txt",
+  }));
+  expect(onUserQuestion).toHaveBeenCalledWith(expect.objectContaining({
+    id: "q-99",
+    title: "Confirm",
+  }));
+});
+

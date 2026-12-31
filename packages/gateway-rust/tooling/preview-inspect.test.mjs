@@ -286,3 +286,40 @@ test('a select with 200 choices exposes a bounded list and accepts a unique enab
   assert.equal(inspect(choice, selector), null);
   assert.deepEqual(select.events, ['input', 'change']);
 });
+
+test('password mode fills only a stable password field without returning its value', () => {
+  const { globals, document, inspect } = fixture();
+  const field = new globals.HTMLInputElement('login', 'input');
+  field.type = 'password';
+  document.controls = [field];
+  const selector = inspect().page.elements[0].selector;
+  const fill = { kind: 'fill', value: 'sample-password', password: true };
+  const inputEvents = [];
+  globals.InputEvent = class extends Event {
+    constructor(type, options) { super(type, options); inputEvents.push(options.data); }
+  };
+  Object.defineProperty(document.body, 'innerText', { get() { return field.value; } });
+  const result = inspect(fill, selector);
+  assert.deepEqual(inputEvents, [null]);
+  assert.equal(result.page.text, undefined);
+  assert.equal(result.page.interactionApplied, true);
+  assert.equal(field.value, fill.value);
+  assert.deepEqual(field.events, ['input']);
+  assert.ok(!JSON.stringify(result).includes(fill.value));
+  field.value = '';
+  field.focus = () => { field.type = 'text'; };
+  assert.equal(inspect(fill, selector), null);
+  for (const type of ['text', 'file', 'hidden', 'email']) {
+    field.type = type;
+    assert.equal(inspect(fill, selector), null, type);
+  }
+  field.type = 'password';
+  field.readOnly = true;
+  assert.equal(inspect(fill, selector), null);
+  field.readOnly = false;
+  document.controls.push(Object.assign(new globals.HTMLInputElement('login', 'input'), { type: 'password' }));
+  assert.equal(inspect(fill, selector), null);
+  assert.deepEqual(inputEvents, [null]);
+  assert.equal(field.value, '');
+  assert.deepEqual(field.events, ['input']);
+});

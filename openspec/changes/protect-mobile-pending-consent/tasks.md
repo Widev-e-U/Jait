@@ -1,0 +1,3 @@
+- [x] Compare six isolated reference responses with an empty queue.
+- [x] Verify private responses, anonymous rejection and empty HEAD bodies through the binary.
+- [x] Run native preflight and contract coverage separately, review frozen inputs and check the regenerated matrix.

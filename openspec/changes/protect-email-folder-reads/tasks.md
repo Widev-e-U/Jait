@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript handler offline.
+- [x] Protect folder reads and verify owner access, refusals and HEAD through the mapped mailbox test.
+- [x] Check native preflight and contract coverage separately, review frozen evidence, regenerate and check the matrix.

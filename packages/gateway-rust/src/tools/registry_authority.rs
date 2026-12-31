@@ -3,7 +3,9 @@
 //! This is only a context adapter. Constructing it does not authorize an effect;
 //! dispatch must still pass through the consent executor and a supervised owner.
 use super::registry::RegistryContext;
-use crate::security::consent_executor::ToolExecutionContext;
+use crate::security::{
+    consent_executor::ToolExecutionContext, project_source_restrictions::ProjectSourceRestrictions,
+};
 use serde_json::json;
 
 /// Keeps cancellation and authenticated identity together across registry dispatch.
@@ -11,10 +13,14 @@ use serde_json::json;
 #[derive(Clone)]
 pub struct RegistryAuthority {
     execution: ToolExecutionContext,
+    project_sources: ProjectSourceRestrictions,
 }
 
 impl RegistryAuthority {
-    pub(crate) fn from_execution(execution: &ToolExecutionContext) -> RegistryContext<Self> {
+    pub(crate) fn from_execution(
+        execution: &ToolExecutionContext,
+        project_sources: ProjectSourceRestrictions,
+    ) -> RegistryContext<Self> {
         RegistryContext {
             fields: json!({
                 "sessionId": execution.session_id,
@@ -22,8 +28,13 @@ impl RegistryAuthority {
             }),
             capabilities: Self {
                 execution: execution.clone(),
+                project_sources,
             },
         }
+    }
+
+    pub(crate) fn project_sources(&self) -> &ProjectSourceRestrictions {
+        &self.project_sources
     }
 
     pub fn execution(&self) -> &ToolExecutionContext {
@@ -54,7 +65,8 @@ mod tests {
             on_output: None,
             on_nested_event: None,
         };
-        let context = RegistryAuthority::from_execution(&execution);
+        let context =
+            RegistryAuthority::from_execution(&execution, ProjectSourceRestrictions::default());
         assert_eq!(
             context.fields,
             json!({"sessionId": "session", "actionId": "action"})

@@ -1,13 +1,10 @@
 //! Bind a chat decision to one checkout, target and set of workflow
 //! references. The HTTP routes and chat share the same mutation lock.
-use super::{IntegrationError, IntegrationView, PlanIntegration, find_git, git_environment};
-use crate::execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest};
+use super::{CheckoutMode, IntegrationError, IntegrationView, PlanIntegration};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    num::NonZeroU16,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 #[derive(Serialize, PartialEq)]
@@ -28,48 +25,22 @@ impl PlanIntegration {
     ) -> Result<IntegrationReview, IntegrationError> {
         use IntegrationError::{Git, Unavailable};
         let view = self.status(run, path).await?;
-        let _permit = self
-            .admissions
-            .try_acquire()
-            .map_err(|_| IntegrationError::Busy)?;
-        let checkout = tokio::fs::canonicalize(path)
-            .await
-            .map_err(|_| Unavailable)?;
-        if checkout != path
-            || !checkout.starts_with(
-                tokio::fs::canonicalize(&self.project)
-                    .await
-                    .map_err(|_| Unavailable)?,
-            )
-        {
+        let git = self.checkout(run, path, CheckoutMode::Inspect).await?;
+        if git.root != path {
             return Err(Unavailable);
         }
-        let program = find_git().ok_or(Git)?.to_string_lossy().into_owned();
-        let mut environment = git_environment(&checkout, Default::default(), &[]);
-        environment.insert("GIT_ALLOW_PROTOCOL".into(), String::new());
-        environment.insert("GIT_NO_LAZY_FETCH".into(), "1".into());
-        environment.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
         let prefix = format!("refs/heads/jait/wf/{run}/");
-        let request = ProcessRequest {
-            argv: vec![
-                program,
-                "--git-dir=.git".into(),
-                "for-each-ref".into(),
-                "--format=%(refname)%00%(objectname)%00%(worktreepath)".into(),
-                prefix.clone(),
-            ],
-            cwd: checkout.clone(),
-            environment,
-            input: None,
-            timeout: Duration::from_secs(10),
-            output_limit: 2 * 1024 * 1024,
-        };
-        let pool = ProcessPool::new(NonZeroU16::MIN);
-        let result = pool
-            .run_captured(request, ProcessCancellation::default())
-            .await
-            .map_err(|_| Git)?;
-        if result.timed_out || result.truncated || result.cancelled || result.exit_code != Some(0) {
+        let result = git
+            .capture(
+                &git.root,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)%00%(objectname)%00%(worktreepath)",
+                    &prefix,
+                ],
+            )
+            .await?;
+        if result.exit_code != Some(0) {
             return Err(Git);
         }
         let mut branches = BTreeMap::<String, String>::new();
@@ -105,7 +76,7 @@ impl PlanIntegration {
         }
         Ok(IntegrationReview {
             view,
-            checkout,
+            checkout: git.root,
             branches,
             managed_worktrees,
         })

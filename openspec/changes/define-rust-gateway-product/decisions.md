@@ -644,3 +644,13 @@ Let the owner create a persistent Jait agent from an editable [profile template]
 The initial lifetime-agent draft uses the existing scheduled-work pause. The owner can enable scheduled tasks from the saved profile. The [local lifecycle verification](../verify-lifetime-agent-profile-lifecycle/verification.md#verified-local-profile-lifecycle) confirms profile persistence, owner isolation, no authority changes and the startup pause.
 
 Across restarts, reconcile pending work and prior notifications before resuming. Respect pauses and revoked access. Test that an offline watch returning after a restart produces one resolution notice without repeating the phone approval request. Persistent monitoring, recovery and delivery require separate runtime verification.
+
+## 52. Let agents operate Jait and guide the user on screen
+
+Apply the [Bible rule](../../JAIT-BIBLE.md#let-agents-operate-jait-and-guide-the-user-on-screen) to existing and new Web and TUI workflows. Check both “show me” and “do it” against the [interface scenarios](../define-agent-ui-control/specs/agent-ui-control/spec.md). An agent may point to a protected step and wait for the user. It cannot grant itself access.
+
+### Implementation evidence and gaps
+
+The [catalog](../../../packages/gateway-rust/src/tools/catalog.rs) and [destination tests](../../../packages/shared/src/jait-destinations.test.ts) cover discovery and validated links. The [Web command handler](../../../apps/web/src/hooks/useUICommands.ts) handles selected commands. The [signature test](../../../tests/e2e/email-workspace.spec.ts) covers a user opening a link. The [terminal chat](../../../packages/cli/src/lib/chat-tui.ts) supports selectors and its [layout tests](../../../packages/cli/src/lib/chat-tui.test.ts) cover narrow widths and color-free status.
+
+Full control coverage, delivery to one chosen client, a chat that follows the user across pages, guided highlights and immediate takeover still need implementation and end-to-end tests. Inspect placement, readability and keyboard use on both clients before claiming compliance.

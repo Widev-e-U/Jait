@@ -14,9 +14,9 @@
 //! `capture` / `publish`. See the module-level notes in the commit report for the
 //! exact fidelity delta.
 
+use super::adapter::{cancelled, fail, success, validated};
 use super::core_io::HostError;
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -46,14 +46,6 @@ pub fn definition(name: &str) -> &'static Value {
         .unwrap_or_else(|| panic!("unknown screenshot tool {name}"))
 }
 
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
 fn str_of(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -72,29 +64,6 @@ fn array_of_strings(value: &Value) -> Vec<String> {
 
 fn number_of(value: &Value, default: f64) -> f64 {
     value.as_f64().unwrap_or(default)
-}
-
-/// Validated copy of `input`, or the failure result to return.
-fn validated(input: &Value) -> Result<Value, Value> {
-    let mut tool_input = ToolInput::new(input);
-    let validation = validate_tool_input(
-        &definition("screenshot.capture")["parameters"],
-        &mut tool_input,
-    )
-    .expect("static tool schema");
-    if validation.valid {
-        Ok(tool_input.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|line| String::from_utf16_lossy(&line.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
-    }
 }
 
 fn is_absolute(candidate: &str) -> bool {
@@ -181,7 +150,7 @@ pub struct ScreenshotTools<C> {
 impl<C: Send + Sync> ScreenshotTools<C> {
     /// `screenshot.capture`.
     pub async fn screenshot_capture(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validated(input) {
+        let input = match validated(definition("screenshot.capture"), input) {
             Ok(input) => input,
             Err(failure) => return failure,
         };
@@ -285,10 +254,4 @@ impl<C: Send + Sync> ScreenshotTools<C> {
             }),
         ))
     }
-}
-
-/// `context.signal?.aborted`.
-fn cancelled(context: &Value) -> bool {
-    context["aborted"].as_bool().unwrap_or(false)
-        || context["signal"]["aborted"].as_bool().unwrap_or(false)
 }

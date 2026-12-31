@@ -34,6 +34,7 @@ describe('AppNavigationSidebar', () => {
 
     expect(markup).toContain('aria-label="Main navigation"')
     expect(markup).toContain('>Chat</span>')
+    expect(markup).toContain('>Messenger</span>')
     expect(markup).toContain('>Pull Requests</span>')
     expect(markup).toContain('aria-label="Account menu"')
     expect(markup).toContain('>Jakob</span>')

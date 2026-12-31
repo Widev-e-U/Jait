@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 async function openBrowserMenu(page: import('@playwright/test').Page) {
-  const menu = page.getByLabel('Browser menu')
+  const menu = page.getByLabel(/^(Browser menu|Browser view settings)$/)
   if (!await menu.evaluate(el => (el.parentElement as HTMLDetailsElement).open)) await menu.click()
 }
 import path from 'node:path'
@@ -61,7 +61,7 @@ for (const width of [390, 1100]) {
     await expect(panel).toHaveClass(/border-blue-500/)
     await openBrowserMenu(page)
     await expect(take).toHaveClass(/text-blue-500/)
-    await page.getByLabel('Browser menu').click()
+    await page.getByLabel(/^(Browser menu|Browser view settings)$/).click()
     await frame.getByLabel('Remote screen').click()
     await expect.poll(() => frame.locator('body').evaluate(() => Reflect.get(window, 'remoteClicks'))).toBe(1)
     expect(shared).toBe(true)

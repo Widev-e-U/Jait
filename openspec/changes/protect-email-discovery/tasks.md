@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript discovery errors.
+- [x] Protect discovery and verify GET and HEAD errors in the mapped ownership test.
+- [x] Run native preflight and contract coverage separately, verify frozen files and check the regenerated matrix.

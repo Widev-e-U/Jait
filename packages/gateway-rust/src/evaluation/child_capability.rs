@@ -242,28 +242,10 @@ mod tests {
     use crate::evaluation::{descriptor_transfer, recovery::RecoveryLease};
     use std::{
         fs,
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::fs::PermissionsExt,
-        },
+        os::{fd::AsRawFd, unix::fs::PermissionsExt},
         path::PathBuf,
     };
 
-    fn pair() -> (OwnedFd, OwnedFd) {
-        let mut fds = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    fds.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
-    }
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
@@ -298,7 +280,7 @@ mod tests {
         let data = File::open(fixture.0.join("state/data")).unwrap();
         let lease = RecoveryLease::create_for(&parent, "lease", "state").unwrap();
         let child = lease.duplicate_for_child().unwrap();
-        let (a, b) = pair();
+        let (a, b) = descriptor_transfer::test_socket_pair();
         let mut good = ChildHandoff::new("state").unwrap();
         let mut bad = ChildHandoff::new("state").unwrap();
         for (index, directory) in [&parent, &state, &data].iter().enumerate() {
@@ -348,7 +330,7 @@ mod tests {
         let parent = File::open(&fixture.0).unwrap();
         let lease = RecoveryLease::create_for(&parent, "lease", "state").unwrap();
         let child_lease = lease.duplicate_for_child().unwrap();
-        let (sender, receiver) = pair();
+        let (sender, receiver) = descriptor_transfer::test_socket_pair();
         descriptor_transfer::try_send_directory_with_lease(
             sender.as_fd(),
             parent.as_fd(),
@@ -391,7 +373,7 @@ mod tests {
         let second = RecoveryLease::create_for(&parent, "lease-b", "state").unwrap();
         let first_child = first.duplicate_for_child().unwrap();
         let second_child = second.duplicate_for_child().unwrap();
-        let (sender, receiver) = pair();
+        let (sender, receiver) = descriptor_transfer::test_socket_pair();
         let mut handoff = ChildHandoff::new("state").unwrap();
         for (directory, lease) in [
             (&parent, &first_child),
@@ -430,7 +412,7 @@ mod tests {
         let parent = File::open(&fixture.0).unwrap();
         let lease = RecoveryLease::create_for(&parent, "lease", "state").unwrap();
         let child = lease.duplicate_for_child().unwrap();
-        let (a, b) = pair();
+        let (a, b) = descriptor_transfer::test_socket_pair();
         assert!(
             matches!(ChildCapability::try_receive(b.as_fd(), "state"), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
         );

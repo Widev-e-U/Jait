@@ -106,6 +106,14 @@ Jait and its agents can initiate a conversation about anything relevant to the u
 
 When a question goes unanswered, weigh the consequences of waiting against the cost of interrupting the user. Choose the least disruptive authorized channel likely to reach them in time, including a voice call when permitted and justified. Respect quiet hours and explicit exceptions. Stop when the question is resolved or no longer useful. Silence never grants permission.
 
+## Let agents operate Jait and guide the user on screen
+
+Every workflow in Web Jait and the terminal interface (TUI) must be usable by Jait and its authorized agents. Give every page, panel, dialog, field and action a stable name so agents can find it, inspect permitted state, operate it and verify the result. Hand private input and required approvals to the user. A feature is incomplete until agents can follow the whole workflow, including those handoffs.
+
+“Show me” means open the right view, bring the exact control into sight and explain it without changing the user's data or settings. Highlight one step at a time without stealing focus. “Do it” means carry out the authorized action and check the outcome. A demonstration never grants permission to act.
+
+Guide the user in the window they chose. Keep the same live chat open across pages. Let Jait move the floating chat beside what it is explaining, leaving the page usable. Respect a pinned position. In the terminal, use a marked row, a plain explanation and a key to return to chat. Preserve drafts and stop guiding immediately when the user takes over. See the [interface requirements](changes/define-agent-ui-control/specs/agent-ui-control/spec.md).
+
 ## Continue the conversation across devices and agents
 
 Let people do by voice what they can do in chat, including changing direction, assigning work and using authorized tools. When they move between speech, text and visual controls, carry forward their intent, decisions, work in progress and unanswered questions. Adapt the presentation to the device. Respect the conversation's privacy rules and each agent's access. Explain any missing context that matters.

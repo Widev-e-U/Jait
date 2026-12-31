@@ -9,6 +9,9 @@ export default defineConfig({
   optimizeDeps: {
     ...base.optimizeDeps,
     entries: [
+      // The guide exercises lazy pages in the full app. Discover dependencies up front
+      // so later chunks never import a second copy of React during the first visit.
+      'src/main.tsx',
       'src/e2e-fixtures/device-naming.tsx',
       'src/e2e-fixtures/chat-column-alignment.tsx',
       'src/e2e-fixtures/chat-loop.tsx',

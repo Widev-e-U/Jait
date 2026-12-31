@@ -12,6 +12,26 @@ describe('conversation browser selection', () => {
     expect(findConversationBrowser([{ toolCalls: [{ tool: 'browser.open', result: { ok: false, message: 'Invalid URL' } }] }], 'chat-a')).toBeNull()
     expect(findConversationBrowser([{ toolCalls: [navigate, { tool: 'browser.open', result: { ok: false } }] }], 'chat-a')).toEqual({ data })
   })
+  it('ignores unavailable browser probes even when the provider marks them successful', () => {
+    const message = 'A shared, non-secret preview is required for this session.'
+    for (const [tool, payload] of [
+      ['browser.network', message],
+      ['browser.check', { available: false, message }],
+      ['mcp__jait_core__browser_check', { result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, message, data: { available: false } }) }] } }],
+      ['preview.status', { active: false }],
+      ['browser.status', { active: false }],
+    ] as const) {
+      const probe = { tool, status: 'success', result: { ok: true, message: 'Completed', data: payload } }
+      expect(findConversationBrowser([{ toolCalls: [probe] }], 'chat-a'), tool).toBeNull()
+      expect(findConversationBrowser([{ toolCalls: [navigate, probe] }], 'chat-a'), tool).toEqual({ data })
+    }
+    const match = { tool: 'browser.check', result: { ok: true, data: { matched: true } } }
+    expect(findConversationBrowser([{ toolCalls: [match] }], 'chat-a')).not.toBeNull()
+  })
+  it('does not interpret page data as a browser refusal', () => {
+    const extract = { tool: 'browser.extract', result: { ok: true, data: { available: false, message: 'Out of stock' } } }
+    expect(findConversationBrowser([{ toolCalls: [extract] }], 'chat-a')).not.toBeNull()
+  })
   it('keeps saved data and offline operations out of the live browser', () => {
     for (const tool of ['browser.profiles', 'browser.workflow.list', 'browser.workflow.get', 'browser.workflow.save',
       'browser.workflow.runs', 'browser.workflow.cancel', 'browser.fetch', 'browser.search', 'mcp__jait__browser_workflow_list']) {
@@ -78,6 +98,18 @@ describe('conversation browser selection', () => {
   it('hides the browser when the user sends another message', () => {
     const turn = [{ role: 'user', toolCalls: null }, { role: 'assistant', toolCalls: [navigate] }, { role: 'user', toolCalls: null }]
     expect(findConversationBrowser(turn, 'chat-a')).toBeNull()
+    expect(findConversationBrowser(turn, 'chat-a', true)).toEqual({ historyOnly: true })
+    expect(findConversationBrowser(turn, 'chat-b', true)).toBeNull()
+    const close = { tool: 'browser.close', status: 'success', result: { ok: true } }
+    expect(findConversationBrowser([...turn, { toolCalls: [close] }], 'chat-a', true)).toBeNull()
+  })
+  it('rechecks once per completed action, including actions without a session in the result', () => {
+    const first = { ...navigate, callId: 'open', status: 'success' }
+    const next = { tool: 'browser.check', callId: 'check', status: 'running' }
+    const select = (status: string) => findConversationBrowser([{ toolCalls: [first, { ...next, status }] }], 'chat-a')
+    expect(select('running')).toEqual({ data, completedCallId: 'open' })
+    expect(select('success')).toEqual({ data, completedCallId: 'check' })
+    expect(select('error')).toEqual({ data, completedCallId: 'open' })
   })
   it('retains browser metadata across turns', () => {
     const turn = [{ role: 'assistant', toolCalls: [navigate] }, { role: 'user' }, { role: 'assistant', toolCalls: [{ tool: 'browser.click' }] }]

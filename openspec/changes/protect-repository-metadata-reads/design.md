@@ -1,0 +1,1 @@
+Use one read decision for response headers and dispatch. Only GET may invoke automatic assignment. Leave authentication and body limits in place. Compare synthetic Fastify responses and isolated Rust binary reads. Refresh the dependent plan evidence with the same snapshot.

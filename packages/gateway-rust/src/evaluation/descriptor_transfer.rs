@@ -315,6 +315,24 @@ fn receive_message(
 use std::os::fd::AsFd;
 
 #[cfg(test)]
+pub(super) fn test_socket_pair() -> (OwnedFd, OwnedFd) {
+    let mut fds = [-1; 2];
+    assert_eq!(
+        unsafe {
+            libc::socketpair(
+                libc::AF_UNIX,
+                libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                0,
+                fds.as_mut_ptr(),
+            )
+        },
+        0
+    );
+    // SAFETY: socketpair succeeded and returns two new descriptors, each adopted once.
+    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -327,21 +345,6 @@ mod tests {
         process::Command,
     };
 
-    fn pair() -> (OwnedFd, OwnedFd) {
-        let mut fds = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    fds.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
-    }
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
@@ -394,7 +397,7 @@ mod tests {
         let parent = File::open(&fixture.0).unwrap();
         let lease = RecoveryLease::create_for(&parent, "lease", "state").unwrap();
         let child_lease = lease.duplicate_for_child().unwrap();
-        let (a, b) = pair();
+        let (a, b) = test_socket_pair();
         assert_eq!(
             try_receive_directory_with_lease(b.as_fd())
                 .unwrap_err()
@@ -422,7 +425,7 @@ mod tests {
     fn directory_and_lease_transfer_rejects_wrong_descriptors() {
         let fixture = Fixture::new();
         let parent = File::open(&fixture.0).unwrap();
-        let (a, b) = pair();
+        let (a, b) = test_socket_pair();
         assert!(try_send_directory_with_lease(a.as_fd(), parent.as_fd(), parent.as_fd()).is_err());
         raw_send(
             a.as_raw_fd(),
@@ -462,6 +465,17 @@ mod tests {
         drop(unsafe { OwnedFd::from_raw_fd(created) });
     }
 
+    fn child_test(name: &str, marker: &str) -> Command {
+        // Keep child panics on stderr. Only the parent reports a test suite
+        // on stdout, which the focused batch runner counts.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([name, "--nocapture"])
+            .env(marker, "1")
+            .stdout(std::process::Stdio::null());
+        command
+    }
+
     #[test]
     fn subprocess_transfer_retains_renamed_authority_and_cloexec() {
         let fixture = Fixture::new();
@@ -470,13 +484,9 @@ mod tests {
         fs::create_dir(&original).unwrap();
         fs::set_permissions(&original, fs::Permissions::from_mode(0o700)).unwrap();
         let dir = File::open(&original).unwrap();
-        let (parent, child) = pair();
+        let (parent, child) = test_socket_pair();
         let child_raw = child.as_raw_fd();
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .arg("child_receiver")
-            .arg("--nocapture")
-            .env("JAIT_DESCRIPTOR_CHILD", "1");
+        let mut command = child_test("child_receiver", "JAIT_DESCRIPTOR_CHILD");
         unsafe {
             command.pre_exec(move || {
                 if libc::dup2(child_raw, 198) < 0 {
@@ -504,12 +514,13 @@ mod tests {
         // Run in a separate test process to make fd counts independent of other tests.
         if std::env::var_os("JAIT_DESCRIPTOR_LEAK_CHILD").is_none() {
             assert!(
-                Command::new(std::env::current_exe().unwrap())
-                    .arg("rejected_messages_close_received_descriptors")
-                    .env("JAIT_DESCRIPTOR_LEAK_CHILD", "1")
-                    .status()
-                    .unwrap()
-                    .success()
+                child_test(
+                    "rejected_messages_close_received_descriptors",
+                    "JAIT_DESCRIPTOR_LEAK_CHILD"
+                )
+                .status()
+                .unwrap()
+                .success()
             );
             return;
         }
@@ -518,7 +529,7 @@ mod tests {
         let file_path = fixture.0.join("file");
         fs::write(&file_path, b"x").unwrap();
         let file = File::open(file_path).unwrap();
-        let (a, b) = pair();
+        let (a, b) = test_socket_pair();
         let baseline = fd_count();
         for (bytes, fds, control_size) in [
             (vec![MARKER], vec![], 4096),

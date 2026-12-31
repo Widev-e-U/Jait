@@ -418,6 +418,37 @@ async fn calendar_routes_through_the_binary() {
     let (_, b) = call(M::GET, "/api/calendar/config".into(), x.clone(), None).await;
     assert_eq!(b["providers"]["google"], false, "{b}");
 
+    for method in [M::GET, M::HEAD] {
+        for token in [Some(&o), Some(&x), None] {
+            let mut request = client.request(method.clone(), url("/api/calendar/config"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            let status = if token.is_some() { 200 } else { 401 };
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            assert!(!body.contains("secret"));
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if token.is_some() {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(
+                    data,
+                    json!({
+                        "providers": {"google": token == Some(&o)},
+                        "redirectUri": url("/api/calendar/oauth/callback")
+                    })
+                );
+            } else {
+                assert!(!body.contains("providers"));
+                assert!(!body.contains("redirectUri"));
+                assert!(!body.contains("/api/calendar/oauth/callback"));
+            }
+        }
+    }
+
     let (st, b) = call(M::GET, "/api/calendar/accounts".into(), o.clone(), None).await;
     assert!(st == 200 && b["accounts"] == json!([]), "{b}");
     let (st, _) = call(
@@ -563,6 +594,61 @@ async fn calendar_routes_through_the_binary() {
     let (_, b) = call(M::GET, "/api/calendar/accounts".into(), x.clone(), None).await;
     assert_eq!(b["accounts"], json!([]), "{b}");
 
+    for method in [M::GET, M::HEAD] {
+        for token in [Some(&o), Some(&x), None] {
+            let mut request = client.request(method.clone(), url("/api/calendar/accounts"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            let status = if token.is_some() { 200 } else { 401 };
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if token == Some(&o) {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(data["accounts"][0]["displayName"], "Phone");
+            } else if token.is_some() {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(data["accounts"], json!([]));
+            } else {
+                assert!(!body.contains("Phone"));
+            }
+        }
+    }
+
+    for method in [M::GET, M::HEAD] {
+        for (token, explicit, status) in [
+            (Some(&o), false, 200),
+            (Some(&x), false, 400),
+            (Some(&x), true, 400),
+            (None, false, 401),
+        ] {
+            let mut request = client.request(method.clone(), url("/api/calendar/calendars"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            if explicit {
+                request = request.query(&[("accountId", &account_id)]);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if status == 200 {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(data["account"]["id"], account_id);
+                assert_eq!(data["calendars"], json!([{"id":"work"}]));
+            } else {
+                assert!(!body.contains("Phone") && !body.contains("work"));
+            }
+        }
+    }
+
     let (st, b) = call(M::GET, "/api/calendar/calendars".into(), o.clone(), None).await;
     assert_eq!(st, 200);
     assert_eq!(b["calendars"], json!([{"id":"work"}]));
@@ -576,6 +662,41 @@ async fn calendar_routes_through_the_binary() {
     assert_eq!(st, 200);
     assert_eq!(b["events"].as_array().unwrap().len(), 1);
     assert_eq!(b["events"][0]["id"], "earlier");
+    for method in [M::GET, M::HEAD] {
+        let start = "2030-01-01T00:00:00Z";
+        let end = "2030-01-05T00:00:00Z";
+        for (token, until, status) in [
+            (Some(&o), end, 200),
+            (Some(&o), start, 400),
+            (Some(&x), end, 400),
+            (None, end, 401),
+        ] {
+            let mut request = client
+                .request(method.clone(), url("/api/calendar/events"))
+                .query(&[("timeMin", start), ("timeMax", until), ("limit", "1")]);
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if status == 200 {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(data["account"]["id"], account_id);
+                assert_eq!(data["events"].as_array().unwrap().len(), 1);
+                assert_eq!(data["events"][0]["id"], "earlier");
+            } else {
+                assert!(!body.contains("Planning") && !body.contains("Phone"));
+                if until == start {
+                    assert!(body.contains("timeMax must be after timeMin"));
+                }
+            }
+        }
+    }
+
     // The owner's saved client starts a consent flow with PKCE and a state bound to the callback.
     let (st, b) = call(
         M::GET,
@@ -598,6 +719,39 @@ async fn calendar_routes_through_the_binary() {
     assert_eq!(params["access_type"], "offline", "{b}");
     assert!(params["state"].len() >= 24, "{b}");
     assert!(!params["code_challenge"].is_empty(), "{b}");
+    for method in [M::GET, M::HEAD] {
+        for (token, status) in [(Some(&o), 200), (Some(&x), 400), (None, 401)] {
+            let mut request = client.request(method.clone(), url("/api/calendar/connect/google"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            assert!(!body.contains("secret"));
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if status == 200 {
+                let data: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(data["redirectUri"], redirect);
+                let link = url::Url::parse(data["authUrl"].as_str().unwrap()).unwrap();
+                assert_eq!(link.host_str(), Some("accounts.google.com"));
+                let fresh: std::collections::HashMap<String, String> =
+                    link.query_pairs().into_owned().collect();
+                assert_eq!(fresh["redirect_uri"], redirect);
+                assert_eq!(fresh["code_challenge_method"], "S256");
+                assert!(!fresh["code_challenge"].is_empty());
+                assert!(fresh["state"].len() >= 24);
+                assert_ne!(fresh["state"], params["state"]);
+            } else {
+                assert!(!body.contains("authUrl"));
+                assert!(!body.contains("redirectUri"));
+                assert!(!body.contains("accounts.google.com"));
+                assert!(!body.contains(&params["state"]));
+            }
+        }
+    }
     // The other account saved no credentials, so the same route refuses to start a flow.
     let (st, b) = call(
         M::GET,
@@ -614,6 +768,65 @@ async fn calendar_routes_through_the_binary() {
             .contains("not configured"),
         "{b}"
     );
+
+    for method in [M::GET, M::HEAD] {
+        for (query, expected) in [
+            ("", "Missing authorization code."),
+            (
+                "?error=denied&error_description=%3Cdenied%3E",
+                "&lt;denied&gt;",
+            ),
+            (
+                "?state=unknown-state&code=unused-code",
+                "OAuth state is invalid or expired. Please retry connecting.",
+            ),
+        ] {
+            let response = client
+                .request(
+                    method.clone(),
+                    url(&format!("/api/calendar/oauth/callback{query}")),
+                )
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            assert_eq!(
+                response.headers()["content-type"],
+                "text/html; charset=utf-8"
+            );
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else {
+                assert!(body.contains("Connection failed"));
+                assert!(body.contains(expected));
+                assert!(!body.contains("<denied>"));
+                assert!(!body.contains("unused-code"));
+                assert!(!body.contains("unknown-state"));
+            }
+        }
+        let response = client
+            .request(
+                method.clone(),
+                url("/api/calendar/oauth/callback?error=denied"),
+            )
+            .header("origin", "https://disallowed.invalid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body = response.text().await.unwrap();
+        if method == M::HEAD {
+            assert!(body.is_empty());
+        } else {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+                json!({"error":"ORIGIN_FORBIDDEN"})
+            );
+        }
+    }
 
     let response = client
         .get(url("/api/calendar/oauth/callback"))

@@ -1,0 +1,1 @@
+Use the existing private read wrapper around the callback. Keep origin checks, state cancellation, token exchange and HTML escaping unchanged. Exercise only failure paths offline so no provider connection is needed.

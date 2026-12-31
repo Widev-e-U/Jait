@@ -166,6 +166,85 @@ async fn check_discovery(layout: &str) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn managed_skill_sources_recheck_owner_policy_in_authenticated_routes() {
+    use std::os::unix::fs::MetadataExt;
+
+    let gateway = start_gateway("skills-symlink");
+    let (client, token) = authenticated_client(&gateway).await;
+    let base = format!("{}/api/skills", gateway.base);
+    let list_skills = || async {
+        let response = client.get(&base).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.json::<Vec<Value>>().await.unwrap()
+    };
+    assert!(
+        list_skills()
+            .await
+            .iter()
+            .any(|skill| skill["id"] == "example")
+    );
+
+    let source = gateway.root.join("project/.jait/skills/example/SKILL.md");
+    let metadata = std::fs::metadata(&source).unwrap();
+    let renamed = source.parent().unwrap().with_file_name("renamed-example");
+    std::fs::rename(source.parent().unwrap(), &renamed).unwrap();
+    let db = rusqlite::Connection::open(gateway.root.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "INSERT INTO project_source_restrictions
+             (user_id,project_id,source_path,is_directory,device,inode)
+             SELECT id,'project',?1,0,?2,?3 FROM users WHERE username='owner'",
+            rusqlite::params![
+                source.to_str().unwrap(),
+                metadata.dev() as i64,
+                metadata.ino() as i64
+            ],
+        )
+        .unwrap(),
+        1,
+    );
+    let visible = list_skills().await;
+    assert!(
+        !visible
+            .iter()
+            .any(|skill| skill["id"] == "example" || skill["id"] == "renamed-example")
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|skill| skill["id"] == "dependency-review")
+    );
+    for id in ["example", "renamed-example"] {
+        let update = client
+            .patch(format!("{base}/{id}"))
+            .bearer_auth(&token)
+            .json(&json!({"enabled":false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(update.status(), 404);
+        let install = client
+            .post(format!("{base}/{id}/install-tool"))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(install.status(), 404);
+    }
+    let allowed = client
+        .patch(format!("{base}/dependency-review"))
+        .bearer_auth(&token)
+        .json(&json!({"enabled":false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), 200);
+    assert_eq!(allowed.json::<Value>().await.unwrap()["enabled"], false);
+}
+
 #[tokio::test]
 async fn skill_toggle_updates_the_discovered_registry_through_the_binary() {
     let gateway = start_gateway("directory");

@@ -18,7 +18,7 @@ use crate::{
 use axum::{
     Extension, Json, Router,
     body::to_bytes,
-    extract::{Path, Request, State},
+    extract::{FromRequest, FromRequestParts, Path, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
@@ -277,6 +277,84 @@ pub(crate) fn response(status: u16, body: Value) -> Response {
     )
         .into_response()
 }
+
+/// Keep the charset used by routes that advertise UTF-8 for JSON.
+/// Leave other media types and responses without a body alone.
+pub(super) fn with_json_charset(mut response: Response) -> Response {
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v == "application/json")
+    {
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+    }
+    response
+}
+
+/// The percent decoder leaves malformed escapes untouched. Reject them before
+/// decoding, and reject invalid UTF-8 rather than inserting replacement characters.
+pub(super) fn decode_url_component(encoded: &str) -> Option<std::borrow::Cow<'_, str>> {
+    for escape in encoded.split('%').skip(1) {
+        if !escape
+            .as_bytes()
+            .get(..2)?
+            .iter()
+            .all(u8::is_ascii_hexdigit)
+        {
+            return None;
+        }
+    }
+    percent_encoding::percent_decode_str(encoded)
+        .decode_utf8()
+        .ok()
+}
+
+pub(super) fn bad_url(path: &str) -> Response {
+    response(
+        400,
+        json!({
+            "error":"Bad Request", "code":"FST_ERR_BAD_URL",
+            "message":format!("'{path}' is not a valid url component"), "statusCode":400
+        }),
+    )
+}
+
+/// Verify the current origin, token and user record before reading a protected body.
+pub(super) struct Authenticated(pub(super) AuthUser);
+
+impl<S: AsRef<AuthState> + Sync> FromRequestParts<S> for Authenticated {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Response> {
+        require_user(state.as_ref(), &parts.headers)
+            .await
+            .map(Self)
+            .map_err(|error| *error)
+    }
+}
+
+/// Use the gateway's existing content-type and size errors. Routes that need
+/// method-specific parsing or another check first call the parser directly.
+pub(super) struct ParsedBody<const LIMIT: usize = BODY_LIMIT>(pub(super) Value);
+
+impl<S: Sync, const LIMIT: usize> FromRequest<S> for ParsedBody<LIMIT> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, _: &S) -> Result<Self, Response> {
+        let (parts, body) = request.into_parts();
+        parse_body_with_limit(body, &parts.headers, LIMIT)
+            .await
+            .map(Self)
+            .map_err(|error| *error)
+    }
+}
+
 /// Shared server boundary for explicitly mounted protected routes.
 pub(crate) async fn require_user(
     state: &AuthState,
@@ -1363,8 +1441,89 @@ fn forbidden_json_property(value: &Value) -> bool {
 }
 
 #[cfg(test)]
+pub(super) fn route_auth(name: &str) -> (AuthState, String) {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrate_database(&db).unwrap();
+    let user = UserService::new(&db)
+        .create_user_with_hash(name, "test-hash")
+        .unwrap();
+    let secret = "route-test-secret-at-least-thirty-two-bytes";
+    let token = http_auth::sign_auth_token(
+        &AuthUser {
+            id: user.id,
+            username: user.username,
+        },
+        secret,
+    )
+    .unwrap();
+    let auth = AuthState::new(db, secret.into()).unwrap();
+    (auth, token)
+}
+
+#[cfg(test)]
 mod worker_ownership_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn protected_routes_keep_auth_owner_and_body_rejections_in_order() {
+        use crate::routes::{meeting_recordings::MeetingRecordingRoutes, threads::ThreadRoutes};
+        use crate::services::user_secrets::UserSecretService;
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let (auth, token) = route_auth("protected-route");
+        let routes = ThreadRoutes::new(auth.clone()).router().merge(
+            MeetingRecordingRoutes::new(auth.clone(), UserSecretService::new("fixture"))
+                .unwrap()
+                .router(),
+        );
+        let bearer = format!("Bearer {token}");
+        let send = async |builder: axum::http::request::Builder, body: &str| {
+            let request = builder
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+            routes.clone().oneshot(request).await.unwrap().status()
+        };
+        let settings = || axum::http::Request::patch("/api/meeting-recordings/settings");
+        let list =
+            || axum::http::Request::get("/api/threads").header(header::AUTHORIZATION, &bearer);
+        let create = || axum::http::Request::post("/api/threads");
+        let patch = || settings().header(header::AUTHORIZATION, &bearer);
+        let foreign = create().header(header::ORIGIN, "https://foreign.example");
+        assert_eq!(send(create(), "{").await, 401);
+        assert_eq!(send(foreign, "{").await, 403);
+        assert_eq!(send(list(), "").await, 200);
+        let query = |params: &str| {
+            axum::http::Request::get(format!("/api/threads?{params}"))
+                .header(header::AUTHORIZATION, &bearer)
+        };
+        assert_eq!(send(query("sessionId=&session%49d=x"), "").await, 500);
+        assert_eq!(send(query("limit=1&l%69mit=2"), "").await, 200);
+        assert_eq!(send(settings(), "{").await, 401);
+        assert_eq!(send(patch(), "{").await, 400);
+        assert_eq!(send(patch(), &" ".repeat(1025)).await, 413);
+        auth.with_database(|db| {
+            db.execute(
+                "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                VALUES ('earlier','earlier','unused','0000','0000')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(send(patch(), "{").await, 403);
+        assert_eq!(send(list(), "").await, 200);
+        auth.with_database(|db| {
+            db.execute("DELETE FROM users WHERE username='protected-route'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(send(list(), "").await, 401);
+        auth.shutdown().await.unwrap();
+    }
 
     #[tokio::test]
     async fn supervised_worker_is_shared_with_auth_and_closed_by_supervisor() {

@@ -20,6 +20,20 @@ export function browserPageUrl(value: unknown): string | null {
   }
 }
 
+const sharedPreviewRequired = 'A shared, non-secret preview is required for this session.'
+
+/** Some providers completed the request but put the gateway refusal in the payload. */
+export function browserUnavailableMessage(tool: string, data: unknown, message: unknown): string | null {
+  if (!tool.startsWith('browser.') && !tool.startsWith('preview.')) return null
+  if (text(data) === sharedPreviewRequired || text(message) === sharedPreviewRequired) return sharedPreviewRequired
+  // Only probes report the availability of a shared browser. Other actions
+  // can return arbitrary page data, including an "available" field.
+  if (tool !== 'browser.check' && tool !== 'browser.network') return null
+  const payload = record(data)
+  if (payload.available !== false) return null
+  return text(payload.message) === sharedPreviewRequired ? sharedPreviewRequired : 'No shared browser is available.'
+}
+
 export function browserCaptureSuppressed(data?: Record<string, unknown>): boolean {
   return data?.captureSuppressed === true || data?.secretSafe === true || record(data?.browserSession).secretSafe === true
 }

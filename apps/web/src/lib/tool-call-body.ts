@@ -680,6 +680,9 @@ export function normalizeToolArgs(
   }
 
   if (normalizedTool === 'tools.search') {
+    if (!Array.isArray(merged.queries) && Array.isArray(nested?.queries)) {
+      merged.queries = nested.queries
+    }
     merged.query = firstNonEmptyString(
       merged.query,
       merged.q,

@@ -403,17 +403,14 @@ mod unix_impl {
                     .collect()
             })
             .unwrap_or_default();
-        let intervention_reason = elements
-            .iter()
-            .any(|element| element.get("inputType").and_then(Value::as_str) == Some("password"))
-            .then(|| "user_handoff_required".to_owned());
+        // A password field alone does not require transferring control.
         Some(PageSnapshot {
             url: metrics.url,
             status_code: 200,
             title,
             text,
             elements,
-            intervention_reason,
+            intervention_reason: None,
         })
     }
 
@@ -1122,20 +1119,26 @@ mod unix_impl {
     }
 
     pub(crate) struct ManagedPreviewConfig {
-        state_dir: PathBuf,
-        docker: Arc<LocalPreviewDockerHost>,
-        launcher: PreviewBrowserLauncher,
+        pub(in crate::runtime) state_dir: PathBuf,
+        pub(in crate::runtime) docker: Option<(Arc<LocalPreviewDockerHost>, PreviewBrowserLauncher)>,
+        #[cfg(target_os = "linux")]
+        pub(in crate::runtime) native: Option<super::super::preview_native::NativePreviewHost>,
     }
 
     impl ManagedPreviewConfig {
         pub(crate) fn profile_launcher(
             &self,
-        ) -> Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> {
-            Arc::new(super::super::preview_docker::DockerProfileLauncher::new(
-                self.docker.clone(),
-                self.launcher.clone(),
+        ) -> Option<Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher>> {
+            let (docker, launcher) = self.docker.as_ref()?;
+            Some(Arc::new(super::super::preview_docker::DockerProfileLauncher::new(
+                docker.clone(),
+                launcher.clone(),
                 std::env::var("JAIT_MAX_BROWSER_SANDBOXES").ok().as_deref(),
-            ))
+            )))
+        }
+
+        pub(crate) fn has_docker(&self) -> bool {
+            self.docker.is_some()
         }
 
         pub(crate) fn new(
@@ -1148,9 +1151,29 @@ mod unix_impl {
                 .with_public_engine(std::env::var_os("JAIT_RUST_PUBLIC_BROWSER").as_deref())?;
             Ok(Self {
                 state_dir: state_dir.to_path_buf(),
-                docker,
-                launcher,
+                docker: Some((docker, launcher)),
+                #[cfg(target_os = "linux")]
+                native: None,
             })
+        }
+
+        pub(crate) fn with_bundled(
+            configured: Option<Self>,
+            #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] state_dir: &Path,
+        ) -> Option<Self> {
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("JAIT_RUST_PUBLIC_BROWSER")
+                .is_none_or(|engine| engine == "obscura")
+                && let Some(native) =
+                    super::super::preview_native::NativePreviewHost::discover(state_dir)
+            {
+                return Some(Self {
+                    state_dir: state_dir.to_path_buf(),
+                    docker: configured.and_then(|config| config.docker),
+                    native: Some(native),
+                });
+            }
+            configured
         }
     }
 
@@ -1306,10 +1329,17 @@ mod unix_impl {
             }
             bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
         }
-        let html = String::from_utf8_lossy(&bytes).into_owned();
+        Ok(html_snapshot(
+            url,
+            status_code,
+            &String::from_utf8_lossy(&bytes),
+        ))
+    }
+
+    fn html_snapshot(url: &str, status_code: u16, html: &str) -> PageSnapshot {
         let title_re = Regex::new(r"(?is)<title[^>]*>(.*?)</title>").expect("title regex");
         let title = title_re
-            .captures(&html)
+            .captures(html)
             .and_then(|c| c.get(1))
             .map(|m| {
                 m.as_str()
@@ -1321,7 +1351,7 @@ mod unix_impl {
             .unwrap_or_default();
         let tag_re = Regex::new(r"(?is)<[^>]+>").expect("tag regex");
         let text = tag_re
-            .replace_all(&html, " ")
+            .replace_all(html, " ")
             .split(crate::text::js_whitespace)
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -1337,8 +1367,7 @@ mod unix_impl {
         let href_re = Regex::new(r#"(?i)\bhref\s*=\s*["']([^"']+)["']"#).expect("href regex");
         let type_re = Regex::new(r#"(?i)\btype\s*=\s*["']([^"']+)["']"#).expect("type regex");
         let mut elements = Vec::new();
-        let mut has_password_input = false;
-        for cap in elem_re.captures_iter(&html).take(64) {
+        for cap in elem_re.captures_iter(html).take(64) {
             let tag = cap
                 .get(1)
                 .or_else(|| cap.get(4))
@@ -1372,9 +1401,6 @@ mod unix_impl {
                 .captures(attrs)
                 .and_then(|c| c.get(1))
                 .map(|m| m.as_str().to_ascii_lowercase());
-            if tag == "input" && input_type.as_deref() == Some("password") {
-                has_password_input = true;
-            }
             elements.push(json!({
                 "tag": tag,
                 "id": id,
@@ -1385,19 +1411,42 @@ mod unix_impl {
         }
         let intervention_reason = if matches!(status_code, 401 | 403 | 407) {
             Some("authentication_required".to_owned())
-        } else if has_password_input || html.contains("data-jait-intervention") {
+        } else if html.contains("data-jait-intervention") {
             Some("user_handoff_required".to_owned())
         } else {
             None
         };
-        Ok(PageSnapshot {
+        PageSnapshot {
             url: url.to_owned(),
             status_code,
             title,
             text,
             elements,
             intervention_reason,
-        })
+        }
+    }
+
+    #[test]
+    fn password_entry_alone_does_not_trigger_a_handoff() {
+        let snapshot = |status, html| html_snapshot("https://example.test/", status, html);
+        let field = r#"<input type="password" value="fixture-secret">"#;
+        let page = snapshot(200, field);
+        assert!(page.intervention_reason.is_none());
+        assert_eq!(page.elements[0]["type"], "password");
+        assert!(!page.text.contains("fixture-secret"));
+        assert!(!json!(page.elements).to_string().contains("fixture-secret"));
+        for status in [401, 403, 407] {
+            assert_eq!(
+                snapshot(status, field).intervention_reason.as_deref(),
+                Some("authentication_required")
+            );
+        }
+        assert_eq!(
+            snapshot(200, "<div data-jait-intervention></div>")
+                .intervention_reason
+                .as_deref(),
+            Some("user_handoff_required")
+        );
     }
 
     fn is_loopback_cdp_endpoint(endpoint: &str) -> bool {
@@ -1537,7 +1586,7 @@ mod unix_impl {
         ) -> Result<Value, &'static str> {
             use crate::security::consent_executor::ExecutionOrigin;
             const DENIED: &str = "Public browsing needs an active, non-secret chat and control of the current browser. Keep local previews in their own chat.";
-            const FAILED: &str = "The isolated browser could not load this site at its approved origin. Check the browser image and destination, including redirects.";
+            const FAILED: &str = "The isolated browser could not load this site at its approved origin. Check the browser runtime and destination, including redirects.";
             let owner = &ctx.user_id;
             let id = &ctx.session_id;
             let cancel = &ctx.cancellation;
@@ -1555,7 +1604,7 @@ mod unix_impl {
             }
             if self.managed.is_none() {
                 return Err(
-                    "Public browsing requires the managed Docker browser. Configure JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE and JAIT_RUST_PREVIEW_DOCKER_SOCKET on the gateway.",
+                    "Public browsing requires a Jait release with the bundled Obscura browser or a configured managed browser.",
                 );
             }
             let root = self
@@ -1922,6 +1971,7 @@ mod unix_impl {
                         managed_viewer: self
                             .managed
                             .as_ref()
+                            .filter(|config| config.has_docker())
                             .map(|_| ManagedViewer::Starting(ProcessCancellation::default())),
                     },
                 );
@@ -1974,6 +2024,8 @@ mod unix_impl {
                             let mut initial_events = None;
                             if let Some(config) = &runtime.managed
                                 && matches!(status, Some(PreviewStatus::Ready))
+                                && guard.meta.get(&session_id)
+                                    .is_some_and(|meta| meta.managed_viewer.is_some())
                             {
                                 let origin = guard.host.ready_origin(&session_id, generation);
                                 let Some(ManagedViewer::Starting(replaced)) = guard
@@ -2114,7 +2166,7 @@ mod unix_impl {
                 () = caller.wait_cancelled() => None,
                 () = replaced.wait_cancelled() => None,
                 result = ManagedPreviewLease::start(
-                    &config.state_dir, &config.launcher, &config.docker, self.auth.worker(), origin, public_grant,
+                    config, self.auth.worker(), origin, public_grant,
                 ) => result.ok(),
             }
         }
@@ -2894,7 +2946,13 @@ mod unix_impl {
                 }
             }
             if let Some(config) = &self.managed {
-                config.docker.drain().await;
+                if let Some((docker, _)) = &config.docker {
+                    docker.drain().await;
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(native) = &config.native {
+                    native.supervisor.drain().await;
+                }
             }
         }
 
@@ -3621,13 +3679,14 @@ mod unix_impl {
         // isolated preview browser through the production producer. Without
         // one there is no launch authority to bind, so the mount keeps the
         // legacy snapshot-only path.
-        let standalone_source = managed.as_ref().map(|config| {
-            standalone_producer(
+        let standalone_source = managed.as_ref().and_then(|config| {
+            let (docker, launcher) = config.docker.as_ref()?;
+            Some(standalone_producer(
                 config.state_dir.clone(),
-                config.launcher.clone(),
-                config.docker.clone(),
+                launcher.clone(),
+                docker.clone(),
                 auth.clone(),
-            )
+            ))
         });
         preview_routes_with_standalone_host(
             auth,

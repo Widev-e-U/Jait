@@ -98,8 +98,8 @@ await (async()=>{
       __jait_capture(6, ((await app.inject({ method: "GET", url: "/api/persona-agents", headers: otherHeaders })).json().agents));
       threadService.addActivity(thread.id, "tool.approval", "Approval required", { requestId: "approval-one", tool: "terminal.run" });
       __jait_capture(7, (await readProfiles()));
-      __jait_capture(8, ((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()), ({ running: true, startedAt, state: "waiting" }));
-      // An unrelated result cannot clear this approval.
+      __jait_capture(8, ((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()), ({ running: true, startedAt, state: "running" }));
+      // Legacy approval activity cannot put an autonomous thread into a waiting state.
       threadService.addActivity(thread.id, "tool.result", "Other tool finished", { tool: "file.read" });
       __jait_capture(9, (await readProfiles()));
       threadService.addActivity(thread.id, "tool.approval-response", "Tool approved", { requestId: "approval-one", approved: true });
@@ -115,7 +115,7 @@ await (async()=>{
       await app.close();
       sqlite.close();
     }
-  
+
 })();
 
 } finally {

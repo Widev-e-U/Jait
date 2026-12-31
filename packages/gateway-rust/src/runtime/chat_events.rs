@@ -187,25 +187,16 @@ impl EventBus {
         log_id: i64,
         data: String,
     ) -> Result<(), String> {
-        let sender = {
-            let state = self.state.lock().map_err(|_| "Event bus poisoned")?;
-            match state.sessions.get(session) {
-                Some(sender) if sender.receiver_count() > 0 => sender.clone(),
-                _ => return Ok(()),
-            }
-        };
-        // Err only means every subscriber went away between the count and the
-        // send; the event is already durable, so this is not a turn failure.
-        let _ = sender.send(Message::Durable(Frame { log_id, data }));
-        Ok(())
+        self.publish_serialized_batch(session, [(log_id, data)])
     }
 
     pub(crate) fn publish_serialized_batch(
         &self,
         session: &str,
-        frames: Vec<(i64, String)>,
+        frames: impl IntoIterator<Item = (i64, String)>,
     ) -> Result<(), String> {
-        if frames.is_empty() {
+        let mut frames = frames.into_iter().peekable();
+        if frames.peek().is_none() {
             return Ok(());
         }
         let sender = {
@@ -215,6 +206,8 @@ impl EventBus {
                 _ => return Ok(()),
             }
         };
+        // The last subscriber may leave between the count and the send.
+        // Committed frames remain available for replay.
         for (log_id, data) in frames {
             let _ = sender.send(Message::Durable(Frame { log_id, data }));
         }

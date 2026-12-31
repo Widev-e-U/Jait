@@ -1,0 +1,3 @@
+- [x] Compare the six URL examples and a synthetic fragment against the offline TypeScript policy.
+- [x] Verify the descriptor and digest outcomes with the warm Rust runner.
+- [x] Check the matrix and separate migration gates and record the results.

@@ -79,26 +79,10 @@ async fn handle(State(state): State<PluginRoutes>, request: Request) -> Response
     let path = request.uri().path().to_owned();
     let encoded = path.strip_prefix("/api/plugins/").unwrap_or("");
     let (encoded_id, action) = encoded.split_once('/').unwrap_or((encoded, ""));
-    let malformed_percent = encoded_id.as_bytes().iter().enumerate().any(|(i, b)| {
-        *b == b'%'
-            && (encoded_id
-                .as_bytes()
-                .get(i + 1)
-                .is_none_or(|b| !b.is_ascii_hexdigit())
-                || encoded_id
-                    .as_bytes()
-                    .get(i + 2)
-                    .is_none_or(|b| !b.is_ascii_hexdigit()))
-    });
-    let id = match percent_encoding::percent_decode_str(encoded_id).decode_utf8() {
-        Ok(id) if !malformed_percent => id.into_owned(),
-        _ => {
-            return response(
-                400,
-                json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-            );
-        }
+    let Some(id) = auth::decode_url_component(encoded_id) else {
+        return auth::bad_url(&path);
     };
+    let id = id.into_owned();
     let headers = request.headers().clone();
     // Fastify parses the body before invoking the route's authentication hook.
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {

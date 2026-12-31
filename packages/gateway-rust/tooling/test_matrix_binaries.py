@@ -256,6 +256,112 @@ class MatrixTests(unittest.TestCase):
                 path.chmod(0o500)
                 command(suite, name)
 
+    def test_exact_loopback_cases(self):
+        (self.work / "bin").mkdir()
+        with patch.object(matrix.sp, "check_output", side_effect=["sha256:" + "0" * 64, ""]):
+            _, command = matrix.isolated_command(self.work, self.work, {})
+        for suite, name in [
+            ("application_mounts", "team_rooms_are_stored_per_user_and_authenticated"),
+            ("browser_screenshot_mounts", "screenshot_is_auth_gated_project_scoped_and_image_only"),
+            ("mobile_consent_decisions", "mobile_decisions_resolve_pending_consent_for_the_session_owner_only"),
+            ("preview_file_mounts", "dev_file_and_preview_file_are_scoped_to_owned_projects"),
+            ("secret_input_requests", "secret_prompts_are_answered_and_cancelled_by_their_owner_only"),
+            ("session_unread_count", "unread_count_is_owner_scoped_and_clears_when_viewed"),
+        ]:
+            with self.subTest(suite=suite):
+                self.assertEqual(matrix.case_list([], [(suite, name)]), [(suite, name)])
+                for bad in [(suite + "_other", name), (suite, name + "_other"), (suite, "mod::" + name)]:
+                    with self.assertRaises(ValueError):
+                        matrix.case_list([], [bad])
+                cmd = command(suite, name)
+                self.assertEqual(cmd[-2:], ["--exact", name])
+                self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+                self.assertIn("--read-only", cmd)
+                mounts = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--tmpfs"]
+                self.assertTrue(all("mode=0700,noexec,nosuid,nodev" in m for m in mounts))
+                self.assertEqual(any(m.startswith(str(self.work / ".jait/artifacts/mounts") + ":")
+                                     for m in mounts), suite == "application_mounts")
+                self.assertIn(f"TMPDIR={self.work}/.jait/artifacts/disposable", cmd)
+                self.assertTrue(all(cmd[i + 1].endswith(",readonly")
+                                    for i, arg in enumerate(cmd) if arg == "--mount"))
+
+    def test_loopback_worker_accepts_only_named_targets(self):
+        crate = self.work / "packages/gateway-rust"
+        crate.mkdir(parents=True)
+        runner = crate / "run.mjs"
+        runner.write_text('''
+import { mkdirSync, writeFileSync } from 'node:fs';
+const dir = '.jait/artifacts/gateway-rust-target/debug/';
+mkdirSync(dir, {recursive:true});
+const suites = process.argv.flatMap((arg, i) => arg === '--test' ? [process.argv[i + 1]] : []);
+for (const name of ['jait-gateway', ...suites]) {
+  writeFileSync(dir + name, name);
+  console.log(JSON.stringify({reason:'compiler-artifact', executable:dir+name,
+    target:{name,kind:[name === 'jait-gateway' ? 'bin' : 'test']}}));
+}
+''')
+        checks = self.work / "inputs.sha256"
+        checks.write_text(f"{matrix.digest(runner)}  {runner}\n")
+        env = dict(os.environ, JAIT_DISPOSABLE_DIR=str(self.work), JAIT_RUST_BUILD_QUEUE_ROOT=str(self.work),
+                   JAIT_MATRIX_INPUTS_SHA256=matrix.digest(checks))
+        env.pop("JAIT_RUST_BUILD_QUEUE_HELD", None)
+        args = ["node", matrix.HERE / "matrix-build.mjs"]
+        bad = sp.run([*args, "application_mounts_other"], cwd=self.work, env=env, capture_output=True, timeout=10)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn(b"Invalid matrix suites", bad.stderr)
+        self.assertFalse((self.work / "bin").exists())
+        good = sp.run([*args, *matrix.LOOPBACK_CASES], cwd=self.work, env=env, capture_output=True, timeout=10)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        for suite in matrix.LOOPBACK_CASES:
+            self.assertEqual((self.work / "bin" / suite).read_text(), suite)
+
+    def test_preview_mounts_only_checked_copies_for_exact_case(self):
+        (self.work / "bin").mkdir()
+        base = self.work / "preview"
+        base.mkdir()
+        shared = Path("/usr/lib/libfixture.so")
+        source = self.work / "source"
+        source.write_bytes(b"fixture")
+        preview = {"files": {}, "mounts": {"lib-0": str(shared), "python3": "/usr/bin/python3",
+                                          "helper": str(self.work / matrix.PREVIEW_HELPER)}}
+        for name in preview["mounts"]:
+            copy = base / name
+            shutil.copyfile(source, copy)
+            copy.chmod(0o555)
+            preview["files"][name] = [str(source), matrix.digest(copy)]
+        image = "sha256:" + "0" * 64
+        listing = f"    libfixture.so => {shared} (0x1234)"
+        with patch.object(matrix.sp, "check_output", side_effect=[image, listing]), patch.object(
+            matrix.shutil, "copy", side_effect=lambda src, dst: shutil.copyfile(source, dst)
+        ):
+            _, command = matrix.isolated_command(self.work, self.work, {}, preview=preview)
+        suite, case = matrix.PREVIEW_CASE
+        normal = command(suite, case + "_other")
+        self.assertFalse(any(str(base) in arg or "JAIT_PREVIEW_TEST_ARTIFACTS" in arg for arg in normal))
+        cmd = command(suite, case)
+        self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+        self.assertIn("--read-only", cmd)
+        short = matrix.ART / "disposable"
+        self.assertIn(f"JAIT_PREVIEW_TEST_ARTIFACTS={short}", cmd)
+        self.assertTrue(any(arg.startswith(f"{short}:") and "mode=0700,noexec,nosuid,nodev" in arg for arg in cmd))
+        for name, dest in preview["mounts"].items():
+            mounts = [arg for arg in cmd if f",destination={dest}," in arg]
+            self.assertEqual(mounts, [f"type=bind,source={base / name},destination={dest},readonly"])
+        extra = base / "unexpected.py"
+        extra.write_text("changed")
+        with self.assertRaises(ValueError):
+            command(suite, case)
+        extra.unlink()
+        helper = base / "helper"
+        helper.chmod(0o755)
+        with self.assertRaises(ValueError):
+            command(suite, case)
+        helper.write_bytes(b"changed")
+        helper.chmod(0o555)
+        with self.assertRaises(ValueError):
+            command(suite, case)
+        self.assertEqual(command(suite, "other")[:-1], normal[:-1])
+
     def test_isolation_and_pinned_local_image(self):
         (self.work / "bin").mkdir()
         image = "sha256:" + "0" * 64

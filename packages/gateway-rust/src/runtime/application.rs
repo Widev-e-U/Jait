@@ -580,8 +580,8 @@ pub struct Application {
     responsibility_sources: crate::services::agent_work::sources::Sources,
     /// Shared with the channel routes; `serve` owns auto-starting enabled channels.
     channels: Arc<super::channels_host::NativeChannelHost>,
-    /// Shared with the plugin routes; `serve` owns startup plugin discovery (`pluginBootstrap`).
-    plugins: crate::routes::plugins::PluginManagerPort,
+    /// Shared with plugin routes and live tool surfaces; `serve` owns startup discovery and shutdown disposal.
+    plugins: super::plugins_host::PluginHub,
     /// Shared with the provider routes; `serve` owns periodic CLI update checks.
     provider_updates: Option<crate::services::provider_updates::ProviderUpdateService>,
     provider_login_watches: crate::routes::providers::ProviderLoginWatches,
@@ -1155,7 +1155,7 @@ impl Application {
             let owner = acquire_database_owner(&database_path)?;
             #[cfg(unix)]
             let managed_preview = if settings_chat {
-                match (
+                let docker = match (
                     std::env::var_os("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE"),
                     std::env::var_os("JAIT_RUST_PREVIEW_DOCKER_SOCKET"),
                 ) {
@@ -1166,7 +1166,8 @@ impl Application {
                     ).map_err(|error| format!("Invalid managed preview configuration: {error:?}"))?),
                     (None, None) => None,
                     _ => return Err("Set both JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE and JAIT_RUST_PREVIEW_DOCKER_SOCKET".into()),
-                }
+                };
+                super::preview_mount::ManagedPreviewConfig::with_bundled(docker, &preview_state_dir)
             } else {
                 None
             };
@@ -1408,6 +1409,15 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        #[cfg(unix)]
+        {
+            let holder_dir = std::env::var_os("JAIT_PTY_HOLDER_DIR")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| state_dir.join("run").join("pty"));
+            local_terminals.set_holder_dir(holder_dir.clone());
+            let _ = local_terminals.reattach_live_holders(terminals.registry(), &holder_dir);
+        }
         let terminal_monitor =
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
         let floorplan = crate::services::floorplan::FloorplanService::from_env(
@@ -1622,6 +1632,10 @@ impl Application {
             config.project_root.clone(),
             auth.clone(),
         );
+        let plugins = super::plugins_host::PluginHub::new(
+            auth.clone(),
+            config.project_root.clone(),
+        );
         #[cfg(target_os = "linux")]
         let secret_files = super::secret_files::SecretFiles::new(
             auth.clone(),
@@ -1706,6 +1720,7 @@ impl Application {
                     #[cfg(target_os = "linux")]
                     secret_files.clone(),
                 )
+                .with_plugins(plugins.clone())
                 .with_registered_acp(provider_registry.clone())
                 .with_model_fetchers(model_fetchers.clone())
                 .with_questions(questions.clone())
@@ -2034,7 +2049,7 @@ impl Application {
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
         #[cfg(unix)]
-        let managed_sign_in = managed_preview.is_some();
+        let managed_sign_in = managed_preview.as_ref().is_some_and(|config| config.has_docker());
         #[cfg(not(unix))]
         let managed_sign_in = false;
         let command_setup =
@@ -2054,7 +2069,7 @@ impl Application {
                 if !std::env::var("JAIT_BROWSER_PROFILE_SETUP_CMD")
                     .is_ok_and(|cmd| !cmd.trim().is_empty()) =>
             {
-                config.profile_launcher()
+                config.profile_launcher().unwrap_or(profile_launcher)
             }
             _ => profile_launcher,
         };
@@ -2083,6 +2098,7 @@ impl Application {
             #[cfg(target_os = "linux")]
             secret_files,
             external_mcp: external_mcp.clone(),
+            plugins: plugins.clone(),
             floorplan: floorplan.clone(),
             homeassistant,
             messenger: messenger_bridge.clone(),
@@ -2143,6 +2159,8 @@ impl Application {
                 chat: chat.clone(),
                 providers: provider_routes.clone(),
                 skills: skill_routes.clone(),
+                consent: Some(consent.clone()),
+                questions: Some(questions.clone()),
             }.router())
             .merge(
                 thread_routes
@@ -2309,12 +2327,12 @@ impl Application {
             )
             .merge(pull_requests.router())
             .merge(screen_routes.router())
-            .merge(
-                super::channels_mount::github_app_routes(&auth, &secrets_key)
-                    .map_err(std::io::Error::other)?
-                    .0
-                    .router(),
-            )
+            .merge({
+                let (routes,port)=super::channels_mount::github_app_routes(&auth, &secrets_key)
+                    .map_err(std::io::Error::other)?;
+                team_tools.bind_github(port.port());
+                routes.router()
+            })
             .merge({
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_checks = persona_self_check.clone();
@@ -2526,7 +2544,6 @@ impl Application {
                 )
                 .map_err(std::io::Error::other)?,
             );
-        let plugins = super::channels_mount::plugin_manager_port(&auth, &config.project_root);
         let devtools = crate::routes::browser_devtools::BrowserDevToolsState::new(
             auth.clone(),
             secrets_key.clone(),
@@ -2546,7 +2563,7 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: plugins.clone(),
+                    manager: plugins.port(),
                 }
                 .router(),
             )
@@ -3198,7 +3215,7 @@ impl Application {
             // channelAutoStart: start persisted channels marked enabled (Node ChannelManager.startEnabled).
             auto_start_channels.start_enabled().await;
             // pluginBootstrap: discover and sync local plugin manifests on boot (Node pluginManager.syncAndLoad).
-            let _ = boot_plugins(crate::routes::plugins::PluginOperation::SyncAndLoad).await;
+            let _ = boot_plugins.port()(crate::routes::plugins::PluginOperation::SyncAndLoad).await;
             // graphifyBootstrap: probe/ensure Graphify runtime on boot (Node ensureGraphifyRuntime).
             super::boot_services::ensure_graphify_runtime_on_boot(
                 recovery_state_dir.clone(),
@@ -3271,6 +3288,7 @@ impl Application {
         let shutdown_persona_self_check = self.persona_self_check.clone();
         let shutdown_channels = self.channels.clone();
         let shutdown_mcp = self.external_mcp.clone();
+        let shutdown_plugins = self.plugins.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let shutdown_surfaces = self.terminals.registry().clone();
@@ -3288,6 +3306,7 @@ impl Application {
             shutdown_provider_login_watches.stop();
             shutdown_terminal_monitor.close();
             shutdown_mcp.close();
+            shutdown_plugins.shutdown().await;
             shutdown_surfaces.stop_all(Some("shutdown")).await;
             usage_stop.cancel();
             retention_stop.cancel();
@@ -3488,24 +3507,32 @@ mod ownership_tests {
         dir.join("gateway.sqlite")
     }
 
+    fn loopback_listener() -> GatewayConfig {
+        GatewayConfig {
+            address: "127.0.0.1:0".parse().unwrap(),
+            allow_non_loopback: false,
+        }
+    }
+
+    fn fixture_config(database_path: PathBuf, project_root: PathBuf) -> ApplicationConfig {
+        ApplicationConfig {
+            database_path,
+            project_root,
+            jwt_secret: "fixture-secret".into(),
+            cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
+            web_root: None,
+            health: None,
+        }
+    }
+
     #[tokio::test]
     async fn websocket_mount_fails_closed_if_consent_bridge_cannot_subscribe() {
         let path = fixture();
         let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path.clone(),
-                project_root: path.parent().unwrap().to_path_buf(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path.clone(), path.parent().unwrap().to_path_buf()),
         )
         .await
         .unwrap();
@@ -3554,20 +3581,8 @@ mod ownership_tests {
         }
         let path = fixture();
         let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path.clone(),
-                project_root: path.parent().unwrap().to_path_buf(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path.clone(), path.parent().unwrap().to_path_buf()),
         )
         .await
         .unwrap();
@@ -3606,20 +3621,8 @@ mod ownership_tests {
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
         let mut app = Application::bind_with_settings_chat(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path, root.clone()),
         )
         .await
         .unwrap();
@@ -3669,20 +3672,8 @@ mod ownership_tests {
         for poll in [false, true] {
             let path = fixture();
             let app = Application::bind_with_chat(
-                GatewayConfig {
-                    address: "127.0.0.1:0".parse().unwrap(),
-                    allow_non_loopback: false,
-                },
-                ApplicationConfig {
-                    database_path: path.clone(),
-                    project_root: path.parent().unwrap().to_path_buf(),
-                    jwt_secret: "fixture-secret".into(),
-                    cors_origin: String::new(),
-                    auth_origin: None,
-                    auth_oidc: None,
-                    web_root: None,
-                    health: None,
-                },
+                loopback_listener(),
+                fixture_config(path.clone(), path.parent().unwrap().to_path_buf()),
                 Some(Arc::new(UnusedFactory)),
             )
             .await
@@ -3745,20 +3736,8 @@ mod ownership_tests {
         }
         let path = fixture();
         let app = Application::bind_with_chat(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path.clone(),
-                project_root: path.parent().unwrap().to_path_buf(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path.clone(), path.parent().unwrap().to_path_buf()),
             Some(Arc::new(UnusedFactory)),
         )
         .await
@@ -3810,24 +3789,9 @@ mod ownership_tests {
         let root = path.parent().unwrap().canonicalize().unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let mut app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         app.auth.with_database(|db| {
             db.execute_batch("INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('user','user','fixture','old','old')")?;
             Ok(())
@@ -3858,10 +3822,20 @@ mod ownership_tests {
             .build()
             .unwrap();
         let url = format!("http://{address}/api/store/skills");
-        assert_eq!(
-            client.get(&url).send().await.unwrap().status(),
-            reqwest::StatusCode::UNAUTHORIZED
-        );
+        for invalid in ["bad%", "bad%Z1", "%FF"] {
+            let response = client.get(format!("{url}/{invalid}")).send().await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+            assert_eq!(
+                response.json::<serde_json::Value>().await.unwrap()["code"],
+                "FST_ERR_BAD_URL"
+            );
+        }
+        for path in [url.clone(), format!("{url}/a%2Fb%25")] {
+            assert_eq!(
+                client.get(path).send().await.unwrap().status(),
+                reqwest::StatusCode::UNAUTHORIZED
+            );
+        }
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         let user = AuthUser {
             id: "user".into(),
@@ -3904,24 +3878,9 @@ mod ownership_tests {
 
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
-        let app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         app.auth
             .with_database(|db| {
                 db.execute_batch("INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('user','user','fixture','old','old')")?;
@@ -4091,24 +4050,9 @@ mod ownership_tests {
         ];
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
-        let app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         let address = app.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(app.serve(async move {
@@ -4151,20 +4095,8 @@ mod ownership_tests {
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
         let app = Application::bind_with_settings_chat(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path, root.clone()),
         )
         .await
         .unwrap();
@@ -4194,56 +4126,36 @@ mod ownership_tests {
 
     /// Black-box WS through the composed binary: handshake, fail-closed control
     /// before authentication, JWT authentication and an owned-session subscribe.
-    #[tokio::test]
-    async fn application_websocket_authenticates_and_subscribes_owned_session() {
-        use crate::ws::{OpCode, read_frame, write_client_frame};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn next_frame(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
+        let frame = tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::ws::read_frame(stream, 1 << 20),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        serde_json::from_slice(&frame.payload).unwrap()
+    }
 
-        async fn next(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
-            let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(stream, 1 << 20))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            serde_json::from_slice(&frame.payload).unwrap()
-        }
-        async fn send(stream: &mut tokio::net::TcpStream, text: &str) {
-            write_client_frame(stream, OpCode::Text, text.as_bytes(), [1, 2, 3, 4])
-                .await
-                .unwrap();
-        }
-
-        let path = fixture();
-        let root = path.parent().unwrap().canonicalize().unwrap();
-        let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+    async fn send_text(stream: &mut tokio::net::TcpStream, text: &str) {
+        crate::ws::write_client_frame(
+            stream,
+            crate::ws::OpCode::Text,
+            text.as_bytes(),
+            [1, 2, 3, 4],
         )
         .await
         .unwrap();
-        app.mount_websocket(
-            crate::ws::WsHubConfig::default(),
-            std::num::NonZeroUsize::new(4).unwrap(),
-            Duration::from_secs(2),
-        )
-        .unwrap();
-        let address = app.local_addr().unwrap();
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(app.serve(async move {
-            let _ = stopped.await;
-        }));
+    }
+
+    async fn open_session_socket(
+        address: std::net::SocketAddr,
+        username: &str,
+        session_name: &str,
+    ) -> (tokio::net::TcpStream, String, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
         // Registration performs password hashing, which can take longer under suite load.
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -4252,7 +4164,7 @@ mod ownership_tests {
         let base = format!("http://{address}");
         let registration: serde_json::Value = client
             .post(format!("{base}/api/auth/register"))
-            .json(&serde_json::json!({"username":"ws-user","password":"fixture password"}))
+            .json(&serde_json::json!({"username":username,"password":"fixture password"}))
             .send()
             .await
             .unwrap()
@@ -4263,7 +4175,7 @@ mod ownership_tests {
         let session: serde_json::Value = client
             .post(format!("{base}/api/sessions"))
             .bearer_auth(&token)
-            .json(&serde_json::json!({"name":"ws session"}))
+            .json(&serde_json::json!({"name":session_name}))
             .send()
             .await
             .unwrap()
@@ -4287,32 +4199,55 @@ mod ownership_tests {
             );
         }
         assert!(String::from_utf8(head).unwrap().starts_with("HTTP/1.1 101"));
-        assert_eq!(next(&mut stream).await["type"], "session.created");
+        (stream, token, session_id)
+    }
 
-        send(
+    #[tokio::test]
+    async fn application_websocket_authenticates_and_subscribes_owned_session() {
+        let path = fixture();
+        let root = path.parent().unwrap().canonicalize().unwrap();
+        let mut app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
+        app.mount_websocket(
+            crate::ws::WsHubConfig::default(),
+            std::num::NonZeroUsize::new(4).unwrap(),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let address = app.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(app.serve(async move {
+            let _ = stopped.await;
+        }));
+        let (mut stream, token, session_id) =
+            open_session_socket(address, "ws-user", "ws session").await;
+        assert_eq!(next_frame(&mut stream).await["type"], "session.created");
+
+        send_text(
             &mut stream,
             &format!(r#"{{"type":"subscribe","sessionId":"{session_id}"}}"#),
         )
         .await;
-        let denied = next(&mut stream).await;
+        let denied = next_frame(&mut stream).await;
         assert_eq!(denied["type"], "error");
         assert_eq!(denied["payload"]["code"], "UNAUTHORIZED");
 
-        send(
+        send_text(
             &mut stream,
             &serde_json::json!({"type":"authenticate","token":token}).to_string(),
         )
         .await;
-        let admitted = next(&mut stream).await;
+        let admitted = next_frame(&mut stream).await;
         assert_eq!(admitted["type"], "session.created");
         assert_eq!(admitted["payload"]["authenticated"], true);
 
-        send(
+        send_text(
             &mut stream,
             &format!(r#"{{"type":"subscribe","sessionId":"{session_id}"}}"#),
         )
         .await;
-        let subscribed = next(&mut stream).await;
+        let subscribed = next_frame(&mut stream).await;
         assert_eq!(subscribed["type"], "session.created");
         assert_eq!(subscribed["payload"]["subscribed"], true);
 
@@ -4330,24 +4265,12 @@ mod ownership_tests {
     /// socket through the composed settings-chat application.
     #[tokio::test]
     async fn application_websocket_delivers_consent_transitions_to_owner() {
-        use crate::{
-            security::{
-                consent_manager::{ConsentRequestPolicy, RequestConsent},
-                contracts::Risk,
-                tool_permissions::{ConsentLevel, PolicySource},
-            },
-            ws::{OpCode, read_frame, write_client_frame},
+        use crate::security::{
+            consent_manager::{ConsentRequestPolicy, RequestConsent},
+            contracts::Risk,
+            tool_permissions::{ConsentLevel, PolicySource},
         };
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        async fn next(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
-            let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(stream, 1 << 20))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            serde_json::from_slice(&frame.payload).unwrap()
-        }
         // The consent queue publishes independently of the attention and wait bridge.
         async fn next_transition<const N: usize>(
             stream: &mut tokio::net::TcpStream,
@@ -4355,7 +4278,7 @@ mod ownership_tests {
         ) -> [serde_json::Value; N] {
             let mut frames = Vec::with_capacity(N);
             for _ in 0..N {
-                frames.push(next(stream).await);
+                frames.push(next_frame(stream).await);
             }
             frames.sort_by_key(|frame| expected.iter().position(|kind| frame["type"] == *kind));
             let frames: [serde_json::Value; N] = frames.try_into().unwrap();
@@ -4366,29 +4289,11 @@ mod ownership_tests {
             frames
         }
 
-        async fn send(stream: &mut tokio::net::TcpStream, text: &str) {
-            write_client_frame(stream, OpCode::Text, text.as_bytes(), [1, 2, 3, 4])
-                .await
-                .unwrap();
-        }
-
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
         let mut app = Application::bind_with_settings_chat(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path, root.clone()),
         )
         .await
         .unwrap();
@@ -4404,62 +4309,25 @@ mod ownership_tests {
         let task = tokio::spawn(app.serve(async move {
             let _ = stopped.await;
         }));
-        // Registration performs password hashing, which can take longer under suite load.
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap();
-        let base = format!("http://{address}");
-        let registration: serde_json::Value = client
-            .post(format!("{base}/api/auth/register"))
-            .json(&serde_json::json!({"username":"consent-user","password":"fixture password"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let token = registration["access_token"].as_str().unwrap().to_owned();
-        let session: serde_json::Value = client
-            .post(format!("{base}/api/sessions"))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({"name":"consent session"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let session_id = session["id"].as_str().unwrap().to_owned();
-
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        stream
-            .write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
-            .await
-            .unwrap();
-        let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") {
-            head.push(
-                tokio::time::timeout(Duration::from_secs(5), stream.read_u8())
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            );
-        }
-        assert_eq!(next(&mut stream).await["type"], "session.created");
-        send(
+        let (mut stream, token, session_id) =
+            open_session_socket(address, "consent-user", "consent session").await;
+        assert_eq!(next_frame(&mut stream).await["type"], "session.created");
+        send_text(
             &mut stream,
             &serde_json::json!({"type":"authenticate","token":token}).to_string(),
         )
         .await;
-        assert_eq!(next(&mut stream).await["payload"]["authenticated"], true);
-        send(
+        assert_eq!(
+            next_frame(&mut stream).await["payload"]["authenticated"],
+            true
+        );
+        send_text(
             &mut stream,
             &format!(r#"{{"type":"subscribe","sessionId":"{session_id}"}}"#),
         )
         .await;
-        assert_eq!(next(&mut stream).await["payload"]["subscribed"], true);
-        let ui_state = next(&mut stream).await;
+        assert_eq!(next_frame(&mut stream).await["payload"]["subscribed"], true);
+        let ui_state = next_frame(&mut stream).await;
         assert_eq!(ui_state["type"], "ui.full-state");
         assert_eq!(ui_state["sessionId"], session_id);
 
@@ -4501,12 +4369,12 @@ mod ownership_tests {
                 "label": "Waiting for approval", "detail": "terminal.run", "blocking": true,
             }]}),
         );
-        send(
+        send_text(
             &mut stream,
             r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
         )
         .await;
-        let snapshot = next(&mut stream).await;
+        let snapshot = next_frame(&mut stream).await;
         assert_eq!(snapshot["type"], "consent.pending-snapshot");
         assert_eq!(snapshot["payload"]["requests"][0]["id"], request_id);
         assert_eq!(
@@ -4534,12 +4402,12 @@ mod ownership_tests {
             wait["payload"],
             serde_json::json!({"sessionId": session_id, "waits": []})
         );
-        send(
+        send_text(
             &mut stream,
             r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
         )
         .await;
-        let snapshot = next(&mut stream).await;
+        let snapshot = next_frame(&mut stream).await;
         assert_eq!(snapshot["type"], "consent.pending-snapshot");
         assert_eq!(snapshot["payload"]["requests"].as_array().unwrap().len(), 0);
         drop(handle);
@@ -4571,24 +4439,9 @@ mod ownership_tests {
         )
         .unwrap();
         std::fs::write(project_dir.join("other.txt"), "nothing relevant\n").unwrap();
-        let app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         let dir = project_dir.to_string_lossy().into_owned();
         app.auth
             .with_database(move |db| {
@@ -4696,24 +4549,9 @@ mod ownership_tests {
         let root = path.parent().unwrap().canonicalize().unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let mut app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         let authority: RequestAuthority = Arc::new(|_, _| Box::pin(async { Err("denied".into()) }));
         let supervisor = app
             .with_store(
@@ -4755,24 +4593,9 @@ mod ownership_tests {
         let path = fixture();
         let root = path.parent().unwrap().canonicalize().unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path,
-                project_root: root.clone(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
-        )
-        .await
-        .unwrap();
+        let mut app = Application::bind(loopback_listener(), fixture_config(path, root.clone()))
+            .await
+            .unwrap();
         let authority: RequestAuthority = Arc::new(|_, _| Box::pin(async { Err("denied".into()) }));
         let supervisor = app
             .with_store(
@@ -4807,20 +4630,8 @@ mod ownership_tests {
     async fn cancelled_application_keeps_database_lock_until_job_finishes() {
         let path = fixture();
         let app = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path.clone(),
-                project_root: path.parent().unwrap().to_path_buf(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path.clone(), path.parent().unwrap().to_path_buf()),
         )
         .await
         .unwrap();
@@ -4876,20 +4687,8 @@ mod ownership_tests {
         )
         .unwrap();
         let result = Application::bind(
-            GatewayConfig {
-                address: "127.0.0.1:0".parse().unwrap(),
-                allow_non_loopback: false,
-            },
-            ApplicationConfig {
-                database_path: path.clone(),
-                project_root: path.parent().unwrap().into(),
-                jwt_secret: "fixture-secret".into(),
-                cors_origin: String::new(),
-                auth_origin: None,
-                auth_oidc: None,
-                web_root: None,
-                health: None,
-            },
+            loopback_listener(),
+            fixture_config(path.clone(), path.parent().unwrap().into()),
         )
         .await;
         assert_eq!(
@@ -4919,20 +4718,8 @@ mod ownership_tests {
             chat_turn::{TurnEvent, TurnPersistence},
         };
         let path = fixture();
-        let config = || ApplicationConfig {
-            database_path: path.clone(),
-            project_root: path.parent().unwrap().to_path_buf(),
-            jwt_secret: "fixture-secret".into(),
-            cors_origin: String::new(),
-            auth_origin: None,
-            auth_oidc: None,
-            web_root: None,
-            health: None,
-        };
-        let listener = GatewayConfig {
-            address: "127.0.0.1:0".parse().unwrap(),
-            allow_non_loopback: false,
-        };
+        let config = || fixture_config(path.clone(), path.parent().unwrap().to_path_buf());
+        let listener = loopback_listener();
         let first = Application::bind(listener.clone(), config()).await.unwrap();
         first.auth.with_database(|db| {
             db.execute("INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('session','owner','2026-10-21T00:00:00Z','2026-10-21T00:00:00Z','active')", [])?;

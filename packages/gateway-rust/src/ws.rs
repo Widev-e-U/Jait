@@ -165,6 +165,7 @@ impl HandshakeRequest {
             Some("desktop") => "desktop",
             Some("web") => "web",
             Some("mobile") => "mobile",
+            Some("tui") => "tui",
             _ => "unknown",
         }
     }
@@ -855,6 +856,11 @@ enum DeliveryScope {
         session_id: String,
         generation: u64,
     },
+    FilesystemWatch {
+        user_id: String,
+        session_id: String,
+        generation: u64,
+    },
     Terminal {
         user_id: String,
         terminal_id: String,
@@ -1017,6 +1023,8 @@ pub struct WsHubConfig {
     pub screen_control: Option<Arc<dyn crate::routes::screen_share::ScreenShareControlPort>>,
     /// Legacy browser Messenger RPC bridge (`ws.ts` `messenger.register` / `messenger.result`).
     pub messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
+    /// Gateway-native single-client UI/TUI control hub.
+    pub ui_control: Option<Arc<crate::runtime::ui_control::UiControlHub>>,
 }
 
 /// The screen-share domain state the REST routes and the socket share.
@@ -1056,9 +1064,31 @@ impl TerminalReplayRange {
     }
 }
 
-/// Terminal subscription with buffered-output replay. The implementation subscribes the
-/// client through [`WsHub::subscribe_terminal`], so the terminal authority still decides,
-/// and must order the replay before every live chunk the client receives afterwards.
+/// Multi-viewer options negotiated on `terminal.subscribe`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TerminalViewerOptions {
+    /// Observe-only viewers never claim `SIZE_CONTROL` and cannot resize the PTY.
+    pub observe_only: bool,
+    /// Opt into bounded per-viewer credit flow control (`terminal.credit`).
+    pub flow_control: bool,
+    /// Optional initial credit window in bytes (default 256 KiB when `flow_control` is true).
+    pub credit_bytes: Option<u32>,
+}
+
+impl TerminalViewerOptions {
+    pub(crate) fn from_message(message: &Value) -> Self {
+        Self {
+            observe_only: message.get("observeOnly") == Some(&Value::Bool(true)),
+            flow_control: message.get("flowControl") == Some(&Value::Bool(true)),
+            credit_bytes: message
+                .get("creditBytes")
+                .and_then(Value::as_u64)
+                .map(|v| v.min(u64::from(u32::MAX)) as u32),
+        }
+    }
+}
+
+/// Terminal subscription with buffered-output replay and optional multi-viewer arbitration.
 pub trait WsTerminalReplay: Send + Sync {
     /// Returns whether the subscription was admitted.
     fn subscribe(
@@ -1069,6 +1099,47 @@ pub trait WsTerminalReplay: Send + Sync {
         range: TerminalReplayRange,
         acknowledgement: Value,
     ) -> bool;
+
+    fn subscribe_with_options(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        range: TerminalReplayRange,
+        _options: TerminalViewerOptions,
+        acknowledgement: Value,
+    ) -> bool {
+        self.subscribe(hub, client_id, terminal_id, range, acknowledgement)
+    }
+
+    fn unsubscribe_viewer(&self, _hub: &WsHub, _client_id: &str, _terminal_id: &str) {}
+    fn disconnect_viewer(&self, _hub: &WsHub, _client_id: &str) {}
+    /// Returns an optional preferred size to apply if this human input transferred `SIZE_CONTROL`.
+    fn note_input(
+        &self,
+        _hub: &WsHub,
+        _client_id: &str,
+        _terminal_id: &str,
+        _automatic: bool,
+    ) -> Option<(u16, u16)> {
+        None
+    }
+    /// Returns `true` when this viewer currently owns `SIZE_CONTROL` and may resize the PTY.
+    fn arbitrate_resize(&self, _client_id: &str, _terminal_id: &str, _cols: u16, _rows: u16) -> bool {
+        true
+    }
+    /// Explicit size-leadership claim (`terminal.claim-size`).
+    fn claim_size(
+        &self,
+        _hub: &WsHub,
+        _client_id: &str,
+        _terminal_id: &str,
+        size: Option<(u16, u16)>,
+    ) -> Option<(u16, u16)> {
+        size
+    }
+    /// Replenish flow-control credits for a slow viewer (`terminal.credit`).
+    fn add_credit(&self, _hub: &WsHub, _client_id: &str, _terminal_id: &str, _bytes: u32) {}
 }
 
 /// Consent decisions made over the socket. Implementations must refuse requests the
@@ -1296,6 +1367,7 @@ impl Default for WsHubConfig {
             screen_shares: None,
             screen_control: None,
             messenger: None,
+            ui_control: None,
         }
     }
 }
@@ -1325,6 +1397,47 @@ struct ClientEntry {
     dropped: u64,
     #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
     connected_at: Instant,
+}
+
+/// A client ID can be reused. A later login on the same socket also
+/// invalidates an outstanding lookup.
+struct SocketVersion {
+    generation: u64,
+    sender: mpsc::Sender<OutboundMessage>,
+}
+
+impl SocketVersion {
+    fn matches(&self, client: &ClientEntry) -> bool {
+        client.generation == self.generation && client.outbound.same_channel(&self.sender)
+    }
+}
+
+impl ClientEntry {
+    fn version(&self) -> SocketVersion {
+        SocketVersion {
+            generation: self.generation,
+            sender: self.outbound.clone(),
+        }
+    }
+
+    fn reset_login(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.identity_generation = self.generation;
+        self.node = None;
+        self.authenticated = false;
+        self.expires_at = 0;
+        self.user_id = None;
+        self.session_id = None;
+        self.device_id = None;
+        self.subscriptions.clear();
+        self.terminals.clear();
+    }
+}
+
+enum Login {
+    Admitted(String),
+    Denied(Option<String>),
+    Superseded,
 }
 
 /// Snapshot of one connected client (for tests/diagnostics).
@@ -1404,6 +1517,7 @@ pub struct WsHub {
     attachment_reads: tokio::sync::Semaphore,
     pub(crate) consent_order: tokio::sync::Mutex<()>,
     next_client_id: AtomicU64,
+    ui_control: Arc<crate::runtime::ui_control::UiControlHub>,
 }
 
 impl std::fmt::Debug for WsHub {
@@ -1523,6 +1637,10 @@ impl WsHub {
 
     pub fn new(config: WsHubConfig) -> Self {
         let (shutdown, _) = broadcast::channel(16);
+        let ui_control = config
+            .ui_control
+            .clone()
+            .unwrap_or_else(|| Arc::new(crate::runtime::ui_control::UiControlHub::new()));
         Self {
             config,
             inner: Mutex::new(HubInner::default()),
@@ -1533,7 +1651,12 @@ impl WsHub {
             ),
             consent_order: tokio::sync::Mutex::new(()),
             next_client_id: AtomicU64::new(1),
+            ui_control,
         }
+    }
+
+    pub fn ui_control(&self) -> &Arc<crate::runtime::ui_control::UiControlHub> {
+        &self.ui_control
     }
 
     pub fn config(&self) -> &WsHubConfig {
@@ -2268,6 +2391,28 @@ impl WsHub {
         })
     }
 
+    /// Queue local watch metadata only for the owner and session that registered it.
+    pub(crate) fn broadcast_filesystem_changes(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        payload: Value,
+    ) -> usize {
+        self.fan_out_scoped(
+            envelope("fs.changes", Some(session_id), payload),
+            |client| {
+                (client.user_id.as_deref() == Some(user_id)
+                    && client.session_id.as_deref() == Some(session_id)
+                    && client.node.is_none())
+                .then(|| DeliveryScope::FilesystemWatch {
+                    user_id: user_id.to_owned(),
+                    session_id: session_id.to_owned(),
+                    generation: client.generation,
+                })
+            },
+        )
+    }
+
     /// Send a session event to every authenticated owner of the session, wherever their
     /// client is subscribed. Delivery rechecks authority.
     pub(crate) fn broadcast_to_session_owners(
@@ -2698,6 +2843,17 @@ impl WsHub {
         })
     }
 
+    /// Connected client IDs currently subscribed to `terminal_id`.
+    pub fn terminal_subscriber_ids(&self, terminal_id: &str) -> Vec<String> {
+        let inner = self.inner.lock().expect("hub state");
+        inner
+            .clients
+            .iter()
+            .filter(|(_, client)| client.user_id.is_some() && client.terminals.contains(terminal_id))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Terminal ID must come from the trusted terminal registry, never from event payloads.
     pub fn broadcast_to_terminal(&self, terminal_id: &str, kind: &str, payload: Value) -> usize {
         self.fan_out_scoped(envelope(kind, None, payload), |client| {
@@ -2800,6 +2956,11 @@ impl WsHub {
                 user_id,
                 session_id,
                 generation,
+            }
+            | DeliveryScope::FilesystemWatch {
+                user_id,
+                session_id,
+                generation,
             } => {
                 Self::credential_current(client)
                     && client.generation == *generation
@@ -2837,6 +2998,11 @@ impl WsHub {
     // one still delivers to every client whose scope matches. Treating "no authorizer" as
     // "deny" made every scoped fan-out deliver to zero clients.
     fn authorized(&self, scope: &DeliveryScope) -> bool {
+        if matches!(scope, DeliveryScope::FilesystemWatch { .. })
+            && self.config.session_authority.is_none()
+        {
+            return false;
+        }
         if let DeliveryScope::ConsentSessions {
             user_id,
             session_ids,
@@ -2865,6 +3031,7 @@ impl WsHub {
                 DeliveryScope::Unscoped { .. }
                     | DeliveryScope::Session { .. }
                     | DeliveryScope::OwnerSessions { .. }
+                    | DeliveryScope::FilesystemWatch { .. }
             ) || matches!(scope, DeliveryScope::ProjectActivity { .. })
                 && self.config.session_authority.is_some();
         };
@@ -2885,6 +3052,11 @@ impl WsHub {
                     .unwrap_or(false)
             }),
             DeliveryScope::Session {
+                user_id,
+                session_id,
+                ..
+            }
+            | DeliveryScope::FilesystemWatch {
                 user_id,
                 session_id,
                 ..
@@ -3042,6 +3214,17 @@ impl WsHub {
                     session_id,
                     ..
                 } if !authority.session_owned(user_id, session_id).await => return false,
+                DeliveryScope::FilesystemWatch {
+                    user_id,
+                    session_id,
+                    ..
+                } => {
+                    if !authority.session_owned(user_id, session_id).await
+                        || !authority.can_read_filesystem_watch(user_id).await
+                    {
+                        return false;
+                    }
+                }
                 _ => {}
             }
         }
@@ -3234,70 +3417,13 @@ impl WsHub {
     pub fn authenticate_client(&self, client_id: &str, identity: WsIdentity) -> Option<String> {
         let mut inner = self.inner.lock().expect("hub state");
         let client = inner.clients.get_mut(client_id)?;
-        client.generation = client.generation.wrapping_add(1);
-        client.identity_generation = client.generation;
-        client.node = None;
+        client.reset_login();
         client.authenticated = Self::identity_current(&identity);
         client.expires_at = identity.expires_at;
-        client.session_id = None;
-        client.device_id = None;
-        client.subscriptions.clear();
-        client.terminals.clear();
-        client.user_id = Some(identity.user_id.clone());
+        client.user_id = Some(identity.user_id);
         None
     }
 
-    // Clear the old identity before awaiting authority, then bind only to the
-    // same connection and generation. A stale lookup cannot mutate a new login.
-    async fn authenticate_user_with<F, Fut>(
-        &self,
-        client_id: &str,
-        identity: WsIdentity,
-        lookup: F,
-    ) -> bool
-    where
-        F: FnOnce(String) -> Fut,
-        Fut: std::future::Future<Output = bool>,
-    {
-        let (generation, sender) = {
-            let mut inner = self.inner.lock().expect("hub state");
-            let Some(client) = inner.clients.get_mut(client_id) else {
-                return false;
-            };
-            client.generation = client.generation.wrapping_add(1);
-            client.identity_generation = client.generation;
-            client.node = None;
-            client.authenticated = false;
-            client.expires_at = 0;
-            client.user_id = None;
-            client.session_id = None;
-            client.device_id = None;
-            client.subscriptions.clear();
-            client.terminals.clear();
-            (client.generation, client.outbound.clone())
-        };
-        if !Self::identity_current(&identity) || !lookup(identity.user_id.clone()).await {
-            return false;
-        }
-        let mut inner = self.inner.lock().expect("hub state");
-        let Some(client) = inner.clients.get_mut(client_id) else {
-            return false;
-        };
-        if client.generation != generation
-            || !client.outbound.same_channel(&sender)
-            || !Self::identity_current(&identity)
-        {
-            return false;
-        }
-        client.authenticated = true;
-        client.expires_at = identity.expires_at;
-        client.user_id = Some(identity.user_id);
-        true
-    }
-
-    /// Bind `identity` only when the database-backed authority still knows the
-    /// user. Without a configured authority this is the in-memory binding the
-    /// tests and local (database-less) runtime use.
     /// Android's bundled WebView uses a different origin from the gateway.
     /// Require an explicit, current account token before switching protocols.
     /// The normal socket admission still rechecks the account after upgrade.
@@ -3322,57 +3448,90 @@ impl WsHub {
             && Self::identity_current(&identity)
     }
 
-    async fn admit_identity(&self, client_id: &str, identity: WsIdentity) -> bool {
-        match self.config.user_authority.clone() {
-            Some(authority) => {
-                self.authenticate_user_with(client_id, identity, move |user_id| {
-                    let authority = authority.clone();
-                    async move { authority.user_exists(&user_id).await }
-                })
-                .await
-            }
-            None => {
-                let _ = self.authenticate_client(client_id, identity);
-                true
-            }
-        }
-    }
-
-    async fn admit_node(&self, client_id: &str, token: &str) -> Option<String> {
-        if token.is_empty() {
-            return None;
-        }
-        let authority = self.config.session_authority.as_ref()?;
-        let (generation, sender) = {
+    /// Clear the old login before waiting. A denied user must not retry as a node.
+    async fn login(&self, client_id: &str, token: &str) -> Login {
+        let (version, previous_session) = {
             let mut inner = self.inner.lock().expect("hub state");
-            let client = inner.clients.get_mut(client_id)?;
-            client.generation = client.generation.wrapping_add(1);
-            client.identity_generation = client.generation;
-            client.node = None;
-            client.authenticated = false;
-            client.expires_at = 0;
-            client.user_id = None;
-            client.session_id = None;
-            client.device_id = None;
-            client.subscriptions.clear();
-            client.terminals.clear();
-            (client.generation, client.outbound.clone())
+            if inner
+                .clients
+                .get(client_id)
+                .is_some_and(|c| c.node.is_some())
+            {
+                self.disconnect_registered_nodes(&mut inner, client_id);
+            }
+            let Some(client) = inner.clients.get_mut(client_id) else {
+                return Login::Superseded;
+            };
+            let bound = client.session_id.take();
+            client.reset_login();
+            (client.version(), bound)
         };
-        let identity = authority.resolve_node(token).await?;
-        let user_id = identity.user_id.clone();
+
+        if let Some(identity) = self
+            .config
+            .token_verifier
+            .verify(token)
+            .ok()
+            .filter(Self::identity_current)
         {
+            let known = match &self.config.user_authority {
+                Some(authority) => authority.user_exists(&identity.user_id).await,
+                None => true,
+            };
             let mut inner = self.inner.lock().expect("hub state");
-            let client = inner.clients.get_mut(client_id)?;
-            if client.generation != generation || !client.outbound.same_channel(&sender) {
-                return None;
+            let Some(client) = inner
+                .clients
+                .get_mut(client_id)
+                .filter(|c| version.matches(c))
+            else {
+                return Login::Superseded;
+            };
+            if !known || !Self::identity_current(&identity) {
+                return Login::Denied(previous_session);
             }
-            client.node = Some((token.to_owned(), identity));
+            client.authenticated = true;
+            client.expires_at = identity.expires_at;
+            client.user_id = Some(identity.user_id.clone());
+            return Login::Admitted(identity.user_id);
+        }
+
+        let node = match &self.config.session_authority {
+            Some(authority) if !token.is_empty() => authority.resolve_node(token).await,
+            _ => None,
+        };
+        let user_id = {
+            let mut inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner
+                .clients
+                .get_mut(client_id)
+                .filter(|c| version.matches(c))
+            else {
+                return Login::Superseded;
+            };
+            let Some(node) = node else {
+                return Login::Denied(previous_session);
+            };
+            let user = node.user_id.clone();
+            client.node = Some((token.to_owned(), node));
             client.authenticated = true;
             client.expires_at = u64::MAX;
+            user
+        };
+        // A revocation can commit between resolution and publication.
+        let current = self.current_node(client_id).await == Some(true);
+        let mut inner = self.inner.lock().expect("hub state");
+        let Some(client) = inner
+            .clients
+            .get_mut(client_id)
+            .filter(|c| version.matches(c))
+        else {
+            return Login::Superseded;
+        };
+        if !current {
+            client.reset_login();
+            return Login::Denied(previous_session);
         }
-        // A revoke can commit after resolution and before the socket records its
-        // identity. Recheck after publishing so it cannot miss the close signal.
-        (self.current_node(client_id).await == Some(true)).then_some(user_id)
+        Login::Admitted(user_id)
     }
 
     async fn current_node(&self, client_id: &str) -> Option<bool> {
@@ -3419,28 +3578,43 @@ impl WsHub {
             .and_then(|client| client.session_id.clone())
     }
 
-    fn clear_authentication(&self, client_id: &str, force_generation: bool) {
+    /// Invalidate a denied credential and enqueue its public error together.
+    /// A delayed denial must never reach a replacement socket or a new login.
+    async fn authorize_control(&self, client_id: &str) -> bool {
+        let (version, current) = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner.clients.get(client_id) else {
+                return false;
+            };
+            (client.version(), Self::credential_current(client))
+        };
+        let allowed = current && self.revalidate_identity(client_id).await;
         let mut inner = self.inner.lock().expect("hub state");
-        if inner
-            .clients
-            .get(client_id)
-            .is_some_and(|client| client.node.is_some())
-        {
+        let Some(client) = inner.clients.get(client_id).filter(|c| version.matches(c)) else {
+            return false;
+        };
+        if allowed && Self::credential_current(client) {
+            return true;
+        }
+        if client.node.is_some() {
             self.disconnect_registered_nodes(&mut inner, client_id);
         }
         if let Some(client) = inner.clients.get_mut(client_id) {
-            if force_generation || client.authenticated {
-                client.generation = client.generation.wrapping_add(1);
+            if client.authenticated || client.user_id.is_some() || client.node.is_some() {
+                client.reset_login();
             }
-            client.node = None;
-            client.authenticated = false;
-            client.expires_at = 0;
-            client.user_id = None;
-            client.session_id = None;
-            client.device_id = None;
-            client.subscriptions.clear();
-            client.terminals.clear();
+            let scope = DeliveryScope::Unscoped {
+                generation: client.generation,
+                requires_auth: false,
+            };
+            Self::enqueue_client(
+                &mut inner,
+                client_id,
+                error_envelope(None, "UNAUTHORIZED", ACCESS_REQUIRED),
+                scope,
+            );
         }
+        false
     }
 
     /// Shut the hub down: reject in-flight terminal ops and close every socket
@@ -3530,6 +3704,10 @@ impl WsHub {
     }
 
     fn unregister(&self, id: &str) {
+        self.ui_control.unregister_client(id);
+        if let Some(replay) = &self.config.terminal_replay {
+            replay.disconnect_viewer(self, id);
+        }
         if let Some(messenger) = &self.config.messenger {
             messenger.unregister(id);
         }
@@ -3621,28 +3799,27 @@ impl WsHub {
                 result.map_err(|_| WsError::Protocol("handshake timed out".into()))??,
             _ = shutdown.recv() => return Ok(()),
         };
-        match negotiate_handshake(&request, &self.config.path) {
+        let (response, accepted) = match negotiate_handshake(&request, &self.config.path) {
             HandshakeOutcome::Accepted { accept_key } => {
-                let response = switching_protocols_response(&accept_key);
-                tokio::select! {
-                    result = tokio::time::timeout(self.config.handshake_timeout, async { stream.write_all(&response).await?; stream.flush().await }) =>
-                        result.map_err(|_| WsError::Protocol("handshake write timed out".into()))??,
-                    _ = shutdown.recv() => return Ok(()),
-                }
+                (switching_protocols_response(&accept_key), true)
             }
             HandshakeOutcome::Rejected {
                 status,
                 reason,
                 body,
-            } => {
-                let response = rejection_response(status, reason, &body);
-                tokio::select! {
-                    result = tokio::time::timeout(self.config.handshake_timeout, async { stream.write_all(&response).await?; stream.flush().await }) =>
-                        result.map_err(|_| WsError::Protocol("handshake write timed out".into()))??,
-                    _ = shutdown.recv() => return Ok(()),
-                }
-                return Ok(());
-            }
+            } => (rejection_response(status, reason, &body), false),
+        };
+        let write_response = async {
+            stream.write_all(&response).await?;
+            stream.flush().await
+        };
+        tokio::select! {
+            result = tokio::time::timeout(self.config.handshake_timeout, write_response) =>
+                result.map_err(|_| WsError::Protocol("handshake write timed out".into()))??,
+            _ = shutdown.recv() => return Ok(()),
+        };
+        if !accepted {
+            return Ok(());
         }
 
         self.serve_upgraded_from(stream, request.bearer_token(), request.client_surface())
@@ -3676,12 +3853,7 @@ impl WsHub {
         if self.is_stopped() {
             return Ok(());
         }
-        let identity = token
-            .as_deref()
-            .and_then(|token| self.config.token_verifier.verify(token).ok())
-            .filter(Self::identity_current);
-        let (reader, mut writer) = tokio::io::split(stream);
-        let mut reader = reader;
+        let (mut reader, mut writer) = tokio::io::split(stream);
         let client_id = self.next_id();
         let (outbound, mut outbound_rx) = mpsc::channel(self.config.outbound_capacity);
         let mut disconnected = self.register(&client_id, surface, outbound);
@@ -3690,16 +3862,18 @@ impl WsHub {
             id: client_id.clone(),
         };
 
-        let node_admitted = if identity.is_none() {
-            match token.as_deref() {
-                Some(token) => self.admit_node(&client_id, token).await.is_some(),
-                None => false,
+        let authenticated = if let Some(token) = token.as_deref() {
+            match self.login(&client_id, token).await {
+                Login::Admitted(_) => true,
+                Login::Denied(_) => false,
+                Login::Superseded => return Ok(()),
             }
         } else {
             false
         };
-        if token.is_some() && identity.is_none() && !node_admitted {
-            let response = error_envelope(Some(""), "UNAUTHORIZED", "Authentication failed");
+        if token.is_some() && !authenticated {
+            // Do not distinguish a revoked user from a bad credential.
+            let response = error_envelope(Some(""), "UNAUTHORIZED", AUTH_FAILED);
             let text = serde_json::to_string(&response).unwrap_or_else(|_| "{}".into());
             let sent = tokio::select! {
                 result = tokio::time::timeout(CLOSE_WRITE_TIMEOUT, write_frame(&mut writer, OpCode::Text, text.as_bytes())) => matches!(result, Ok(Ok(()))),
@@ -3716,44 +3890,14 @@ impl WsHub {
             return Ok(());
         }
 
-        if let Some(identity) = identity {
-            if !self.admit_identity(&client_id, identity).await {
-                // Fail closed with the same public text used for an invalid token so
-                // callers cannot tell a revoked user from a bad credential.
-                let response = error_envelope(Some(""), "UNAUTHORIZED", "Authentication failed");
-                let text = serde_json::to_string(&response).unwrap_or_else(|_| "{}".into());
-                let sent = tokio::select! {
-                    result = tokio::time::timeout(CLOSE_WRITE_TIMEOUT, write_frame(&mut writer, OpCode::Text, text.as_bytes())) => matches!(result, Ok(Ok(()))),
-                    _ = shutdown.recv() => false,
-                    _ = &mut disconnected => false,
-                };
-                if sent {
-                    tokio::select! {
-                        _ = tokio::time::timeout(CLOSE_WRITE_TIMEOUT, write_close(&mut writer, CLOSE_UNAUTHORIZED, "Unauthorized")) => {},
-                        _ = shutdown.recv() => {},
-                        _ = &mut disconnected => {},
-                    }
-                }
-                return Ok(());
-            }
-            let _ = self.send_to_client(
-                &client_id,
-                envelope(
-                    "session.created",
-                    Some(""),
-                    json!({ "clientId": client_id, "authenticated": true }),
-                ),
-            );
-        } else {
-            let _ = self.send_to_client(
-                &client_id,
-                envelope(
-                    "session.created",
-                    Some(""),
-                    json!({ "clientId": client_id, "authenticated": node_admitted }),
-                ),
-            );
-        }
+        let _ = self.send_to_client(
+            &client_id,
+            envelope(
+                "session.created",
+                Some(""),
+                json!({ "clientId": client_id, "authenticated": authenticated }),
+            ),
+        );
 
         if self.is_stopped() {
             let _ = tokio::time::timeout(
@@ -4567,119 +4711,35 @@ async fn handle_message(
             .get("token")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if !token.is_empty() {
-            let mut inner = hub.inner.lock().expect("hub state");
-            if inner
-                .clients
-                .get(client_id)
-                .is_some_and(|client| client.node.is_some())
-            {
-                hub.disconnect_registered_nodes(&mut inner, client_id);
-            }
+        if token.is_empty() {
+            return Ok(Disposition::Continue);
         }
-        let verified = hub
-            .config
-            .token_verifier
-            .verify(token)
-            .and_then(|identity| {
-                if WsHub::identity_current(&identity) {
-                    Ok(identity)
-                } else {
-                    Err("invalid identity".into())
-                }
-            });
-        let admitted = match verified {
-            Ok(identity) => {
-                if hub.admit_identity(client_id, identity.clone()).await {
-                    Ok(identity)
-                } else {
-                    Err("unauthorized".into())
-                }
-            }
-            Err(error) => match hub.admit_node(client_id, token).await {
-                Some(user_id) => Ok(WsIdentity {
-                    user_id,
-                    session_id: None,
-                    expires_at: u64::MAX,
-                }),
-                None => Err(error),
-            },
-        };
-        return Ok(match admitted {
-            Ok(identity) => {
-                let bound = hub.session_binding(client_id);
+        return Ok(match hub.login(client_id, token).await {
+            Login::Admitted(user) => {
                 let _ = hub.send_to_client(
                     client_id,
                     envelope(
                         "session.created",
-                        Some(bound.as_deref().unwrap_or("")),
-                        json!({ "authenticated": true, "userId": identity.user_id }),
+                        Some(""),
+                        json!({ "authenticated": true, "userId": user }),
                     ),
                 );
                 Disposition::Continue
             }
-            Err(_error) => {
-                // Reference `case "authenticate"` is `if (msg.token) { const ok =
-                // await this.authenticateClient(...); if (ok) { ... } } break;`.
-                // `authenticateClient`'s catch clears the identity and sends an
-                // `error` frame before `ws.close(4001)`, so a present-but-rejected
-                // token terminates the socket. Only the falsy-token case (missing
-                // or empty) skips the call entirely and leaves the socket open.
-                if token.is_empty() {
-                    Disposition::Continue
-                } else {
-                    // The catch block clears the identity and subscriptions before
-                    // closing. Capture the binding first so the terminal error frame
-                    // still names the session the socket was using.
-                    let bound = hub.session_binding(client_id);
-                    hub.clear_authentication(client_id, false);
-                    Disposition::Close {
-                        code: CLOSE_UNAUTHORIZED,
-                        reason: "Unauthorized".into(),
-                        response: Some(error_envelope(
-                            bound.as_deref(),
-                            "UNAUTHORIZED",
-                            AUTH_FAILED,
-                        )),
-                    }
-                }
-            }
+            Login::Superseded => Disposition::Continue,
+            Login::Denied(bound) => Disposition::Close {
+                code: CLOSE_UNAUTHORIZED,
+                reason: "Unauthorized".into(),
+                response: Some(error_envelope(
+                    bound.as_deref(),
+                    "UNAUTHORIZED",
+                    AUTH_FAILED,
+                )),
+            },
         });
     }
 
-    // `ws.ts:416-419` installs one global precheck ahead of dispatch:
-    //   if (msg.type !== "authenticate" && !this.hasAuthority(client)) {
-    //     this.denyControl(client, "UNAUTHORIZED"); return; }
-    // Every unauthenticated control message therefore leaves through
-    // `denyControl`, whose only literal is `ACCESS_REQUIRED` (`ws.ts:1518`).
-    // The per-case `SUBSCRIBE_AUTH_REQUIRED` literals exist in the reference
-    // but can never be observed, so the single denial text below is the exact
-    // wire-observable behaviour. `denyControl` never closes the socket.
-    let denial = ACCESS_REQUIRED;
-
-    if !hub.has_authority(client_id) {
-        // Invalidate any expired identity before queuing the public denial. This
-        // also prevents messages queued under that identity from being delivered.
-        hub.clear_authentication(client_id, false);
-        let bound = hub.session_binding(client_id);
-        let _ = hub.send_to_client(
-            client_id,
-            error_envelope(bound.as_deref(), "UNAUTHORIZED", denial),
-        );
-        return Ok(Disposition::Continue);
-    }
-
-    if !hub.revalidate_identity(client_id).await {
-        // Revoked user, failed lookup or replaced connection. Clear first so
-        // already-queued messages cannot reach the stale identity, then deny with
-        // the public access-required text rather than close: the peer may present
-        // a fresh credential on this connection.
-        hub.clear_authentication(client_id, false);
-        let bound = hub.session_binding(client_id);
-        let _ = hub.send_to_client(
-            client_id,
-            error_envelope(bound.as_deref(), "UNAUTHORIZED", denial),
-        );
+    if !hub.authorize_control(client_id).await {
         return Ok(Disposition::Continue);
     }
 
@@ -5055,7 +5115,8 @@ async fn handle_message(
                 match hub.config.terminal_replay.clone() {
                     Some(replay) => {
                         let range = TerminalReplayRange::from_message(&parsed);
-                        replay.subscribe(hub, client_id, id, range, ack);
+                        let options = TerminalViewerOptions::from_message(&parsed);
+                        replay.subscribe_with_options(hub, client_id, id, range, options, ack);
                     }
                     None => {
                         hub.subscribe_terminal_with_ack(client_id, id, ack);
@@ -5066,6 +5127,70 @@ async fn handle_message(
         "terminal.unsubscribe" => {
             if let Some(id) = parsed.get("terminalId").and_then(Value::as_str) {
                 hub.unsubscribe_terminal(client_id, id);
+                if let Some(replay) = &hub.config.terminal_replay {
+                    replay.unsubscribe_viewer(hub, client_id, id);
+                }
+            }
+        }
+        "terminal.credit" => {
+            let terminal_id = parsed
+                .get("terminalId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            let bytes = parsed
+                .get("bytes")
+                .and_then(Value::as_u64)
+                .filter(|v| *v > 0)
+                .map(|v| v.min(u64::from(u32::MAX)) as u32);
+            if let (Some(id), Some(bytes), Some(replay)) =
+                (terminal_id, bytes, hub.config.terminal_replay.clone())
+            {
+                let subscribed = {
+                    let inner = hub.inner.lock().expect("hub state");
+                    inner
+                        .clients
+                        .get(client_id)
+                        .is_some_and(|c| WsHub::credential_current(c) && c.terminals.contains(id))
+                };
+                if subscribed {
+                    replay.add_credit(hub, client_id, id, bytes);
+                }
+            }
+        }
+        "terminal.claim-size" => {
+            let terminal_id = parsed
+                .get("terminalId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let user = {
+                let inner = hub.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|c| WsHub::credential_current(c))
+                    .and_then(|c| c.user_id.clone())
+            };
+            if let (Some(terminal_id), Some(user), Some(replay), Some(terminals)) = (
+                terminal_id,
+                user,
+                hub.config.terminal_replay.clone(),
+                hub.config.terminals.clone(),
+            ) {
+                let dim = |k: &str| {
+                    parsed
+                        .get(k)
+                        .and_then(Value::as_u64)
+                        .filter(|v| *v > 0)
+                        .map(|v| v.min(u64::from(u16::MAX)) as u16)
+                };
+                let size = dim("cols").zip(dim("rows"));
+                if let Some((cols, rows)) = replay.claim_size(hub, client_id, &terminal_id, size) {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        terminals.resize(&user, &terminal_id, cols, rows)
+                    })
+                    .await;
+                }
             }
         }
         "terminal.input" | "terminal.resize" => {
@@ -5103,9 +5228,27 @@ async fn handle_message(
                     .flatten();
                 let size = dimension("cols").zip(dimension("rows"));
                 let is_input = kind == "terminal.input";
-                if (is_input && input.is_some()) || (!is_input && size.is_some()) {
+                let automatic = parsed.get("automatic") == Some(&Value::Bool(true));
+                let mut pending_leader_resize: Option<(u16, u16)> = None;
+                let mut allow_resize = true;
+                if let Some(replay) = &hub.config.terminal_replay {
+                    if is_input && input.is_some() {
+                        pending_leader_resize =
+                            replay.note_input(hub, client_id, &terminal_id, automatic);
+                    } else if !is_input
+                        && let Some((cols, rows)) = size
+                    {
+                        allow_resize = replay.arbitrate_resize(client_id, &terminal_id, cols, rows);
+                    }
+                }
+                if (is_input && input.is_some()) || (!is_input && size.is_some() && allow_resize) {
                     let result = tokio::task::spawn_blocking(move || match (input, size) {
-                        (Some(data), _) => terminals.write(&user, &terminal_id, &data),
+                        (Some(data), _) => {
+                            if let Some((cols, rows)) = pending_leader_resize {
+                                let _ = terminals.resize(&user, &terminal_id, cols, rows);
+                            }
+                            terminals.write(&user, &terminal_id, &data)
+                        }
                         (None, Some((cols, rows))) => {
                             terminals.resize(&user, &terminal_id, cols, rows)
                         }
@@ -5158,6 +5301,96 @@ async fn handle_message(
             // Reference handling is bookkeeping only: it sends no acknowledgement.
             if let Some(key) = subscription_key(&payload) {
                 hub.unsubscribe(client_id, &key);
+            }
+        }
+        "ui.client.register" => {
+            let auth_info = {
+                let inner = hub.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|c| WsHub::credential_current(c))
+                    .and_then(|c| c.user_id.clone().map(|u| (u, c.surface)))
+            };
+            if let Some((user_id, surface_str)) = auth_info {
+                let caps: crate::runtime::ui_control::UiClientCapabilities =
+                    serde_json::from_value(payload.clone()).unwrap_or_default();
+                let fallback = crate::runtime::ui_control::UiSurface::parse(surface_str)
+                    .unwrap_or(crate::runtime::ui_control::UiSurface::Web);
+                let weak_hub = Arc::downgrade(hub);
+                let cid = client_id.to_owned();
+                let summary = hub.ui_control.register_client(
+                    client_id.to_owned(),
+                    user_id,
+                    fallback,
+                    caps,
+                    Arc::new(move |req_payload| {
+                        let Some(h) = weak_hub.upgrade() else {
+                            return false;
+                        };
+                        h.send_to_client(
+                            &cid,
+                            envelope("ui.control.request", None, req_payload),
+                        )
+                    }),
+                );
+                let _ = hub.send_to_client(
+                    client_id,
+                    envelope("ui.client.registered", session.as_deref(), json!(summary)),
+                );
+            }
+        }
+        "ui.client.state" => {
+            let user_id = {
+                let inner = hub.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|c| WsHub::credential_current(c))
+                    .and_then(|c| c.user_id.clone())
+            };
+            if let Some(user_id) = user_id
+                && let Ok(next) = serde_json::from_value::<crate::runtime::ui_control::UiClientState>(payload.clone())
+            {
+                hub.ui_control.update_state(client_id, &user_id, next);
+            }
+        }
+        "ui.control.response" => {
+            let user_id = {
+                let inner = hub.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|c| WsHub::credential_current(c))
+                    .and_then(|c| c.user_id.clone())
+            };
+            if let Some(user_id) = user_id
+                && let Some(req_id) = payload.get("requestId").and_then(Value::as_str)
+            {
+                let outcome = if let Some(err) = payload
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .filter(|e| !e.is_empty())
+                {
+                    Err(err.to_owned())
+                } else {
+                    Ok(payload.get("data").cloned().unwrap_or(Value::Null))
+                };
+                hub.ui_control
+                    .complete_response(client_id, &user_id, req_id, outcome);
+            }
+        }
+        "ui.control.takeover" => {
+            let user_id = {
+                let inner = hub.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|c| WsHub::credential_current(c))
+                    .and_then(|c| c.user_id.clone())
+            };
+            if let Some(user_id) = user_id {
+                hub.ui_control.user_takeover(client_id, &user_id);
             }
         }
         other => {
@@ -5779,6 +6012,50 @@ impl WsControlPlane for WsHub {
 mod tests {
     use super::*;
 
+    fn test_identity(user: &str) -> WsIdentity {
+        WsIdentity {
+            user_id: user.into(),
+            session_id: None,
+            expires_at: u64::MAX,
+        }
+    }
+
+    fn register_browser(hub: &WsHub, id: &str, user: &str) -> mpsc::Receiver<OutboundMessage> {
+        let (tx, rx) = mpsc::channel(8);
+        hub.register(id, "unknown", tx);
+        hub.authenticate_client(id, test_identity(user));
+        rx
+    }
+
+    #[test]
+    fn ui_commands_follow_the_owner_and_current_chat_binding() {
+        let hub = WsHub::new(WsHubConfig::default());
+        let mut unbound = register_browser(&hub, "unbound", "alice");
+        let mut selected = register_browser(&hub, "selected", "alice");
+        let mut other = register_browser(&hub, "other", "alice");
+        let foreign = register_browser(&hub, "foreign", "bob");
+        assert!(hub.bind_session("selected", "first"));
+        assert!(hub.bind_session("other", "second"));
+
+        hub.send_ui_command("alice", Some("first"), json!({"view":"files"}));
+        let queued = selected.try_recv().unwrap();
+        assert_eq!(queued.value["sessionId"], "first");
+        assert_eq!(queued.value, unbound.try_recv().unwrap().value);
+        assert!(other.is_empty() && foreign.is_empty());
+        assert!(hub.may_deliver("selected", &queued.scope));
+        assert!(hub.bind_session("selected", "second"));
+        assert!(!hub.may_deliver("selected", &queued.scope));
+
+        hub.send_ui_command("alice", None, json!({}));
+        let all = unbound.try_recv().unwrap();
+        assert_eq!(all.value["sessionId"], "");
+        assert_eq!(all.value, selected.try_recv().unwrap().value);
+        assert_eq!(all.value, other.try_recv().unwrap().value);
+        assert!(foreign.is_empty());
+        hub.authenticate_client("unbound", test_identity("bob"));
+        assert!(!hub.may_deliver("unbound", &all.scope));
+    }
+
     fn pending_paired_steer(message: &str) -> PendingPairedSteer {
         PendingPairedSteer {
             owner: "owner".into(),
@@ -5823,13 +6100,23 @@ mod tests {
         assert_eq!(second.message, "second");
         assert_eq!(hub.pending_paired_steer_count("thread"), 0);
 
+        hub.queue_paired_steer(pending_paired_steer("stopped"));
+        let mut next = pending_paired_steer("keep");
+        next.provider_session = "replacement".into();
+        hub.queue_paired_steer(next.clone());
+        hub.clear_paired_session_steers("owner", "paired", "thread", "provider-session");
+        assert_eq!(hub.pending_paired_steer_count("thread"), 1);
+        assert_eq!(
+            hub.take_paired_steer("owner", "paired", "thread", "replacement"),
+            Some(next)
+        );
+
         hub.queue_paired_steer(pending_paired_steer("discard"));
         hub.clear_paired_steers("thread");
         assert_eq!(hub.pending_paired_steer_count("thread"), 0);
     }
 
-    #[tokio::test]
-    async fn paired_node_control_is_denied_and_revocation_is_rechecked() {
+    fn paired_fixture() -> (WsHubConfig, crate::db::worker::DatabaseWorker, String) {
         use std::num::NonZeroU16;
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('alice'); CREATE TABLE nodes(node_id TEXT PRIMARY KEY, user_id TEXT); INSERT INTO nodes VALUES('node', 'alice'); CREATE TABLE node_credentials(token_hash TEXT PRIMARY KEY, node_id TEXT, user_id TEXT, created_at TEXT);").unwrap();
@@ -5841,15 +6128,24 @@ mod tests {
             crate::db::worker::DatabaseWorker::new(db, NonZeroU16::new(1).unwrap()).unwrap();
         let authority =
             crate::ws_user_authority::WsUserAuthority::new(worker.clone(), Duration::from_secs(1));
-        let hub = Arc::new(WsHub::new(WsHubConfig {
-            session_authority: Some(Arc::new(authority)),
-            ..Default::default()
-        }));
+        (
+            WsHubConfig {
+                session_authority: Some(Arc::new(authority)),
+                ..Default::default()
+            },
+            worker,
+            token,
+        )
+    }
+
+    #[tokio::test]
+    async fn paired_node_control_is_denied_and_revocation_is_rechecked() {
+        let (config, worker, token) = paired_fixture();
+        let hub = Arc::new(WsHub::new(config));
         let (tx, mut rx) = mpsc::channel(8);
         let _disconnect = hub.register("node-client", "unknown", tx);
-        assert_eq!(
-            hub.admit_node("node-client", &token).await.as_deref(),
-            Some("alice")
+        assert!(
+            matches!(hub.login("node-client", &token).await, Login::Admitted(user) if user == "alice")
         );
         handle_message(&hub, "node-client", r#"{"type":"subscribe"}"#)
             .await
@@ -5877,14 +6173,7 @@ mod tests {
         let (node_tx, mut node_rx) = mpsc::channel(8);
         let _user_disconnect = hub.register("user", "unknown", user_tx);
         let _node_disconnect = hub.register("node", "unknown", node_tx);
-        hub.authenticate_client(
-            "user",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("user", test_identity("alice"));
         {
             let mut inner = hub.inner.lock().unwrap();
             let node = inner.clients.get_mut("node").unwrap();
@@ -5955,16 +6244,7 @@ mod tests {
             authorizer: Some(Arc::new(Authority)),
             ..Default::default()
         }));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_snapshot_client(&hub);
         handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
             .await
             .unwrap();
@@ -5975,14 +6255,7 @@ mod tests {
         assert_eq!(requests[0]["id"], alice.id);
         assert_ne!(requests[0]["id"], bob.id);
         assert!(hub.may_deliver("client", &snapshot.scope));
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "bob".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("client", test_identity("bob"));
         assert!(!hub.may_deliver("client", &snapshot.scope));
         handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
             .await
@@ -6066,14 +6339,7 @@ mod tests {
                     assert!(original.is_empty());
                     replacement
                 } else {
-                    hub.authenticate_client(
-                        "client",
-                        WsIdentity {
-                            user_id: "alice".into(),
-                            session_id: None,
-                            expires_at: u64::MAX,
-                        },
-                    );
+                    hub.authenticate_client("client", test_identity("alice"));
                     original
                 };
 
@@ -6143,27 +6409,11 @@ mod tests {
             questions: Some(questions),
             ..Default::default()
         }));
-        let (alice_tx, mut alice_rx) = mpsc::channel(8);
-        let (bob_tx, mut bob_rx) = mpsc::channel(8);
-        hub.register("alice-client", "unknown", alice_tx);
-        hub.register("bob-client", "unknown", bob_tx);
-        for (client, user) in [("alice-client", "alice"), ("bob-client", "bob")] {
-            hub.authenticate_client(
-                client,
-                WsIdentity {
-                    user_id: user.into(),
-                    session_id: None,
-                    expires_at: u64::MAX,
-                },
-            );
-        }
-        handle_message(
-            &hub,
-            "alice-client",
-            r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}"#,
-        )
-        .await
-        .unwrap();
+        let mut alice_rx = register_browser(&hub, "alice-client", "alice");
+        let mut bob_rx = register_browser(&hub, "bob-client", "bob");
+        handle_message(&hub, "alice-client", SUBSCRIBE_PENDING_QUESTIONS)
+            .await
+            .unwrap();
         let snapshot = alice_rx.try_recv().unwrap();
         assert_eq!(snapshot.value["type"], "user-question.pending-snapshot");
         assert_eq!(
@@ -6190,14 +6440,7 @@ mod tests {
         assert_eq!(event.value["sessionId"], "alice-session");
         assert!(hub.may_deliver("alice-client", &event.scope));
         assert!(bob_rx.try_recv().is_err());
-        hub.authenticate_client(
-            "alice-client",
-            WsIdentity {
-                user_id: "bob".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("alice-client", test_identity("bob"));
         assert!(!hub.may_deliver("alice-client", &event.scope));
     }
 
@@ -6229,18 +6472,9 @@ mod tests {
             consent: Some(Arc::new(Recorder(Mutex::new(calls_tx)))),
             ..Default::default()
         }));
-        let (tx, _rx) = mpsc::channel(8);
+        let _rx = register_browser(&hub, "alice-client", "alice");
         let (anon_tx, _anon_rx) = mpsc::channel(8);
-        hub.register("alice-client", "unknown", tx);
         hub.register("anon-client", "unknown", anon_tx);
-        hub.authenticate_client(
-            "alice-client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
         let wait = std::time::Duration::from_secs(5);
         handle_message(
             &hub,
@@ -6312,18 +6546,9 @@ mod tests {
             terminals: Some(Arc::new(Recorder(Mutex::new(calls_tx)))),
             ..Default::default()
         }));
-        let (tx, _rx) = mpsc::channel(8);
+        let _rx = register_browser(&hub, "alice-client", "alice");
         let (anon_tx, _anon_rx) = mpsc::channel(8);
-        hub.register("alice-client", "unknown", tx);
         hub.register("anon-client", "unknown", anon_tx);
-        hub.authenticate_client(
-            "alice-client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
         let wait = std::time::Duration::from_secs(5);
         handle_message(
             &hub,
@@ -6391,23 +6616,10 @@ mod tests {
             authorizer: Some(authority.clone()),
             ..Default::default()
         }));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
-        handle_message(
-            &hub,
-            "client",
-            r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}"#,
-        )
-        .await
-        .unwrap();
+        let mut rx = register_snapshot_client(&hub);
+        handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS)
+            .await
+            .unwrap();
         let snapshot = rx.try_recv().unwrap();
         let requests = snapshot.value["payload"]["requests"].as_array().unwrap();
         assert_eq!(requests.len(), 1);
@@ -6434,14 +6646,7 @@ mod tests {
             0
         );
         authority.0.store(true, Ordering::SeqCst);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("client", test_identity("alice"));
         assert!(!hub.may_deliver("client", &snapshot.scope));
         assert!(!hub.may_deliver("client", &event.scope));
     }
@@ -6471,16 +6676,7 @@ mod tests {
             ))),
             ..Default::default()
         });
-        let (sender, mut receiver) = mpsc::channel(8);
-        hub.register("member-client", "unknown", sender);
-        hub.authenticate_client(
-            "member-client",
-            WsIdentity {
-                user_id: "member".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut receiver = register_browser(&hub, "member-client", "member");
         assert_eq!(
             hub.broadcast_project_activity("project", "timestamp", &["member".to_owned()]),
             1
@@ -6533,14 +6729,7 @@ mod tests {
         let connect = |server_id: &str, user_id: &str| {
             let (sender, receiver) = mpsc::channel(8);
             hub.register(server_id, "unknown", sender);
-            hub.authenticate_client(
-                server_id,
-                WsIdentity {
-                    user_id: user_id.into(),
-                    session_id: None,
-                    expires_at: u64::MAX,
-                },
-            );
+            hub.authenticate_client(server_id, test_identity(user_id));
             receiver
         };
         let mut standby = connect("standby", "alice");
@@ -6664,6 +6853,85 @@ mod tests {
         DatabaseWorker::new(connection, NonZeroU16::new(4).unwrap()).unwrap()
     }
 
+    #[tokio::test]
+    async fn filesystem_watch_delivery_rechecks_queued_changes_after_source_restriction() {
+        let db = snapshot_database();
+        db.run(|db| {
+            db.execute_batch(
+                "CREATE TABLE project_source_restrictions (
+                  user_id TEXT, source_path TEXT, is_directory INTEGER, device INTEGER, inode INTEGER
+                );",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let hub = WsHub::new(WsHubConfig {
+            session_authority: Some(Arc::new(crate::ws_user_authority::WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        });
+        let mut alice = register_browser(&hub, "alice-client", "alice");
+        let mut bob = register_browser(&hub, "bob-client", "bob");
+        let other_session = register_browser(&hub, "other-session", "alice");
+        assert!(hub.bind_session("alice-client", "first"));
+        assert!(hub.bind_session("other-session", "new"));
+        assert!(hub.bind_session("bob-client", "denied"));
+
+        let payload = json!({"surfaceId":"surface","changes":[{"path":"file","type":"deleted"}]});
+        assert_eq!(
+            hub.broadcast_filesystem_changes("alice", "first", payload.clone()),
+            1
+        );
+        assert!(other_session.is_empty() && bob.is_empty());
+        let queued = alice.try_recv().unwrap();
+        assert_eq!(queued.value["type"], "fs.changes");
+        assert_eq!(queued.value["sessionId"], "first");
+        assert_eq!(queued.value["payload"], payload);
+        assert!(
+            hub.may_deliver_with_session_authority("alice-client", &queued.scope)
+                .await
+        );
+
+        db.run(|db| {
+            db.execute(
+                "INSERT INTO project_source_restrictions VALUES ('alice', '/fixture/file', 0, 1, 2)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(
+            !hub.may_deliver_with_session_authority("alice-client", &queued.scope)
+                .await
+        );
+
+        assert_eq!(
+            hub.broadcast_filesystem_changes("bob", "denied", payload),
+            1
+        );
+        let allowed = bob.try_recv().unwrap();
+        assert!(
+            hub.may_deliver_with_session_authority("bob-client", &allowed.scope)
+                .await
+        );
+        assert!(alice.is_empty() && other_session.is_empty());
+
+        db.run(|db| {
+            db.execute("DROP TABLE project_source_restrictions", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(
+            !hub.may_deliver_with_session_authority("bob-client", &allowed.scope)
+                .await
+        );
+    }
+
     fn question_snapshot_fixture() -> (
         Arc<WsHub>,
         crate::db::worker::DatabaseWorker,
@@ -6717,16 +6985,7 @@ mod tests {
             })
         };
         let answered = ask("first");
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_snapshot_client(&hub);
 
         let release = block_snapshot_database(&db).await;
         let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS);
@@ -6821,16 +7080,9 @@ mod tests {
             user_id: Some("alice".into()),
             ..Default::default()
         });
-        let identity = || WsIdentity {
-            user_id: "alice".into(),
-            session_id: None,
-            expires_at: u64::MAX,
-        };
 
         for replace_socket in [false, true] {
-            let (tx, mut original) = mpsc::channel(8);
-            hub.register("client", "unknown", tx);
-            hub.authenticate_client("client", identity());
+            let mut original = register_snapshot_client(&hub);
             let release = block_snapshot_database(&db).await;
             let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS);
             tokio::pin!(subscription);
@@ -6841,7 +7093,7 @@ mod tests {
                 hub.register("client", "unknown", tx);
                 rx
             });
-            hub.authenticate_client("client", identity());
+            hub.authenticate_client("client", test_identity("alice"));
             release.send(()).unwrap();
             subscription.await.unwrap();
             assert!(original.try_recv().is_err());
@@ -6908,16 +7160,7 @@ mod tests {
             sent.send((owner, receipt)).unwrap();
         }));
         let mut recipient = register_snapshot_client(&hub);
-        let (sender, foreign) = mpsc::channel(8);
-        hub.register("other", "unknown", sender);
-        hub.authenticate_client(
-            "other",
-            WsIdentity {
-                user_id: "bob".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let foreign = register_browser(&hub, "other", "bob");
 
         for (session, id) in [("first", "result-first"), ("", "alice-notice")] {
             let request =
@@ -7021,16 +7264,7 @@ mod tests {
     async fn notification_snapshot_precedes_later_clears_while_subscription_is_suspended() {
         let (hub, db) = notification_snapshot_fixture().await;
         let mut recipient = register_snapshot_client(&hub);
-        let (tx, _reader) = mpsc::channel(8);
-        hub.register("reader", "unknown", tx);
-        hub.authenticate_client(
-            "reader",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let _reader = register_browser(&hub, "reader", "alice");
 
         let release = block_snapshot_database(&db).await;
         let subscription = handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS);
@@ -7123,14 +7357,7 @@ mod tests {
                 );
                 replacement
             } else {
-                hub.authenticate_client(
-                    "client",
-                    WsIdentity {
-                        user_id: "alice".into(),
-                        session_id: None,
-                        expires_at: u64::MAX,
-                    },
-                );
+                hub.authenticate_client("client", test_identity("alice"));
                 original
             };
             release.send(()).unwrap();
@@ -7241,17 +7468,7 @@ mod tests {
     }
 
     fn register_snapshot_client(hub: &WsHub) -> mpsc::Receiver<OutboundMessage> {
-        let (tx, rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
-        rx
+        register_browser(hub, "client", "alice")
     }
 
     async fn wait_until_snapshot_lookup_is_queued(
@@ -7347,14 +7564,7 @@ mod tests {
             let replacement = if replace_socket {
                 Some(register_snapshot_client(&hub))
             } else {
-                hub.authenticate_client(
-                    "client",
-                    WsIdentity {
-                        user_id: "alice".into(),
-                        session_id: None,
-                        expires_at: u64::MAX,
-                    },
-                );
+                hub.authenticate_client("client", test_identity("alice"));
                 None
             };
             release.send(()).unwrap();
@@ -7432,23 +7642,10 @@ mod tests {
             ))),
             ..Default::default()
         }));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        hub.authenticate_client(
-            "client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
-        handle_message(
-            &hub,
-            "client",
-            r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}"#,
-        )
-        .await
-        .unwrap();
+        let mut rx = register_snapshot_client(&hub);
+        handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS)
+            .await
+            .unwrap();
         let snapshot = rx.try_recv().unwrap();
         let requests = snapshot.value["payload"]["requests"].as_array().unwrap();
         assert_eq!(requests.len(), 1);
@@ -7497,14 +7694,7 @@ mod tests {
             ))),
             ..Default::default()
         }));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", "unknown", tx);
-        let identity = || WsIdentity {
-            user_id: "alice".into(),
-            session_id: None,
-            expires_at: u64::MAX,
-        };
-        hub.authenticate_client("client", identity());
+        let mut rx = register_snapshot_client(&hub);
         assert!(
             hub.bind_browser_subscription("client", Some("s"), None)
                 .await
@@ -7548,7 +7738,7 @@ mod tests {
             ))
             .await
         );
-        hub.authenticate_client("client", identity());
+        hub.authenticate_client("client", test_identity("alice"));
         release_tx.send(()).unwrap();
         blocker.await.unwrap().unwrap();
         assert!(!binding.await);
@@ -7796,14 +7986,7 @@ mod tests {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
         let _disconnect = hub.register("expiry-client", "unknown", tx);
-        hub.authenticate_client(
-            "expiry-client",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("expiry-client", test_identity("alice"));
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         let checking = {
@@ -7831,16 +8014,7 @@ mod tests {
     #[tokio::test]
     async fn focused_current_user_lookup_fences_reauthentication() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-        let (tx, _rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let _rx = register_browser(&hub, "c", "alice");
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         let checking = {
@@ -7855,14 +8029,7 @@ mod tests {
             })
         };
         started_rx.await.unwrap();
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "bob".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("c", test_identity("bob"));
         release_tx.send(true).unwrap();
         assert!(!checking.await.unwrap());
         assert!(
@@ -7872,89 +8039,118 @@ mod tests {
         assert!(!hub.current_user_with("c", |_| async { false }).await);
     }
 
+    /// Suspend one lookup so the test can replace credentials before it finishes.
+    struct DeferredUsers {
+        blocked: tokio::sync::Notify,
+    }
+
+    impl WsUserAuthorityCheck for DeferredUsers {
+        fn user_exists<'a>(
+            &'a self,
+            user: &'a str,
+        ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+            Box::pin(async move {
+                if user == "blocked" {
+                    self.blocked.notify_one();
+                    return std::future::pending().await;
+                }
+                tokio::task::yield_now().await;
+                user != "denied"
+            })
+        }
+    }
+
+    fn deferred_login_hub() -> (Arc<WsHub>, Arc<DeferredUsers>) {
+        let users = Arc::new(DeferredUsers {
+            blocked: tokio::sync::Notify::new(),
+        });
+        let hub = WsHub::new(WsHubConfig {
+            user_authority: Some(users.clone()),
+            token_verifier: verifier_with(&[
+                ("good", test_identity("alice")),
+                ("bad", test_identity("denied")),
+                ("wait", test_identity("blocked")),
+            ]),
+            ..Default::default()
+        });
+        (Arc::new(hub), users)
+    }
+
+    const LOGIN_ALICE: &str = r#"{"type":"authenticate","token":"good"}"#;
+    const LOGIN_DENIED: &str = r#"{"type":"authenticate","token":"bad"}"#;
+
+    #[tokio::test]
+    async fn stale_checks_cannot_deny_a_replacement_login_or_socket() {
+        for message in [
+            r#"{"type":"subscribe","sessionId":"old"}"#,
+            LOGIN_ALICE,
+            LOGIN_DENIED,
+        ] {
+            for replace in [false, true] {
+                let (hub, _) = deferred_login_hub();
+                let mut rx = register_browser(&hub, "c", "denied");
+                let pending = handle_message(&hub, "c", message);
+                tokio::pin!(pending);
+                assert!(futures_util::poll!(&mut pending).is_pending());
+
+                if replace {
+                    let (tx, replacement) = mpsc::channel(8);
+                    hub.register("c", "unknown", tx);
+                    assert!(rx.try_recv().is_err());
+                    rx = replacement;
+                }
+                hub.authenticate_client("c", test_identity("bob"));
+                assert!(matches!(pending.await.unwrap(), Disposition::Continue));
+                assert_eq!(hub.user_connection("c").unwrap().0, "bob");
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn focused_pending_authentication_cannot_replace_new_identity() {
-        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-        let (tx, _rx) = mpsc::channel(8);
+        let (hub, _) = deferred_login_hub();
+        let (tx, mut rx) = mpsc::channel(8);
         let _disconnect = hub.register("c", "unknown", tx);
-        let identity = |user: &str| WsIdentity {
-            user_id: user.into(),
-            session_id: None,
-            expires_at: u64::MAX,
-        };
-        hub.authenticate_client("c", identity("old"));
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let pending = {
-            let hub = hub.clone();
-            let alice = identity("alice");
-            tokio::spawn(async move {
-                hub.authenticate_user_with("c", alice, |_| async move {
-                    let _ = started_tx.send(());
-                    release_rx.await.unwrap()
-                })
-                .await
-            })
-        };
-        started_rx.await.unwrap();
+        hub.authenticate_client("c", test_identity("old"));
+        let pending = hub.login("c", "good");
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
         assert!(!hub.has_authority("c"));
-        hub.authenticate_client("c", identity("bob"));
-        release_tx.send(true).unwrap();
-        assert!(!pending.await.unwrap());
+        hub.authenticate_client("c", test_identity("bob"));
+        assert!(matches!(pending.await, Login::Superseded));
         assert!(
             hub.current_user_with("c", |user| async move { user == "bob" })
                 .await
         );
-        assert!(
-            !hub.authenticate_user_with("c", identity("alice"), |_| async { false })
-                .await
-        );
+        assert!(matches!(hub.login("c", "bad").await, Login::Denied(_)));
         assert!(!hub.has_authority("c"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]
     async fn focused_pending_authentication_replacement_and_cancellation() {
-        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
+        let (hub, users) = deferred_login_hub();
         let (tx, _rx) = mpsc::channel(8);
         let _old = hub.register("c", "unknown", tx);
-        let identity = WsIdentity {
-            user_id: "alice".into(),
-            session_id: None,
-            expires_at: u64::MAX,
-        };
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let pending = {
-            let hub = hub.clone();
-            let identity = identity.clone();
-            tokio::spawn(async move {
-                hub.authenticate_user_with("c", identity, |_| async move {
-                    let _ = started_tx.send(());
-                    release_rx.await.unwrap()
-                })
-                .await
-            })
-        };
-        started_rx.await.unwrap();
+        let pending = hub.login("c", "good");
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
         let (tx, _rx2) = mpsc::channel(8);
         let _new = hub.register("c", "unknown", tx);
-        hub.authenticate_client("c", identity.clone());
-        release_tx.send(true).unwrap();
-        assert!(!pending.await.unwrap());
+        hub.authenticate_client("c", test_identity("alice"));
+        assert!(matches!(pending.await, Login::Superseded));
         assert!(hub.current_user_with("c", |_| async { true }).await);
 
-        let (started_tx, started_rx) = oneshot::channel();
         let pending = {
             let hub = hub.clone();
             tokio::spawn(async move {
-                hub.authenticate_user_with("c", identity, |_| async move {
-                    let _ = started_tx.send(());
-                    std::future::pending::<bool>().await
-                })
-                .await
+                hub.login("c", "wait").await;
             })
         };
-        started_rx.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), users.blocked.notified())
+            .await
+            .unwrap();
         pending.abort();
         assert!(pending.await.unwrap_err().is_cancelled());
         assert!(!hub.has_authority("c"));
@@ -7965,11 +8161,7 @@ mod tests {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
         let _old_disconnect = hub.register("c", "unknown", tx);
-        let identity = WsIdentity {
-            user_id: "alice".into(),
-            session_id: None,
-            expires_at: u64::MAX,
-        };
+        let identity = test_identity("alice");
         hub.authenticate_client("c", identity.clone());
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
@@ -7994,28 +8186,14 @@ mod tests {
     #[test]
     fn focused_empty_user_identity_is_rejected() {
         let mut verifier = StaticTokenVerifier::default();
-        verifier.insert(
-            "empty",
-            WsIdentity {
-                user_id: String::new(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        verifier.insert("empty", test_identity(""));
         let hub = Arc::new(WsHub::new(WsHubConfig {
             token_verifier: Arc::new(verifier),
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
         hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: String::new(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("c", test_identity(""));
         assert!(!hub.has_authority("c"));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -8056,16 +8234,7 @@ mod tests {
             authorizer: Some(Arc::new(Allow)),
             ..Default::default()
         });
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_browser(&hub, "c", "alice");
         assert!(hub.bind_session("c", "s"));
         assert_eq!(hub.broadcast_to_session("s", "update", json!({})), 1);
         let queued = rx.try_recv().unwrap();
@@ -8080,14 +8249,7 @@ mod tests {
         assert!(!hub.may_deliver("c", &queued.scope));
         assert_eq!(hub.broadcast_to_session("s", "update", json!({})), 0);
         assert!(!hub.bind_session("c", "s"));
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("c", test_identity("alice"));
         assert!(hub.has_authority("c"));
         assert!(!hub.may_deliver("c", &queued.scope));
     }
@@ -8136,16 +8298,7 @@ mod tests {
     #[test]
     fn focused_unauthorized_control_keeps_connection_open() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_browser(&hub, "c", "alice");
         assert!(hub.send_to_client("c", json!({"private": true})));
         let old = rx.try_recv().unwrap();
         hub.inner
@@ -8232,114 +8385,172 @@ mod tests {
         Arc::new(verifier)
     }
 
-    #[test]
-    fn focused_authority_admits_known_user_at_upgrade() {
-        futures_lite_block(async {
-            let db = FakeUserDb::new(&["alice"]);
-            let hub = Arc::new(WsHub::new(WsHubConfig {
-                token_verifier: verifier_with(&[(
-                    "good",
-                    WsIdentity {
-                        user_id: "alice".into(),
-                        session_id: Some("s1".into()),
-                        expires_at: u64::MAX,
-                    },
-                )]),
-                user_authority: Some(db.clone()),
-                ..Default::default()
-            }));
-            let (server, mut client) = tokio::io::duplex(4096);
-            let task_hub = Arc::clone(&hub);
-            let task = tokio::spawn(async move { task_hub.serve_connection(server).await });
-            client.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer good\r\n\r\n").await.unwrap();
-            let mut response = Vec::new();
-            while !response.ends_with(b"\r\n\r\n") {
-                response.push(client.read_u8().await.unwrap());
-            }
-            let created =
-                tokio::time::timeout(Duration::from_secs(2), read_frame(&mut client, 4096))
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .unwrap();
-            let payload: Value = serde_json::from_slice(&created.payload).unwrap();
-            assert_eq!(payload["type"], "session.created");
-            assert_eq!(payload["payload"]["authenticated"], true);
-            // The upgrade envelope matches the pre-upgrade shape: clientId only. The
-            // admitted identity is surfaced as `userId` on an authenticate reply.
-            assert_eq!(payload["payload"]["clientId"], hub.clients()[0].id);
-            assert!(payload["payload"].get("userId").is_none());
-            assert_eq!(db.calls(), 1);
-            assert!(hub.has_authority(&hub.clients()[0].id));
-            client.shutdown().await.unwrap();
-            let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
-        });
+    struct TestSocket {
+        client: tokio::io::DuplexStream,
+        task: tokio::task::JoinHandle<Result<(), WsError>>,
     }
 
-    #[test]
-    fn focused_authority_denies_unknown_user_at_upgrade() {
-        futures_lite_block(async {
-            let db = FakeUserDb::new(&["alice"]);
-            let hub = Arc::new(WsHub::new(WsHubConfig {
-                token_verifier: verifier_with(&[(
-                    "good",
-                    WsIdentity {
-                        user_id: "ghost".into(),
-                        session_id: None,
-                        expires_at: u64::MAX,
-                    },
-                )]),
-                user_authority: Some(db.clone()),
-                ..Default::default()
-            }));
+    impl TestSocket {
+        async fn upgrade(hub: &Arc<WsHub>, token: Option<&str>) -> Self {
             let (server, mut client) = tokio::io::duplex(4096);
-            let task_hub = Arc::clone(&hub);
-            let task = tokio::spawn(async move { task_hub.serve_connection(server).await });
-            client.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer good\r\n\r\n").await.unwrap();
-            let mut response = Vec::new();
-            while !response.ends_with(b"\r\n\r\n") {
-                response.push(client.read_u8().await.unwrap());
-            }
-            let error = tokio::time::timeout(Duration::from_secs(2), read_frame(&mut client, 4096))
+            let hub = Arc::clone(hub);
+            let task = tokio::spawn(async move { hub.serve_connection(server).await });
+            let auth = token
+                .map(|t| format!("Authorization: Bearer {t}\r\n"))
+                .unwrap_or_default();
+            let request = format!(
+                "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{auth}\r\n"
+            );
+            tokio::time::timeout(Duration::from_secs(2), async {
+                client.write_all(request.as_bytes()).await.unwrap();
+                let mut response = Vec::new();
+                while !response.ends_with(b"\r\n\r\n") {
+                    response.push(client.read_u8().await.unwrap());
+                }
+                assert!(response.starts_with(b"HTTP/1.1 101 "));
+            })
+            .await
+            .expect("upgrade timed out");
+            Self { client, task }
+        }
+
+        async fn frame(&mut self) -> Frame {
+            tokio::time::timeout(Duration::from_secs(2), read_frame(&mut self.client, 4096))
+                .await
+                .expect("missing frame")
+                .unwrap()
+                .unwrap()
+        }
+
+        async fn message(&mut self) -> Value {
+            let frame = self.frame().await;
+            assert_eq!(frame.opcode, OpCode::Text);
+            serde_json::from_slice(&frame.payload).unwrap()
+        }
+
+        async fn expect_denial(mut self) {
+            let payload = self.message().await;
+            assert_eq!(payload["type"], "error");
+            assert_eq!(payload["payload"]["code"], "UNAUTHORIZED");
+            assert_eq!(payload["payload"]["message"], "Authentication failed");
+            let close = self.frame().await;
+            assert_eq!(close.opcode, OpCode::Close);
+            assert_eq!(close.close_code(), Some(CLOSE_UNAUTHORIZED));
+            tokio::time::timeout(Duration::from_secs(2), self.task)
                 .await
                 .unwrap()
                 .unwrap()
                 .unwrap();
-            assert_eq!(error.opcode, OpCode::Text);
-            let payload: Value = serde_json::from_slice(&error.payload).unwrap();
-            assert_eq!(payload["payload"]["code"], "UNAUTHORIZED");
-            // Same public text as a bad credential: revocation is not disclosed.
-            assert_eq!(payload["payload"]["message"], "Authentication failed");
-            let close = read_frame(&mut client, 4096).await.unwrap().unwrap();
-            assert_eq!(close.opcode, OpCode::Close);
-            assert_eq!(close.close_code(), Some(CLOSE_UNAUTHORIZED));
-            task.await.unwrap().unwrap();
-            assert_eq!(db.calls(), 1);
-        });
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_upgrade_writes_http_error_without_creating_session() {
+        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
+        let (server, mut client) = tokio::io::duplex(4096);
+        client
+            .write_all(b"GET /wrong HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), hub.serve_connection(server))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).await.unwrap();
+        assert_eq!(
+            reply,
+            rejection_response(404, "Not Found", "unknown websocket endpoint")
+        );
+        assert!(hub.clients().is_empty());
+    }
+
+    #[tokio::test]
+    async fn focused_authority_admits_known_user_at_upgrade() {
+        let db = FakeUserDb::new(&["alice"]);
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            token_verifier: verifier_with(&[(
+                "good",
+                WsIdentity {
+                    session_id: Some("s1".into()),
+                    ..test_identity("alice")
+                },
+            )]),
+            user_authority: Some(db.clone()),
+            ..Default::default()
+        }));
+        let mut socket = TestSocket::upgrade(&hub, Some("good")).await;
+        let payload = socket.message().await;
+        assert_eq!(payload["type"], "session.created");
+        assert_eq!(payload["payload"]["authenticated"], true);
+        // Only an authenticate reply includes the admitted user ID.
+        assert_eq!(payload["payload"]["clientId"], hub.clients()[0].id);
+        assert!(payload["payload"].get("userId").is_none());
+        assert_eq!(db.calls(), 1);
+        assert!(hub.has_authority(&hub.clients()[0].id));
+        socket.client.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), socket.task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn focused_authority_denies_unknown_user_at_upgrade() {
+        let db = FakeUserDb::new(&["alice"]);
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            token_verifier: verifier_with(&[("good", test_identity("ghost"))]),
+            user_authority: Some(db.clone()),
+            ..Default::default()
+        }));
+        TestSocket::upgrade(&hub, Some("good"))
+            .await
+            .expect_denial()
+            .await;
+        assert_eq!(db.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn paired_upgrade_cannot_override_a_denied_user() {
+        let (mut config, _worker, token) = paired_fixture();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            session_authority: config.session_authority.clone(),
+            ..Default::default()
+        }));
+        let mut socket = TestSocket::upgrade(&hub, Some(&token)).await;
+        let created = socket.message().await;
+        assert_eq!(created["type"], "session.created");
+        assert_eq!(created["payload"]["authenticated"], true);
+        assert_eq!(created["payload"]["clientId"], hub.clients()[0].id);
+        hub.stop();
+        tokio::time::timeout(Duration::from_secs(2), socket.task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // The same token is still paired, but now has a denied user identity.
+        config.token_verifier = verifier_with(&[(&token, test_identity("ghost"))]);
+        config.user_authority = Some(FakeUserDb::new(&["alice"]));
+        let denied = Arc::new(WsHub::new(config));
+        TestSocket::upgrade(&denied, Some(&token))
+            .await
+            .expect_denial()
+            .await;
     }
 
     #[test]
     fn focused_authority_revocation_denies_protected_message() {
         let db = FakeUserDb::new(&["alice"]);
+        let alice = WsIdentity {
+            session_id: Some("s1".into()),
+            ..test_identity("alice")
+        };
         let hub = Arc::new(WsHub::new(WsHubConfig {
-            token_verifier: verifier_with(&[
-                (
-                    "good",
-                    WsIdentity {
-                        user_id: "alice".into(),
-                        session_id: Some("s1".into()),
-                        expires_at: u64::MAX,
-                    },
-                ),
-                (
-                    "good2",
-                    WsIdentity {
-                        user_id: "alice".into(),
-                        session_id: Some("s1".into()),
-                        expires_at: u64::MAX,
-                    },
-                ),
-            ]),
+            token_verifier: verifier_with(&[("good", alice.clone()), ("good2", alice)]),
             user_authority: Some(db.clone()),
             ..Default::default()
         }));
@@ -8401,125 +8612,50 @@ mod tests {
         assert!(db.calls() >= 2);
     }
 
-    #[test]
-    fn focused_invalid_initial_bearer_sends_error_before_close() {
-        futures_lite_block(async {
-            let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-            let (server, mut client) = tokio::io::duplex(4096);
-            let task_hub = Arc::clone(&hub);
-            let task = tokio::spawn(async move { task_hub.serve_connection(server).await });
-            client.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer bad\r\n\r\n").await.unwrap();
-            let mut response = Vec::new();
-            while !response.ends_with(b"\r\n\r\n") {
-                response.push(client.read_u8().await.unwrap());
-            }
-            let error = tokio::time::timeout(Duration::from_secs(2), read_frame(&mut client, 4096))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            assert_eq!(error.opcode, OpCode::Text);
-            let payload: Value = serde_json::from_slice(&error.payload).unwrap();
-            assert_eq!(payload["payload"]["code"], "UNAUTHORIZED");
-            assert_eq!(payload["payload"]["message"], "Authentication failed");
-            let close = read_frame(&mut client, 4096).await.unwrap().unwrap();
-            assert_eq!(close.opcode, OpCode::Close);
-            assert_eq!(close.close_code(), Some(CLOSE_UNAUTHORIZED));
-            task.await.unwrap().unwrap();
-        });
-    }
-
-    #[test]
-    fn focused_empty_user_initial_bearer_sends_error_before_close() {
-        futures_lite_block(async {
-            let mut verifier = StaticTokenVerifier::default();
-            verifier.insert(
-                "bad",
-                WsIdentity {
-                    user_id: String::new(),
-                    session_id: None,
-                    expires_at: u64::MAX,
-                },
-            );
-            let hub = Arc::new(WsHub::new(WsHubConfig {
-                token_verifier: Arc::new(verifier),
-                ..Default::default()
-            }));
-            let (server, mut client) = tokio::io::duplex(4096);
-            let task_hub = Arc::clone(&hub);
-            let task = tokio::spawn(async move { task_hub.serve_connection(server).await });
-            client.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer bad\r\n\r\n").await.unwrap();
-            let mut response = Vec::new();
-            while !response.ends_with(b"\r\n\r\n") {
-                response.push(client.read_u8().await.unwrap());
-            }
-            let error = tokio::time::timeout(Duration::from_secs(2), read_frame(&mut client, 4096))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            assert_eq!(error.opcode, OpCode::Text);
-            let payload: Value = serde_json::from_slice(&error.payload).unwrap();
-            assert_eq!(payload["payload"]["code"], "UNAUTHORIZED");
-            assert_eq!(payload["payload"]["message"], "Authentication failed");
-            let close = read_frame(&mut client, 4096).await.unwrap().unwrap();
-            assert_eq!(close.opcode, OpCode::Close);
-            assert_eq!(close.close_code(), Some(CLOSE_UNAUTHORIZED));
-            task.await.unwrap().unwrap();
-        });
-    }
-
-    #[test]
-    fn focused_authentication_failure_sends_error_before_close() {
-        futures_lite_block(async {
-            let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-            let (server, mut client) = tokio::io::duplex(4096);
-            let task_hub = Arc::clone(&hub);
-            let task = tokio::spawn(async move { task_hub.serve_connection(server).await });
-            client.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").await.unwrap();
-            let mut response = Vec::new();
-            while !response.ends_with(b"\r\n\r\n") {
-                response.push(client.read_u8().await.unwrap());
-            }
-            read_frame(&mut client, 4096).await.unwrap().unwrap();
-            write_client_frame(
-                &mut client,
-                OpCode::Text,
-                br#"{"type":"authenticate","token":"bad"}"#,
-                [1, 2, 3, 4],
-            )
+    #[tokio::test]
+    async fn focused_invalid_initial_bearer_sends_error_before_close() {
+        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
+        TestSocket::upgrade(&hub, Some("bad"))
             .await
-            .unwrap();
-            let error = tokio::time::timeout(Duration::from_secs(2), read_frame(&mut client, 4096))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            assert_eq!(error.opcode, OpCode::Text);
-            let payload: Value = serde_json::from_slice(&error.payload).unwrap();
-            assert_eq!(payload["type"], "error");
-            assert_eq!(payload["payload"]["code"], "UNAUTHORIZED");
-            assert_eq!(payload["payload"]["message"], "Authentication failed");
-            let close = read_frame(&mut client, 4096).await.unwrap().unwrap();
-            assert_eq!(close.opcode, OpCode::Close);
-            assert_eq!(close.close_code(), Some(CLOSE_UNAUTHORIZED));
-            task.await.unwrap().unwrap();
-        });
+            .expect_denial()
+            .await;
+    }
+
+    #[tokio::test]
+    async fn focused_empty_user_initial_bearer_sends_error_before_close() {
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            token_verifier: verifier_with(&[("bad", test_identity(""))]),
+            ..Default::default()
+        }));
+        TestSocket::upgrade(&hub, Some("bad"))
+            .await
+            .expect_denial()
+            .await;
+    }
+
+    #[tokio::test]
+    async fn focused_authentication_failure_sends_error_before_close() {
+        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
+        let mut socket = TestSocket::upgrade(&hub, None).await;
+        let created = socket.message().await;
+        assert_eq!(created["type"], "session.created");
+        assert_eq!(created["payload"]["authenticated"], false);
+        assert_eq!(created["payload"]["clientId"], hub.clients()[0].id);
+        write_client_frame(
+            &mut socket.client,
+            OpCode::Text,
+            br#"{"type":"authenticate","token":"bad"}"#,
+            [1, 2, 3, 4],
+        )
+        .await
+        .unwrap();
+        socket.expect_denial().await;
     }
 
     #[test]
     fn focused_rejected_reauth_clears_identity_and_closes_unauthorized() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_browser(&hub, "c", "alice");
         assert!(hub.send_to_client("c", json!({"private": true})));
         let old = rx.try_recv().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -8570,16 +8706,7 @@ mod tests {
             authorizer: Some(authority.clone()),
             ..Default::default()
         });
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_browser(&hub, "c", "alice");
         assert!(!hub.bind_session("c", "other"));
         assert!(!hub.subscribe("c", "error"));
         assert!(hub.bind_session("c", "s"));
@@ -8602,14 +8729,7 @@ mod tests {
             0
         );
         authority.0.store(true, Ordering::SeqCst);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "bob".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        hub.authenticate_client("c", test_identity("bob"));
         assert!(!hub.may_deliver("c", &session.scope));
         assert!(!hub.may_deliver("c", &resource.scope));
     }
@@ -8645,16 +8765,7 @@ mod tests {
             ..Default::default()
         }));
         *authority.hub.lock().unwrap() = Arc::downgrade(&hub);
-        let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", "unknown", tx);
-        hub.authenticate_client(
-            "c",
-            WsIdentity {
-                user_id: "alice".into(),
-                session_id: None,
-                expires_at: u64::MAX,
-            },
-        );
+        let mut rx = register_browser(&hub, "c", "alice");
         assert!(!hub.subscribe("c", "owned"));
         for (id, allowed) in [("other", false), ("owned", true)] {
             let ack = envelope(
@@ -8717,14 +8828,7 @@ mod tests {
             let hub = Arc::new(WsHub::new(WsHubConfig::default()));
             let (tx, mut rx) = mpsc::channel(4);
             hub.register("client", "unknown", tx);
-            hub.authenticate_client(
-                "client",
-                WsIdentity {
-                    user_id: "user".into(),
-                    session_id: None,
-                    expires_at: u64::MAX,
-                },
-            );
+            hub.authenticate_client("client", test_identity("user"));
             handle_message(
                 &hub,
                 "client",

@@ -19,10 +19,10 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsWithoutDirectionalRustReference": 1,
   "clientPathCandidates": 302,
   "clientOnlyRoutes": 16,
-  "rustOnlyRoutes": 66,
-  "clientRequestCalls": 461,
-  "clientNonLiteralRequestCalls": 140,
-  "clientReviewedRequestSites": 106,
+  "rustOnlyRoutes": 72,
+  "clientRequestCalls": 467,
+  "clientNonLiteralRequestCalls": 146,
+  "clientReviewedRequestSites": 112,
   "backgroundServices": 41,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
@@ -738,10 +738,10 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/code-graph/query` — POST /api/code-graph/query — apps/web/src/components/project/code-graph-panel.tsx
 - `/api/code-graph/snapshot` — GET /api/code-graph/snapshot — apps/web/src/components/project/code-graph-panel.tsx
 - `/api/consent/{}` — DELETE /api/consent/tool-approvals, GET /api/consent/:id, GET /api/consent/count, GET /api/consent/pending, GET /api/consent/policy, GET /api/consent/tool-approvals, POST /api/consent/tool-approvals — apps/web/src/components/consent/action-card.tsx
-- `/api/consent/{}/{}` — DELETE /api/consent/tool-approvals/:toolName, GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve, POST /api/consent/:id/approve-all, POST /api/consent/:id/reject — apps/web/src/components/consent/action-card.tsx
+- `/api/consent/{}/{}` — DELETE /api/consent/tool-approvals/:toolName, GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve, POST /api/consent/:id/approve-all, POST /api/consent/:id/reject — apps/web/src/components/consent/action-card.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/consent/{}/approve-all` — DELETE /api/consent/tool-approvals/:toolName, GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve-all — apps/web/src/components/consent/action-card.tsx
 - `/api/consent/pending` — GET /api/consent/:id, GET /api/consent/pending — apps/web/src/components/consent/action-card.tsx
-- `/api/consent/pending/{}` — GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve, POST /api/consent/:id/approve-all, POST /api/consent/:id/reject — apps/web/src/components/consent/action-card.tsx
+- `/api/consent/pending/{}` — GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve, POST /api/consent/:id/approve-all, POST /api/consent/:id/reject — apps/web/src/components/consent/action-card.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/consent/pending/{}/approve-all` — DELETE /api/consent/pending/:sessionId/approve-all, GET /api/consent/pending/:sessionId/approve-all, POST /api/consent/pending/:sessionId/approve-all — apps/web/src/App.tsx
 - `/api/consent/policy` — GET /api/consent/:id, GET /api/consent/policy — apps/web/src/components/consent/action-card.tsx
 - `/api/consent/tool-approvals` — DELETE /api/consent/tool-approvals, GET /api/consent/:id, GET /api/consent/tool-approvals, POST /api/consent/tool-approvals — apps/web/src/components/settings/ToolApprovalsSettings.tsx
@@ -931,7 +931,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/sessions/{}/fork` — POST /api/sessions/:sessionId/fork — apps/web/src/hooks/useProjects.ts, packages/api-client/src/client.ts
 - `/api/sessions/{}/generate-title` — POST /api/sessions/:id/generate-title — apps/web/src/hooks/useProjects.ts
 - `/api/sessions/{}/loop` — GET /api/sessions/:sessionId/loop, POST /api/sessions/:sessionId/loop — apps/web/src/components/chat/loop-goal-card.tsx
-- `/api/sessions/{}/messages` — GET /api/sessions/:sessionId/messages — apps/web/src/components/chat/context-indicator.tsx, apps/web/src/hooks/use-chat-history-navigation.ts, apps/web/src/hooks/useChat.ts, packages/api-client/src/client.ts
+- `/api/sessions/{}/messages` — GET /api/sessions/:sessionId/messages — apps/web/src/components/chat/context-indicator.tsx, apps/web/src/hooks/use-chat-history-navigation.ts, apps/web/src/hooks/useChat.ts, packages/api-client/src/client.ts, packages/cli/src/lib/chat-gateway.ts
 - `/api/sessions/{}/messages/{}/context-flow` — GET /api/sessions/:sessionId/messages/:messageIndex/context-flow — apps/web/src/lib/context-flow-cache.ts
 - `/api/sessions/{}/messages/{}/tool-call` — GET /api/sessions/:sessionId/messages/:rowId/tool-call — apps/web/src/hooks/useChat.ts
 - `/api/sessions/{}/move` — POST /api/sessions/:id/move — apps/web/src/hooks/useProjects.ts
@@ -987,9 +987,9 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/update/check` — GET /api/update/check — apps/web/src/components/network/jait-nodes-panel.tsx, apps/web/src/hooks/useUpdateChecker.ts
 - `/api/update/nodes` — GET /api/update/nodes — apps/web/src/components/network/jait-nodes-panel.tsx
 - `/api/update/nodes/{}/apply` — POST /api/update/nodes/:nodeId/apply — apps/web/src/components/network/jait-nodes-panel.tsx
-- `/api/user-questions/requests` — GET /api/user-questions/requests — apps/web/src/components/prompts/input-prompts.tsx
-- `/api/user-questions/requests/{}/cancel` — POST /api/user-questions/requests/:id/cancel — apps/web/src/components/prompts/input-prompts.tsx
-- `/api/user-questions/requests/{}/submit` — POST /api/user-questions/requests/:id/submit — apps/web/src/components/prompts/input-prompts.tsx
+- `/api/user-questions/requests` — GET /api/user-questions/requests — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
+- `/api/user-questions/requests/{}/cancel` — POST /api/user-questions/requests/:id/cancel — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
+- `/api/user-questions/requests/{}/submit` — POST /api/user-questions/requests/:id/submit — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/voice/transcribe-audio` — POST /api/voice/transcribe-audio — apps/web/src/hooks/useVoiceRecording.ts
 - `/api/voice/wake-candidate` — POST /api/voice/wake-candidate — apps/web/src/hooks/useWakeWord.ts
 
@@ -1090,6 +1090,12 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.createSession` (1) — POST starts a terminal chat with project context
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.checkSessionAccess` (1) — GET reads a session before the CLI attaches
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listPendingApprovals` (1) — GET pending approvals for a session
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.decideApproval` (1) — POST approve or reject for a pending request
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listPendingQuestions` (1) — GET unanswered questions for a session
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.submitQuestion` (1) — POST answers to a pending question
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.cancelQuestion` (1) — POST cancellation of a pending question
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.getSessionMessages` (1) — GET loads up to 100 messages when resuming terminal chat
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.waitForSelection` (1) — GET waits for a selection change on a paired terminal session
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.updateSessionSelection` (1) — PATCH saves the active provider and model
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions` (1) — GET lists active sessions with limit 1–50 and projectPath for scoped node chats with a project

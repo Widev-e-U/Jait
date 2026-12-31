@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript list handler offline.
+- [x] Protect list responses and test owner access, refusals and HEAD through the binary.
+- [x] Check preflight and coverage separately, review frozen inputs, regenerate and check the matrix.

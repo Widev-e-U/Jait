@@ -54,6 +54,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEPLOY_DIR = join(ROOT, '.jait/artifacts/local-deploy');
 const IGNORED = new Set(['.git', '.jait', 'node_modules']);
 const RUST_BIN_REL = RUST_RELEASE_BINARY;
+const BUNDLE_OBSCURA = process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch);
 const FRONTEND_WATCH_PATHS = Object.freeze([
   'apps/web/src',
   'apps/web/index.html',
@@ -541,7 +542,7 @@ export async function buildRustGatewayBinary(workspace, runDir, stagedPath) {
   }
   const wrapper = rustcQueueEnv(ROOT, baseEnv);
   const env = { ...baseEnv, ...wrapper };
-  const queued = rustBuildCommand(ROOT, cargo, cargoArgs, env);
+  const queued = rustBuildCommand(ROOT, cargo, cargoArgs, env, 'deploy');
 
   const output = createWriteStream(logPath, { mode: 0o600 });
   const child = spawn(queued.program, queued.args, {
@@ -1021,6 +1022,7 @@ export async function main(argv = process.argv.slice(2)) {
             'stage JS/web runtime assets without Bun (optional pure-Node Vite web rebuild)',
             ...(stageRust ? [] : ['build and check terminal chat and the outbound node client (node)']),
             'rust jait-gateway binary build (cargo)',
+            ...(BUNDLE_OBSCURA ? ['stage the pinned Obscura browser and viewer dependencies'] : []),
           ],
           checks: rustVerificationSteps(skipTests).map(([id, command, args]) => ({ id, command, args })),
           activation: stageRust
@@ -1046,15 +1048,7 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRust, restartRust, rebuildWebFlag, prepare }) {
-  // Leave the checkout open to edits while earlier Rust builds drain.
-  // Cargo still takes its own lock after staging so web work never holds it.
-  const env = { ...process.env, JAIT_RUST_BUILD_QUEUE_ROOT: ROOT };
-  const admission = rustBuildCommand(ROOT, 'true', [], env);
-  await new Promise((resolve, reject) => {
-    const child = spawn(admission.program, admission.args, { env, stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('close', code => code === 0 ? resolve() : reject(new Error('Rust queue admission failed: ' + code)));
-  });
+  // Prepare the frozen tree and web assets while earlier builds finish.
   await fs.mkdir(join(BASE, 'lock'));
   let handedOff = false;
   const workspace = join(BASE, 'workspace');
@@ -1068,13 +1062,13 @@ async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRu
     PATH: `${join(homedir(), '.cargo/bin')}:${process.env.PATH ?? ''}`,
     JAIT_LOCAL_VERIFY_FAIL_FAST: '1',
   });
-  const runStep = async (id, program, args, extraEnv = {}) => {
+  const runStep = async (id, program, args, extraEnv = {}, timeoutMs = 30 * 60_000) => {
     console.log(`[local-deploy-rust] ${id}; log: ${join(runDir, `${id}.log`)}`);
     await runLogged(program, args, {
       cwd: workspace,
       log: join(runDir, `${id}.log`),
       env: stepEnvironment(extraEnv),
-      timeoutMs: 30 * 60_000,
+      timeoutMs,
     });
   };
 
@@ -1133,6 +1127,13 @@ async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRu
 
     const stagedRustBin = join(runDir, 'staged-jait-gateway');
     const rustBinarySha256 = await buildRustGatewayBinary(workspace, runDir, stagedRustBin);
+    const browserBundle = join(dirname(RUST_BIN_REL), 'obscura');
+    if (BUNDLE_OBSCURA) {
+      await runStep('package-obscura', '/usr/bin/python3', [
+        'scripts/package-obscura.py', join(workspace, browserBundle), join(BASE, 'obscura-downloads'),
+      ], {}, 180_000);
+    }
+
     await inputs.release();
     inputs = undefined;
 
@@ -1188,6 +1189,9 @@ async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRu
       const binary = join(releasesRoot, buildId, RUST_BIN_REL);
       await fs.mkdir(dirname(binary), { recursive: true });
       await fs.rename(rustBinary, binary);
+      if (BUNDLE_OBSCURA) {
+        await fs.rename(join(runtime, browserBundle), join(releasesRoot, buildId, browserBundle));
+      }
       await fs.rm(runtime, { recursive: true, force: true });
       await publishStagedRustRelease(releasesRoot, { buildId, version: pkg.version, rustBinarySha256 });
       console.log(`[local-deploy-rust] Rust build ${buildId} ready for the next switch; evidence: ${runDir}`);

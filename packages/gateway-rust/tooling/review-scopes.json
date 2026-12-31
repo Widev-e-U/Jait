@@ -1,0 +1,746 @@
+{
+  "Comparisons · Archived project access": {
+    "packages/gateway-rust/tests/binary_project_membership.rs": {
+      "functions": [
+        "project_membership_is_owner_managed_and_revocable"
+      ],
+      "sha256": "cf2998a69901284427e09fe9ffed6a6c1e9fd01b19244214ac0731ee2aaf7b51",
+      "original": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
+    }
+  },
+  "Comparisons · Activity recipients": {
+    "packages/gateway-rust/tests/binary_ws_messages.rs": {
+      "functions": [
+        "project_activity_reaches_only_current_members_through_the_binary"
+      ],
+      "sha256": "f971332a4af9eca1dcb4125e59345ca027385f795b27da2d3756575f606bc98e",
+      "original": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
+    }
+  },
+  "WebSocket · server-to-client-candidate project.activity": {
+    "packages/gateway-rust/tests/binary_ws_messages.rs": {
+      "functions": [
+        "project_activity_reaches_only_current_members_through_the_binary"
+      ],
+      "sha256": "f971332a4af9eca1dcb4125e59345ca027385f795b27da2d3756575f606bc98e",
+      "original": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
+    }
+  },
+  "HTTP · POST /api/tools/execute": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_lookup_uses_the_authorized_session_root"
+      ],
+      "sha256": "ec37f7da3de46cb8c9fa38f418f70bc14f36a8c3c31496d69191a40660ea56b2",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · POST /api/threads/:id/stop": {
+    "packages/gateway-rust/tests/binary_ws_remote_ops.rs": {
+      "functions": [
+        "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+      ],
+      "sha256": "d1dfa69a0924415b95cc948c3d600b6f97ba88dc0657e170564cc9c310e19e22",
+      "original": "7489b5ba29eac5016271c9f1476ec0a8f8bdf897e8dd03deeb1f8b4c7fd41f2e"
+    }
+  },
+  "HTTP · POST /api/sessions/:id/generate-title": {
+    "packages/gateway-rust/tests/binary_ws_remote_ops.rs": {
+      "functions": [
+        "named_paired_account_titles_project_chats_and_stops_after_an_owner_rename"
+      ],
+      "sha256": "d4caf8513093c71e9a8f2eb586e6f8ef288f0f59f7e4a2cb0e74223c564d1ac9",
+      "original": "7489b5ba29eac5016271c9f1476ec0a8f8bdf897e8dd03deeb1f8b4c7fd41f2e"
+    }
+  },
+  "Services · utcpConfiguredConnections": {
+    "packages/gateway-rust/tests/binary_utcp_ownership.rs": {
+      "functions": [
+        "utcp_rejects_repeated_owner_before_discovery"
+      ],
+      "sha256": "6c3954cddaa26d2375654c09c9e357e1dc2b8a5b82f2843b27d31af0164a5009",
+      "original": "920738bb39f5e27375077fdcb32593430652bd110cc636ec332bee38df74acfe"
+    }
+  },
+  "HTTP · POST /api/floorplan/api/flows": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_concurrent_flow_saves_preserve_all_distinct_ids"
+      ],
+      "sha256": "c5d214cc5f4341a2f94b87635bfcdb0e66492d5692004608ff6960485730497e",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · POST /api/floorplan/refresh": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_refresh_build_excludes_same_project_scan"
+      ],
+      "sha256": "a8a354af1806356aff062e37319250addc5fa08868d31e6e05ae0b6c4670b3b2",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · GET /api/floorplan": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_status_uses_recorded_graph_build_time"
+      ],
+      "sha256": "cfb37e5c5724e967a7aa11e9346e56e282b54330df7d37f42c47b8f3f1fcbe62",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · POST /api/floorplan/build": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_build_and_refresh_preserve_nested_index_screens"
+      ],
+      "sha256": "dd5f62614e2cb4ef7317cb4692274e16150835a485320eb76b2fa2fb95c71747",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · POST /api/floorplan/api/export": {
+    "packages/gateway-rust/tests/binary_floorplan.rs": {
+      "functions": [
+        "floorplan_export_refreshes_health_dismissals_without_private_reasons"
+      ],
+      "sha256": "4dff5e73d669fb96a217ca315637fed36090dd4afa493b96c96d78103695ba2b",
+      "original": "8486adcc176938487d923e281b2d30adc7b7eaef90da91edd7e0dc4f27a01295"
+    }
+  },
+  "HTTP · POST /api/update/apply": {
+    "packages/gateway-rust/tests/binary_coverage_100_batch1.rs": {
+      "functions": [
+        "gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary"
+      ],
+      "sha256": "e4fdd83822bbab5a181801af87bacbc784c10fff1bc8bab3c799331de952c907",
+      "original": "107ea80140066d1cb05cd5cf0e128465701583b8602daf06ecadcd646a913b7a"
+    }
+  },
+  "HTTP · POST /api/user-questions/requests/:id/cancel": {
+    "packages/gateway-rust/tests/user_question_requests.rs": {
+      "functions": [
+        "pending_questions_are_answered_and_cancelled_by_their_owner_only"
+      ],
+      "sha256": "5b417b37c8f39a9b457ee17e973510453e2abf86ded1df905859b8c409e276e8",
+      "original": "c98da7d116d17b0badb88f70643c37dbb22a43ca7a2e7cbe50a5544ed9131d86"
+    }
+  },
+  "HTTP · GET /api/user-questions/requests": {
+    "packages/gateway-rust/tests/user_question_requests.rs": {
+      "functions": [
+        "pending_questions_are_answered_and_cancelled_by_their_owner_only"
+      ],
+      "sha256": "5b417b37c8f39a9b457ee17e973510453e2abf86ded1df905859b8c409e276e8",
+      "original": "c98da7d116d17b0badb88f70643c37dbb22a43ca7a2e7cbe50a5544ed9131d86"
+    }
+  },
+  "HTTP · POST /api/user-questions/requests/:id/submit": {
+    "packages/gateway-rust/tests/user_question_requests.rs": {
+      "functions": [
+        "pending_questions_are_answered_and_cancelled_by_their_owner_only"
+      ],
+      "sha256": "5b417b37c8f39a9b457ee17e973510453e2abf86ded1df905859b8c409e276e8",
+      "original": "c98da7d116d17b0badb88f70643c37dbb22a43ca7a2e7cbe50a5544ed9131d86"
+    }
+  },
+  "HTTP · GET /api/projects": {
+    "packages/gateway-rust/tests/binary_project_membership.rs": {
+      "functions": [
+        "project_membership_is_owner_managed_and_revocable"
+      ],
+      "sha256": "cf2998a69901284427e09fe9ffed6a6c1e9fd01b19244214ac0731ee2aaf7b51",
+      "original": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
+    }
+  },
+  "services · packages/gateway/src/services/projects.ts": {
+    "packages/gateway-rust/tests/binary_ws_messages.rs": {
+      "functions": [
+        "project_activity_reaches_only_current_members_through_the_binary"
+      ],
+      "sha256": "f971332a4af9eca1dcb4125e59345ca027385f795b27da2d3756575f606bc98e",
+      "original": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
+    }
+  },
+  "WebSocket · server-to-client-candidate chat.shutdown": {
+    "packages/gateway-rust/tests/binary_node_shutdown_checkpoint.rs": {
+      "functions": [
+        "offline_import_refuses_a_shutdown_checkpoint_for_another_turn"
+      ],
+      "sha256": "a9c6ff92743e7737b2f95eeb86cf7f194cdb63a54a24e2c39645fd13baf1f27f",
+      "original": "8c17b9525b774e074d805d78f81e01b2473140b395a5662a46d2567a1a767cb3"
+    },
+    "packages/gateway-rust/tests/thread/node_recovery.rs": {
+      "functions": [
+        "offline_node_history_import_resumes_shutdown_once"
+      ],
+      "sha256": "02fd5156c4447af8cdb23145a6c94e337131e23d4cb12aa2b6c6d4da80cfe165",
+      "original": "21cb27957d4cfe247acc146664f073d545ebf6f2879422984d5eb3ba0757cf56"
+    }
+  },
+  "routes · packages/gateway/src/routes/user-questions.ts": {
+    "packages/gateway-rust/tests/user_question_requests.rs": {
+      "functions": [
+        "pending_questions_are_answered_and_cancelled_by_their_owner_only"
+      ],
+      "sha256": "5b417b37c8f39a9b457ee17e973510453e2abf86ded1df905859b8c409e276e8",
+      "original": "c98da7d116d17b0badb88f70643c37dbb22a43ca7a2e7cbe50a5544ed9131d86"
+    }
+  },
+  "services · packages/gateway/src/services/user-questions.ts": {
+    "packages/gateway-rust/tests/question_registry_snapshot.rs": {
+      "functions": [
+        "question_snapshot_keeps_internal_questions_out_of_an_accessible_session"
+      ],
+      "sha256": "f48d01bd22ab2967c6d2cb5a1ba7b1e3cdb81fae1e30248eda88e7c056424f35",
+      "original": "51d02c279b78fc1a398cdc9d0a362e627473392226b5daef94349005e9c0d8c2"
+    }
+  },
+  "services · packages/gateway/src/services/session-search.ts": {
+    "packages/gateway-rust/tests/session_search_order.rs": {
+      "functions": [
+        "session_search_limits_tied_candidates_by_id_in_both_indexes"
+      ],
+      "sha256": "51acef56759bbbcc22b525d90842d1b7a1257c111b5ac92cc2b69c0ce8aecae5",
+      "original": "32a471046d0ec435f04231761a9b74a1085fabbd5d1afbeca6e303f25a1de0db"
+    }
+  },
+  "HTTP · POST /api/meeting-recordings/ask": {
+    "packages/gateway-rust/tests/binary_plans_routes.rs": {
+      "functions": [
+        "meeting_settings_and_live_preview_through_the_binary"
+      ],
+      "sha256": "e9775695b130cfbcc966a452f64e5462ce48e62a5dd6320cb445f236942c30e3",
+      "original": "aed1d045e54b4b2ff592944f9c56b437d69b63c8f2dac1bebdef92c00638497b"
+    }
+  },
+  "HTTP · POST /api/persona-agents/:id/subscriptions": {
+    "packages/gateway-rust/tests/binary_boot_services.rs": {
+      "functions": [
+        "persona_subscriptions_through_the_binary"
+      ],
+      "sha256": "997f9f9fcb6f88f1fdc5b01a972a881b28252cfea328f62d5b0d89e3e98ecb8f",
+      "original": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f"
+    }
+  },
+  "Services · agentResponsibilityRunner": {
+    "packages/gateway-rust/tests/binary_boot_services.rs": {
+      "functions": [
+        "responsibility_webhook_and_private_runner_through_the_binary"
+      ],
+      "sha256": "f9bb524608062993b4478f9c04832c81c0369ceca5241e45f0267f0d98ac38a7",
+      "original": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f"
+    }
+  },
+  "HTTP · POST /hooks/responsibilities/:id": {
+    "packages/gateway-rust/tests/binary_boot_services.rs": {
+      "functions": [
+        "responsibility_webhook_and_private_runner_through_the_binary"
+      ],
+      "sha256": "f9bb524608062993b4478f9c04832c81c0369ceca5241e45f0267f0d98ac38a7",
+      "original": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f"
+    }
+  },
+  "HTTP · POST /api/team-rooms/:id/messages": {
+    "packages/gateway-rust/tests/binary_boot_services.rs": {
+      "functions": [
+        "unbound_team_delivery_validates_private_replies_through_the_binary"
+      ],
+      "sha256": "6ba09eff186b7bb5d5e3d270a1d84d605bece05594051080c3554a4deb10e0f4",
+      "original": "4c937df9cfdd78893ddaa214deea6adbf79c68fd1da2f483a36f30e39f4ca82f"
+    }
+  },
+  "HTTP · POST /api/auth/login": {
+    "packages/gateway-rust/tests/binary_auth.rs": {
+      "functions": [
+        "binary_authentication_and_invitation_enforce_ownership"
+      ],
+      "sha256": "1dcf22192dfd9f6c656eb4ed5c6c6827d3f4071afd0bea34735b9968b4e9791f",
+      "original": "b6e42a98393169aac2562db147305a949e9ab3590a1e23da233384676756b580"
+    }
+  },
+  "HTTP · POST /api/sessions/:id/move": {
+    "packages/gateway-rust/tests/binary_move_trust.rs": {
+      "functions": [
+        "session_move_trust_and_project_search_through_the_binary"
+      ],
+      "sha256": "e9441dc4ba957ef80795f0005921468a39544fb98994c3f890d66374830d61f6",
+      "original": "09ab01deb29c3960ce8c8841ce562a29dd33e9809babc8818cb5fa09147f463c"
+    }
+  },
+  "HTTP · PATCH /api/sessions/:id/share": {
+    "packages/gateway-rust/tests/binary_project_membership.rs": {
+      "functions": [
+        "project_membership_is_owner_managed_and_revocable"
+      ],
+      "sha256": "cf2998a69901284427e09fe9ffed6a6c1e9fd01b19244214ac0731ee2aaf7b51",
+      "original": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
+    }
+  },
+  "WebSocket · server-to-client-candidate resource.worker-changed": {
+    "packages/gateway-rust/tests/nodes/resource_workers.rs": {
+      "functions": [
+        "resource_worker_list_requires_current_paired_owner"
+      ],
+      "sha256": "2fb5ef373e7667eb6ee12322cd3133a709fed575a862f0ba79d92dd8964b21f3",
+      "original": "20c51b16c6e6a7a7615ff2e05c231f38a7b4bc0be6f5aa6f1de6b8d0715394d3"
+    },
+    "packages/gateway-rust/tests/binary_ws_messages.rs": {
+      "functions": [
+        "desktop_worker_sharing_refresh_preserves_terminal_denial"
+      ],
+      "sha256": "ff74104c04a753fbc12e4fc2c467a4b394cd4a1c07bc2d510fdd1c3f2434c81e",
+      "original": "e5e74c72245440b39ab2ea964fbad7162ae1fbddd1cb6547f403ccf59fcd6676"
+    }
+  },
+  "tools · packages/gateway/src/tools/prompts/prompt-registry.ts": {
+    "packages/gateway-rust/tests/binary_prompt_instructions.rs": {
+      "functions": [
+        "owner_instruction_file_keeps_a_bounded_prefix_and_reloads_the_selected_path"
+      ],
+      "sha256": "9aeaaa7f10a21788125a9d00d3cd78087c9d42ccf306ca91500cacbee79d5a91",
+      "original": "befea0d93f6dbb0a82dd8e8f623c619efb043d819767a284b6e65de4be448c13"
+    }
+  },
+  "HTTP · GET /api/persona-agents": {
+    "packages/gateway-rust/tests/binary_thread_routes.rs": {
+      "functions": [
+        "thread_routes_through_the_binary"
+      ],
+      "sha256": "08146f300ad5c613aa91d85aaa9138cbef3ba73090df1faa1c1bf441c1aff9a1",
+      "original": "c2eab3963455314b713e6de695200c893a8a336572da4fe6d553eacb02b5c0a4"
+    }
+  },
+  "HTTP · GET /api/github-apps": {
+    "packages/gateway-rust/tests/binary_agent_github_apps.rs": {
+      "functions": [
+        "agent_github_app_routes_and_intake_work_through_the_binary"
+      ],
+      "sha256": "cb73c7c186723a817e7bf5bc86be8cc8175163d7a848ed733d3a0a442371628c",
+      "original": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074"
+    }
+  },
+  "HTTP · GET /api/agents/:agentId/github-app/intake": {
+    "packages/gateway-rust/tests/binary_agent_github_apps.rs": {
+      "functions": [
+        "agent_github_app_routes_and_intake_work_through_the_binary"
+      ],
+      "sha256": "cb73c7c186723a817e7bf5bc86be8cc8175163d7a848ed733d3a0a442371628c",
+      "original": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074"
+    }
+  },
+  "HTTP · GET /api/agents/:agentId/github-app": {
+    "packages/gateway-rust/tests/binary_github_app_routes.rs": {
+      "functions": [
+        "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+      ],
+      "sha256": "43a09c2f66532f057bd5cd6c8962ee47f91c576a0f418b60d355ff5534a3629f",
+      "original": "bf68d15988c5bddde1dc4a0ad618cab3ed172e00dd5b10ee6e0beb23b52eb108"
+    }
+  },
+  "HTTP · POST /api/agents/:agentId/github-app/setup": {
+    "packages/gateway-rust/tests/binary_agent_github_apps.rs": {
+      "functions": [
+        "agent_github_app_routes_and_intake_work_through_the_binary"
+      ],
+      "sha256": "cb73c7c186723a817e7bf5bc86be8cc8175163d7a848ed733d3a0a442371628c",
+      "original": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/events": {
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    },
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "streaming_probe"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "fe1e499d57d51ee9b8fad52d37a8aa951fa64afdbf19dfadb2f4be850377aa3e",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/trajectory": {
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    },
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "streaming_probe"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "fe1e499d57d51ee9b8fad52d37a8aa951fa64afdbf19dfadb2f4be850377aa3e",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    }
+  },
+  "HTTP · GET /api/github/apps/callback": {
+    "packages/gateway-rust/tests/binary_agent_github_apps.rs": {
+      "functions": [
+        "agent_github_app_routes_and_intake_work_through_the_binary"
+      ],
+      "sha256": "cb73c7c186723a817e7bf5bc86be8cc8175163d7a848ed733d3a0a442371628c",
+      "original": "e1eafd0adc2952db887c6ccda2667bc0718ff86c5abb4a75ca701bad5bc58074"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/stream": {
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    },
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "owner_snapshot"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "1359ae75ac7d43b5c4c7440ff890942d3a7ff01f05175c605e1b083fcfbcd507",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    }
+  },
+  "HTTP · GET /api/sessions/last-active": {
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/sessions/streaming": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "streaming_sessions",
+        "streaming_probe"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "6d7d2adf7a5fe76e822fe5dcb375f57d829c4c1cd19ecaed4f5472dda63666c0",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/sessions/unread-count": {
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/consent/tool-approvals": {
+    "packages/gateway-rust/tests/binary_state_consent.rs": {
+      "functions": [
+        "state_trust_and_consent_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "d3f2491088261204af0b12eb5c177f1391346c6502587a2b63dae264432e5e14",
+      "original": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  "HTTP · GET /api/consent/policy": {
+    "packages/gateway-rust/tests/binary_state_consent.rs": {
+      "functions": [
+        "state_trust_and_consent_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "d3f2491088261204af0b12eb5c177f1391346c6502587a2b63dae264432e5e14",
+      "original": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  "HTTP · GET /api/consent/pending/:sessionId/approve-all": {
+    "packages/gateway-rust/tests/binary_state_consent.rs": {
+      "functions": [
+        "state_trust_and_consent_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "d3f2491088261204af0b12eb5c177f1391346c6502587a2b63dae264432e5e14",
+      "original": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  "HTTP · GET /api/trust/levels": {
+    "packages/gateway-rust/tests/binary_state_consent.rs": {
+      "functions": [
+        "state_trust_and_consent_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "d3f2491088261204af0b12eb5c177f1391346c6502587a2b63dae264432e5e14",
+      "original": "3f07b7a970f9881892a7ee4a5a98a881f04c2b4880e6f5abc6b67891d496dec7"
+    }
+  },
+  "HTTP · GET /api/trust/levels/:actionType": {
+    "packages/gateway-rust/tests/binary_move_trust.rs": {
+      "functions": [
+        "session_move_trust_and_project_search_through_the_binary"
+      ],
+      "sha256": "e9441dc4ba957ef80795f0005921468a39544fb98994c3f890d66374830d61f6",
+      "original": "09ab01deb29c3960ce8c8841ce562a29dd33e9809babc8818cb5fa09147f463c"
+    }
+  },
+  "HTTP · GET /api/secrets": {
+    "packages/gateway-rust/tests/binary_secrets_routes.rs": {
+      "functions": [
+        "secrets_routes_through_the_binary"
+      ],
+      "sha256": "a63863a0db8cf0a63061a7e516d60cc6f4fbcceb5c8095f15fb29a214fc5181c",
+      "original": "66542f0abd99f42c0c8fc2bf78c0510f3061651209fbea01b28784a7b7205d0a"
+    }
+  },
+  "HTTP · GET /api/secrets/requests": {
+    "packages/gateway-rust/tests/binary_secrets_routes.rs": {
+      "functions": [
+        "secrets_routes_through_the_binary"
+      ],
+      "sha256": "a63863a0db8cf0a63061a7e516d60cc6f4fbcceb5c8095f15fb29a214fc5181c",
+      "original": "66542f0abd99f42c0c8fc2bf78c0510f3061651209fbea01b28784a7b7205d0a"
+    }
+  },
+  "HTTP · GET /api/assistants/profiles/:id": {
+    "packages/gateway-rust/tests/binary_assistant_profiles.rs": {
+      "functions": [
+        "assistant_profiles_are_persistent_and_owner_scoped"
+      ],
+      "sha256": "5b788ae4d0a63da0752c57ab2b23db78aa784449a2639c31894adb11c0f38d04",
+      "original": "6efae787db62257bce1a3d1242eaae52229f9509a6347f11aea24e449ec3efde"
+    }
+  },
+  "HTTP · GET /api/assistants/profiles": {
+    "packages/gateway-rust/tests/binary_assistant_profiles.rs": {
+      "functions": [
+        "assistant_profiles_are_persistent_and_owner_scoped"
+      ],
+      "sha256": "5b788ae4d0a63da0752c57ab2b23db78aa784449a2639c31894adb11c0f38d04",
+      "original": "6efae787db62257bce1a3d1242eaae52229f9509a6347f11aea24e449ec3efde"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/messages/:messageIndex/context-flow": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "message_context_flow"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "03fac0d96d7c7a4f0fec6b113a3699caf7e3b8748b498769be3a6633a7ecbe29",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_chat_session_routes.rs": {
+      "functions": [
+        "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
+      ],
+      "sha256": "e52383969dd96c4fe2767a4774a7cb75b86272ddd27244d07b690e546636dfae",
+      "original": "9f3bcb29332cd1af3cde9650ad573dbbd610ed5b427516d269a33ac0eae1b402"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/sub-agents/:subAgentId": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "session_sub_agent"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "abf3dd3405f1644a410141f07c80bd0ab03ffe08ae2e93cf6f841e5a4f89b80d",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_chat_session_routes.rs": {
+      "functions": [
+        "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
+      ],
+      "sha256": "e52383969dd96c4fe2767a4774a7cb75b86272ddd27244d07b690e546636dfae",
+      "original": "9f3bcb29332cd1af3cde9650ad573dbbd610ed5b427516d269a33ac0eae1b402"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/shared-stream": {
+    "packages/gateway-rust/tests/binary_project_membership.rs": {
+      "functions": [
+        "project_membership_is_owner_managed_and_revocable"
+      ],
+      "sha256": "cf2998a69901284427e09fe9ffed6a6c1e9fd01b19244214ac0731ee2aaf7b51",
+      "original": "0de400f1adb33f7ea5fff64455b3ac4b7bb8805c7e558373c8ce08b21688d004"
+    },
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "shared_owner",
+        "shared_snapshot"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "8067fadec998ddfa3e3cb969be0d845d079a67f6f75d54be48b720090789781e",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/plan": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "session_plan"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "a8fb3f282f32af68a50fd7db31b348e57e6321d0a4a852866f828edcc6a444b2",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+      ],
+      "sha256": "f23904f94032b8180cd849217f6a66c46a7e85fba159c601234148698f2490e9",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/runtime": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "runtime"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "05ecdca977130161585aa7255e710eecd2e38a0e026b5e29563959ace3785b79",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/loop": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "session_loop"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "5ce84e029873e6be2e0a25ecdb12c5461ae92c5d14a559bfbaae9b2fbd361c2b",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_session_routes.rs": {
+      "functions": [
+        "session_sub_routes_are_owned_through_the_binary"
+      ],
+      "sha256": "2a42c4717b693e804d0c5bd47472d0e570f017d5a5407b331c548fb34f14f6b3",
+      "original": "25c1785f90b5d2315dceb87c1011c5bd83692705c9158fedfffee9d7d9c0cdf1"
+    }
+  },
+  "HTTP · GET /api/sessions/:sessionId/changes/:changeId": {
+    "packages/gateway-rust/src/routes/chat.rs": {
+      "functions": [
+        "session_change"
+      ],
+      "wiring": [
+        "router",
+        "router_without_trajectory",
+        "router_with_trajectory",
+        "ChatFactory"
+      ],
+      "sha256": "534f074e460b89e436704ffb78d94d1e89d65fb2bbbbc63be2ae09d2865c825f",
+      "original": "3a375c2bdc5fab15bc9e5016fe94eab729fb42cb4e8dc42d523a972b90b807a4"
+    },
+    "packages/gateway-rust/tests/binary_coverage_90.rs": {
+      "functions": [
+        "job_single_run_and_session_change_routes_work_through_the_binary"
+      ],
+      "sha256": "0dc9ecc33a9e2a2a42ae855fcb46d5a795d9f9bef72e809bf4e331c5269af966",
+      "original": "bfb915c1c683608932d0d1d029cc28c1ed480125b34278c325d0b6005468d790"
+    }
+  },
+  "HTTP · GET /api/jobs/:id/runs/:runId": {
+    "packages/gateway-rust/tests/binary_coverage_90.rs": {
+      "functions": [
+        "job_single_run_and_session_change_routes_work_through_the_binary"
+      ],
+      "sha256": "0dc9ecc33a9e2a2a42ae855fcb46d5a795d9f9bef72e809bf4e331c5269af966",
+      "original": "bfb915c1c683608932d0d1d029cc28c1ed480125b34278c325d0b6005468d790"
+    }
+  },
+  "HTTP · GET /api/jobs/:id/runs": {
+    "packages/gateway-rust/tests/binary_jobs_routes.rs": {
+      "functions": [
+        "jobs_routes_through_the_binary"
+      ],
+      "sha256": "74ca47697a328a269f47c54e3259ac944939e944900b0aa957e10429830e2343",
+      "original": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225"
+    }
+  },
+  "HTTP · GET /api/jobs/:id": {
+    "packages/gateway-rust/tests/binary_jobs_routes.rs": {
+      "functions": [
+        "jobs_routes_through_the_binary"
+      ],
+      "sha256": "74ca47697a328a269f47c54e3259ac944939e944900b0aa957e10429830e2343",
+      "original": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225"
+    }
+  },
+  "HTTP · GET /api/jobs": {
+    "packages/gateway-rust/tests/binary_jobs_routes.rs": {
+      "functions": [
+        "jobs_routes_through_the_binary"
+      ],
+      "sha256": "74ca47697a328a269f47c54e3259ac944939e944900b0aa957e10429830e2343",
+      "original": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225"
+    }
+  },
+  "HTTP · GET /api/jobs/providers/available": {
+    "packages/gateway-rust/tests/binary_jobs_routes.rs": {
+      "functions": [
+        "jobs_routes_through_the_binary"
+      ],
+      "sha256": "74ca47697a328a269f47c54e3259ac944939e944900b0aa957e10429830e2343",
+      "original": "3a2b89b327689606957cd78c0f4d643b827059389749d797ecec7351c1df8225"
+    }
+  }
+}

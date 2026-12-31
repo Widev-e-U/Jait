@@ -2,11 +2,12 @@
 //! Mirrors `packages/gateway/src/services/persona-self-check.ts`.
 mod assigned;
 mod project;
+pub(crate) use project::assigned_room;
 mod reviews;
 pub(crate) use assigned::AssignedCheck;
 use futures_util::StreamExt;
 #[cfg(test)]
-pub(crate) use project::tests::active_provider_check;
+pub(crate) use project::tests::{active_provider_check, provider_check_at};
 use reviews::Review;
 pub(crate) const PROJECT_REVIEW_TICK_MS: u64 = reviews::TICK_MS;
 use crate::{

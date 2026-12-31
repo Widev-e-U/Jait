@@ -1,14 +1,15 @@
 //! Commit-message generation through the production binary. The owner's OpenAI-compatible model
 //! answers the streamed request, so the fake model replies with server-sent events.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader},
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    path::Path,
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
-        mpsc,
     },
     time::Duration,
 };
@@ -18,66 +19,15 @@ const SSE_ANSWER: u8 = 0;
 const HTTP_FAILURE: u8 = 1;
 const PLAIN_JSON: u8 = 2;
 
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
-
 impl Gateway {
     fn start() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("jait-commit-message-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        // The gateway needs git on PATH. Its HOME is isolated, so its global git config is empty.
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-commit-message-test-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch(
+            "git-commit-message",
+            "isolated-commit-message-test-secret",
+            |_, command| {
+                command.env("PATH", std::env::var("PATH").unwrap_or_default());
+            },
+        )
     }
 }
 

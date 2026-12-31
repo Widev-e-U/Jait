@@ -33,8 +33,7 @@
 //! `?:` semantics for objects that are re-serialized. These structs are for
 //! *parsing and inspecting* contract shapes; the authoritative tool metadata
 //! used at runtime stays the byte-exact JSON in `src/tools/*-metadata.json`.
-//! Property maps use [`BTreeMap`] (no `preserve_order` feature is enabled in
-//! this crate, so key order is lexicographic, not TS insertion order).
+//! Property maps use [`BTreeMap`] for lexicographic key order.
 //!
 //! ## `pub mod barrel`
 //!
@@ -380,6 +379,93 @@ pub mod barrel {
         pub native: Option<&'static str>,
     }
 
+    // Export order and registration order are independent. The mapping from
+    // each source module to its verified Rust implementation is shared.
+    #[derive(Clone, Copy)]
+    struct Module(&'static str, Option<&'static str>);
+
+    impl Module {
+        const fn export(self, symbol: &'static str) -> Reexport {
+            Reexport {
+                symbol,
+                ts_module: self.0,
+                native: self.1,
+            }
+        }
+
+        const fn register(self, factory: &'static str, gate: &'static str) -> Registration {
+            Registration {
+                factory,
+                gate,
+                ts_module: self.0,
+                native: self.1,
+            }
+        }
+    }
+
+    const AGENT_GITHUB_TOOLS: Module = Module("agent-github-tools.ts", Some("agent_github"));
+    const AGENT_LOOP: Module = Module("agent-loop.ts", Some("loop_tools"));
+    const AGENT_MESSAGE_TOOL: Module = Module("agent-message-tool.ts", Some("agent_communication"));
+    const AGENT_TOOLS: Module = Module("agent-tools.ts", Some("agent_communication"));
+    const BROWSER_HANDOFF: Module = Module("browser-handoff.ts", Some("browser_tools"));
+    const BROWSER_TOOLS: Module = Module("browser-tools.ts", Some("browser_tools"));
+    const CALENDAR_TOOLS: Module = Module("calendar-tools.ts", Some("calendar"));
+    const CATALOG_TOOLS: Module = Module("catalog-tools.ts", Some("catalog"));
+    const CHAT_MODES: Module = Module("chat-modes.ts", Some("chat_modes"));
+    const CHAT_TRACES_TOOLS: Module = Module("chat-traces-tools.ts", None);
+    const CODE_GRAPH_TOOLS: Module = Module("code-graph-tools.ts", Some("code_graph"));
+    const COMPUTER_TOOLS: Module = Module("computer-tools.ts", Some("computer_tools"));
+    const CONTEXT_EVIDENCE: Module = Module("context-evidence.ts", Some("context_evidence"));
+    const CORE_INDEX: Module = Module("core/index.ts", None);
+    const CRON_TOOLS: Module = Module("cron-tools.ts", Some("core_jait"));
+    const DECISION: Module = Module("decision.ts", Some("decision"));
+    const DIAGRAM_TOOLS: Module = Module("diagram-tools.ts", Some("diagrams"));
+    const ELEVATED_TOOLS: Module = Module("elevated-tools.ts", Some("elevated_tools"));
+    const EMAIL_TOOLS: Module = Module("email-tools.ts", Some("email_tools"));
+    const FILE_TOOLS: Module = Module("file-tools.ts", Some("file_tools"));
+    const GATEWAY_TOOLS: Module = Module("gateway-tools.ts", Some("redeploy_tools"));
+    const HOMEASSISTANT_TOOLS: Module =
+        Module("homeassistant-tools.ts", Some("homeassistant_tools"));
+    const INDEX: Module = Module("index.ts", None);
+    const LOOP_TOOLS: Module = Module("loop-tools.ts", Some("loop_tools"));
+    const MAINTENANCE_TOOLS: Module = Module("maintenance-tools.ts", Some("maintenance"));
+    const MCP_BRIDGE: Module = Module("mcp-bridge.ts", Some("mcp_bridge"));
+    const MEMORY_TOOLS: Module = Module("memory-tools.ts", Some("core_jait"));
+    const META_TOOLS: Module = Module("meta-tools.ts", Some("meta_tools"));
+    const MOBILE_TOOLS: Module = Module("mobile-tools.ts", None);
+    const NETWORK_TOOLS: Module = Module("network-tools.ts", Some("network_scan"));
+    const OS_CONTROL_TOOLS: Module = Module("os-control-tools.ts", Some("os_control_tools"));
+    const OS_TOOLS: Module = Module("os-tools.ts", Some("os_tools"));
+    const PERSONA_AGENT_TOOLS: Module = Module("persona-agent-tools.ts", None);
+    const PREVIEW_TOOLS: Module = Module("preview-tools.ts", Some("preview_tools"));
+    const PROJECT_EDITOR_TOOLS: Module = Module("project-editor-tools.ts", Some("runtime_tools"));
+    const PROJECT_MESSAGE_TOOL: Module = Module("project-message-tool.ts", Some("project_message"));
+    const PROJECT_TOOLS: Module = Module("project-tools.ts", Some("project_tools"));
+    const REDEPLOY_TOOLS: Module = Module("redeploy-tools.ts", Some("redeploy_tools"));
+    const REGISTRY: Module = Module("registry.ts", Some("registry"));
+    const REPO_PROPOSAL_TOOLS: Module = Module("repo-proposal-tools.ts", None);
+    const SANDBOX_TOOLS: Module = Module("sandbox-tools.ts", Some("sandbox_tools"));
+    const SCREEN_SHARE_TOOLS: Module = Module("screen-share-tools.ts", Some("screen_share_tools"));
+    const SCREENSHOT_TOOLS: Module = Module("screenshot-tools.ts", Some("screenshot_tools"));
+    const SECURITY_TOOLS: Module = Module("security-tools.ts", Some("security_tools"));
+    const SECURITY_WORKBENCH_TOOLS: Module = Module(
+        "security-workbench-tools.ts",
+        Some("security_workbench_tools"),
+    );
+    const SESSION_SEARCH_TOOLS: Module = Module("session-search-tools.ts", None);
+    const SESSION_SQL_TOOLS: Module = Module("session-sql-tools.ts", Some("session_sql"));
+    const SKILL_TOOLS: Module = Module("skill-tools.ts", Some("skill_tools"));
+    const SSH_TOOLS: Module = Module("ssh-tools.ts", Some("ssh_tools"));
+    const SURFACE_TOOLS: Module = Module("surface-tools.ts", Some("browser_tools"));
+    const TERMINAL_EXECUTION: Module = Module("terminal-execution.ts", Some("terminal_execution"));
+    const TERMINAL_TOOLS: Module = Module("terminal-tools.ts", Some("terminal_tools"));
+    const THREAD_TOOLS: Module = Module("thread-tools.ts", Some("thread_tools"));
+    const TOKEN_ESTIMATOR: Module = Module("token-estimator.ts", Some("token_estimator"));
+    const TOOL_NAMES: Module = Module("tool-names.ts", Some("tool_names"));
+    const USER_QUESTION_TOOLS: Module = Module("user-question-tools.ts", None);
+    const VALIDATE: Module = Module("validate.ts", Some("validate"));
+    const VOICE_TOOLS: Module = Module("voice-tools.ts", None);
+
     /// Every symbol `packages/gateway/src/tools/index.ts` re-exports, in TS source order.
     ///
     /// `native` is a conservative lower bound: `Some(module)` is only set where the
@@ -387,1308 +473,250 @@ pub mod barrel {
     /// means "no verified native port yet", not "definitely missing". The gap report
     /// below is therefore a lower bound on the real coverage gap.
     pub const REEXPORTS: &[Reexport] = &[
-        Reexport {
-            symbol: "ToolRegistry",
-            ts_module: "registry.ts",
-            native: Some("registry"),
-        },
-        Reexport {
-            symbol: "createTerminalRunTool",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Reexport {
-            symbol: "createJaitTerminalTool",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Reexport {
-            symbol: "createTerminalStreamTool",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Reexport {
-            symbol: "type AgentEnvResolver",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Reexport {
-            symbol: "createFileReadTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createFileWriteTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createFilePatchTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createFileListTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createFileStatTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createImageViewTool",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Reexport {
-            symbol: "createOsQueryTool",
-            ts_module: "os-tools.ts",
-            native: Some("os_tools"),
-        },
-        Reexport {
-            symbol: "createOsInstallTool",
-            ts_module: "os-tools.ts",
-            native: Some("os_tools"),
-        },
-        Reexport {
-            symbol: "createOsControlToolset",
-            ts_module: "os-control-tools.ts",
-            native: Some("os_control_tools"),
-        },
-        Reexport {
-            symbol: "createComputerTools",
-            ts_module: "computer-tools.ts",
-            native: Some("computer_tools"),
-        },
-        Reexport {
-            symbol: "createSurfacesListTool",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createSurfacesStartTool",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createSurfacesStopTool",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createCronAddTool",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createCronListTool",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createCronRemoveTool",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createCronUpdateTool",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createGatewayStatusTool",
-            ts_module: "gateway-tools.ts",
-            native: Some("redeploy_tools"),
-        },
-        Reexport {
-            symbol: "createProjectAssignRepositoryTool",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Reexport {
-            symbol: "createProjectCreateTool",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Reexport {
-            symbol: "createProjectMoveTool",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Reexport {
-            symbol: "createProjectTransferTool",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Reexport {
-            symbol: "createProjectMessageTool",
-            ts_module: "project-message-tool.ts",
-            native: Some("project_message"),
-        },
-        Reexport {
-            symbol: "createProjectEditorOpenTool",
-            ts_module: "project-editor-tools.ts",
-            native: Some("runtime_tools"),
-        },
-        Reexport {
-            symbol: "createJaitTodosTool",
-            ts_module: "repo-proposal-tools.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createUserAskTool",
-            ts_module: "user-question-tools.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createScreenShareTool",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Reexport {
-            symbol: "createScreenCaptureTool",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Reexport {
-            symbol: "createScreenRecordTool",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Reexport {
-            symbol: "createOsTool",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Reexport {
-            symbol: "createBrowserNavigateTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createBrowserSnapshotTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createBrowserInspectTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createBrowserInteractionTools",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createWebFetchTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createWebSearchTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createBrowserSandboxStartTool",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Reexport {
-            symbol: "createScreenshotCaptureTool",
-            ts_module: "screenshot-tools.ts",
-            native: Some("screenshot_tools"),
-        },
-        Reexport {
-            symbol: "createWindowsSandboxStartTool",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Reexport {
-            symbol: "createWindowsSandboxStopTool",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Reexport {
-            symbol: "createLinuxDesktopSandboxStartTool",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Reexport {
-            symbol: "createLinuxDesktopSandboxStopTool",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Reexport {
-            symbol: "createMemorySaveTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemorySearchTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemoryForgetTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemoryHygieneTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemoryListTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemoryReviewChatsTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createMemoryUpdateTool",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Reexport {
-            symbol: "createSessionSearchTool",
-            ts_module: "session-search-tools.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createSessionSqlTool",
-            ts_module: "session-sql-tools.ts",
-            native: Some("session_sql"),
-        },
-        Reexport {
-            symbol: "createChatTracesTool",
-            ts_module: "chat-traces-tools.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createVoiceSpeakTool",
-            ts_module: "voice-tools.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createAgentSpawnTool",
-            ts_module: "agent-tools.ts",
-            native: Some("agent_communication"),
-        },
-        Reexport {
-            symbol: "createAgentMessageTool",
-            ts_module: "agent-message-tool.ts",
-            native: Some("agent_communication"),
-        },
-        Reexport {
-            symbol: "createThreadControlTool",
-            ts_module: "thread-tools.ts",
-            native: Some("thread_tools"),
-        },
-        Reexport {
-            symbol: "createNetworkScanTool",
-            ts_module: "network-tools.ts",
-            native: Some("network_scan"),
-        },
-        Reexport {
-            symbol: "getLatestNetworkScan",
-            ts_module: "network-tools.ts",
-            native: Some("network_scan"),
-        },
-        Reexport {
-            symbol: "setLatestNetworkScan",
-            ts_module: "network-tools.ts",
-            native: Some("network_scan"),
-        },
-        Reexport {
-            symbol: "createEmailTools",
-            ts_module: "email-tools.ts",
-            native: Some("email_tools"),
-        },
-        Reexport {
-            symbol: "createCalendarTools",
-            ts_module: "calendar-tools.ts",
-            native: Some("calendar"),
-        },
-        Reexport {
-            symbol: "createHomeAssistantCallServiceTool",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Reexport {
-            symbol: "createHomeAssistantServicesTool",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Reexport {
-            symbol: "createHomeAssistantStatesTool",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Reexport {
-            symbol: "createSshRunTool",
-            ts_module: "ssh-tools.ts",
-            native: Some("ssh_tools"),
-        },
-        Reexport {
-            symbol: "createSshSessionStartTool",
-            ts_module: "ssh-tools.ts",
-            native: Some("ssh_tools"),
-        },
-        Reexport {
-            symbol: "createSshSessionRunTool",
-            ts_module: "ssh-tools.ts",
-            native: Some("ssh_tools"),
-        },
-        Reexport {
-            symbol: "createSshSessionCloseTool",
-            ts_module: "ssh-tools.ts",
-            native: Some("ssh_tools"),
-        },
-        Reexport {
-            symbol: "createElevatedRunTool",
-            ts_module: "elevated-tools.ts",
-            native: Some("elevated_tools"),
-        },
-        Reexport {
-            symbol: "createRedeployTool",
-            ts_module: "redeploy-tools.ts",
-            native: Some("redeploy_tools"),
-        },
-        Reexport {
-            symbol: "createMaintenanceRunTool",
-            ts_module: "maintenance-tools.ts",
-            native: Some("maintenance"),
-        },
-        Reexport {
-            symbol: "createCodeGraphTools",
-            ts_module: "code-graph-tools.ts",
-            native: Some("code_graph"),
-        },
-        Reexport {
-            symbol: "createPreviewOpenTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createPreviewStopTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createPreviewRestartTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createPreviewStatusTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createPreviewLogsTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createPreviewInspectTool",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Reexport {
-            symbol: "createToolsListTool",
-            ts_module: "meta-tools.ts",
-            native: Some("meta_tools"),
-        },
-        Reexport {
-            symbol: "createToolsSearchTool",
-            ts_module: "meta-tools.ts",
-            native: Some("meta_tools"),
-        },
-        Reexport {
-            symbol: "createSkillsManageTool",
-            ts_module: "skill-tools.ts",
-            native: Some("skill_tools"),
-        },
-        Reexport {
-            symbol: "createExtensionsManageTool",
-            ts_module: "skill-tools.ts",
-            native: Some("skill_tools"),
-        },
-        Reexport {
-            symbol: "McpManager",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "wrapMcpTool",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "registerMcpTools",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "unregisterMcpTools",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "type McpServerConfig",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "type McpConnection",
-            ts_module: "mcp-bridge.ts",
-            native: Some("mcp_bridge"),
-        },
-        Reexport {
-            symbol: "ToolName",
-            ts_module: "tool-names.ts",
-            native: Some("tool_names"),
-        },
-        Reexport {
-            symbol: "type ToolNameValue",
-            ts_module: "tool-names.ts",
-            native: Some("tool_names"),
-        },
-        Reexport {
-            symbol: "validateToolInput",
-            ts_module: "validate.ts",
-            native: Some("validate"),
-        },
-        Reexport {
-            symbol: "type ValidationResult",
-            ts_module: "validate.ts",
-            native: Some("validate"),
-        },
-        Reexport {
-            symbol: "type ChatMode",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "CHAT_MODES",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "isValidChatMode",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "ASK_MODE_TOOLS",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "MUTATING_TOOLS",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "getSystemPromptForMode",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "type PlannedAction",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "type Plan",
-            ts_module: "chat-modes.ts",
-            native: Some("chat_modes"),
-        },
-        Reexport {
-            symbol: "buildSystemPrompt",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "getReminderInstructions",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "promptRegistry",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "type ModelEndpoint",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "type IAgentPrompt",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "type PromptContext",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "runAgentLoop",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "retryToolCall",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "pruneHistory",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "repairToolCallHistory",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "generateLLMConversationSummary",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "CONTEXT_COMPACT_TRIGGER_RATIO",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "buildToolSchemas",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "buildTieredToolSchemas",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "buildSystemOneToolSchemas",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "toolDefsToSchemas",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "parseOpenAIStream",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "serializeMessages",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "toOpenAIName",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "fromOpenAIName",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "SteeringController",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "ToolCallQueue",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "ToolCallPriority",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type AgentLoopOptions",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type AgentLoopResult",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type AgentLoopEvent",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type AgentMessage",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type OpenAIToolCall",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type OpenAIToolSchema",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type LLMConfig",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type LlmContextFlowRound",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type ExecutedToolCall",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "type ToolExecutor",
-            ts_module: "agent-loop.ts",
-            native: Some("loop_tools"),
-        },
-        Reexport {
-            symbol: "computeContextUsage",
-            ts_module: "token-estimator.ts",
-            native: Some("token_estimator"),
-        },
-        Reexport {
-            symbol: "type ContextUsage",
-            ts_module: "token-estimator.ts",
-            native: Some("token_estimator"),
-        },
-        Reexport {
-            symbol: "ToolRegistryDeps",
-            ts_module: "index.ts",
-            native: None,
-        },
-        Reexport {
-            symbol: "createToolRegistry",
-            ts_module: "index.ts",
-            native: None,
-        },
+        REGISTRY.export("ToolRegistry"),
+        TERMINAL_TOOLS.export("createTerminalRunTool"),
+        TERMINAL_TOOLS.export("createJaitTerminalTool"),
+        TERMINAL_TOOLS.export("createTerminalStreamTool"),
+        TERMINAL_TOOLS.export("type AgentEnvResolver"),
+        FILE_TOOLS.export("createFileReadTool"),
+        FILE_TOOLS.export("createFileWriteTool"),
+        FILE_TOOLS.export("createFilePatchTool"),
+        FILE_TOOLS.export("createFileListTool"),
+        FILE_TOOLS.export("createFileStatTool"),
+        FILE_TOOLS.export("createImageViewTool"),
+        OS_TOOLS.export("createOsQueryTool"),
+        OS_TOOLS.export("createOsInstallTool"),
+        OS_CONTROL_TOOLS.export("createOsControlToolset"),
+        COMPUTER_TOOLS.export("createComputerTools"),
+        SURFACE_TOOLS.export("createSurfacesListTool"),
+        SURFACE_TOOLS.export("createSurfacesStartTool"),
+        SURFACE_TOOLS.export("createSurfacesStopTool"),
+        CRON_TOOLS.export("createCronAddTool"),
+        CRON_TOOLS.export("createCronListTool"),
+        CRON_TOOLS.export("createCronRemoveTool"),
+        CRON_TOOLS.export("createCronUpdateTool"),
+        GATEWAY_TOOLS.export("createGatewayStatusTool"),
+        PROJECT_TOOLS.export("createProjectAssignRepositoryTool"),
+        PROJECT_TOOLS.export("createProjectCreateTool"),
+        PROJECT_TOOLS.export("createProjectMoveTool"),
+        PROJECT_TOOLS.export("createProjectTransferTool"),
+        PROJECT_MESSAGE_TOOL.export("createProjectMessageTool"),
+        PROJECT_EDITOR_TOOLS.export("createProjectEditorOpenTool"),
+        REPO_PROPOSAL_TOOLS.export("createJaitTodosTool"),
+        USER_QUESTION_TOOLS.export("createUserAskTool"),
+        SCREEN_SHARE_TOOLS.export("createScreenShareTool"),
+        SCREEN_SHARE_TOOLS.export("createScreenCaptureTool"),
+        SCREEN_SHARE_TOOLS.export("createScreenRecordTool"),
+        SCREEN_SHARE_TOOLS.export("createOsTool"),
+        BROWSER_TOOLS.export("createBrowserNavigateTool"),
+        BROWSER_TOOLS.export("createBrowserSnapshotTool"),
+        BROWSER_TOOLS.export("createBrowserInspectTool"),
+        BROWSER_TOOLS.export("createBrowserInteractionTools"),
+        BROWSER_TOOLS.export("createWebFetchTool"),
+        BROWSER_TOOLS.export("createWebSearchTool"),
+        BROWSER_TOOLS.export("createBrowserSandboxStartTool"),
+        SCREENSHOT_TOOLS.export("createScreenshotCaptureTool"),
+        SANDBOX_TOOLS.export("createWindowsSandboxStartTool"),
+        SANDBOX_TOOLS.export("createWindowsSandboxStopTool"),
+        SANDBOX_TOOLS.export("createLinuxDesktopSandboxStartTool"),
+        SANDBOX_TOOLS.export("createLinuxDesktopSandboxStopTool"),
+        MEMORY_TOOLS.export("createMemorySaveTool"),
+        MEMORY_TOOLS.export("createMemorySearchTool"),
+        MEMORY_TOOLS.export("createMemoryForgetTool"),
+        MEMORY_TOOLS.export("createMemoryHygieneTool"),
+        MEMORY_TOOLS.export("createMemoryListTool"),
+        MEMORY_TOOLS.export("createMemoryReviewChatsTool"),
+        MEMORY_TOOLS.export("createMemoryUpdateTool"),
+        SESSION_SEARCH_TOOLS.export("createSessionSearchTool"),
+        SESSION_SQL_TOOLS.export("createSessionSqlTool"),
+        CHAT_TRACES_TOOLS.export("createChatTracesTool"),
+        VOICE_TOOLS.export("createVoiceSpeakTool"),
+        AGENT_TOOLS.export("createAgentSpawnTool"),
+        AGENT_MESSAGE_TOOL.export("createAgentMessageTool"),
+        THREAD_TOOLS.export("createThreadControlTool"),
+        NETWORK_TOOLS.export("createNetworkScanTool"),
+        NETWORK_TOOLS.export("getLatestNetworkScan"),
+        NETWORK_TOOLS.export("setLatestNetworkScan"),
+        EMAIL_TOOLS.export("createEmailTools"),
+        CALENDAR_TOOLS.export("createCalendarTools"),
+        HOMEASSISTANT_TOOLS.export("createHomeAssistantCallServiceTool"),
+        HOMEASSISTANT_TOOLS.export("createHomeAssistantServicesTool"),
+        HOMEASSISTANT_TOOLS.export("createHomeAssistantStatesTool"),
+        SSH_TOOLS.export("createSshRunTool"),
+        SSH_TOOLS.export("createSshSessionStartTool"),
+        SSH_TOOLS.export("createSshSessionRunTool"),
+        SSH_TOOLS.export("createSshSessionCloseTool"),
+        ELEVATED_TOOLS.export("createElevatedRunTool"),
+        REDEPLOY_TOOLS.export("createRedeployTool"),
+        MAINTENANCE_TOOLS.export("createMaintenanceRunTool"),
+        CODE_GRAPH_TOOLS.export("createCodeGraphTools"),
+        PREVIEW_TOOLS.export("createPreviewOpenTool"),
+        PREVIEW_TOOLS.export("createPreviewStopTool"),
+        PREVIEW_TOOLS.export("createPreviewRestartTool"),
+        PREVIEW_TOOLS.export("createPreviewStatusTool"),
+        PREVIEW_TOOLS.export("createPreviewLogsTool"),
+        PREVIEW_TOOLS.export("createPreviewInspectTool"),
+        META_TOOLS.export("createToolsListTool"),
+        META_TOOLS.export("createToolsSearchTool"),
+        SKILL_TOOLS.export("createSkillsManageTool"),
+        SKILL_TOOLS.export("createExtensionsManageTool"),
+        MCP_BRIDGE.export("McpManager"),
+        MCP_BRIDGE.export("wrapMcpTool"),
+        MCP_BRIDGE.export("registerMcpTools"),
+        MCP_BRIDGE.export("unregisterMcpTools"),
+        MCP_BRIDGE.export("type McpServerConfig"),
+        MCP_BRIDGE.export("type McpConnection"),
+        TOOL_NAMES.export("ToolName"),
+        TOOL_NAMES.export("type ToolNameValue"),
+        VALIDATE.export("validateToolInput"),
+        VALIDATE.export("type ValidationResult"),
+        CHAT_MODES.export("type ChatMode"),
+        CHAT_MODES.export("CHAT_MODES"),
+        CHAT_MODES.export("isValidChatMode"),
+        CHAT_MODES.export("ASK_MODE_TOOLS"),
+        CHAT_MODES.export("MUTATING_TOOLS"),
+        CHAT_MODES.export("getSystemPromptForMode"),
+        CHAT_MODES.export("type PlannedAction"),
+        CHAT_MODES.export("type Plan"),
+        INDEX.export("buildSystemPrompt"),
+        INDEX.export("getReminderInstructions"),
+        INDEX.export("promptRegistry"),
+        INDEX.export("type ModelEndpoint"),
+        INDEX.export("type IAgentPrompt"),
+        INDEX.export("type PromptContext"),
+        AGENT_LOOP.export("runAgentLoop"),
+        AGENT_LOOP.export("retryToolCall"),
+        AGENT_LOOP.export("pruneHistory"),
+        AGENT_LOOP.export("repairToolCallHistory"),
+        AGENT_LOOP.export("generateLLMConversationSummary"),
+        AGENT_LOOP.export("CONTEXT_COMPACT_TRIGGER_RATIO"),
+        AGENT_LOOP.export("buildToolSchemas"),
+        AGENT_LOOP.export("buildTieredToolSchemas"),
+        AGENT_LOOP.export("buildSystemOneToolSchemas"),
+        AGENT_LOOP.export("toolDefsToSchemas"),
+        AGENT_LOOP.export("parseOpenAIStream"),
+        AGENT_LOOP.export("serializeMessages"),
+        AGENT_LOOP.export("toOpenAIName"),
+        AGENT_LOOP.export("fromOpenAIName"),
+        AGENT_LOOP.export("SteeringController"),
+        AGENT_LOOP.export("ToolCallQueue"),
+        AGENT_LOOP.export("ToolCallPriority"),
+        AGENT_LOOP.export("type AgentLoopOptions"),
+        AGENT_LOOP.export("type AgentLoopResult"),
+        AGENT_LOOP.export("type AgentLoopEvent"),
+        AGENT_LOOP.export("type AgentMessage"),
+        AGENT_LOOP.export("type OpenAIToolCall"),
+        AGENT_LOOP.export("type OpenAIToolSchema"),
+        AGENT_LOOP.export("type LLMConfig"),
+        AGENT_LOOP.export("type LlmContextFlowRound"),
+        AGENT_LOOP.export("type ExecutedToolCall"),
+        AGENT_LOOP.export("type ToolExecutor"),
+        TOKEN_ESTIMATOR.export("computeContextUsage"),
+        TOKEN_ESTIMATOR.export("type ContextUsage"),
+        INDEX.export("ToolRegistryDeps"),
+        INDEX.export("createToolRegistry"),
     ];
 
     /// `createToolRegistry()` registration order (TS call order), with each call's enclosing gate.
     pub const REGISTRATIONS: &[Registration] = &[
-        Registration {
-            factory: "createContextReadTool",
-            gate: "",
-            ts_module: "context-evidence.ts",
-            native: Some("context_evidence"),
-        },
-        Registration {
-            factory: "createReadTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createEditTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createExecuteTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createSearchTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createWebTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createTodoTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createLoopTools",
-            gate: "",
-            ts_module: "loop-tools.ts",
-            native: Some("loop_tools"),
-        },
-        Registration {
-            factory: "createJaitTool",
-            gate: "",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createTerminalExecutionTool",
-            gate: "",
-            ts_module: "terminal-execution.ts",
-            native: Some("terminal_execution"),
-        },
-        Registration {
-            factory: "createTerminalRunTool",
-            gate: "",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Registration {
-            factory: "createJaitTerminalTool",
-            gate: "",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Registration {
-            factory: "createTerminalStreamTool",
-            gate: "",
-            ts_module: "terminal-tools.ts",
-            native: Some("terminal_tools"),
-        },
-        Registration {
-            factory: "createFileReadTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createFileWriteTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createFilePatchTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createFileListTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createFileStatTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createImageViewTool",
-            gate: "",
-            ts_module: "file-tools.ts",
-            native: Some("file_tools"),
-        },
-        Registration {
-            factory: "createOsQueryTool",
-            gate: "",
-            ts_module: "os-tools.ts",
-            native: Some("os_tools"),
-        },
-        Registration {
-            factory: "createOsInstallTool",
-            gate: "",
-            ts_module: "os-tools.ts",
-            native: Some("os_tools"),
-        },
-        Registration {
-            factory: "createComputerTools",
-            gate: "deps.ws",
-            ts_module: "computer-tools.ts",
-            native: Some("computer_tools"),
-        },
-        Registration {
-            factory: "createSurfacesListTool",
-            gate: "",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createSurfacesStartTool",
-            gate: "",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createSurfacesStopTool",
-            gate: "",
-            ts_module: "surface-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createCronAddTool",
-            gate: "deps.scheduler",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createCronListTool",
-            gate: "deps.scheduler",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createCronRemoveTool",
-            gate: "deps.scheduler",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createCronUpdateTool",
-            gate: "deps.scheduler",
-            ts_module: "cron-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createGatewayStatusTool",
-            gate: "deps.sessionService && deps.ws",
-            ts_module: "gateway-tools.ts",
-            native: Some("redeploy_tools"),
-        },
-        Registration {
-            factory: "createProjectCreateTool",
-            gate: "deps.projectService && deps.repoService",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Registration {
-            factory: "createProjectAssignRepositoryTool",
-            gate: "deps.projectService && deps.repoService",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Registration {
-            factory: "createProjectMoveTool",
-            gate: "deps.projectService && deps.repoService",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Registration {
-            factory: "createProjectTransferTool",
-            gate: "deps.projectService && deps.repoService",
-            ts_module: "project-tools.ts",
-            native: Some("project_tools"),
-        },
-        Registration {
-            factory: "createProjectEditorOpenTool",
-            gate: "",
-            ts_module: "project-editor-tools.ts",
-            native: Some("runtime_tools"),
-        },
-        Registration {
-            factory: "createJaitTodosTool",
-            gate: "deps.repoService && deps.repoProposalService",
-            ts_module: "repo-proposal-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createUserAskTool",
-            gate: "deps.userQuestionService",
-            ts_module: "user-question-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createBrowserHandoffTool",
-            gate: "deps.userQuestionService",
-            ts_module: "browser-handoff.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createRedeployTool",
-            gate: "deps.config && deps.shutdown",
-            ts_module: "redeploy-tools.ts",
-            native: Some("redeploy_tools"),
-        },
-        Registration {
-            factory: "createMemorySaveTool",
-            gate: "deps.memoryService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemorySearchTool",
-            gate: "deps.memoryService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemoryForgetTool",
-            gate: "deps.memoryService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemoryListTool",
-            gate: "deps.reminderService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemoryUpdateTool",
-            gate: "deps.reminderService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemoryHygieneTool",
-            gate: "deps.reminderService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createMemoryReviewChatsTool",
-            gate: "deps.reminderService",
-            ts_module: "memory-tools.ts",
-            native: Some("core_jait"),
-        },
-        Registration {
-            factory: "createSessionSearchTool",
-            gate: "deps.sessionSearchService",
-            ts_module: "session-search-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createChatTracesTool",
-            gate: "deps.chatTracesService",
-            ts_module: "chat-traces-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createSessionSqlTool",
-            gate: "deps.sessionSqlService",
-            ts_module: "session-sql-tools.ts",
-            native: Some("session_sql"),
-        },
-        Registration {
-            factory: "createVoiceSpeakTool",
-            gate: "deps.voiceService",
-            ts_module: "voice-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createPersonaAgentInspectTool",
-            gate: "deps.threadService && deps.providerRegistry",
-            ts_module: "persona-agent-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createPersonaAgentTool",
-            gate: "deps.threadService && deps.providerRegistry",
-            ts_module: "persona-agent-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createThreadControlTool",
-            gate: "deps.threadService && deps.providerRegistry",
-            ts_module: "thread-tools.ts",
-            native: Some("thread_tools"),
-        },
-        Registration {
-            factory: "createAgentGithubTools",
-            gate: "deps.agentGithubAppService",
-            ts_module: "agent-github-tools.ts",
-            native: Some("agent_github"),
-        },
-        Registration {
-            factory: "createProjectMessageTool",
-            gate: "deps.threadService && deps.providerRegistry && deps.projectService && deps.sessionService",
-            ts_module: "project-message-tool.ts",
-            native: Some("project_message"),
-        },
-        Registration {
-            factory: "createScreenShareTool",
-            gate: "deps.screenShare",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Registration {
-            factory: "createScreenCaptureTool",
-            gate: "deps.screenShare",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Registration {
-            factory: "createScreenRecordTool",
-            gate: "deps.screenShare",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Registration {
-            factory: "createOsTool",
-            gate: "deps.screenShare",
-            ts_module: "screen-share-tools.ts",
-            native: Some("screen_share_tools"),
-        },
-        Registration {
-            factory: "createJaitCatalogTool",
-            gate: "",
-            ts_module: "catalog-tools.ts",
-            native: Some("catalog"),
-        },
-        Registration {
-            factory: "createToolsListTool",
-            gate: "",
-            ts_module: "meta-tools.ts",
-            native: Some("meta_tools"),
-        },
-        Registration {
-            factory: "createToolsSearchTool",
-            gate: "",
-            ts_module: "meta-tools.ts",
-            native: Some("meta_tools"),
-        },
-        Registration {
-            factory: "createDecisionEvaluateTool",
-            gate: "",
-            ts_module: "decision.ts",
-            native: Some("decision"),
-        },
-        Registration {
-            factory: "createBrowserNavigateTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createBrowserSnapshotTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createBrowserInspectTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createBrowserInteractionTools",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createPreviewOpenTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createPreviewStopTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createPreviewRestartTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createPreviewStatusTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createPreviewLogsTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createPreviewInspectTool",
-            gate: "",
-            ts_module: "preview-tools.ts",
-            native: Some("preview_tools"),
-        },
-        Registration {
-            factory: "createWebFetchTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createWebSearchTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createBrowserSandboxStartTool",
-            gate: "",
-            ts_module: "browser-tools.ts",
-            native: Some("browser_tools"),
-        },
-        Registration {
-            factory: "createWindowsSandboxStartTool",
-            gate: "",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Registration {
-            factory: "createWindowsSandboxStopTool",
-            gate: "",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Registration {
-            factory: "createLinuxDesktopSandboxStartTool",
-            gate: "",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Registration {
-            factory: "createLinuxDesktopSandboxStopTool",
-            gate: "",
-            ts_module: "sandbox-tools.ts",
-            native: Some("sandbox_tools"),
-        },
-        Registration {
-            factory: "createScreenshotCaptureTool",
-            gate: "",
-            ts_module: "screenshot-tools.ts",
-            native: Some("screenshot_tools"),
-        },
-        Registration {
-            factory: "createEmailTools",
-            gate: "deps.emailService",
-            ts_module: "email-tools.ts",
-            native: Some("email_tools"),
-        },
-        Registration {
-            factory: "createCalendarTools",
-            gate: "deps.calendarService",
-            ts_module: "calendar-tools.ts",
-            native: Some("calendar"),
-        },
-        Registration {
-            factory: "createHomeAssistantStatesTool",
-            gate: "",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Registration {
-            factory: "createHomeAssistantServicesTool",
-            gate: "",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Registration {
-            factory: "createHomeAssistantCallServiceTool",
-            gate: "",
-            ts_module: "homeassistant-tools.ts",
-            native: Some("homeassistant_tools"),
-        },
-        Registration {
-            factory: "createNetworkScanTool",
-            gate: "",
-            ts_module: "network-tools.ts",
-            native: Some("network_scan"),
-        },
-        Registration {
-            factory: "createSecurityTools",
-            gate: "",
-            ts_module: "security-tools.ts",
-            native: Some("security_tools"),
-        },
-        Registration {
-            factory: "createSecurityWorkbenchTools",
-            gate: "",
-            ts_module: "security-workbench-tools.ts",
-            native: Some("security_workbench_tools"),
-        },
-        Registration {
-            factory: "createElevatedRunTool",
-            gate: "",
-            ts_module: "elevated-tools.ts",
-            native: Some("elevated_tools"),
-        },
-        Registration {
-            factory: "createSshRunTool",
-            gate: "",
-            ts_module: "ssh-tools.ts",
-            native: Some("ssh_tools"),
-        },
-        Registration {
-            factory: "createDiagramTool",
-            gate: "",
-            ts_module: "diagram-tools.ts",
-            native: Some("diagrams"),
-        },
-        Registration {
-            factory: "createCodeGraphTools",
-            gate: "deps.codeGraphService",
-            ts_module: "code-graph-tools.ts",
-            native: Some("code_graph"),
-        },
-        Registration {
-            factory: "createMaintenanceRunTool",
-            gate: "deps.maintenanceService",
-            ts_module: "maintenance-tools.ts",
-            native: Some("maintenance"),
-        },
-        Registration {
-            factory: "createMobileAlarmScheduleTool",
-            gate: "deps.mobilePush",
-            ts_module: "mobile-tools.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createAgentTool",
-            gate: "deps.config",
-            ts_module: "core/index.ts",
-            native: None,
-        },
-        Registration {
-            factory: "createAgentSpawnTool",
-            gate: "deps.config",
-            ts_module: "agent-tools.ts",
-            native: Some("agent_communication"),
-        },
-        Registration {
-            factory: "createAgentMessageTool",
-            gate: "deps.config",
-            ts_module: "agent-message-tool.ts",
-            native: Some("agent_communication"),
-        },
+        CONTEXT_EVIDENCE.register("createContextReadTool", ""),
+        CORE_INDEX.register("createReadTool", ""),
+        CORE_INDEX.register("createEditTool", ""),
+        CORE_INDEX.register("createExecuteTool", ""),
+        CORE_INDEX.register("createSearchTool", ""),
+        CORE_INDEX.register("createWebTool", ""),
+        CORE_INDEX.register("createTodoTool", ""),
+        LOOP_TOOLS.register("createLoopTools", ""),
+        CORE_INDEX.register("createJaitTool", ""),
+        TERMINAL_EXECUTION.register("createTerminalExecutionTool", ""),
+        TERMINAL_TOOLS.register("createTerminalRunTool", ""),
+        TERMINAL_TOOLS.register("createJaitTerminalTool", ""),
+        TERMINAL_TOOLS.register("createTerminalStreamTool", ""),
+        FILE_TOOLS.register("createFileReadTool", ""),
+        FILE_TOOLS.register("createFileWriteTool", ""),
+        FILE_TOOLS.register("createFilePatchTool", ""),
+        FILE_TOOLS.register("createFileListTool", ""),
+        FILE_TOOLS.register("createFileStatTool", ""),
+        FILE_TOOLS.register("createImageViewTool", ""),
+        OS_TOOLS.register("createOsQueryTool", ""),
+        OS_TOOLS.register("createOsInstallTool", ""),
+        COMPUTER_TOOLS.register("createComputerTools", "deps.ws"),
+        SURFACE_TOOLS.register("createSurfacesListTool", ""),
+        SURFACE_TOOLS.register("createSurfacesStartTool", ""),
+        SURFACE_TOOLS.register("createSurfacesStopTool", ""),
+        CRON_TOOLS.register("createCronAddTool", "deps.scheduler"),
+        CRON_TOOLS.register("createCronListTool", "deps.scheduler"),
+        CRON_TOOLS.register("createCronRemoveTool", "deps.scheduler"),
+        CRON_TOOLS.register("createCronUpdateTool", "deps.scheduler"),
+        GATEWAY_TOOLS.register("createGatewayStatusTool", "deps.sessionService && deps.ws"),
+        PROJECT_TOOLS.register("createProjectCreateTool", "deps.projectService && deps.repoService"),
+        PROJECT_TOOLS.register("createProjectAssignRepositoryTool", "deps.projectService && deps.repoService"),
+        PROJECT_TOOLS.register("createProjectMoveTool", "deps.projectService && deps.repoService"),
+        PROJECT_TOOLS.register("createProjectTransferTool", "deps.projectService && deps.repoService"),
+        PROJECT_EDITOR_TOOLS.register("createProjectEditorOpenTool", ""),
+        REPO_PROPOSAL_TOOLS.register("createJaitTodosTool", "deps.repoService && deps.repoProposalService"),
+        USER_QUESTION_TOOLS.register("createUserAskTool", "deps.userQuestionService"),
+        BROWSER_HANDOFF.register("createBrowserHandoffTool", "deps.userQuestionService"),
+        REDEPLOY_TOOLS.register("createRedeployTool", "deps.config && deps.shutdown"),
+        MEMORY_TOOLS.register("createMemorySaveTool", "deps.memoryService"),
+        MEMORY_TOOLS.register("createMemorySearchTool", "deps.memoryService"),
+        MEMORY_TOOLS.register("createMemoryForgetTool", "deps.memoryService"),
+        MEMORY_TOOLS.register("createMemoryListTool", "deps.reminderService"),
+        MEMORY_TOOLS.register("createMemoryUpdateTool", "deps.reminderService"),
+        MEMORY_TOOLS.register("createMemoryHygieneTool", "deps.reminderService"),
+        MEMORY_TOOLS.register("createMemoryReviewChatsTool", "deps.reminderService"),
+        SESSION_SEARCH_TOOLS.register("createSessionSearchTool", "deps.sessionSearchService"),
+        CHAT_TRACES_TOOLS.register("createChatTracesTool", "deps.chatTracesService"),
+        SESSION_SQL_TOOLS.register("createSessionSqlTool", "deps.sessionSqlService"),
+        VOICE_TOOLS.register("createVoiceSpeakTool", "deps.voiceService"),
+        PERSONA_AGENT_TOOLS.register("createPersonaAgentInspectTool", "deps.threadService && deps.providerRegistry"),
+        PERSONA_AGENT_TOOLS.register("createPersonaAgentTool", "deps.threadService && deps.providerRegistry"),
+        THREAD_TOOLS.register("createThreadControlTool", "deps.threadService && deps.providerRegistry"),
+        AGENT_GITHUB_TOOLS.register("createAgentGithubTools", "deps.agentGithubAppService"),
+        PROJECT_MESSAGE_TOOL.register("createProjectMessageTool", "deps.threadService && deps.providerRegistry && deps.projectService && deps.sessionService"),
+        SCREEN_SHARE_TOOLS.register("createScreenShareTool", "deps.screenShare"),
+        SCREEN_SHARE_TOOLS.register("createScreenCaptureTool", "deps.screenShare"),
+        SCREEN_SHARE_TOOLS.register("createScreenRecordTool", "deps.screenShare"),
+        SCREEN_SHARE_TOOLS.register("createOsTool", "deps.screenShare"),
+        CATALOG_TOOLS.register("createJaitCatalogTool", ""),
+        META_TOOLS.register("createToolsListTool", ""),
+        META_TOOLS.register("createToolsSearchTool", ""),
+        DECISION.register("createDecisionEvaluateTool", ""),
+        BROWSER_TOOLS.register("createBrowserNavigateTool", ""),
+        BROWSER_TOOLS.register("createBrowserSnapshotTool", ""),
+        BROWSER_TOOLS.register("createBrowserInspectTool", ""),
+        BROWSER_TOOLS.register("createBrowserInteractionTools", ""),
+        PREVIEW_TOOLS.register("createPreviewOpenTool", ""),
+        PREVIEW_TOOLS.register("createPreviewStopTool", ""),
+        PREVIEW_TOOLS.register("createPreviewRestartTool", ""),
+        PREVIEW_TOOLS.register("createPreviewStatusTool", ""),
+        PREVIEW_TOOLS.register("createPreviewLogsTool", ""),
+        PREVIEW_TOOLS.register("createPreviewInspectTool", ""),
+        BROWSER_TOOLS.register("createWebFetchTool", ""),
+        BROWSER_TOOLS.register("createWebSearchTool", ""),
+        BROWSER_TOOLS.register("createBrowserSandboxStartTool", ""),
+        SANDBOX_TOOLS.register("createWindowsSandboxStartTool", ""),
+        SANDBOX_TOOLS.register("createWindowsSandboxStopTool", ""),
+        SANDBOX_TOOLS.register("createLinuxDesktopSandboxStartTool", ""),
+        SANDBOX_TOOLS.register("createLinuxDesktopSandboxStopTool", ""),
+        SCREENSHOT_TOOLS.register("createScreenshotCaptureTool", ""),
+        EMAIL_TOOLS.register("createEmailTools", "deps.emailService"),
+        CALENDAR_TOOLS.register("createCalendarTools", "deps.calendarService"),
+        HOMEASSISTANT_TOOLS.register("createHomeAssistantStatesTool", ""),
+        HOMEASSISTANT_TOOLS.register("createHomeAssistantServicesTool", ""),
+        HOMEASSISTANT_TOOLS.register("createHomeAssistantCallServiceTool", ""),
+        NETWORK_TOOLS.register("createNetworkScanTool", ""),
+        SECURITY_TOOLS.register("createSecurityTools", ""),
+        SECURITY_WORKBENCH_TOOLS.register("createSecurityWorkbenchTools", ""),
+        ELEVATED_TOOLS.register("createElevatedRunTool", ""),
+        SSH_TOOLS.register("createSshRunTool", ""),
+        DIAGRAM_TOOLS.register("createDiagramTool", ""),
+        CODE_GRAPH_TOOLS.register("createCodeGraphTools", "deps.codeGraphService"),
+        MAINTENANCE_TOOLS.register("createMaintenanceRunTool", "deps.maintenanceService"),
+        MOBILE_TOOLS.register("createMobileAlarmScheduleTool", "deps.mobilePush"),
+        CORE_INDEX.register("createAgentTool", "deps.config"),
+        AGENT_TOOLS.register("createAgentSpawnTool", "deps.config"),
+        AGENT_MESSAGE_TOOL.register("createAgentMessageTool", "deps.config"),
     ];
 
     /// Split a TS gate expression into its individual dependency names.

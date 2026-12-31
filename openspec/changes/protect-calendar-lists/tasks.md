@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript requests.
+- [x] Protect calendar list reads and verify owner, other user and anonymous responses.
+- [x] Check native preflight and coverage separately, review evidence, log and verify the matrix.

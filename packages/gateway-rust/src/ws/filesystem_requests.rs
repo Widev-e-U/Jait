@@ -1,5 +1,5 @@
 //! Read-only requests to a paired node's live filesystem registration.
-use super::{DeliveryScope, PairedNodeSocket, WsHub, envelope};
+use super::{DeliveryScope, PairedNodeSocket, ProviderDispatchCheck, WsHub, envelope};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::services::email::outlook::attachments::MAX_BYTES as OUTLOOK_ATTACHMENT_LIMIT;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -19,6 +19,7 @@ const MAX_PENDING_READS_PER_NODE: usize = 8;
 pub enum FilesystemRequestError {
     Unavailable,
     Permission,
+    SourcePolicy(&'static str),
     Busy,
     Disconnected,
     Timeout(&'static str),
@@ -30,6 +31,7 @@ impl FilesystemRequestError {
         match self {
             Self::Unavailable => "Remote filesystem node is unavailable".into(),
             Self::Permission => format!("permission_denied: node {node} not granted filesystem"),
+            Self::SourcePolicy(reason) => reason.into(),
             Self::Busy => "Remote filesystem is busy".into(),
             Self::Disconnected => format!("Node {node} is not connected"),
             Self::Timeout(message) => message.into(),
@@ -142,6 +144,7 @@ pub(super) struct PendingFilesystemRead {
     pub(super) socket: PairedNodeSocket,
     pub(super) reply: oneshot::Sender<Result<Value, FilesystemRequestError>>,
     kind: FilesystemRead,
+    authorize: Option<ProviderDispatchCheck>,
 }
 
 struct FilesystemReadGuard<'a> {
@@ -266,6 +269,7 @@ impl WsHub {
         project_root: &str,
         path: &str,
         cancellation: &ProcessCancellation,
+        authorize: &ProviderDispatchCheck,
     ) -> Result<Vec<u8>, FilesystemRequestError> {
         tokio::select! {
             biased;
@@ -285,6 +289,7 @@ impl WsHub {
                             "offset": attachment.bytes.len(), "revision": attachment.revision(),
                         }),
                         &mut socket,
+                        Some(authorize),
                     ).await?;
                     if attachment.append(reply)? {
                         return Ok(attachment.bytes);
@@ -309,10 +314,12 @@ impl WsHub {
             message_type,
             payload,
             &mut None,
+            None,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn request_paired_filesystem_read_on_socket(
         &self,
         user: &str,
@@ -321,6 +328,7 @@ impl WsHub {
         message_type: &str,
         mut payload: Value,
         pinned: &mut Option<PairedNodeSocket>,
+        authorize: Option<&ProviderDispatchCheck>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
@@ -379,6 +387,7 @@ impl WsHub {
                         socket,
                         reply,
                         kind,
+                        authorize: authorize.cloned(),
                     },
                 );
                 FilesystemReadGuard {
@@ -394,34 +403,52 @@ impl WsHub {
         .map_err(|_| kind.timeout())?
     }
 
-    /// Check persisted ownership and the capability grant on each send and reply.
+    /// Check persisted ownership, the capability grant and owner rules on each send and reply.
     pub(super) async fn check_filesystem_socket(
         &self,
         client_id: &str,
         request_id: Uuid,
     ) -> Option<FilesystemRead> {
-        let (socket, kind) = {
+        let (socket, kind, authorize) = {
             let inner = self.inner.lock().expect("hub state");
             let pending = inner.filesystem_reads.get(&request_id)?;
             if pending.socket.client_id != client_id {
                 return None;
             }
-            (pending.socket.clone(), pending.kind)
+            (
+                pending.socket.clone(),
+                pending.kind,
+                pending.authorize.clone(),
+            )
         };
+        if self.current_node(client_id).await != Some(true) {
+            self.finish_filesystem_read(request_id, Err(FilesystemRequestError::Disconnected));
+            return None;
+        }
         match self
             .filesystem_target(&socket.user_id, &socket.node_id)
             .await
         {
-            Ok(target)
-                if target == client_id && self.current_node(client_id).await == Some(true) =>
-            {
+            Ok(target) if target == client_id => {
+                if let Some(authorize) = authorize
+                    && !authorize().await
+                {
+                    self.finish_filesystem_read(
+                        request_id,
+                        Err(FilesystemRequestError::Permission),
+                    );
+                    return None;
+                }
                 let inner = self.inner.lock().expect("hub state");
                 (inner.filesystem_reads.contains_key(&request_id)
                     && self.paired_socket_current(&inner, &socket))
                 .then_some(kind)
             }
-            Err(FilesystemRequestError::Permission) => {
-                self.finish_filesystem_read(request_id, Err(FilesystemRequestError::Permission));
+            Err(
+                error @ (FilesystemRequestError::Permission
+                | FilesystemRequestError::SourcePolicy(_)),
+            ) => {
+                self.finish_filesystem_read(request_id, Err(error));
                 None
             }
             _ => {

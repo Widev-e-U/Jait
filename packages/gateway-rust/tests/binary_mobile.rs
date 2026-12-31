@@ -1,72 +1,13 @@
 //! Mobile device requests through the real gateway executable and isolated storage.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
-
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+use std::time::Duration;
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-mobile-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-binary-mobile-test-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("mobile", "isolated-binary-mobile-test-secret", |_, _| {})
     }
 }
 
@@ -84,10 +25,24 @@ async fn mobile_device_flow_runs_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["name"],
-        "jait-gateway"
-    );
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let payload = response.json::<Value>().await.unwrap();
+    assert_eq!(payload["name"], "jait-gateway");
+    let base = reqwest::Url::parse(&gateway.base).unwrap();
+    let host = base.host_str().unwrap();
+    assert_eq!(payload["baseUrl"], format!("http://{host}"));
+    assert_eq!(payload["wsUrl"], format!("ws://{host}/ws"));
+    chrono::DateTime::parse_from_rfc3339(payload["discoveredAt"].as_str().unwrap()).unwrap();
+    for denied in [false, true] {
+        let mut request = client.head(url("/api/mobile/discovery"));
+        if denied {
+            request = request.header("origin", "https://untrusted.example");
+        }
+        let head = request.send().await.unwrap();
+        assert_eq!(head.status(), if denied { 403 } else { 200 });
+        assert_eq!(head.headers()["cache-control"], "private, no-store");
+        assert!(head.bytes().await.unwrap().is_empty());
+    }
     let forbidden = client
         .get(url("/api/mobile/discovery"))
         .header("origin", "https://untrusted.example")
@@ -95,6 +50,7 @@ async fn mobile_device_flow_runs_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(forbidden.status(), 403);
+    assert_eq!(forbidden.headers()["cache-control"], "private, no-store");
     assert_eq!(
         forbidden.json::<Value>().await.unwrap()["error"],
         "ORIGIN_FORBIDDEN"

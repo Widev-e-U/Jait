@@ -100,19 +100,14 @@ export function isProvidersReprobingVisible(input: {
   return Boolean(input.providersLoaded && input.providersLoading && !input.providersError)
 }
 
-/**
- * Whether a provider row may show its login button right now. While a probe
- * or re-probe is running the auth state is not settled yet (it can arrive as
- * unknown/null and flip to authenticated when the probe lands), so the
- * button must stay hidden and the loading indicator stands in for it —
- * otherwise logged-in providers flash a login button for a second on open.
- */
+// A completed probe can still leave authentication unknown. Only a confirmed
+// sign-out should prompt for login, and a refresh may supersede that result.
 export function shouldShowProviderLoginAction(input: {
   login?: boolean
   authenticated?: boolean | null
   loading: boolean
 }): boolean {
-  return Boolean(input.login) && input.authenticated !== true && !input.loading
+  return Boolean(input.login) && input.authenticated === false && !input.loading
 }
 
 export function resolveProviderModelReconciliation(input: {

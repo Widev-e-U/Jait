@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript message handler offline.
+- [x] Protect message reads and check owner access, refusals and HEAD in the mapped mailbox test.
+- [x] Run native preflight and contract coverage separately, review frozen evidence, regenerate and check the matrix.

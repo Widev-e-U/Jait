@@ -99,5 +99,51 @@ class ReviewTests(unittest.TestCase):
                 self.assertIn("error", json.loads(error.getvalue()))
 
 
+class ScopeTests(unittest.TestCase):
+    def test_scoped_dependencies_and_shared_helpers(self):
+        scope = {"functions": ["target"], "wiring": ["router"]}
+        source = b"""
+            fn router() { target(); other(); }
+            fn target() { helper(); }
+            fn helper() { let x = r#"}"#; }
+            fn other() { unrelated(); }
+        """
+        def digest(data):
+            return reviews.review_scope.fingerprint(reviews.review_scope.parse(data), scope, ORIGINAL)
+        expected = digest(source)
+        self.assertIsNotNone(expected)
+        self.assertEqual(expected, digest(source.replace(b"unrelated", b"elsewhere")))
+        for change in (source.replace(b'"}"', b'"{"'), source.replace(b"target();", b"other();"),
+                       source.replace(b"fn target", b"fn gone"), source + b"fn target() {}",
+                       source + b"fn broken("):
+            self.assertNotEqual(expected, digest(change))
+
+    def test_scope_retains_full_snapshot_check_and_deduplicates_cases(self):
+        path = "packages/gateway-rust/tests/binary_review.rs"
+        old = b"fn checked() {} fn other() {}"
+        new = old.replace(b"other", b"elsewhere")
+        original = sha256(old).hexdigest()
+        scope = {"functions": ["checked"], "original": original}
+        scope["sha256"] = reviews.review_scope.fingerprint(reviews.review_scope.parse(old), scope, original)
+        rows = [dict(item=name, test="checked", files={path: original}) for name in ("A", "B")]
+        pins = {row["item"]: {path: scope} for row in rows}
+        area = reviews.ROOT / ".jait/artifacts/disposable"
+        area.mkdir(exist_ok=True, parents=True)
+        with TemporaryDirectory(dir=area) as folder, patch.object(reviews, "PINS", Path(folder) / "pins"):
+            root = Path(folder)
+            reviews.PINS.write_text(json.dumps(pins))
+            for file, data in [(reviews.REVIEWS, json.dumps(rows).encode()), (path, new)]:
+                (root/file).parent.mkdir(exist_ok=True, parents=True)
+                (root/file).write_bytes(data)
+            report = reviews.review_drift(root, {path: original})
+            self.assertEqual(report["stale"], {})
+            self.assertEqual(report["changed"], {"A": [path], "B": [path]})
+            self.assertEqual(reviews.review_drift(root, {path: sha256(new).hexdigest()}), CLEAN)
+            (root/path).write_bytes(b"fn checked() { changed(); }")
+            cases = set()
+            self.assertEqual(len(reviews.review_drift(root, affected=cases)["stale"]), 2)
+            self.assertEqual(cases, {("binary_review", "checked")})
+
+
 if __name__ == "__main__":
     unittest.main()

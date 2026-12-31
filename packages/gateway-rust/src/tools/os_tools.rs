@@ -13,9 +13,9 @@
 //! Only the `platform` override is computed natively (`std::env::consts::OS` spelled
 //! the `node:os` way); everything else comes from the host.
 
+use super::adapter::{error_text, fail, success, validated};
 use super::core_io::HostError;
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use crate::services::calendar::js_text;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
@@ -29,34 +29,7 @@ pub fn metadata() -> &'static Value {
 }
 
 pub fn definition(name: &str) -> &'static Value {
-    METADATA
-        .as_array()
-        .and_then(|tools| {
-            tools
-                .iter()
-                .find(|tool| tool["name"].as_str() == Some(name))
-        })
-        .unwrap_or_else(|| panic!("missing tool definition: {name}"))
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-/// `err.message` from the TS modules: the host error's message text.
-fn error_text(error: &HostError) -> String {
-    match error {
-        HostError::Error(message) => message.clone(),
-        HostError::Thrown(value) => match value {
-            Value::String(text) => text.clone(),
-            Value::Null => "Host error".into(),
-            other => other.to_string(),
-        },
-    }
+    super::adapter::definition(metadata(), name)
 }
 
 /// `String.prototype.trim` (Rust trims all Unicode whitespace except U+FEFF).
@@ -120,25 +93,6 @@ fn first_number(text: &str) -> Option<u64> {
 
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
-}
-
-fn validation_failure(name: &str, input: &Value) -> Result<Value, Value> {
-    let mut validated = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(name)["parameters"], &mut validated)
-        .expect("static os tool schema");
-    if validation.valid {
-        Ok(validated.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|s| String::from_utf16_lossy(&s.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
-    }
 }
 
 struct ExecOutput {
@@ -306,7 +260,7 @@ impl<C: Send + Sync> OsTools<C> {
     }
 
     pub async fn query(&self, input: &Value, _context: &Value, host: &C) -> Value {
-        let input = match validation_failure("os.query", input) {
+        let input = match validated(definition("os.query"), input) {
             Ok(input) => input,
             Err(error) => return error,
         };
@@ -317,7 +271,7 @@ impl<C: Send + Sync> OsTools<C> {
         {
             "info" => match self.info(host).await {
                 Ok(data) => success("System info", data),
-                Err(error) => fail(error_text(&error)),
+                Err(error) => fail(error_text(error)),
             },
             "processes" => {
                 let command = if platform() == "win32" {
@@ -330,7 +284,7 @@ impl<C: Send + Sync> OsTools<C> {
                         "Top processes",
                         json!({ "output": trim_js(&output.stdout) }),
                     ),
-                    Err(error) => fail(error_text(&error)),
+                    Err(error) => fail(error_text(error)),
                 }
             }
             "disk" => {
@@ -343,7 +297,7 @@ impl<C: Send + Sync> OsTools<C> {
                     Ok(output) => {
                         success("Disk usage", json!({ "output": trim_js(&output.stdout) }))
                     }
-                    Err(error) => fail(error_text(&error)),
+                    Err(error) => fail(error_text(error)),
                 }
             }
             "env" => {
@@ -378,7 +332,7 @@ impl<C: Send + Sync> OsTools<C> {
     }
 
     pub async fn install(&self, input: &Value, _context: &Value, host: &C) -> Value {
-        let input = match validation_failure("os.install", input) {
+        let input = match validated(definition("os.install"), input) {
             Ok(input) => input,
             Err(error) => return error,
         };
@@ -406,7 +360,7 @@ impl<C: Send + Sync> OsTools<C> {
                     "manager": manager,
                 }),
             ),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 }

@@ -36,12 +36,8 @@ fn worker_context(db: &Connection, owner: &str, thread: &str) -> rusqlite::Resul
 pub(super) async fn worker_question(
     State(state): State<ChatRoutes>,
     Path(thread): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(error) => return *error,
-    };
     if !valid_session(&thread) {
         return response(400, json!({"error":"INVALID_THREAD"}));
     }
@@ -189,12 +185,8 @@ fn history(db: &Connection, session: &str, owner: &str) -> rusqlite::Result<Opti
 pub(super) async fn review(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(error) => return *error,
-    };
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
@@ -210,34 +202,37 @@ pub(super) async fn review(
 }
 
 #[cfg(test)]
+fn supervision_db() -> Connection {
+    let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
+    crate::db::migrate_database(&db).unwrap();
+    db.execute_batch("INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('owner','test','fixture','old','old'); INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('s','owner','old','old','active');").unwrap();
+    db
+}
+
+#[cfg(test)]
 #[test]
 fn supervision_worker_context_is_owned_ordered_and_bounded() {
-    let db = Connection::open_in_memory().unwrap();
+    let db = supervision_db();
     db.execute_batch(
-        "CREATE TABLE sessions(id,isolated_context);
-         CREATE TABLE agent_threads(id,user_id,title,session_id);
-         CREATE TABLE agent_thread_activities(id,thread_id,kind,summary,payload,created_at);
-         INSERT INTO sessions VALUES('s',0),('private',1);
-         INSERT INTO agent_threads VALUES('t','u','Example','s'),('hidden','u','Private','private');
-         INSERT INTO agent_thread_activities VALUES
-            (2,'t','message','second','secret',2),
-            (1,'t','tool.result','first','secret',1),
-            (3,'t','thinking','private','secret',3);",
-    )
-    .unwrap();
-    assert!(worker_context(&db, "u", "hidden").unwrap().is_none());
+        "INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,status,created_at,updated_at)
+         VALUES ('t','owner','s','Example','jait','idle','old','old');
+         INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at) VALUES
+         ('2','t','message','second','secret','2'),('1','t','tool.result','first','secret','1'),
+         ('3','t','thinking','private','secret','3');",
+    ).unwrap();
     assert!(worker_context(&db, "other", "t").unwrap().is_none());
-    let text = worker_context(&db, "u", "t").unwrap().unwrap();
+    let text = worker_context(&db, "owner", "t").unwrap().unwrap();
     assert!(text.ends_with("tool.result: first\nmessage: second"));
     assert!(!text.contains("secret"));
+    db.execute("UPDATE sessions SET isolated_context=1 WHERE id='s'", [])
+        .unwrap();
+    assert!(worker_context(&db, "owner", "t").unwrap().is_none());
 }
 
 #[cfg(test)]
 #[test]
 fn supervision_review_retains_only_owned_diagnostics() {
-    let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
-    crate::db::migrate_database(&db).unwrap();
-    db.execute_batch("INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('owner','test','fixture','old','old'); INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('s','owner','old','old','active');").unwrap();
+    let db = supervision_db();
     db.execute(
         "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at)
          VALUES('earlier-user','s','user','secret',NULL,'old'),
@@ -401,12 +396,8 @@ fn recovery(db: &Connection, source: &str, worker: bool) -> rusqlite::Result<Val
 pub(super) async fn worker_review(
     State(state): State<ChatRoutes>,
     Path(thread): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(error) => return *error,
-    };
     if !valid_session(&thread) {
         return response(400, json!({"error":"INVALID_THREAD"}));
     }

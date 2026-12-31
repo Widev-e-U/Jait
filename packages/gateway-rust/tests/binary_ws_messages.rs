@@ -1644,6 +1644,101 @@ async fn filesystem_changes_reach_each_session_sharing_a_root() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn filesystem_watch_withholds_changes_after_source_restriction_through_the_binary() {
+    use std::os::unix::fs::MetadataExt;
+
+    let gateway = Gateway::start_fixture(false, true, |_| false);
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let mut listeners = Vec::new();
+    let changed = |message: &Value, path: &str| {
+        message["type"] == "fs.changes"
+            && message["payload"]["changes"]
+                .as_array()
+                .is_some_and(|events| events.iter().any(|event| event["path"] == path))
+    };
+    for (account, token) in [("owner", &owner), ("other", &other)] {
+        let root = gateway.directory.join(account);
+        std::fs::create_dir(&root).unwrap();
+        let session = owned_session(&client, &gateway.base, token, &root).await;
+        let mut socket = WsClient::connect(&gateway.base, token).await;
+        socket
+            .send(json!({"type":"subscribe","sessionId":session}))
+            .await;
+        socket
+            .until_where(WAIT, |message| {
+                message["type"] == "session.created" && message["sessionId"] == session
+            })
+            .await
+            .expect("watch session subscribed");
+        let project = post_json(
+            &client,
+            &gateway.base,
+            "/api/project/open",
+            token,
+            json!({"path":root,"sessionId":session}),
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + WAIT;
+        for revision in 0.. {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "watch did not start"
+            );
+            std::fs::write(root.join("observed.txt"), revision.to_string()).unwrap();
+            if let Some(message) = socket
+                .until_where(Duration::from_millis(300), |message| {
+                    changed(message, "observed.txt")
+                })
+                .await
+            {
+                assert_eq!(message["sessionId"], session);
+                assert_eq!(message["payload"]["surfaceId"], project["surfaceId"]);
+                break;
+            }
+        }
+        listeners.push((socket, session, root));
+    }
+
+    let (mut other_socket, other_session, other_root) = listeners.pop().unwrap();
+    let (mut owner_socket, owner_session, owner_root) = listeners.pop().unwrap();
+    let source = owner_root.join("observed.txt");
+    let metadata = std::fs::metadata(&source).unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "INSERT INTO project_source_restrictions
+             (user_id, project_id, source_path, is_directory, device, inode)
+             SELECT user_id, project_id, ?1, 0, ?2, ?3 FROM sessions WHERE id = ?4",
+            rusqlite::params![
+                source.to_str().unwrap(),
+                metadata.dev() as i64,
+                metadata.ino() as i64,
+                owner_session,
+            ],
+        )
+        .unwrap(),
+        1
+    );
+    std::fs::rename(source, owner_root.join("withheld.txt")).unwrap();
+    std::fs::write(other_root.join("allowed.txt"), "allowed change").unwrap();
+    let notification = other_socket
+        .until_where(WAIT, |message| changed(message, "allowed.txt"))
+        .await
+        .expect("the other owner still receives allowed changes");
+    assert_eq!(notification["sessionId"], other_session);
+    assert!(
+        owner_socket
+            .until_where(QUIET, |message| changed(message, "withheld.txt")
+                || changed(message, "allowed.txt"))
+            .await
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn filesystem_changes_follow_the_owned_surface_through_the_binary() {
     let gateway = Gateway::start_fixture(false, true, |_| false);

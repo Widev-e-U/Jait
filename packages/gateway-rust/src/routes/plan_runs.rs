@@ -1,5 +1,5 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
-use super::auth::{self, AuthState, response};
+use super::auth::{self, AuthState, Authenticated, ParsedBody, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
 use crate::security::control_access::owns_workflow_consent_session;
 use crate::services::{
@@ -13,7 +13,7 @@ use crate::services::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Request, State, rejection::JsonRejection},
+    extract::{Path, State, rejection::JsonRejection},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -29,6 +29,16 @@ pub struct PlanRunRoutes {
     pub(crate) integration: PlanIntegration,
     pub consent: Option<crate::security::consent_manager::ConsentManager>,
 }
+
+impl AsRef<AuthState> for PlanRunRoutes {
+    fn as_ref(&self) -> &AuthState {
+        &self.auth
+    }
+}
+
+const CHECKOUT_REQUIRED: &str =
+    "Workflow integration requires an owned gateway-local Git checkout inside the project";
+const MUTATION_BUSY: &str = "Workflow integration is busy";
 
 pub(crate) enum IntegrationAdmission {
     Ready(std::path::PathBuf),
@@ -79,18 +89,18 @@ impl PlanRunRoutes {
         Ok(match PlanRunStore(db).integration_repository(owner, run)? {
             None => Unknown,
             Some(IntegrationRepository::Local(path)) => Ready(path),
-            Some(IntegrationRepository::Unavailable) => Refused(
-                "Workflow integration requires an owned gateway-local Git checkout inside the project",
-            ),
+            Some(IntegrationRepository::Unavailable) => Refused(CHECKOUT_REQUIRED),
         })
     }
 
+    // Apply and cleanup validate their options before requesting login.
     async fn finished_checkout(
         &self,
-        owner: String,
+        headers: &HeaderMap,
         id: String,
         partial: bool,
     ) -> Result<std::path::PathBuf, Box<Response>> {
+        let owner = auth::require_user(&self.auth, headers).await?.id;
         let service = self.clone();
         match self
             .auth
@@ -203,19 +213,9 @@ async fn resume(
 async fn create(
     State(state): State<PlanRunRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    // The reference authenticates /api/* in a global onRequest hook,
-    // before body parsing and schema validation.
-    let user = match auth::require_user(&state.auth, &parts.headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let body = match auth::parse_body(body, &parts.headers).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     let max_workers = match create_run_workers(&body) {
         Ok(workers) => workers,
         Err(message) => return validation_error(message),
@@ -304,10 +304,7 @@ fn validation_error(message: impl AsRef<str>) -> Response {
     )
 }
 
-async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
+async fn list_templates(_: Authenticated) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         plan_templates::CATALOG_JSON,
@@ -318,18 +315,14 @@ async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) 
 async fn instantiate_template(
     State(state): State<PlanRunRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    headers: HeaderMap,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let body = match auth::parse_body(body, &parts.headers).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
     let params = match template_parameters(&body) {
         Ok(params) => params,
         Err(message) => return validation_error(message),
     };
-    if let Err(error) = auth::require_user(&state.auth, &parts.headers).await {
+    if let Err(error) = auth::require_user(&state.auth, &headers).await {
         return *error;
     }
     match plan_templates::instantiate(&id, &params) {
@@ -404,11 +397,7 @@ pub(crate) fn attach_pending_approvals(
     Ok(())
 }
 
-async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn list(State(state): State<PlanRunRoutes>, Authenticated(user): Authenticated) -> Response {
     let consent = state.consent;
     match state
         .auth
@@ -429,13 +418,9 @@ async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Respons
 
 async fn get_run(
     State(state): State<PlanRunRoutes>,
-    headers: HeaderMap,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let consent = state.consent;
     match state
         .auth
@@ -457,13 +442,9 @@ async fn get_run(
 
 async fn integration(
     State(state): State<PlanRunRoutes>,
-    headers: HeaderMap,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let run = id.clone();
     let repository = state
         .auth
@@ -478,22 +459,25 @@ async fn integration(
     };
     match result {
         Ok(integration) => response(200, json!({"integration":integration})),
-        Err(IntegrationError::Unavailable) => response(
-            409,
-            json!({"error":
-                "Workflow integration requires an owned gateway-local Git checkout inside the project"
-            }),
-        ),
-        Err(IntegrationError::Busy) => response(
-            503,
-            json!({"error":"Workflow integration inspection is busy"}),
-        ),
-        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
-        Err(IntegrationError::Git) => internal_error(),
+        Err(error) => integration_error(error, "Workflow integration inspection is busy"),
     }
 }
 
-#[derive(Deserialize, Default)]
+fn integration_error(error: IntegrationError, busy: &str) -> Response {
+    match error {
+        IntegrationError::Unavailable => response(409, json!({"error":CHECKOUT_REQUIRED})),
+        IntegrationError::Busy => response(503, json!({"error":busy})),
+        IntegrationError::Conflict(message) => response(409, json!({"error":message})),
+        IntegrationError::Git => internal_error(),
+    }
+}
+
+// Both an omitted body and an empty object use the operation's serde defaults.
+fn integration_options<T: serde::de::DeserializeOwned>(raw: Value) -> serde_json::Result<T> {
+    serde_json::from_value(if raw.is_null() { json!({}) } else { raw })
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApplyBody {
     #[serde(default)]
@@ -506,7 +490,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CleanupBody {
     #[serde(default)]
@@ -516,31 +500,14 @@ struct CleanupBody {
 async fn apply(
     State(state): State<PlanRunRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    headers: HeaderMap,
+    ParsedBody(raw): ParsedBody,
 ) -> Response {
-    let headers = request.headers().clone();
-    // Fastify validates the schema before the handler authenticates.
-    let raw = match auth::parse_body(request.into_body(), &headers).await {
-        Ok(v) => v,
-        Err(r) => return *r,
-    };
-    let body: ApplyBody = if raw.is_null() {
-        ApplyBody {
-            allow_partial: false,
-            cleanup: true,
-        }
-    } else {
-        match serde_json::from_value(raw) {
-            Ok(v) => v,
-            Err(_) => return validation_error("Invalid apply options"),
-        }
-    };
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
+    let Ok(body) = integration_options::<ApplyBody>(raw) else {
+        return validation_error("Invalid apply options");
     };
     let path = match state
-        .finished_checkout(user.id, id.clone(), body.allow_partial)
+        .finished_checkout(&headers, id.clone(), body.allow_partial)
         .await
     {
         Ok(path) => path,
@@ -548,44 +515,20 @@ async fn apply(
     };
     match state.integration.apply(&id, &path, body.cleanup).await {
         Ok(applied) => response(200, json!({"applied": applied})),
-        Err(IntegrationError::Unavailable) => response(
-            409,
-            json!({"error":
-                "Workflow integration requires an owned gateway-local Git checkout inside the project"
-            }),
-        ),
-        Err(IntegrationError::Busy) => {
-            response(503, json!({"error": "Workflow integration is busy"}))
-        }
-        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
-        Err(IntegrationError::Git) => internal_error(),
+        Err(error) => integration_error(error, MUTATION_BUSY),
     }
 }
 
 async fn cleanup(
     State(state): State<PlanRunRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    headers: HeaderMap,
+    ParsedBody(raw): ParsedBody,
 ) -> Response {
-    let headers = request.headers().clone();
-    // Fastify validates the schema before the handler authenticates.
-    let raw = match auth::parse_body(request.into_body(), &headers).await {
-        Ok(v) => v,
-        Err(r) => return *r,
+    let Ok(body) = integration_options::<CleanupBody>(raw) else {
+        return validation_error("Invalid cleanup options");
     };
-    let body: CleanupBody = if raw.is_null() {
-        CleanupBody::default()
-    } else {
-        match serde_json::from_value(raw) {
-            Ok(v) => v,
-            Err(_) => return validation_error("Invalid cleanup options"),
-        }
-    };
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let repo = match state.finished_checkout(user.id, id.clone(), true).await {
+    let repo = match state.finished_checkout(&headers, id.clone(), true).await {
         Ok(path) => path,
         Err(response) => return *response,
     };
@@ -595,29 +538,15 @@ async fn cleanup(
         .await
     {
         Ok(cleanup) => response(200, json!({"cleanup": cleanup})),
-        Err(IntegrationError::Unavailable) => response(
-            409,
-            json!({"error":
-                "Workflow integration requires an owned gateway-local Git checkout inside the project"
-            }),
-        ),
-        Err(IntegrationError::Busy) => {
-            response(503, json!({"error": "Workflow integration is busy"}))
-        }
-        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
-        Err(IntegrationError::Git) => internal_error(),
+        Err(error) => integration_error(error, MUTATION_BUSY),
     }
 }
 
 async fn attempts(
     State(state): State<PlanRunRoutes>,
-    headers: HeaderMap,
     Path((run, task)): Path<(String, String)>,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     match state
         .auth
         .worker()
@@ -633,13 +562,9 @@ async fn attempts(
 
 async fn cancel(
     State(state): State<PlanRunRoutes>,
-    headers: HeaderMap,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let worker = state.worker;
     match state
@@ -665,5 +590,53 @@ async fn cancel(
             json!({"error":format!("run is {status} and cannot be cancelled")}),
         ),
         Err(_) => internal_error(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    #[test]
+    fn omitted_integration_options_use_the_same_defaults_as_an_empty_object() {
+        for raw in [Value::Null, json!({})] {
+            let apply = integration_options::<ApplyBody>(raw.clone()).unwrap();
+            let cleanup = integration_options::<CleanupBody>(raw).unwrap();
+            assert!(apply.cleanup && !apply.allow_partial);
+            assert!(!cleanup.delete_merged_branches);
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_routes_keep_validation_and_login_in_order() {
+        let (auth, token) = auth::route_auth("plan-owner");
+        let routes = PlanRunRoutes {
+            auth: auth.clone(),
+            worker: None,
+            events: std::sync::Arc::new(|_, _, _| panic!("no run should change")),
+            integration: PlanIntegration::new("unused".into(), std::path::Path::new("unused")),
+            consent: None,
+        }
+        .router();
+        let post = async |url: &str, body: &'static str, signed_in: bool| {
+            let mut request = Request::post(url).header(header::CONTENT_TYPE, "application/json");
+            if signed_in {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            let request = request.body(Body::from(body)).unwrap();
+            routes.clone().oneshot(request).await.unwrap().status()
+        };
+        let create = "/api/plans/missing/runs";
+        assert_eq!(post(create, "{", false).await, 401);
+        assert_eq!(post(create, "{", true).await, 400);
+        for action in ["apply", "cleanup"] {
+            let url = format!("/api/plan-runs/missing/{action}");
+            assert_eq!(post(&url, r#"{"wrong":true}"#, false).await, 400);
+            assert_eq!(post(&url, "{}", false).await, 401);
+            assert_eq!(post(&url, "{}", true).await, 404);
+        }
+        auth.shutdown().await.unwrap();
     }
 }

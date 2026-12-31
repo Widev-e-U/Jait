@@ -31,8 +31,39 @@ fn delegate_to_gateway_binary(args: &[String]) -> ExitCode {
     }
 }
 
+fn delegate_to_sibling_binary(name: &str, args: &[String]) -> ExitCode {
+    let bin_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let executable = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .map(|directory| directory.join(&bin_name));
+    let Some(executable) = executable else {
+        eprintln!("Unable to locate {bin_name}.");
+        return ExitCode::from(1);
+    };
+    match Command::new(executable).args(args).status() {
+        Ok(status) => ExitCode::from(
+            status
+                .code()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
+        ),
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("tui") {
+        return delegate_to_sibling_binary("jait-tui", &args[1..]);
+    }
     let mut env = HostEnv::from_process();
     let runtime = NativeRuntime::new();
     let outcome = {

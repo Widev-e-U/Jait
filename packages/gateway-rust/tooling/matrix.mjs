@@ -100,7 +100,7 @@ const progress = JSON.stringify({
   unit: 'interfaces with mapped tests',
 }, null, 2) + '\n';
 const htmlPath = 'docs/gateway-rust-matrix.html';
-const { html, progress: green } = browserMatrix({ sources, read, page, groups, state, verified, live, pending, all, breakdown });
+const { html, progress: green } = browserMatrix({ callbacks: api.providerCallbacks, sources, read, page, groups, state, verified, live, pending, all, breakdown });
 const greenPath = 'packages/gateway-rust/docs/matrix-green.json';
 const greenOutput = JSON.stringify(green, null, 2) + '\n';
 page.splice(3, 0, '', '**All-green goal · ' + green.completed + '/' + green.total + ' squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.');

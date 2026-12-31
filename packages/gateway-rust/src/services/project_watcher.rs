@@ -190,6 +190,16 @@ impl WatcherSupervisor {
         options: ProjectWatcherOptions,
         cancel: Cancellation,
     ) -> Result<Option<ProjectWatcher>> {
+        self.watch_checked(root, options, cancel, || Ok(()))
+    }
+
+    pub(crate) fn watch_checked(
+        &self,
+        root: ProjectRoot,
+        options: ProjectWatcherOptions,
+        cancel: Cancellation,
+        check_read: impl Fn() -> Result<()> + Send + 'static,
+    ) -> Result<Option<ProjectWatcher>> {
         options.validate()?;
         if !options.allow_generated_root
             && root.path().components().any(|c| c.as_os_str() == ".jait")
@@ -216,7 +226,14 @@ impl WatcherSupervisor {
             .spawn(move || {
                 let _permit: OwnedSemaphorePermit = permit;
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(root, options, child_cancel.clone(), sender, &child_shared)
+                    run(
+                        root,
+                        options,
+                        child_cancel.clone(),
+                        sender,
+                        &child_shared,
+                        check_read,
+                    )
                 }));
                 match result {
                     Ok(Ok(())) | Ok(Err(Error::Cancelled)) => {
@@ -454,6 +471,7 @@ fn run(
     cancel: Cancellation,
     sender: SyncSender<WatchBatch>,
     shared: &Shared,
+    check_read: impl Fn() -> Result<()>,
 ) -> Result<()> {
     let index_options = IndexOptions {
         include_ignored_files: true,
@@ -473,12 +491,15 @@ fn run(
         }
         let mut bounded = index_options.clone();
         bounded.budgets.duration = bounded.budgets.duration.min(remaining);
+        check_read()?;
         project_search::build_index(&root, &bounded, &cancel)
     };
     let watch_operation = project_search::Operation::new(options.lifetime, &cancel);
+    check_read()?;
     let mut native = Native::new(&root)?;
     let mut previous = snapshot()?;
     require_complete(&previous.coverage)?;
+    check_read()?;
     native.synchronize(&root, &previous, &watch_operation)?;
     let mut emit = Emitter {
         sender,
@@ -493,6 +514,7 @@ fn run(
     let initial = snapshot()?;
     require_complete(&initial.coverage)?;
     diff(&previous, &initial, &mut emit, &cancel)?;
+    check_read()?;
     native.synchronize(&root, &initial, &watch_operation)?;
     previous = initial;
     shared.state.store(1, Ordering::Release);
@@ -506,7 +528,7 @@ fn run(
             emit.flush()?;
             return Ok(());
         }
-        let (events, lost, structural) = match native.read(&root, &watch_operation) {
+        let (events, lost, structural) = match native.read(&root, &watch_operation, &check_read) {
             Ok(events) => events,
             Err(error @ (Error::Cancelled | Error::TimedOut)) => {
                 emit.flush()?;
@@ -545,6 +567,7 @@ fn run(
             };
             diff(&previous, &next, &mut emit, &cancel)?;
             require_complete(&next.coverage)?;
+            check_read()?;
             native.synchronize(&root, &next, &watch_operation)?;
             previous = next;
             reconciled = Instant::now();
@@ -670,8 +693,26 @@ impl Native {
         &mut self,
         root: &ProjectRoot,
         operation: &project_search::Operation,
+        check_read: &impl Fn() -> Result<()>,
     ) -> Result<(Vec<FileChangeEvent>, bool, bool)> {
-        use std::{io::Read, os::unix::fs::MetadataExt};
+        use std::{io::Read, os::fd::AsRawFd, os::unix::fs::MetadataExt};
+        operation.check()?;
+        // Check the durable policy only for a ready batch. Polling the empty
+        // descriptor does not consume events or inspect any project paths.
+        let mut descriptor = libc::pollfd {
+            fd: self.file.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll receives one initialized descriptor and a zero timeout.
+        let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+        if ready < 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+        if ready == 0 {
+            return Ok((vec![], false, false));
+        }
+        check_read()?;
         operation.check()?;
         root.check_identity()?;
         let mut buffer = [0u8; 64 * 1024];
@@ -776,6 +817,7 @@ impl Native {
         &mut self,
         _: &ProjectRoot,
         operation: &project_search::Operation,
+        _: &impl Fn() -> Result<()>,
     ) -> Result<(Vec<FileChangeEvent>, bool, bool)> {
         operation.check()?;
         Ok((vec![], false, false))

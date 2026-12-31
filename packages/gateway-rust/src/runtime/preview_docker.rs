@@ -56,6 +56,26 @@ impl Drop for DockerWorkdir {
     }
 }
 
+#[derive(Default)]
+pub(super) struct PreviewSupervisor(watch::Sender<usize>);
+
+impl PreviewSupervisor {
+    pub(super) fn spawn(&self, task: BoxFuture<'static, Result<(), HostError>>) {
+        let tracked = PreviewTask(self.0.clone());
+        self.0.send_modify(|pending| *pending += 1);
+        tokio::spawn(async move {
+            let _tracked = tracked;
+            if let Err(error) = task.await {
+                eprintln!("Preview browser cleanup failed: {error:?}");
+            }
+        });
+    }
+
+    pub(super) async fn drain(&self) {
+        let _ = self.0.subscribe().wait_for(|pending| *pending == 0).await;
+    }
+}
+
 struct PreviewTask(watch::Sender<usize>);
 
 impl Drop for PreviewTask {
@@ -71,7 +91,7 @@ pub struct LocalPreviewDockerHost {
     commands: Arc<Semaphore>,
     image_builds: ProcessPool,
     rfb_streams: Arc<Semaphore>,
-    pending: watch::Sender<usize>,
+    supervisor: PreviewSupervisor,
 }
 
 mod focus;
@@ -155,7 +175,7 @@ impl LocalPreviewDockerHost {
             commands: Arc::new(Semaphore::new(4)),
             image_builds: ProcessPool::new(NonZeroU16::MIN),
             rfb_streams: Arc::new(Semaphore::new(16)),
-            pending: watch::Sender::new(0),
+            supervisor: PreviewSupervisor::default(),
         })
     }
 
@@ -173,17 +193,7 @@ impl LocalPreviewDockerHost {
             .args(["start", "--attach", "--interactive", id])
             .spawn()
             .map_err(|error| HostError::Error(format!("Preview Docker attached start: {error}")))?;
-        let (lease, closed) = oneshot::channel();
-        let io = PreviewCdpIo {
-            input: child.stdin.take().expect("piped preview Docker stdin"),
-            output: BufReader::new(child.stdout.take().expect("piped preview Docker stdout")),
-            frame: Vec::new(),
-            frame_state: CdpFrameState::Command,
-            page: None,
-            capture: None,
-            pending_event: None,
-            _lease: lease,
-        };
+        let (pipe, closed) = PreviewCdpPipe::attach(&mut child);
         let workdir = self.workdir.clone();
         self.supervise_preview(Box::pin(async move {
             let _workdir = workdir;
@@ -193,10 +203,7 @@ impl LocalPreviewDockerHost {
             }
             .map_err(|error| HostError::Error(format!("Preview Docker attached client: {error}")))
         }));
-        Ok(PreviewCdpPipe {
-            io: Some(io),
-            id: 0,
-        })
+        Ok(pipe)
     }
 
     fn pipe_command(&self) -> Command {
@@ -255,11 +262,7 @@ impl LocalPreviewDockerHost {
     /// After closing launch admission, quiescing callers and releasing their
     /// leases, wait for retained launches and any teardown they submit.
     pub async fn drain(&self) {
-        let _ = self
-            .pending
-            .subscribe()
-            .wait_for(|pending| *pending == 0)
-            .await;
+        self.supervisor.drain().await;
     }
 }
 
@@ -931,6 +934,27 @@ fn full_page_clip(metrics: &Value) -> Option<page::Viewport> {
 }
 
 impl PreviewCdpPipe {
+    pub(super) fn attach(child: &mut Child) -> (Self, oneshot::Receiver<()>) {
+        let (lease, closed) = oneshot::channel();
+        let io = PreviewCdpIo {
+            input: child.stdin.take().expect("piped preview stdin"),
+            output: BufReader::new(child.stdout.take().expect("piped preview stdout")),
+            frame: Vec::new(),
+            frame_state: CdpFrameState::Command,
+            page: None,
+            capture: None,
+            pending_event: None,
+            _lease: lease,
+        };
+        (
+            Self {
+                io: Some(io),
+                id: 0,
+            },
+            closed,
+        )
+    }
+
     pub async fn probe(&mut self) -> Result<(), HostError> {
         let response = self
             .request(browser_command(None, cdp::browser::GetVersion {}))
@@ -2299,14 +2323,7 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
     }
 
     fn supervise_preview(&self, task: BoxFuture<'static, Result<(), HostError>>) {
-        let tracked = PreviewTask(self.pending.clone());
-        self.pending.send_modify(|pending| *pending += 1);
-        tokio::spawn(async move {
-            let _tracked = tracked;
-            if let Err(error) = task.await {
-                eprintln!("Preview Docker cleanup failed: {error:?}");
-            }
-        });
+        self.supervisor.spawn(task);
     }
 }
 

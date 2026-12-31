@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript requests.
+- [x] Protect connection reads and verify fresh state, challenge, refusal and empty HEAD responses.
+- [x] Check native preflight and contract coverage separately, verify offline cases, review and regenerate the matrix.

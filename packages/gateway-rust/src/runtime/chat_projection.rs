@@ -42,7 +42,36 @@ const TERMINAL_OUTPUT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_termi
 )";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const SUMMARY_PAGE_BYTES: usize = 1024 * 1024 - 1024;
-const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2 FROM sessions s
+// Prompt offsets, page bounds and replay must count the same visible rows.
+// A receipt marked inline is already part of the assistant's display segments.
+macro_rules! visible_message {
+    () => {
+        "role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')"
+    };
+}
+
+macro_rules! history_page_sql {
+    ($order:literal) => {
+        concat!(
+            "SELECT role,content,tool_calls,segments,thinking,id,author_user_id,
+              length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
+                +COALESCE(length(CAST(segments AS BLOB)),0)
+                +COALESCE(length(CAST(thinking AS BLOB)),0)
+                +COALESCE(length(CAST(author_user_id AS BLOB)),0)
+                +COALESCE(length(CAST(persona AS BLOB)),0),
+              created_at,persona
+             FROM messages WHERE session_id=? AND ",
+            visible_message!(),
+            " ORDER BY ",
+            $order,
+            " LIMIT ? OFFSET ?"
+        )
+    };
+}
+const MESSAGES_WINDOW_ASC_SQL: &str = history_page_sql!("created_at, id");
+const MESSAGES_WINDOW_DESC_SQL: &str = history_page_sql!("created_at DESC, id DESC");
+
+const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2, s.user_id FROM sessions s
      WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR
         (?3 AND s.shared_with_project=1 AND EXISTS (
             SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND
@@ -114,8 +143,6 @@ pub(super) struct RuntimeTables {
     pub briefings: bool,
     pub imports: bool,
     pub handoff: bool,
-    pub stream_stats: bool,
-    pub projection_state: bool,
 }
 
 pub(super) fn runtime_tables(db: &Connection) -> rusqlite::Result<RuntimeTables> {
@@ -126,14 +153,11 @@ pub(super) fn runtime_tables(db: &Connection) -> rusqlite::Result<RuntimeTables>
             COALESCE(SUM(CASE WHEN name='rust_chat_client_ids' THEN 1 ELSE 0 END),0),
             COALESCE(SUM(CASE WHEN name='rust_chat_briefings' THEN 1 ELSE 0 END),0),
             COALESCE(SUM(CASE WHEN name='rust_chat_imports' THEN 1 ELSE 0 END),0),
-            COALESCE(SUM(CASE WHEN name='rust_chat_handoff' THEN 1 ELSE 0 END),0),
-            COALESCE(SUM(CASE WHEN name='rust_chat_stream_stats' THEN 1 ELSE 0 END),0),
-            COALESCE(SUM(CASE WHEN name='rust_chat_projection_state' THEN 1 ELSE 0 END),0)
+            COALESCE(SUM(CASE WHEN name='rust_chat_handoff' THEN 1 ELSE 0 END),0)
          FROM sqlite_schema
          WHERE type='table' AND name IN (
             'rust_chat_fork_messages','rust_chat_user_segments','rust_chat_client_ids',
-            'rust_chat_briefings','rust_chat_imports','rust_chat_handoff',
-            'rust_chat_stream_stats','rust_chat_projection_state'
+            'rust_chat_briefings','rust_chat_imports','rust_chat_handoff'
          )",
     )?
     .query_row([], |row| {
@@ -144,8 +168,6 @@ pub(super) fn runtime_tables(db: &Connection) -> rusqlite::Result<RuntimeTables>
             briefings: row.get::<_, i64>(3)? > 0,
             imports: row.get::<_, i64>(4)? > 0,
             handoff: row.get::<_, i64>(5)? > 0,
-            stream_stats: row.get::<_, i64>(6)? > 0,
-            projection_state: row.get::<_, i64>(7)? > 0,
         })
     })
 }
@@ -162,17 +184,56 @@ pub(super) struct StreamStats {
     pub all_valid_type: bool,
 }
 
-pub(super) fn classify_stream_event(event: &Value) -> (bool, bool, bool, bool) {
-    let kind = event.get("type").and_then(Value::as_str);
-    let valid_type = kind.is_some();
-    let is_rollback = kind == Some("content_rollback");
-    let is_provider = matches!(kind, Some("tool.start" | "tool.result" | "tool.output"))
-        || (kind == Some("activity") && event.get("kind").and_then(Value::as_str) == Some("plan"));
-    let is_special = !matches!(
-        kind,
-        Some("token" | "thinking" | "request" | "context_usage" | "done")
-    );
-    (valid_type, is_rollback, is_provider, is_special)
+// Only regular frames can extend the fast projection without a special-event scan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StreamFrameKind {
+    Regular,
+    Rollback,
+    Provider,
+    Special,
+    Invalid,
+}
+
+impl StreamFrameKind {
+    pub(super) fn classify(event: &Value) -> Self {
+        match event.get("type").and_then(Value::as_str) {
+            Some("token" | "thinking" | "request" | "context_usage" | "done") => Self::Regular,
+            Some("content_rollback") => Self::Rollback,
+            Some("tool.start" | "tool.result" | "tool.output") => Self::Provider,
+            Some("activity") if event["kind"] == "plan" => Self::Provider,
+            Some(_) => Self::Special,
+            None => Self::Invalid,
+        }
+    }
+}
+
+impl StreamStats {
+    pub(super) fn record(&mut self, log_id: i64, size: i64, kind: StreamFrameKind) {
+        // Non-stream records can have higher IDs than the latest stream frame.
+        self.max_log_id = self.max_log_id.max(log_id);
+        self.stream_count += 1;
+        self.stream_bytes = self.stream_bytes.saturating_add(size);
+        self.max_frame_bytes = self.max_frame_bytes.max(size);
+        self.has_rollback |= kind == StreamFrameKind::Rollback;
+        self.has_provider_frames |= kind == StreamFrameKind::Provider;
+        self.all_valid_type &= kind != StreamFrameKind::Invalid;
+        if kind != StreamFrameKind::Regular {
+            self.last_special_stream_log_id = log_id;
+        }
+    }
+
+    pub(super) fn from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            max_log_id: row.get(offset)?,
+            stream_count: row.get(offset + 1)?,
+            stream_bytes: row.get(offset + 2)?,
+            max_frame_bytes: row.get(offset + 3)?,
+            has_rollback: row.get(offset + 4)?,
+            has_provider_frames: row.get(offset + 5)?,
+            last_special_stream_log_id: row.get(offset + 6)?,
+            all_valid_type: row.get(offset + 7)?,
+        })
+    }
 }
 
 fn max_session_log(db: &Connection, session: &str) -> rusqlite::Result<i64> {
@@ -183,7 +244,7 @@ fn max_session_log(db: &Connection, session: &str) -> rusqlite::Result<i64> {
 pub(super) fn read_fresh_stream_stats(
     db: &Connection,
     session: &str,
-) -> rusqlite::Result<Option<(StreamStats, i64)>> {
+) -> rusqlite::Result<Option<StreamStats>> {
     let current_max = max_session_log(db, session)?;
     let stmt = match db.prepare_cached(
         "SELECT max_log_id,stream_count,stream_bytes,max_frame_bytes,has_rollback,has_provider_frames,last_special_stream_log_id,all_valid_type
@@ -194,22 +255,16 @@ pub(super) fn read_fresh_stream_stats(
     };
     let mut stmt = stmt;
     let row = stmt
-        .query_row([session], |row| {
-            Ok(StreamStats {
-                max_log_id: row.get(0)?,
-                stream_count: row.get(1)?,
-                stream_bytes: row.get(2)?,
-                max_frame_bytes: row.get(3)?,
-                has_rollback: row.get::<_, i64>(4)? != 0,
-                has_provider_frames: row.get::<_, i64>(5)? != 0,
-                last_special_stream_log_id: row.get(6)?,
-                all_valid_type: row.get::<_, i64>(7)? != 0,
-            })
-        })
+        .query_row([session], |row| StreamStats::from_row(row, 0))
         .optional()?;
-    Ok(row
-        .filter(|stats| stats.max_log_id == current_max)
-        .map(|stats| (stats, current_max)))
+    Ok(row.filter(|stats| stats.max_log_id == current_max))
+}
+
+pub(super) fn load_stream_stats(db: &Connection, session: &str) -> Result<StreamStats, Error> {
+    match read_fresh_stream_stats(db, session)? {
+        Some(stats) => Ok(stats),
+        None => recompute_stream_stats(db, session),
+    }
 }
 
 pub(super) fn recompute_stream_stats(db: &Connection, session: &str) -> Result<StreamStats, Error> {
@@ -232,28 +287,17 @@ pub(super) fn recompute_stream_stats(db: &Connection, session: &str) -> Result<S
     while let Some(row) = rows.next()? {
         let log_id: i64 = row.get(0)?;
         let size: i64 = row.get(2)?;
-        stats.stream_count += 1;
-        stats.stream_bytes = stats.stream_bytes.saturating_add(size);
         if !(0..=MAX_STREAM_EVENT_BYTES as i64).contains(&size) {
             return Err("Stream frame exceeds limits".into());
         }
-        stats.max_frame_bytes = stats.max_frame_bytes.max(size);
-        if let Ok(raw) = row.get_ref(1).and_then(|v| Ok(v.as_str()?))
-            && let Ok(val) = serde_json::from_str::<Value>(raw)
-        {
-            let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&val);
-            if !valid_type {
-                stats.all_valid_type = false;
-            }
-            stats.has_rollback |= is_rollback;
-            stats.has_provider_frames |= is_provider;
-            if is_special {
-                stats.last_special_stream_log_id = log_id;
-            }
-        } else {
-            stats.all_valid_type = false;
-            stats.last_special_stream_log_id = log_id;
-        }
+        let kind = row
+            .get_ref(1)
+            .ok()
+            .and_then(|raw| raw.as_str().ok())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .as_ref()
+            .map_or(StreamFrameKind::Invalid, StreamFrameKind::classify);
+        stats.record(log_id, size, kind);
     }
     Ok(stats)
 }
@@ -311,32 +355,6 @@ pub(super) fn advance_stream_stats_max_log(
     }
 }
 
-pub(crate) fn has_fork_messages(db: &Connection) -> Result<bool, Error> {
-    Ok(db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_fork_messages')",
-        )?
-        .query_row([], |row| row.get(0))?)
-}
-
-#[allow(dead_code)]
-fn has_user_segments(db: &Connection) -> Result<bool, Error> {
-    Ok(db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_user_segments')",
-        )?
-        .query_row([], |row| row.get(0))?)
-}
-
-#[allow(dead_code)]
-fn has_client_ids(db: &Connection) -> Result<bool, Error> {
-    Ok(db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_client_ids')",
-        )?
-        .query_row([], |row| row.get(0))?)
-}
-
 /// Only profile messages written by the notification service are admitted.
 /// The event cursor keeps a briefing behind the turn that was already active.
 pub(crate) fn register_briefing(
@@ -355,13 +373,6 @@ pub(crate) fn register_briefing(
         params![message, session],
     )?;
     Ok(())
-}
-
-pub(super) fn has_briefings(db: &Connection) -> rusqlite::Result<bool> {
-    db.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_briefings')",
-    )?
-    .query_row([], |r| r.get(0))
 }
 
 pub(super) fn has_foreign_history_with_tables(
@@ -832,10 +843,7 @@ pub(crate) async fn record_terminal_receipt(
         let has_saved_loop = crate::services::chat_loops::read_chat_loop(metadata.as_deref()).is_some();
         // The receipt and optional notice share the same sequence as the stream.
         // Never advance a stale position over intervening, uncounted frames.
-        let mut stats = match read_fresh_stream_stats(&tx, &session)? {
-            Some((stats, _)) => stats,
-            None => recompute_stream_stats(&tx, &session)?,
-        };
+        let mut stats = load_stream_stats(&tx, &session)?;
         let log_id = stats.max_log_id + 1;
         let lifecycle: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_turns')",
@@ -879,12 +887,7 @@ pub(crate) async fn record_terminal_receipt(
                 "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
                 params![session, frame_id, STREAM_EVENT_TYPE, data, now],
             )?;
-            let size = data.len() as i64;
-            stats.max_log_id = frame_id;
-            stats.stream_count += 1;
-            stats.stream_bytes += size;
-            stats.max_frame_bytes = stats.max_frame_bytes.max(size);
-            stats.last_special_stream_log_id = frame_id;
+            stats.record(frame_id, data.len() as i64, StreamFrameKind::Special);
         }
         save_stream_stats(&tx, &session, stats)?;
         project_log(&tx, &session)?;
@@ -1383,7 +1386,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
            AND (segments,thinking) IS NOT (?3,?4)",
     )?;
     let discarded =
-        if read_fresh_stream_stats(db, session)?.is_some_and(|(stats, _)| !stats.has_rollback) {
+        if read_fresh_stream_stats(db, session)?.is_some_and(|stats| !stats.has_rollback) {
             HashSet::new()
         } else {
             discarded_provider_attempts(db, session)?
@@ -1413,7 +1416,6 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 .then(|| serde_json::to_string(&row.calls))
                 .transpose()?;
             let thinking = (!row.thinking.is_empty()).then_some(row.thinking.as_str());
-            let persist_calls = tool_calls.clone();
             if stale.remove(&id) {
                 update_message.execute(params![
                     id,
@@ -1438,7 +1440,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             }
             // Spawn results carry full nested transcripts; retain them keyed by
             // sub-agent id so they survive message stubbing and restarts.
-            if let Some(calls) = &persist_calls {
+            if let Some(calls) = &tool_calls {
                 let _ = crate::services::sub_agent_history::persist_sub_agent_histories(
                     db,
                     session,
@@ -1592,7 +1594,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     index
                 } else {
                     batch.rows.push(Projected::new(
-                        format!("{}{turn}:assistant", prefix(session)),
+                        projected_assistant_id(session, turn),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
@@ -1619,7 +1621,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     index
                 } else {
                     batch.rows.push(Projected::new(
-                        format!("{}{turn}:assistant", prefix(session)),
+                        projected_assistant_id(session, turn),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
@@ -1630,13 +1632,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 let row = &mut batch.rows[index];
                 row.content.push_str(&content);
                 row.thinking.push_str(&thinking);
-                if !thinking.is_empty() {
-                    row.segments
-                        .push(json!({"type":"thinking","content":thinking}));
-                }
-                if !content.is_empty() {
-                    row.segments.push(json!({"type":"text","content":content}));
-                }
+                append_text_segments(&mut row.segments, &content, &thinking);
                 let mut ids = vec![];
                 for call in tool_calls {
                     if row.calls.iter().any(|prior| prior["callId"] == call.id) {
@@ -1760,261 +1756,134 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Fast O(1) incremental materialization for an ordinary User event append.
-/// Returns `Ok(true)` if materialized directly, or `Ok(false)` to fall back to full `project_log`.
+pub(super) enum IncrementalMessage {
+    User(String),
+    Assistant { content: String, thinking: String },
+}
+
+// A simple user message or first reply can extend the existing projection.
+// Missing or stale state falls back to rebuilding the journal in this transaction.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn try_project_incremental_user(
+pub(super) fn try_project_incremental(
     db: &Connection,
     session: &str,
     event_log_id: i64,
     now_ms: i64,
-    content: &str,
-    client_id: Option<&str>,
-    segments: Option<&str>,
-    has_persona: bool,
+    message: IncrementalMessage,
+    client_id: Option<String>,
+    user_segments: Option<String>,
     stream_stats: Option<StreamStats>,
 ) -> Result<bool, Error> {
-    if has_persona {
-        return Ok(false);
-    }
-    let state: Option<(i64, i64, i64, i64, i64, i64, i64)> = match db.prepare_cached(
-        "SELECT projected_log_id,projected_event_count,projected_message_count,last_turn_log_id,last_model_log_id,last_created_at_ms,has_complex_tables
-         FROM rust_chat_projection_state WHERE session_id=?1",
-    ) {
-        Ok(mut stmt) => stmt
-            .query_row([session], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            })
-            .optional()?,
-        Err(_) => return Ok(false),
-    };
-    let Some((
-        projected_log_id,
-        projected_event_count,
-        projected_message_count,
-        last_turn_log_id,
-        last_model_log_id,
-        last_created_at_ms,
-        has_complex,
-    )) = state
-    else {
-        return Ok(false);
-    };
-    if has_complex != 0 || event_log_id <= projected_log_id {
-        return Ok(false);
-    }
-    // Confirm no unprojected events or external message mutations occurred since last projection.
-    let prev_max: i64 = db
-        .prepare_cached(
-            "SELECT MAX(
+    // Check both possible journal sources and the stored row count before
+    // advancing the projection over the new event.
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT last_turn_log_id,last_model_log_id,projected_message_count,last_created_at_ms
+           FROM rust_chat_projection_state
+          WHERE session_id=?1 AND has_complex_tables=0 AND projected_log_id<?4
+            AND projected_log_id=MAX(
                 COALESCE((SELECT MAX(log_id) FROM session_events WHERE session_id=?1 AND type=?2 AND log_id<?4), 0),
                 COALESCE((SELECT MAX(log_id) FROM session_events WHERE session_id=?1 AND type=?3 AND log_id<?4), 0)
-             )",
-        )?
+            )
+            AND projected_message_count=(SELECT count(*) FROM messages WHERE session_id=?1)",
+    ) else {
+        return Ok(false);
+    };
+    let state: Option<(i64, i64, i64, i64)> = statement
         .query_row(
             params![session, EVENT_TYPE, TERMINAL_RECEIPT_EVENT, event_log_id],
-            |row| row.get(0),
-        )?;
-    let cur_msgs: i64 = db
-        .prepare_cached("SELECT count(*) FROM messages WHERE session_id=?1")?
-        .query_row([session], |row| row.get(0))?;
-    if prev_max != projected_log_id || cur_msgs != projected_message_count {
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((last_turn, last_model, count, last_ms)) = state else {
+        return Ok(false);
+    };
+    let user = matches!(message, IncrementalMessage::User(_));
+    if !user && (last_turn <= 0 || last_turn != last_model) {
         return Ok(false);
     }
-    // If there was a previous turn, ensure it had no trailing non-trivial stream frames
-    // (such as an error or provider tool call) after its last model record.
-    if last_turn_log_id > 0 {
+    if last_turn > 0 {
         let Some(stats) = stream_stats else {
             return Ok(false);
         };
-        if stats.last_special_stream_log_id > last_model_log_id
+        if stats.last_special_stream_log_id > last_model
             || stats.has_rollback
             || !stats.all_valid_type
             || stats.max_frame_bytes > MAX_STREAM_EVENT_BYTES as i64
         {
             return Ok(false);
         }
-        // Also ensure no token/thinking frames trailed after the previous turn's last model record.
-        let has_trailing_text: bool = db
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM session_events
-                 WHERE session_id=?1 AND type=?2 AND log_id>?3 AND log_id<?4
-                   AND json_extract(payload, '$.type') NOT IN ('done', 'context_usage', 'request'))",
-            )?
-            .query_row(
-                params![session, STREAM_EVENT_TYPE, last_model_log_id, event_log_id],
-                |row| row.get(0),
-            )?;
-        if has_trailing_text {
+        // A new turn must not skip text left by the previous one.
+        if user
+            && db
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM session_events
+             WHERE session_id=?1 AND type=?2 AND log_id>?3 AND log_id<?4
+               AND json_extract(payload, '$.type') NOT IN ('done', 'context_usage', 'request'))",
+                )?
+                .query_row(
+                    params![session, STREAM_EVENT_TYPE, last_model, event_log_id],
+                    |row| row.get::<_, bool>(0),
+                )?
+        {
             return Ok(false);
         }
     }
-    let mut last_stamp = (projected_message_count > 0).then_some(last_created_at_ms);
+
+    let mut last_stamp = (count > 0).then_some(last_ms);
     let created_at = next_stamp(now_ms, &mut last_stamp)?;
-    let id = client_id
-        .map(str::to_owned)
-        .unwrap_or_else(|| projected_user_id(session, event_log_id));
+    let (id, role, content, segments, thinking) = match message {
+        IncrementalMessage::User(content) => (
+            client_id.unwrap_or_else(|| projected_user_id(session, event_log_id)),
+            "user",
+            content,
+            user_segments,
+            None,
+        ),
+        IncrementalMessage::Assistant { content, thinking } => {
+            let mut segments = Vec::with_capacity(2);
+            append_text_segments(&mut segments, &content, &thinking);
+            let segments = (!segments.is_empty())
+                .then(|| serde_json::to_string(&segments))
+                .transpose()?;
+            (
+                projected_assistant_id(session, last_turn),
+                "assistant",
+                content,
+                segments,
+                (!thinking.is_empty()).then_some(thinking),
+            )
+        }
+    };
     db.prepare_cached(
         "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
-         VALUES(?1,?2,'user',?3,NULL,?4,?5,NULL)",
+         VALUES(?1,?2,?3,?4,NULL,?5,?6,?7)",
     )?
-    .execute(params![id, session, content, created_at, segments])?;
+    .execute(params![
+        id, session, role, content, created_at, segments, thinking
+    ])?;
     db.prepare_cached(
         "UPDATE rust_chat_projection_state
-         SET projected_log_id=?2,
-             projected_event_count=?3,
-             projected_message_count=?4,
-             last_turn_log_id=?5,
-             last_model_log_id=?6,
-             last_created_at_ms=?7
+         SET projected_log_id=?2, projected_event_count=projected_event_count+1,
+             projected_message_count=projected_message_count+1,
+             last_turn_log_id=?3, last_model_log_id=?2, last_created_at_ms=?4
          WHERE session_id=?1",
     )?
     .execute(params![
         session,
         event_log_id,
-        projected_event_count + 1,
-        projected_message_count + 1,
-        event_log_id,
-        event_log_id,
-        last_stamp.unwrap_or(now_ms),
+        if user { event_log_id } else { last_turn },
+        last_stamp.unwrap_or(now_ms)
     ])?;
     Ok(true)
 }
 
-/// Fast O(1) incremental materialization for an ordinary plain-text Assistant event append.
-/// Returns `Ok(true)` if materialized directly, or `Ok(false)` to fall back to full `project_log`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn try_project_incremental_assistant(
-    db: &Connection,
-    session: &str,
-    event_log_id: i64,
-    now_ms: i64,
-    content: &str,
-    thinking: &str,
-    has_tool_calls: bool,
-    stream_stats: Option<StreamStats>,
-) -> Result<bool, Error> {
-    if has_tool_calls {
-        return Ok(false);
-    }
-    let state: Option<(i64, i64, i64, i64, i64, i64, i64)> = match db.prepare_cached(
-        "SELECT projected_log_id,projected_event_count,projected_message_count,last_turn_log_id,last_model_log_id,last_created_at_ms,has_complex_tables
-         FROM rust_chat_projection_state WHERE session_id=?1",
-    ) {
-        Ok(mut stmt) => stmt
-            .query_row([session], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            })
-            .optional()?,
-        Err(_) => return Ok(false),
-    };
-    let Some((
-        projected_log_id,
-        projected_event_count,
-        projected_message_count,
-        last_turn_log_id,
-        last_model_log_id,
-        last_created_at_ms,
-        has_complex,
-    )) = state
-    else {
-        return Ok(false);
-    };
-    // Only handle the first assistant message of the current turn (single-round reply).
-    if has_complex != 0
-        || last_turn_log_id <= 0
-        || last_turn_log_id != last_model_log_id
-        || event_log_id <= projected_log_id
-    {
-        return Ok(false);
-    }
-    let Some(stats) = stream_stats else {
-        return Ok(false);
-    };
-    if stats.last_special_stream_log_id > last_turn_log_id
-        || stats.has_rollback
-        || !stats.all_valid_type
-        || stats.max_frame_bytes > MAX_STREAM_EVENT_BYTES as i64
-    {
-        return Ok(false);
-    }
-    let prev_max: i64 = db
-        .prepare_cached(
-            "SELECT MAX(
-                COALESCE((SELECT MAX(log_id) FROM session_events WHERE session_id=?1 AND type=?2 AND log_id<?4), 0),
-                COALESCE((SELECT MAX(log_id) FROM session_events WHERE session_id=?1 AND type=?3 AND log_id<?4), 0)
-             )",
-        )?
-        .query_row(
-            params![session, EVENT_TYPE, TERMINAL_RECEIPT_EVENT, event_log_id],
-            |row| row.get(0),
-        )?;
-    let cur_msgs: i64 = db
-        .prepare_cached("SELECT count(*) FROM messages WHERE session_id=?1")?
-        .query_row([session], |row| row.get(0))?;
-    if prev_max != projected_log_id || cur_msgs != projected_message_count {
-        return Ok(false);
-    }
-    let mut last_stamp = Some(last_created_at_ms);
-    let created_at = next_stamp(now_ms, &mut last_stamp)?;
-    let id = projected_assistant_id(session, last_turn_log_id);
-    let mut segments_vec = Vec::with_capacity(2);
+fn append_text_segments(segments: &mut Vec<Value>, content: &str, thinking: &str) {
     if !thinking.is_empty() {
-        segments_vec.push(json!({"type":"thinking","content":thinking}));
+        segments.push(json!({"type":"thinking","content":thinking}));
     }
     if !content.is_empty() {
-        segments_vec.push(json!({"type":"text","content":content}));
+        segments.push(json!({"type":"text","content":content}));
     }
-    let segments = (!segments_vec.is_empty())
-        .then(|| serde_json::to_string(&segments_vec))
-        .transpose()?;
-    let thinking_col = (!thinking.is_empty()).then_some(thinking);
-    db.prepare_cached(
-        "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
-         VALUES(?1,?2,'assistant',?3,NULL,?4,?5,?6)",
-    )?
-    .execute(params![
-        id,
-        session,
-        content,
-        created_at,
-        segments,
-        thinking_col
-    ])?;
-    db.prepare_cached(
-        "UPDATE rust_chat_projection_state
-         SET projected_log_id=?2,
-             projected_event_count=?3,
-             projected_message_count=?4,
-             last_model_log_id=?5,
-             last_created_at_ms=?6
-         WHERE session_id=?1",
-    )?
-    .execute(params![
-        session,
-        event_log_id,
-        projected_event_count + 1,
-        projected_message_count + 1,
-        event_log_id,
-        last_stamp.unwrap_or(now_ms),
-    ])?;
-    Ok(true)
 }
 
 /// Partial content, thinking, display segments and call summaries after the model record.
@@ -2078,10 +1947,7 @@ fn stream_tail(
     session: &str,
     consent: Option<&ConsentManager>,
 ) -> Result<StreamTail, Error> {
-    let stats = match read_fresh_stream_stats(db, session)? {
-        Some((stats, _)) => stats,
-        None => recompute_stream_stats(db, session)?,
-    };
+    let stats = load_stream_stats(db, session)?;
     stream_tail_with_stats(db, session, consent, stats)
 }
 
@@ -2126,26 +1992,26 @@ fn stream_tail_with_stats(
     let mut pending: Option<HashSet<String>> = None;
     let mut slots = std::collections::HashMap::new();
     let mut skill_calls = Vec::new();
-    let load_calls = |db: &Connection,
-                      calls_loaded: &mut bool,
-                      calls: &mut Vec<Value>|
-     -> Result<(), Error> {
-        if *calls_loaded {
-            return Ok(());
-        }
-        *calls_loaded = true;
-        let raw_calls: Option<String> = db
-            .prepare_cached(
-                "SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
-            )?
-            .query_row([session], |r| r.get(0))
-            .optional()?
-            .flatten();
-        if let Some(raw) = raw_calls {
-            *calls = serde_json::from_str(&raw)?;
-        }
-        Ok(())
-    };
+    let load_calls =
+        |db: &Connection, calls_loaded: &mut bool, calls: &mut Vec<Value>| -> Result<(), Error> {
+            if *calls_loaded {
+                return Ok(());
+            }
+            *calls_loaded = true;
+            let raw_calls: Option<String> = db
+                .prepare_cached(concat!(
+                    "SELECT tool_calls FROM messages WHERE session_id=? AND ",
+                    visible_message!(),
+                    " ORDER BY created_at DESC,id DESC LIMIT 1"
+                ))?
+                .query_row([session], |r| r.get(0))
+                .optional()?
+                .flatten();
+            if let Some(raw) = raw_calls {
+                *calls = serde_json::from_str(&raw)?;
+            }
+            Ok(())
+        };
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
         if is_discarded_provider_delta(&value, &discarded_attempts) {
@@ -2340,8 +2206,8 @@ struct WindowSnapshot {
     stream: Option<StreamStats>,
 }
 
-enum WindowRead {
-    Ready(WindowSnapshot),
+enum WindowRead<T = WindowSnapshot> {
+    Ready(T),
     Repair(Option<StreamStats>),
 }
 
@@ -2350,7 +2216,7 @@ enum WindowRead {
 fn check_window(db: &Connection, session: &str, include_tail: bool) -> Result<WindowRead, Error> {
     let stream = if include_tail {
         match read_fresh_stream_stats(db, session)? {
-            Some((stats, _)) => Some(stats),
+            Some(stats) => Some(stats),
             None => {
                 let stats = recompute_stream_stats(db, session)?;
                 if stats.max_log_id != 0 {
@@ -2380,7 +2246,7 @@ fn repair_window(
     repair_materialized_history(db, session)?;
     let stream = if include_tail {
         Some(match read_fresh_stream_stats(db, session)? {
-            Some((stats, _)) => stats,
+            Some(stats) => stats,
             None => {
                 let current = max_session_log(db, session)?;
                 let stats = match rebuilt {
@@ -2408,157 +2274,230 @@ pub(crate) async fn project_message_window(
     allow_shared: bool,
     consent: Option<ConsentManager>,
 ) -> Result<Option<Value>, String> {
-    let MessageWindow {
-        limit,
-        before,
-        start: from,
-        summarize_tools,
-    } = window;
-    let limit = limit.unwrap_or(50);
-    if !(1..=100).contains(&limit) {
-        return Err("Invalid message limit".into());
+    let result = load_window(
+        auth,
+        reader,
+        session,
+        window,
+        allow_shared,
+        consent,
+        WindowFormat::Json,
+    )
+    .await?;
+    match result {
+        HttpWindowResult::Ready { value, .. } => Ok(Some(value)),
+        HttpWindowResult::NotFound => Ok(None),
+        _ => Err("Messages could not be loaded".into()),
     }
-    let before = before
-        .map(|value| {
-            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-                return Err("Invalid message cursor".to_owned());
-            }
-            value
-                .parse::<usize>()
-                .map_err(|_| "Invalid message cursor".to_owned())
+}
+
+pub(crate) enum HttpWindowResult {
+    Unauthorized,
+    NotFound,
+    Ready { owner: String, value: Value },
+    ReadyBytes { bytes: Vec<u8> },
+}
+
+pub(crate) async fn project_message_window_for_http(
+    auth: AuthState,
+    reader: String,
+    session: String,
+    window: MessageWindow,
+    allow_shared: bool,
+    consent: Option<ConsentManager>,
+    streaming_owner: Option<String>,
+) -> Result<HttpWindowResult, String> {
+    load_window(
+        auth,
+        reader,
+        session,
+        window,
+        allow_shared,
+        consent,
+        WindowFormat::Http { streaming_owner },
+    )
+    .await
+}
+
+#[derive(Clone)]
+enum WindowFormat {
+    Json,
+    Http { streaming_owner: Option<String> },
+}
+
+enum WindowPass {
+    Read,
+    Repair(Option<StreamStats>),
+}
+
+struct HistoryAccess {
+    active: String,
+    is_owner: bool,
+    owner: String,
+}
+
+#[derive(Clone, Copy)]
+struct PageOptions {
+    limit: usize,
+    before: Option<usize>,
+    from: Option<usize>,
+    summarize_tools: bool,
+}
+
+impl TryFrom<MessageWindow> for PageOptions {
+    type Error = String;
+
+    fn try_from(window: MessageWindow) -> Result<Self, String> {
+        let limit = window.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err("Invalid message limit".into());
+        }
+        let before = window
+            .before
+            .map(|value| {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("Invalid message cursor".to_owned());
+                }
+                value
+                    .parse::<usize>()
+                    .map_err(|_| "Invalid message cursor".to_owned())
+            })
+            .transpose()?;
+        Ok(Self {
+            limit,
+            before,
+            from: window.start,
+            summarize_tools: window.summarize_tools,
         })
-        .transpose()?;
-    // Fast read-only path on the WAL read pool when materialized history is already up to date.
-    enum ReadAttempt {
-        Done(Option<Value>),
-        NeedsRepair(Option<StreamStats>),
     }
-    let read_auth = auth.clone();
-    let read_reader = reader.clone();
-    let read_session = session.clone();
-    let read_consent = consent.clone();
-    let attempt = read_auth
-        .with_read_database(move |db| {
+}
+
+// Both passes authorize against the snapshot they return. A stale read may
+// carry rebuilt statistics to the writer, never an old permission decision.
+async fn load_window(
+    auth: AuthState,
+    reader: String,
+    session: String,
+    window: MessageWindow,
+    allow_shared: bool,
+    consent: Option<ConsentManager>,
+    format: WindowFormat,
+) -> Result<HttpWindowResult, String> {
+    let page = PageOptions::try_from(window)?;
+    let attempt =
+        move |db: &Connection, pass: WindowPass| -> Result<WindowRead<HttpWindowResult>, Error> {
             let tx = db.unchecked_transaction()?;
-            let access: Option<(String, bool)> = tx
+            if matches!(format, WindowFormat::Http { .. })
+                && !crate::services::users::UserService::new(&tx).exists(&reader)?
+            {
+                return Ok(WindowRead::Ready(HttpWindowResult::Unauthorized));
+            }
+            let access = tx
                 .prepare_cached(HISTORY_ACCESS)?
-                .query_row(params![read_session, read_reader, allow_shared], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
+                .query_row(params![session, reader, allow_shared], |row| {
+                    Ok(HistoryAccess {
+                        active: row.get(0)?,
+                        is_owner: row.get(1)?,
+                        owner: row.get(2)?,
+                    })
                 })
                 .optional()?;
-            let Some((active, is_owner)) = access else {
-                return Ok(ReadAttempt::Done(None));
+            let Some(access) = access else {
+                return Ok(WindowRead::Ready(HttpWindowResult::NotFound));
             };
-            let snapshot = match check_window(&tx, &read_session, from.is_none())? {
-                WindowRead::Ready(snapshot) => snapshot,
-                WindowRead::Repair(stats) => return Ok(ReadAttempt::NeedsRepair(stats)),
+            let include_tail = page.from.is_none();
+            let snapshot = match pass {
+                WindowPass::Read => match check_window(&tx, &session, include_tail)? {
+                    WindowRead::Ready(snapshot) => snapshot,
+                    WindowRead::Repair(stats) => return Ok(WindowRead::Repair(stats)),
+                },
+                WindowPass::Repair(stats) => repair_window(&tx, &session, include_tail, stats)?,
+            };
+            let direct_streaming = match &format {
+                WindowFormat::Http { streaming_owner } if matches!(pass, WindowPass::Read) => {
+                    Some(streaming_owner.as_deref() == Some(access.owner.as_str()))
+                }
+                _ => None,
             };
             let result = read_projected_message_window(
                 &tx,
-                &read_session,
-                active,
-                is_owner,
-                limit,
-                before,
-                from,
-                summarize_tools,
-                read_consent.as_ref(),
+                &session,
+                access,
+                page,
+                consent.as_ref(),
                 snapshot,
+                direct_streaming,
             )?;
-            Ok(ReadAttempt::Done(Some(result)))
-        })
-        .await
-        .map_err(|_| "Messages could not be loaded".to_owned())?;
-    let rebuilt = match attempt {
-        ReadAttempt::Done(result) => return Ok(result),
-        ReadAttempt::NeedsRepair(stats) => stats,
-    };
-    auth.with_database(move |db| {
-        let tx = db.unchecked_transaction()?;
-        let access: Option<(String, bool)> = tx
-            .prepare_cached(HISTORY_ACCESS)?
-            .query_row(params![session, reader, allow_shared], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .optional()?;
-        let Some((active, is_owner)) = access else {
-            return Ok(None);
+            if matches!(pass, WindowPass::Repair(_)) {
+                tx.commit()?;
+            }
+            Ok(WindowRead::Ready(result))
         };
-        let snapshot = repair_window(&tx, &session, from.is_none(), rebuilt)?;
-        let result = read_projected_message_window(
-            &tx,
-            &session,
-            active,
-            is_owner,
-            limit,
-            before,
-            from,
-            summarize_tools,
-            consent.as_ref(),
-            snapshot,
-        )?;
-        tx.commit()?;
-        Ok(Some(result))
-    })
-    .await
-    .map_err(|_| "Messages could not be loaded".into())
+    let failed = |_| "Messages could not be loaded".to_owned();
+    let read = attempt.clone();
+    let rebuilt = match auth
+        .with_read_database(move |db| read(db, WindowPass::Read))
+        .await
+        .map_err(failed)?
+    {
+        WindowRead::Ready(result) => return Ok(result),
+        WindowRead::Repair(stats) => stats,
+    };
+    match auth
+        .with_database(move |db| attempt(db, WindowPass::Repair(rebuilt)))
+        .await
+        .map_err(failed)?
+    {
+        WindowRead::Ready(result) => Ok(result),
+        WindowRead::Repair(_) => Err("Messages could not be loaded".into()),
+    }
 }
 
-const MESSAGES_WINDOW_ASC_SQL: &str = "SELECT role,content,tool_calls,segments,thinking,id,author_user_id,
-              length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
-                +COALESCE(length(CAST(segments AS BLOB)),0)
-                +COALESCE(length(CAST(thinking AS BLOB)),0)
-                +COALESCE(length(CAST(author_user_id AS BLOB)),0)
-                +COALESCE(length(CAST(persona AS BLOB)),0),
-              created_at,persona
-          FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')
-          ORDER BY created_at, id LIMIT ? OFFSET ?";
-const MESSAGES_WINDOW_DESC_SQL: &str = "SELECT role,content,tool_calls,segments,thinking,id,author_user_id,
-              length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
-                +COALESCE(length(CAST(segments AS BLOB)),0)
-                +COALESCE(length(CAST(thinking AS BLOB)),0)
-                +COALESCE(length(CAST(author_user_id AS BLOB)),0)
-                +COALESCE(length(CAST(persona AS BLOB)),0),
-              created_at,persona
-          FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')
-          ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
-
-/// A started turn whose provider has not emitted yet: the durable user
-/// message is the last visible row, so snapshots need the synthetic empty
-/// assistant bubble the client renders its typing indicator on. Bare user
-/// appends without a started turn (history fixtures, imports) stay bare.
-fn live_turn_awaiting_first_token(tx: &Connection, session: &str) -> Result<bool, Error> {
-    let started: bool = match tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE session_id=?1 AND state='started')",
-    ) {
-        Ok(mut stmt) => stmt.query_row([session], |row| row.get(0))?,
-        Err(_) => false,
-    };
-    if !started {
-        return Ok(false);
+// Include the typing indicator only for a live turn. Partial frames can also
+// need an assistant row after a restart, when the turn is no longer live.
+fn needs_assistant_row(tx: &Connection, session: &str, has_partial: bool) -> Result<bool, Error> {
+    if !has_partial {
+        let started: bool = match tx.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE session_id=?1 AND state='started')",
+        ) {
+            Ok(mut stmt) => stmt.query_row([session], |row| row.get(0))?,
+            Err(_) => false,
+        };
+        if !started {
+            return Ok(false);
+        }
     }
     let last_role: Option<String> = tx
-        .prepare_cached(
-            "SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
-        )?
+        .prepare_cached(concat!(
+            "SELECT role FROM messages WHERE session_id=? AND ",
+            visible_message!(),
+            " ORDER BY created_at DESC,id DESC LIMIT 1"
+        ))?
         .query_row([session], |row| row.get(0))
         .optional()?;
     Ok(last_role.as_deref() != Some("assistant"))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_projected_message_window(
     tx: &Connection,
     session: &str,
-    active: String,
-    is_owner: bool,
-    limit: usize,
-    before: Option<usize>,
-    from: Option<usize>,
-    summarize_tools: bool,
+    access: HistoryAccess,
+    page: PageOptions,
     consent: Option<&ConsentManager>,
     snapshot: WindowSnapshot,
-) -> Result<Value, Error> {
+    direct_streaming: Option<bool>,
+) -> Result<HttpWindowResult, Error> {
+    let HistoryAccess {
+        active,
+        is_owner,
+        owner,
+    } = access;
+    let PageOptions {
+        limit,
+        before,
+        from,
+        summarize_tools,
+    } = page;
     let may_include_tail = from.is_none();
     let (partial_content, partial_thinking, partial_segments, partial_calls) =
         if let Some(stats) = snapshot.stream {
@@ -2567,26 +2506,15 @@ fn read_projected_message_window(
             (String::new(), String::new(), Vec::new(), None)
         };
     let has_partial = !partial_segments.is_empty();
-    let live_empty = may_include_tail && live_turn_awaiting_first_token(tx, session)?;
-    let synthetic = if has_partial {
-        // Inline terminal receipts are internal bookkeeping rows, not history.
-        let last_role: Option<String> = tx
-            .prepare_cached(
-                "SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
-            )?
-            .query_row([session], |row| row.get(0))
-            .optional()?;
-        last_role.as_deref() != Some("assistant")
-    } else {
-        live_empty
-    };
+    let synthetic = may_include_tail && needs_assistant_row(tx, session, has_partial)?;
     let db_total = match snapshot.visible_message_count {
         Some(count) => count,
         None => {
             let count: i64 = tx
-                .prepare_cached(
-                    "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
-                )?
+                .prepare_cached(concat!(
+                    "SELECT count(*) FROM messages WHERE session_id=? AND ",
+                    visible_message!()
+                ))?
                 .query_row([session], |row| row.get(0))?;
             usize::try_from(count).map_err(|_| "Invalid message count")?
         }
@@ -2600,7 +2528,25 @@ fn read_projected_message_window(
     };
     let db_end = end.min(db_total);
     let db_start = start.min(db_end);
-    let include_tail = may_include_tail && end == total;
+    let seq = match snapshot.stream {
+        Some(stats) => stats.max_log_id,
+        None => max_session_log(tx, session)?,
+    };
+    // Only owner pages with no live additions can use the direct serializer.
+    // A fallback reuses this snapshot, its partial tail and its byte limits.
+    if is_owner
+        && !summarize_tools
+        && !synthetic
+        && !has_partial
+        && partial_calls.is_none()
+        && let Some(streaming) = direct_streaming
+        && let Some(bytes) = try_read_projected_message_window_bytes(
+            tx, session, &active, streaming, page, start, end, total, seq,
+        )?
+    {
+        return Ok(HttpWindowResult::ReadyBytes { bytes });
+    }
+    let requested_tail = may_include_tail && end == total;
     let summarize = is_owner && summarize_tools;
     let from_tail = summarize && from.is_none();
     let (sql, offset) = if from_tail {
@@ -2651,7 +2597,7 @@ fn read_projected_message_window(
         };
         // A live tool tail replaces this row's persisted calls, so it
         // cannot be advertised as deferred details belonging to the row.
-        let overridden = include_tail && index + 1 == total && partial_calls.is_some();
+        let overridden = requested_tail && index + 1 == total && partial_calls.is_some();
         let message = display_history_row(row, session, index, summarize && !overridden, compact)?;
         let projected_cap = if from_tail {
             SUMMARY_PAGE_BYTES
@@ -2691,27 +2637,30 @@ fn read_projected_message_window(
     if from_tail {
         messages.reverse();
     }
-    if (has_partial || live_empty) && include_tail {
-        if synthetic {
-            messages.push(
-                json!({"id":format!("{session}-{}",total-1),"role":"assistant","content":""}),
-            );
+    // A byte-limited ascending page may stop before the live reply.
+    // Never append its frames to an earlier message.
+    let include_tail = requested_tail && returned_end >= db_end;
+    if synthetic && include_tail {
+        messages
+            .push(json!({"id":format!("{session}-{}",total-1),"role":"assistant","content":""}));
+    }
+    if include_tail
+        && has_partial
+        && let Some(last) = messages.last_mut()
+    {
+        let existing = last["content"].as_str().unwrap_or("").to_owned();
+        last["content"] = json!(existing + &partial_content);
+        let existing = last["thinking"].as_str().unwrap_or("").to_owned();
+        if !existing.is_empty() || !partial_thinking.is_empty() {
+            last["thinking"] = json!(existing + &partial_thinking);
         }
-        if has_partial && let Some(last) = messages.last_mut() {
-            let existing = last["content"].as_str().unwrap_or("").to_owned();
-            last["content"] = json!(existing + &partial_content);
-            let existing = last["thinking"].as_str().unwrap_or("").to_owned();
-            if !existing.is_empty() || !partial_thinking.is_empty() {
-                last["thinking"] = json!(existing + &partial_thinking);
-            }
-            if !last["segments"].is_array() {
-                last["segments"] = json!([]);
-            }
-            let existing_segments = last["segments"].as_array_mut().unwrap();
-            for segment in partial_segments {
-                if segment["type"] != "error" || !existing_segments.contains(&segment) {
-                    existing_segments.push(segment);
-                }
+        if !last["segments"].is_array() {
+            last["segments"] = json!([]);
+        }
+        let existing_segments = last["segments"].as_array_mut().unwrap();
+        for segment in partial_segments {
+            if segment["type"] != "error" || !existing_segments.contains(&segment) {
+                existing_segments.push(segment);
             }
         }
     }
@@ -2736,10 +2685,6 @@ fn read_projected_message_window(
             *message = Value::Object(filtered);
         }
     }
-    let seq = match snapshot.stream {
-        Some(stats) => stats.max_log_id,
-        None => max_session_log(tx, session)?,
-    };
     // Only the runtime route can establish live ownership; persisted frames cannot.
     let mut result = json!({"sessionId":session,"streaming":false,"seq":seq,"lastActiveAt":active,"total":total,"hasMore":first_retained>0,"limit":limit,"messages":messages});
     if from.is_some() {
@@ -2749,160 +2694,10 @@ fn read_projected_message_window(
     if serde_json::to_writer(JsonBudget(0), &result).is_err() {
         return Err("Serialized message page exceeds output limits".into());
     }
-    Ok(result)
-}
-
-pub(crate) enum HttpWindowResult {
-    Unauthorized,
-    NotFound,
-    Ready { owner: String, value: Value },
-    ReadyBytes { bytes: Vec<u8> },
-}
-
-/// Single-hop authenticated HTTP history read: verifies user existence, session access,
-/// projection freshness, stream tail, and message page in one read-pool snapshot, falling
-/// back to the writer only when legacy history actually requires repair.
-pub(crate) async fn project_message_window_for_http(
-    auth: AuthState,
-    reader: String,
-    session: String,
-    window: MessageWindow,
-    allow_shared: bool,
-    consent: Option<ConsentManager>,
-    streaming_owner: Option<String>,
-) -> Result<HttpWindowResult, String> {
-    let MessageWindow {
-        limit,
-        before,
-        start: from,
-        summarize_tools,
-    } = window;
-    let limit = limit.unwrap_or(50);
-    if !(1..=100).contains(&limit) {
-        return Err("Invalid message limit".into());
-    }
-    let before = before
-        .map(|value| {
-            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-                return Err("Invalid message cursor".to_owned());
-            }
-            value
-                .parse::<usize>()
-                .map_err(|_| "Invalid message cursor".to_owned())
-        })
-        .transpose()?;
-    const HTTP_HISTORY_ACCESS: &str =
-        "SELECT s.user_id, s.last_active_at, s.user_id=?2 FROM sessions s
-         WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR
-            (?3 AND s.shared_with_project=1 AND EXISTS (
-                SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND
-                    (p.user_id=?2 OR EXISTS (
-                        SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2
-                    ))
-            ))
-         )";
-    enum FastResult {
-        Unauthorized,
-        NotFound,
-        NeedsRepair(Option<StreamStats>),
-        Ready { owner: String, value: Value },
-        ReadyBytes { bytes: Vec<u8> },
-    }
-    let read_auth = auth.clone();
-    let read_reader = reader.clone();
-    let read_session = session.clone();
-    let read_consent = consent.clone();
-    let read_streaming_owner = streaming_owner.clone();
-    let fast = read_auth
-        .with_read_database(move |db| {
-            let tx = db.unchecked_transaction()?;
-            if !crate::services::users::UserService::new(&tx).exists(&read_reader)? {
-                return Ok(FastResult::Unauthorized);
-            }
-            let access: Option<(Option<String>, String, bool)> = tx
-                .prepare_cached(HTTP_HISTORY_ACCESS)?
-                .query_row(params![read_session, read_reader, allow_shared], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .optional()?;
-            let Some((Some(owner), active, is_owner)) = access else {
-                return Ok(FastResult::NotFound);
-            };
-            let snapshot = match check_window(&tx, &read_session, from.is_none())? {
-                WindowRead::Ready(snapshot) => snapshot,
-                WindowRead::Repair(stats) => return Ok(FastResult::NeedsRepair(stats)),
-            };
-            let streaming = read_streaming_owner.as_deref() == Some(owner.as_str());
-            if let Some(bytes) = try_read_projected_message_window_bytes(
-                &tx,
-                &read_session,
-                &active,
-                is_owner,
-                streaming,
-                limit,
-                before,
-                from,
-                summarize_tools,
-                read_consent.as_ref(),
-                snapshot,
-            )? {
-                return Ok(FastResult::ReadyBytes { bytes });
-            }
-            let value = read_projected_message_window(
-                &tx,
-                &read_session,
-                active,
-                is_owner,
-                limit,
-                before,
-                from,
-                summarize_tools,
-                read_consent.as_ref(),
-                snapshot,
-            )?;
-            Ok(FastResult::Ready { owner, value })
-        })
-        .await
-        .map_err(|_| "Messages could not be loaded".to_owned())?;
-    let rebuilt = match fast {
-        FastResult::Unauthorized => return Ok(HttpWindowResult::Unauthorized),
-        FastResult::NotFound => return Ok(HttpWindowResult::NotFound),
-        FastResult::Ready { owner, value } => return Ok(HttpWindowResult::Ready { owner, value }),
-        FastResult::ReadyBytes { bytes } => return Ok(HttpWindowResult::ReadyBytes { bytes }),
-        FastResult::NeedsRepair(stats) => stats,
-    };
-    auth.with_database(move |db| {
-        let tx = db.unchecked_transaction()?;
-        if !crate::services::users::UserService::new(&tx).exists(&reader)? {
-            return Ok(HttpWindowResult::Unauthorized);
-        }
-        let access: Option<(Option<String>, String, bool)> = tx
-            .prepare_cached(HTTP_HISTORY_ACCESS)?
-            .query_row(params![session, reader, allow_shared], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()?;
-        let Some((Some(owner), active, is_owner)) = access else {
-            return Ok(HttpWindowResult::NotFound);
-        };
-        let snapshot = repair_window(&tx, &session, from.is_none(), rebuilt)?;
-        let value = read_projected_message_window(
-            &tx,
-            &session,
-            active,
-            is_owner,
-            limit,
-            before,
-            from,
-            summarize_tools,
-            consent.as_ref(),
-            snapshot,
-        )?;
-        tx.commit()?;
-        Ok(HttpWindowResult::Ready { owner, value })
+    Ok(HttpWindowResult::Ready {
+        owner,
+        value: result,
     })
-    .await
-    .map_err(|_| "Messages could not be loaded".into())
 }
 
 struct FreshProjection {
@@ -2947,12 +2742,14 @@ fn check_projection_fresh(
     // and visible message count together without querying sqlite_schema on the common path.
     let pfx = prefix(session);
     let (cur_msgs, non_prefixed, visible_msgs): (i64, i64, i64) = db
-        .prepare_cached(
+        .prepare_cached(concat!(
             "SELECT count(*),
                     COALESCE(SUM(CASE WHEN substr(id,1,length(?2))<>?2 THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') THEN 1 ELSE 0 END), 0)
-             FROM messages WHERE session_id=?1",
-        )?
+                    COALESCE(SUM(CASE WHEN ",
+            visible_message!(),
+            " THEN 1 ELSE 0 END), 0)
+             FROM messages WHERE session_id=?1"
+        ))?
         .query_row(params![session, pfx], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
@@ -2980,59 +2777,15 @@ fn try_read_projected_message_window_bytes(
     tx: &Connection,
     session: &str,
     active: &str,
-    is_owner: bool,
     streaming: bool,
-    limit: usize,
-    before: Option<usize>,
-    from: Option<usize>,
-    summarize_tools: bool,
-    consent: Option<&ConsentManager>,
-    snapshot: WindowSnapshot,
+    page: PageOptions,
+    start: usize,
+    end: usize,
+    total: usize,
+    seq: i64,
 ) -> Result<Option<Vec<u8>>, Error> {
-    if !is_owner || summarize_tools {
-        return Ok(None);
-    }
-    let may_include_tail = from.is_none();
-    let (_partial_content, _partial_thinking, partial_segments, partial_calls) =
-        if let Some(stats) = snapshot.stream {
-            stream_tail_with_stats(tx, session, consent, stats)?
-        } else {
-            (String::new(), String::new(), Vec::new(), None)
-        };
-    if !partial_segments.is_empty() || partial_calls.is_some() {
-        return Ok(None);
-    }
-    // A live turn before its first token needs the synthetic empty assistant
-    // bubble, which only the Value projection below can add.
-    if may_include_tail && live_turn_awaiting_first_token(tx, session)? {
-        return Ok(None);
-    }
-    let db_total = match snapshot.visible_message_count {
-        Some(count) => count,
-        None => {
-            let count: i64 = tx
-                .prepare_cached(
-                    "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
-                )?
-                .query_row([session], |row| row.get(0))?;
-            usize::try_from(count).map_err(|_| "Invalid message count")?
-        }
-    };
-    let total = db_total;
-    let (start, end) = if let Some(from) = from {
-        (from.min(total), from.saturating_add(limit).min(total))
-    } else {
-        let end = before.filter(|&before| before < total).unwrap_or(total);
-        (end.saturating_sub(limit), end)
-    };
-    let db_end = end.min(db_total);
-    let db_start = start.min(db_end);
     let mut statement = tx.prepare_cached(MESSAGES_WINDOW_ASC_SQL)?;
-    let mut rows = statement.query(params![
-        session,
-        (db_end - db_start) as i64,
-        db_start as i64
-    ])?;
+    let mut rows = statement.query(params![session, (end - start) as i64, start as i64])?;
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
     struct FastHistoryMessage {
@@ -3074,7 +2827,7 @@ fn try_read_projected_message_window_bytes(
         #[serde(skip_serializing_if = "Option::is_none")]
         end: Option<usize>,
     }
-    let mut messages = Vec::with_capacity(db_end - db_start);
+    let mut messages = Vec::with_capacity(end - start);
     let mut raw_bytes = 0usize;
     let page_limit = MAX_BYTES - 128 * 1024;
     while let Some(row) = rows.next()? {
@@ -3096,7 +2849,7 @@ fn try_read_projected_message_window_bytes(
             // Defer to the slow projected window, which returns a partial page.
             return Ok(None);
         }
-        let index = db_start + messages.len();
+        let index = start + messages.len();
         let persisted_id: String = row.get(5)?;
         let content: String = row.get(1)?;
         let system_notice = (role == "system").then_some(true);
@@ -3111,51 +2864,19 @@ fn try_read_projected_message_window_bytes(
         } else {
             (None, None)
         };
-        let persona = if role == "assistant"
-            && let Some(raw) = row.get::<_, Option<String>>(9)?
-            && let Ok(persona) = serde_json::from_str::<Value>(&raw)
-            && ["id", "name", "avatar", "providerId"]
-                .iter()
-                .all(|key| persona[*key].is_string())
-        {
-            let mut public = serde_json::Map::new();
-            for key in [
-                "id",
-                "name",
-                "avatar",
-                "role",
-                "providerId",
-                "model",
-                "sourceThreadId",
-                "sourceSessionId",
-            ] {
-                if let Some(field) = persona.get(key)
-                    && (field.is_string() || (key == "model" && field.is_null()))
-                {
-                    public.insert(key.to_owned(), field.clone());
-                }
-            }
-            Some(Value::Object(public))
-        } else {
-            None
-        };
-        let tool_calls = match row.get_ref(2)? {
-            rusqlite::types::ValueRef::Text(bytes) => std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|raw| serde_json::from_str::<Box<serde_json::value::RawValue>>(raw).ok()),
-            _ => None,
-        };
-        let segments = if compact_raw.is_some() {
-            compact_raw
-        } else {
-            match row.get_ref(3)? {
-                rusqlite::types::ValueRef::Text(bytes) => {
-                    std::str::from_utf8(bytes).ok().and_then(|raw| {
-                        serde_json::from_str::<Box<serde_json::value::RawValue>>(raw).ok()
-                    })
-                }
-                _ => None,
-            }
+        let persona = history_persona(row, &role)?;
+        let raw_field =
+            |column: usize| -> rusqlite::Result<Option<Box<serde_json::value::RawValue>>> {
+                Ok(row
+                    .get_ref(column)?
+                    .as_str()
+                    .ok()
+                    .and_then(|raw| serde_json::from_str(raw).ok()))
+            };
+        let tool_calls = raw_field(2)?;
+        let segments = match compact_raw {
+            Some(short) => Some(short),
+            None => raw_field(3)?,
         };
         let thinking = row
             .get::<_, Option<String>>(4)?
@@ -3184,10 +2905,6 @@ fn try_read_projected_message_window_bytes(
     }
     drop(rows);
     drop(statement);
-    let seq = match snapshot.stream {
-        Some(stats) => stats.max_log_id,
-        None => max_session_log(tx, session)?,
-    };
     let response = FastHistoryResponse {
         session_id: session,
         streaming,
@@ -3195,10 +2912,10 @@ fn try_read_projected_message_window_bytes(
         last_active_at: active,
         total,
         has_more: start > 0,
-        limit,
+        limit: page.limit,
         messages,
-        start: from.map(|_| start),
-        end: from.map(|_| end),
+        start: page.from.map(|_| start),
+        end: page.from.map(|_| end),
     };
     let mut out = BoundedJsonBuf(Vec::with_capacity(
         raw_bytes.saturating_add(512).min(MAX_BYTES),
@@ -3250,6 +2967,34 @@ fn compact_uploads(raw: &[u8]) -> Option<Value> {
     changed.then_some(Value::Array(segments))
 }
 
+// Imported rows can contain private fields. Apply the same allowlist when
+// streaming serialized history and constructing an editable JSON response.
+fn history_persona(row: &rusqlite::Row<'_>, role: &str) -> rusqlite::Result<Option<Value>> {
+    if role != "assistant" {
+        return Ok(None);
+    }
+    let Some(raw) = row.get::<_, Option<String>>(9)? else {
+        return Ok(None);
+    };
+    let Ok(Value::Object(mut fields)) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(None);
+    };
+    if !["id", "name", "avatar", "providerId"]
+        .iter()
+        .all(|key| fields.get(*key).is_some_and(Value::is_string))
+    {
+        return Ok(None);
+    }
+    fields.retain(|key, value| match key.as_str() {
+        "id" | "name" | "avatar" | "role" | "providerId" | "sourceThreadId" | "sourceSessionId" => {
+            value.is_string()
+        }
+        "model" => value.is_string() || value.is_null(),
+        _ => false,
+    });
+    Ok(Some(Value::Object(fields)))
+}
+
 fn display_history_row(
     row: &rusqlite::Row<'_>,
     session: &str,
@@ -3278,33 +3023,8 @@ fn display_history_row(
             value["authorUserId"] = json!(author);
         }
     }
-    // Expose only the public ChatPersona snapshot. Imported message rows can
-    // contain additional fields that must never appear in the web response.
-    if role == "assistant"
-        && let Some(raw) = row.get::<_, Option<String>>(9)?
-        && let Ok(persona) = serde_json::from_str::<Value>(&raw)
-        && ["id", "name", "avatar", "providerId"]
-            .iter()
-            .all(|key| persona[*key].is_string())
-    {
-        let mut public = serde_json::Map::new();
-        for key in [
-            "id",
-            "name",
-            "avatar",
-            "role",
-            "providerId",
-            "model",
-            "sourceThreadId",
-            "sourceSessionId",
-        ] {
-            if let Some(field) = persona.get(key)
-                && (field.is_string() || (key == "model" && field.is_null()))
-            {
-                public.insert(key.to_owned(), field.clone());
-            }
-        }
-        value["persona"] = Value::Object(public);
+    if let Some(persona) = history_persona(row, &role)? {
+        value["persona"] = persona;
     }
     for (column, key) in [(2, "toolCalls"), (3, "segments")] {
         if column == 3
@@ -3361,15 +3081,17 @@ pub(crate) async fn project_prompt_index(
             return Ok(None);
         }
         repair_materialized_history(&tx, &session)?;
-        let mut stmt = tx.prepare(
+        let mut stmt = tx.prepare(concat!(
             "WITH ranked AS (
                 SELECT id, role, row_number() OVER (ORDER BY created_at,id) - 1 AS position
-                FROM messages WHERE session_id=? AND role<>'tool'
+                FROM messages WHERE session_id=? AND ",
+            visible_message!(),
+            "
              )
              SELECT ranked.id, position, substr(messages.content,1,321)
              FROM ranked JOIN messages ON messages.id=ranked.id
-             WHERE ranked.role='user' ORDER BY position",
-        )?;
+             WHERE ranked.role='user' ORDER BY position"
+        ))?;
         let prompts = stmt
             .query_map([&session], |row| {
                 let row_id: String = row.get(0)?;
@@ -3665,7 +3387,7 @@ mod tests {
 
     async fn checked_stream_stats(auth: &AuthState) -> StreamStats {
         auth.with_database(|db| {
-            let (cached, _) = read_fresh_stream_stats(db, "s")?.expect("statistics are current");
+            let cached = read_fresh_stream_stats(db, "s")?.expect("statistics are current");
             assert_eq!(cached, recompute_stream_stats(db, "s")?);
             Ok(cached)
         })
@@ -4151,6 +3873,126 @@ mod tests {
             1
         );
         assert_eq!(store.load().await.unwrap().len(), 2);
+        let next = store.with_turn();
+        next.append(TurnEvent::User {
+            content: "Next prompt".into(),
+        })
+        .await
+        .unwrap();
+        let prompts = project_prompt_index(auth.clone(), "u".into(), "s".into())
+            .await
+            .unwrap()
+            .unwrap();
+        let prompt = &prompts["prompts"][1];
+        assert_eq!(prompt["index"], 2);
+        let history = page(&auth, 10, None).await;
+        assert_eq!(prompt["id"], history["messages"][2]["id"]);
+        assert_eq!(prompt["preview"], "Next prompt");
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn plain_message_appends_match_a_journal_rebuild() {
+        let (auth, store) = setup();
+        for index in 0..2 {
+            let text = format!("question {index}");
+            let turn = store
+                .clone()
+                .with_client_message_id(Some(format!("user-{index}")))
+                .with_display_segments(Some(json!([{"type":"text","text":text}]).to_string()));
+            turn.append(TurnEvent::User { content: text })
+                .await
+                .unwrap();
+            turn.append(TurnEvent::Assistant {
+                content: format!("answer {index}"),
+                thinking: "thinking".into(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        }
+        let incremental = page(&auth, 10, None).await;
+        assert_eq!(incremental["total"], 4);
+        assert_eq!(incremental["messages"][2]["clientMessageId"], "user-1");
+        assert_eq!(incremental["messages"][3]["thinking"], "thinking");
+        auth.with_database(|db| {
+            let tx = db.unchecked_transaction()?;
+            project_log(&tx, "s")?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(page(&auth, 10, None).await, incremental);
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn owner_history_formats_share_public_persona_fields_and_recheck_access() {
+        let (auth, _) = setup();
+        let http = |user: &str| {
+            project_message_window_for_http(
+                auth.clone(),
+                user.into(),
+                "s".into(),
+                MessageWindow {
+                    limit: Some(10),
+                    ..Default::default()
+                },
+                true,
+                None,
+                None,
+            )
+        };
+        assert!(matches!(
+            http("u").await.unwrap(),
+            HttpWindowResult::Unauthorized
+        ));
+        auth.with_database(|db| {
+            db.execute_batch(
+                "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                VALUES ('u','owner','unused','1','1'),('v','reader','unused','1','1');
+                INSERT INTO projects(id,user_id,title,root_path,created_at,last_active_at,status)
+                VALUES ('p','v','test','/fixture','1','1','active');
+                UPDATE sessions SET project_id='p',shared_with_project=1 WHERE id='s'",
+            )?;
+            let persona = json!({"id":"a","name":"agent","avatar":"a","providerId":"local",
+                "model":null,"privateNote":"hidden","role":false});
+            db.execute(
+                "INSERT INTO messages(id,session_id,role,content,created_at,thinking,persona)
+                VALUES('m','s','assistant','answer','1','private',?)",
+                [persona.to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let expected = page(&auth, 10, None).await;
+        assert_eq!(
+            expected["messages"][0]["persona"],
+            json!({"id":"a","name":"agent","avatar":"a","providerId":"local","model":null})
+        );
+        let HttpWindowResult::ReadyBytes { bytes } = http("u").await.unwrap() else {
+            panic!("expected direct response")
+        };
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+        let HttpWindowResult::Ready { value, .. } = http("v").await.unwrap() else {
+            panic!("expected shared response")
+        };
+        assert_eq!(
+            value["messages"],
+            json!([{"id":"s-0","role":"assistant","content":"answer"}])
+        );
+        auth.with_database(|db| {
+            db.execute("UPDATE sessions SET shared_with_project=0 WHERE id='s'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            http("v").await.unwrap(),
+            HttpWindowResult::NotFound
+        ));
         auth.shutdown().await.unwrap();
     }
 
@@ -5132,6 +4974,38 @@ mod tests {
         let plain_len = plain["messages"].as_array().unwrap().len();
         assert!((1..6).contains(&plain_len), "plain_len={plain_len}");
         assert_eq!(plain["end"], plain_len);
+        drop(plain);
+
+        // A live continuation belongs to c5's reply, even when the requested
+        // window only has room for the first few rows.
+        auth.with_database(|db| {
+            db.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                 VALUES ('s',1,?1,?2,1),('s',2,?1,?3,2)",
+                params![
+                    STREAM_EVENT_TYPE,
+                    json!({"type":"token","content":" continued"}).to_string(),
+                    json!({"type":"tool_call_delta","call_id":"c6","index":0,"name_delta":"read"})
+                        .to_string()
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let short = page(&auth, 6, None).await;
+        let rows = short["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), plain_len);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["content"], "answer");
+            assert_eq!(row["toolCalls"][0]["callId"], format!("c{i}"));
+            assert_eq!(row["toolCalls"].as_array().unwrap().len(), 1);
+        }
+        let latest = page(&auth, 1, None).await;
+        let reply = &latest["messages"][0];
+        assert_eq!(reply["content"], "answer continued");
+        assert_eq!(reply["toolCalls"][0]["callId"], "c5");
+        assert_eq!(reply["toolCalls"][1]["callId"], "c6");
         auth.shutdown().await.unwrap();
     }
     #[tokio::test]

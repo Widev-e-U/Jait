@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     runtime::{browser_tools::BrowserTools, preview_chat},
-    security::consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
+    security::consent_executor::{
+        ExecutionOrigin, RuntimeMode, ToolDispatchPermit, ToolExecutionContext,
+    },
     services::{
         browser_profiles::BrowserProfiles,
         projects::{CreateProject, ProjectService},
@@ -207,11 +209,10 @@ async fn public_browser_opens_once_reuses_the_pipe_and_honors_takeover() {
     assert_eq!(stale_review.preview["url"], FIRST);
     assert_eq!(stale_review.preview["expression"], "document.title");
     let permit = || {
-        Arc::new(
-            Arc::new(tokio::sync::Semaphore::new(1))
-                .try_acquire_owned()
-                .unwrap(),
-        )
+        let capacity = Arc::new(tokio::sync::Semaphore::new(1))
+            .try_acquire_owned()
+            .unwrap();
+        ToolDispatchPermit::new(Arc::new(capacity), None)
     };
     let next = tools
         .execute(
@@ -241,6 +242,22 @@ async fn public_browser_opens_once_reuses_the_pipe_and_honors_takeover() {
         .await;
     assert_eq!(scrolled["data"]["scrollPosition"]["y"], 125, "{scrolled}");
 
+    let password =
+        json!({"browserId":browser,"selector":"#fixture-password","password":" fixture value "});
+    let filled = tools.execute("browser.type", password.clone(), &ctx).await;
+    assert_eq!(filled["ok"], true, "{filled}");
+    assert_eq!(
+        filled["data"]["actionResult"],
+        json!({"selector":"#fixture-password"})
+    );
+    assert!(!filled.to_string().contains("fixture value"));
+    let mut invalid = password.clone();
+    invalid["text"] = json!("ordinary text");
+    assert_eq!(
+        tools.execute("browser.type", invalid, &ctx).await["ok"],
+        false
+    );
+
     let share = |shared_with_agent| owner_request(PreviewOperation::Share { shared_with_agent });
     // Retrying the current share state preserves the grant and eligibility
     // for a separately reviewed evaluation until the first private takeover.
@@ -265,6 +282,7 @@ async fn public_browser_opens_once_reuses_the_pipe_and_honors_takeover() {
     assert_eq!(taken["url"], live["url"]);
     for (name, args) in [
         ("browser.snapshot", json!({})),
+        ("browser.type", password.clone()),
         ("browser.close", json!({})),
         ("preview.stop", json!({})),
         ("browser.navigate", json!({"url": FIRST})),
@@ -305,6 +323,9 @@ async fn public_browser_opens_once_reuses_the_pipe_and_honors_takeover() {
     assert_eq!(replacement["ok"], true, "{replacement}");
     assert_eq!(replacement["data"]["documentUrl"], OTHER);
     assert_ne!(replacement["data"]["browserId"], browser);
+    let stale_fill = tools.execute("browser.type", password, &ctx).await;
+    assert_eq!(stale_fill["ok"], false);
+    assert!(!stale_fill.to_string().contains("fixture value"));
     assert!(grant.is_cancelled());
     let stale = tools
         .execute("browser.open", json!({"browserId": browser}), &ctx)

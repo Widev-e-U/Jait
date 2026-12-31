@@ -232,6 +232,35 @@ async fn github_app_connections_and_intake_are_persisted_and_owner_scoped() {
         detail["connection"],
         json!({"agentId":"owned","status":"connected","hasPrivateKey":true})
     );
+    // Decode the agent ID once before applying the same ownership boundary.
+    let encoded = "/api/agents/%6Fwned/github-app";
+    let equivalent = client
+        .get(url(&gateway, encoded))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(equivalent.status(), 200);
+    assert_eq!(equivalent.headers()["cache-control"], "no-store");
+    assert_eq!(equivalent.json::<Value>().await.unwrap(), detail);
+    for (path, token) in [
+        (encoded, &other),
+        ("/api/agents/%6Fwned/github-app/intake", &other),
+        ("/api/agents/%256Fwned/github-app", &owner),
+    ] {
+        let denied = client
+            .get(url(&gateway, path))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        assert_eq!(denied.headers()["cache-control"], "no-store");
+        assert_eq!(
+            denied.json::<Value>().await.unwrap(),
+            json!({"detail":"agent_not_found"})
+        );
+    }
     for path in [detail_path, intake_path] {
         let denied = client
             .get(url(&gateway, path))

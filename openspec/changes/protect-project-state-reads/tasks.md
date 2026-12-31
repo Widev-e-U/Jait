@@ -1,0 +1,3 @@
+- [x] Compare filtered and full project state callbacks offline.
+- [x] Protect reads and test filtering, access and cache policy.
+- [x] Verify reviews, separate gates, matrix and improvement log.

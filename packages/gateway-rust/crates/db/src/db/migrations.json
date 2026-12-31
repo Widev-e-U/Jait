@@ -2084,6 +2084,17 @@
           "ignore_errors": false
         }
       ]
+    },
+    {
+      "id": 108,
+      "name": "project_source_restrictions",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS project_source_restrictions (\n          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n          project_id TEXT NOT NULL,\n          source_path TEXT NOT NULL,\n          is_directory INTEGER NOT NULL CHECK (is_directory IN (0, 1)),\n          device INTEGER NOT NULL,\n          inode INTEGER NOT NULL,\n          PRIMARY KEY (user_id, source_path)\n        );\n      ",
+          "ignore_errors": false
+        }
+      ]
     }
   ]
 }

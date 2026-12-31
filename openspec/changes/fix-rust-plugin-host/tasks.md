@@ -1,0 +1,5 @@
+- [x] Author OpenSpec proposal, design, spec scenarios, and task checklist.
+- [x] Implement `packages/gateway-rust/src/runtime/plugins_host.rs` with pinned `file://` ESM loading, long-lived framed Node worker, config sync, cancellation, disposal, collision checks, and `PluginHub`.
+- [x] Wire `PluginHub` into `application.rs`, `channels_mount.rs`, `tools_mount.rs`, `chat_settings.rs`, and `chat_tools.rs`.
+- [x] Add unit tests and binary integration tests covering `node_modules`/relative imports, `import.meta.url`, tool discovery and execution via `/api/tools` and `/mcp`, owner isolation, config updates, collision rejection, cancellation, and disposal.
+- [ ] Run focused Rust check, clippy, unit tests, and binary integration tests (`binary_plugins_routes`, `binary_boot_services`, and new plugin execution tests).

@@ -20,9 +20,8 @@
 //! `context.session.id`). Cancellation mirrors `context.signal.aborted`: the flag
 //! is read from `context["aborted"]` or `context["signal"]["aborted"]`.
 
-use super::core_io::HostError;
+use super::adapter::{cancelled, error_text, fail, success, validated};
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
@@ -36,51 +35,11 @@ pub fn metadata() -> &'static Value {
 }
 
 pub fn definition(name: &str) -> &'static Value {
-    METADATA
-        .as_array()
-        .and_then(|tools| {
-            tools
-                .iter()
-                .find(|tool| tool["name"].as_str() == Some(name))
-        })
-        .unwrap_or_else(|| panic!("missing tool definition: {name}"))
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
+    super::adapter::definition(metadata(), name)
 }
 
 fn success_without_data(message: impl Into<String>) -> Value {
     json!({ "ok": true, "message": message.into() })
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-/// `err.message` from the TS module: the host error's message text.
-fn error_text(error: &HostError) -> String {
-    match error {
-        HostError::Error(message) => message.clone(),
-        HostError::Thrown(value) => match value {
-            Value::String(text) => text.clone(),
-            Value::Null => "Host error".into(),
-            other => other.to_string(),
-        },
-    }
-}
-
-fn cancelled(context: &Value) -> bool {
-    context
-        .get("aborted")
-        .and_then(Value::as_bool)
-        .or_else(|| {
-            context
-                .get("signal")
-                .and_then(|signal| signal.get("aborted"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false)
 }
 
 /// Copy `input[from]` to `request[to]` when present (null/absent keys are dropped).
@@ -102,25 +61,6 @@ fn forward_trimmed(request: &mut Map<String, Value>, input: &Value, key: &str) {
         if !trimmed.is_empty() {
             request.insert(key.to_string(), json!(trimmed));
         }
-    }
-}
-
-fn validation_failure(name: &str, input: &Value) -> Result<Value, Value> {
-    let mut validated = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(name)["parameters"], &mut validated)
-        .expect("static preview tool schema");
-    if validation.valid {
-        Ok(validated.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|s| String::from_utf16_lossy(&s.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
     }
 }
 
@@ -251,25 +191,13 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// TS template interpolation `${obj.key}`: strings as-is, numbers/booleans
-/// stringified, missing/null/undefined rendered literally as `undefined`.
-fn interpolate_field(value: &Value, key: &str) -> String {
+/// Interpolate scalar preview fields with the fallback expected by each message.
+fn interpolate(value: &Value, key: &str, fallback: &str) -> String {
     match value.get(key) {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(number)) => number.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
-        _ => "undefined".to_string(),
-    }
-}
-
-/// TS `${obj.key ?? "unknown"}`: missing/null falls back, other scalars
-/// stringify.
-fn interpolate_or_unknown(value: &Value, key: &str) -> String {
-    match value.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        _ => "unknown".to_string(),
+        _ => fallback.to_string(),
     }
 }
 
@@ -286,25 +214,42 @@ pub struct PreviewTools<C> {
 }
 
 impl<C: Send + Sync> PreviewTools<C> {
-    async fn service_available(&self, host: &C) -> Result<bool, Value> {
-        match (self.host)("preview.service", vec![], host).await {
-            Ok(value) => Ok(match value {
-                Some(value) => !value.is_null() && value != Value::Bool(false),
-                None => false,
-            }),
-            Err(error) => Err(fail(error_text(&error))),
+    /// Validate before probing the service. Start and open have their own
+    /// missing-session message, even when the service is available.
+    async fn prepare(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &Value,
+        host: &C,
+    ) -> Result<(Value, String), Value> {
+        let input = validated(definition(name), input)?;
+        if cancelled(context) {
+            return Err(fail("Cancelled"));
         }
+        let service = (self.host)("preview.service", vec![], host)
+            .await
+            .map_err(|error| fail(error_text(error)))?;
+        if matches!(service, None | Some(Value::Null | Value::Bool(false))) {
+            return Err(fail("Preview service is not available"));
+        }
+        let session_id = resolve_session_id(context).ok_or_else(|| {
+            fail(match name {
+                "preview.start" | "preview.open" => {
+                    "A valid session is required to start a preview"
+                }
+                _ => "No active session",
+            })
+        })?;
+        Ok((input, session_id))
     }
 
     /// Shared body of `preview.start` and its `preview.open` alias.
     async fn start_with(&self, name: &str, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure(name, input) {
-            Ok(input) => input,
+        let (input, session_id) = match self.prepare(name, input, context, host).await {
+            Ok(call) => call,
             Err(error) => return error,
         };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
         let project_root = str_field(&input, "projectRoot")
             .map(crate::text::js_trim)
             .filter(|value| !value.is_empty())
@@ -315,17 +260,6 @@ impl<C: Send + Sync> PreviewTools<C> {
                     .filter(|value| !value.is_empty())
             })
             .unwrap_or_default();
-
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("A valid session is required to start a preview"),
-        };
 
         let mut request = Map::new();
         request.insert("sessionId".to_string(), json!(session_id));
@@ -349,8 +283,8 @@ impl<C: Send + Sync> PreviewTools<C> {
                 let message = if ready {
                     format!(
                         "Preview started at {} ({} mode)",
-                        interpolate_field(&preview, "url"),
-                        interpolate_field(&preview, "mode")
+                        interpolate(&preview, "url", "undefined"),
+                        interpolate(&preview, "mode", "undefined")
                     )
                 } else {
                     format!(
@@ -361,7 +295,7 @@ impl<C: Send + Sync> PreviewTools<C> {
                 json!({ "ok": ready, "message": message, "data": preview })
             }
             Ok(None) => fail("Preview service is not available"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 
@@ -374,89 +308,50 @@ impl<C: Send + Sync> PreviewTools<C> {
     }
 
     pub async fn stop(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("preview.stop", input) {
-            Ok(input) => input,
+        let (_, session_id) = match self.prepare("preview.stop", input, context, host).await {
+            Ok(call) => call,
             Err(error) => return error,
         };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("No active session"),
-        };
-        let _ = input;
         match (self.host)("preview.stop", vec![json!(session_id)], host).await {
             Ok(Some(stopped)) if stopped.as_bool() == Some(true) => {
                 success_without_data("Preview session stopped")
             }
             Ok(Some(_)) | Ok(None) => fail("No active preview session found"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 
     pub async fn restart(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("preview.restart", input) {
-            Ok(input) => input,
+        let (_, session_id) = match self.prepare("preview.restart", input, context, host).await {
+            Ok(call) => call,
             Err(error) => return error,
         };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("No active session"),
-        };
-        let _ = input;
         match (self.host)("preview.restart", vec![json!(session_id)], host).await {
             Ok(Some(session)) if !session.is_null() => {
                 let ready = str_field(&session, "status") == Some("ready");
                 let message = if ready {
                     format!(
                         "Preview restarted at {}",
-                        interpolate_field(&session, "url")
+                        interpolate(&session, "url", "undefined")
                     )
                 } else {
                     format!(
                         "Preview restart failed: {}",
-                        interpolate_or_unknown(&session, "lastError")
+                        interpolate(&session, "lastError", "unknown")
                     )
                 };
                 json!({ "ok": ready, "message": message, "data": session })
             }
             Ok(Some(_)) | Ok(None) => fail("No active preview session to restart"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 
     pub async fn status(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("preview.status", input) {
-            Ok(input) => input,
+        let (_, session_id) = match self.prepare("preview.status", input, context, host).await {
+            Ok(call) => call,
             Err(error) => return error,
         };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("No active session"),
-        };
-        let _ = input;
         match (self.host)(
             "preview.refreshSessionCapture",
             vec![json!(session_id)],
@@ -467,9 +362,9 @@ impl<C: Send + Sync> PreviewTools<C> {
             Ok(Some(session)) if !session.is_null() => {
                 // TS: status/mode interpolate raw (missing → "undefined"),
                 // only url has the `?? "unknown"` fallback.
-                let url = interpolate_or_unknown(&session, "url");
-                let mode = interpolate_field(&session, "mode");
-                let status = interpolate_field(&session, "status");
+                let url = interpolate(&session, "url", "unknown");
+                let mode = interpolate(&session, "mode", "undefined");
+                let status = interpolate(&session, "status", "undefined");
                 let shared = session
                     .get("sharedWithAgent")
                     .and_then(Value::as_bool)
@@ -511,26 +406,14 @@ impl<C: Send + Sync> PreviewTools<C> {
             Ok(Some(_)) | Ok(None) => {
                 success("No active preview session", json!({ "active": false }))
             }
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 
     pub async fn logs(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("preview.logs", input) {
-            Ok(input) => input,
+        let (input, session_id) = match self.prepare("preview.logs", input, context, host).await {
+            Ok(call) => call,
             Err(error) => return error,
-        };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("No active session"),
         };
         // TS passes sinceId through as a number (fractional values filter
         // by `id > sinceId`); as_i64 would drop fractions entirely to 0.
@@ -570,8 +453,8 @@ impl<C: Send + Sync> PreviewTools<C> {
                     .map(|entry| {
                         format!(
                             "[{}] {}",
-                            interpolate_field(entry, "stream"),
-                            interpolate_field(entry, "text")
+                            interpolate(entry, "stream", "undefined"),
+                            interpolate(entry, "text", "undefined")
                         )
                     })
                     .collect();
@@ -610,26 +493,15 @@ impl<C: Send + Sync> PreviewTools<C> {
                 )
             }
             Ok(Some(_)) | Ok(None) => fail("No active preview session"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 
     pub async fn inspect(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("preview.inspect", input) {
-            Ok(input) => input,
+        let (input, session_id) = match self.prepare("preview.inspect", input, context, host).await
+        {
+            Ok(call) => call,
             Err(error) => return error,
-        };
-        if cancelled(context) {
-            return fail("Cancelled");
-        }
-        match self.service_available(host).await {
-            Ok(true) => {}
-            Ok(false) => return fail("Preview service is not available"),
-            Err(error) => return error,
-        }
-        let session_id = match resolve_session_id(context) {
-            Some(session_id) => session_id,
-            None => return fail("No active session"),
         };
         let screenshot = input
             .get("screenshot")
@@ -662,8 +534,8 @@ impl<C: Send + Sync> PreviewTools<C> {
                         // TS: `${event.type}` raw (missing → "undefined"),
                         // `${event.method ?? "GET"}` for the method.
                         let event_type = str_field(event, "type");
-                        let event_type_display = interpolate_field(event, "type");
-                        let method = interpolate_or_unknown(event, "method");
+                        let event_type_display = interpolate(event, "type", "undefined");
+                        let method = interpolate(event, "method", "unknown");
                         let status_text = event
                             .get("status")
                             .and_then(Value::as_f64)
@@ -724,8 +596,8 @@ impl<C: Send + Sync> PreviewTools<C> {
                 let screenshot_included = js_present("screenshot");
                 let mut message = format!(
                     "Preview {} at {} — {} events, {error_count} errors{}{}",
-                    interpolate_field(&result, "status"),
-                    interpolate_or_unknown(&result, "url"),
+                    interpolate(&result, "status", "undefined"),
+                    interpolate(&result, "url", "unknown"),
                     events.len(),
                     if metrics_included {
                         ", metrics included"
@@ -747,7 +619,7 @@ impl<C: Send + Sync> PreviewTools<C> {
                 success(message, Value::Object(data))
             }
             Ok(Some(_)) | Ok(None) => fail("No active preview session"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 }

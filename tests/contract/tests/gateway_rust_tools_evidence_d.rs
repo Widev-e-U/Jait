@@ -143,7 +143,6 @@ mod thread_tools {
                 "send",
                 "stop",
                 "interrupt",
-                "approve",
                 "activities",
                 "create_pr"
             ])
@@ -172,12 +171,12 @@ mod thread_tools {
     #[test]
     fn thread_control_exposes_the_full_payload_key_set() {
         let md = th::metadata();
-        assert_eq!(prop_keys(md).len(), 34);
+        // The native schema retains runtimeMode. Approval belongs to the consent routes.
+        assert_eq!(prop_keys(md).len(), 32);
         assert_eq!(
             prop_keys(md),
             vec![
                 "action",
-                "approved",
                 "attachments",
                 "autoStopAfterTurn",
                 "baseBranch",
@@ -200,7 +199,6 @@ mod thread_tools {
                 "prompt",
                 "providerId",
                 "reasoningEffort",
-                "requestId",
                 "runtimeMode",
                 "sessionId",
                 "skillIds",

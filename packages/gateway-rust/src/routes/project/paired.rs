@@ -1,6 +1,6 @@
 //! Read-only project browsing through the same trusted-folder channel as web chat.
 //! The generic node filesystem protocol does not carry a terminal folder grant.
-use super::{ProjectRoutes, Res, fail, response};
+use super::{ProjectRoutes, Res, fail, response, source_denied};
 use crate::{
     providers::paired_mcp::{is_absolute_any_os, path_within_root},
     runtime::chat_settings::terminal_node::TerminalProject,
@@ -10,14 +10,17 @@ use crate::{
         registry::{SurfaceRef, SurfaceStartInput, SurfaceState},
         remote_filesystem::{RemoteFileSystemSurface, RemoteFsTransport},
     },
-    ws::{FilesystemRequestError, WsHub},
+    ws::{FilesystemRequestError, ProviderDispatchCheck, WsHub},
 };
 use axum::response::Response;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -51,6 +54,7 @@ fn failure(error: FileSystemError) -> Response {
         ),
         Some("FILE_TOO_LARGE") => fail(413, "FILE_TOO_LARGE", "The file is too large to preview"),
         Some("NODE_BUSY") => fail(503, "NODE_BUSY", "The paired device is busy"),
+        Some("SOURCE_RESTRICTED") => source_denied(),
         _ => fail(
             502,
             "REMOTE_FILE_ERROR",
@@ -65,6 +69,7 @@ fn remote_error(error_kind: FilesystemRequestError) -> FileSystemError {
         Unavailable | Disconnected => "NODE_OFFLINE",
         Timeout(_) => "NODE_TIMEOUT",
         Permission => "FILESYSTEM_ACCESS_DENIED",
+        SourcePolicy(_) => "SOURCE_RESTRICTED",
         Busy => "NODE_BUSY",
         Remote(message) if message.contains("trusted folder") => "FOLDER_ACCESS_REQUIRED",
         Remote(_) => "REMOTE_FILE_ERROR",
@@ -159,6 +164,27 @@ impl Folder {
         if !hub.supports_terminal_chat(node, &client) {
             return Err(error("NODE_OFFLINE"));
         }
+        // A trusted-folder grant bounds the path. Only the device can
+        // resolve the actual source, and its reply carries no file identity.
+        let source_blocked = Arc::new(AtomicBool::new(false));
+        let check: ProviderDispatchCheck = {
+            let project = project.clone();
+            let source_blocked = source_blocked.clone();
+            Arc::new(move || {
+                let (check, project, source_blocked) =
+                    (check.clone(), project.clone(), source_blocked.clone());
+                Box::pin(async move {
+                    if !check().await {
+                        return false;
+                    }
+                    let allowed = project.permits_unverified_source_reads().await;
+                    if !allowed {
+                        source_blocked.store(true, Ordering::Relaxed);
+                    }
+                    allowed
+                })
+            })
+        };
         let mut reply = hub
             .request_terminal_chat_tool(
                 &project.owner,
@@ -170,7 +196,13 @@ impl Folder {
                 check,
             )
             .await
-            .map_err(remote_error)?;
+            .map_err(|kind| {
+                if source_blocked.load(Ordering::Relaxed) {
+                    error("SOURCE_RESTRICTED")
+                } else {
+                    remote_error(kind)
+                }
+            })?;
         if reply["ok"] != true || reply.get("data").is_none() {
             return Err(error("REMOTE_FILE_ERROR"));
         }
@@ -322,6 +354,40 @@ pub(super) async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn paired_source_denials_hide_the_reason_and_preserve_other_errors() {
+        use crate::security::project_source_restrictions::{RESTRICTED, UNVERIFIED};
+        use FilesystemRequestError::*;
+
+        let denied = "Project source is restricted or could not be verified";
+        for (kind, status, code, message) in [
+            (SourcePolicy(RESTRICTED), 403, "SOURCE_RESTRICTED", denied),
+            (SourcePolicy(UNVERIFIED), 403, "SOURCE_RESTRICTED", denied),
+            (
+                Permission,
+                403,
+                "FILESYSTEM_ACCESS_DENIED",
+                "File access is not available on this device",
+            ),
+            (
+                Remote("private device detail".into()),
+                502,
+                "REMOTE_FILE_ERROR",
+                "Could not read the file or folder on the paired device",
+            ),
+        ] {
+            let response = failure(remote_error(kind));
+            assert_eq!(response.status().as_u16(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({"error": code, "message": message})
+            );
+        }
+    }
 
     #[test]
     fn resolves_paths_in_the_nodes_namespace() {

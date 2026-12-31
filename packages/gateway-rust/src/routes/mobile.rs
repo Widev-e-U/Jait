@@ -7,7 +7,7 @@
 //! every collaborator is modelled here as a narrow object-safe trait. The
 //! composition root (lib.rs) supplies the adapters; this module grants no
 //! additional authority and never mutates global state.
-use super::auth::{self, AuthState};
+use super::auth::{self, AuthState, Authenticated};
 use axum::{
     Router,
     extract::{Path, Request, State},
@@ -93,6 +93,12 @@ pub struct MobileRoutes {
     access: Arc<dyn ControlAccessView>,
 }
 
+impl AsRef<AuthState> for MobileRoutes {
+    fn as_ref(&self) -> &AuthState {
+        &self.auth
+    }
+}
+
 impl MobileRoutes {
     pub fn new(
         auth: AuthState,
@@ -134,21 +140,41 @@ impl MobileRoutes {
     }
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/mobile/discovery", get(discovery))
+            .route(
+                "/api/mobile/discovery",
+                get(discovery).route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
             .route("/api/mobile/devices/register", post(register))
             .route("/api/mobile/devices/{deviceId}/heartbeat", post(heartbeat))
-            .route("/api/mobile/devices", get(devices))
+            .route(
+                "/api/mobile/devices",
+                get(devices).route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
             .route("/api/mobile/notifications/read", post(notification_read))
-            .route("/api/mobile/push-devices", get(push_devices))
+            .route(
+                "/api/mobile/push-devices",
+                get(push_devices).route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
             .route(
                 "/api/mobile/push-devices/{deviceId}",
                 delete(push_device_delete),
             )
             .route("/api/mobile/push-devices/test", post(push_device_test))
-            .route("/api/mobile/routines", get(routines))
+            .route(
+                "/api/mobile/routines",
+                get(routines).route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
             .route("/api/mobile/routines/{kind}", put(routine_put))
-            .route("/api/mobile/os-tool/sessions", get(os_tool_sessions))
-            .route("/api/mobile/consent/pending", get(consent_pending))
+            .route(
+                "/api/mobile/os-tool/sessions",
+                get(os_tool_sessions)
+                    .route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
+            .route(
+                "/api/mobile/consent/pending",
+                get(consent_pending)
+                    .route_layer(axum::middleware::map_response(private_mobile_list)),
+            )
             .route("/api/mobile/consent/{id}/approve", post(consent_approve))
             .route("/api/mobile/consent/{id}/reject", post(consent_reject))
             .with_state(self)
@@ -448,8 +474,8 @@ fn working_directory() -> String {
 }
 
 async fn body_of(request: Request) -> Result<Value, Box<Response>> {
-    let headers = request.headers().clone();
-    let body = auth::parse_body(request.into_body(), &headers).await?;
+    let (parts, body) = request.into_parts();
+    let body = auth::parse_body(body, &parts.headers).await?;
     Ok(if body.is_null() { json!({}) } else { body })
 }
 
@@ -468,13 +494,13 @@ async fn discovery(State(state): State<MobileRoutes>, request: Request) -> Respo
     auth::response(200, discovery_payload(&host, protocol, &iso_now()))
 }
 
-async fn register(State(state): State<MobileRoutes>, request: Request) -> Response {
+async fn register(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+    request: Request,
+) -> Response {
     // The Node composition root authenticates every non-public API route
     // before parsing the body or mutating the device registry.
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let body = match body_of(request).await {
         Ok(body) => body,
         Err(response) => return *response,
@@ -502,27 +528,28 @@ async fn register(State(state): State<MobileRoutes>, request: Request) -> Respon
 async fn heartbeat(
     State(state): State<MobileRoutes>,
     Path(device_id): Path<String>,
-    request: Request,
+    _: Authenticated,
 ) -> Response {
-    if let Err(response) = auth::require_user(&state.auth, request.headers()).await {
-        return *response;
-    }
     let (status, body) = heartbeat_body(state.devices.heartbeat(&device_id));
     auth::response(status, body)
 }
 
-async fn devices(State(state): State<MobileRoutes>, request: Request) -> Response {
-    if let Err(response) = auth::require_user(&state.auth, request.headers()).await {
-        return *response;
-    }
+async fn devices(State(state): State<MobileRoutes>, _: Authenticated) -> Response {
     auth::response(200, json!({ "devices": state.devices.list() }))
 }
 
-async fn push_devices(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn private_mobile_list(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
+async fn push_devices(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let ids = match state.push.clone() {
         Some(push) => match blocking(move || push.list(&user.id)).await {
             Some(ids) => ids,
@@ -536,12 +563,8 @@ async fn push_devices(State(state): State<MobileRoutes>, request: Request) -> Re
 async fn push_device_delete(
     State(state): State<MobileRoutes>,
     Path(device_id): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     // `!deps.mobilePush?.unregister(...)` is true when the service is absent,
     // so a missing service fails closed with the same 404.
     let removed = match state.push.clone() {
@@ -556,11 +579,11 @@ async fn push_device_delete(
     auth::response(200, json!({ "ok": true }))
 }
 
-async fn notification_read(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn notification_read(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+    request: Request,
+) -> Response {
     let body = match body_of(request).await {
         Ok(body) => body,
         Err(response) => return *response,
@@ -604,11 +627,11 @@ async fn notification_read(State(state): State<MobileRoutes>, request: Request) 
     axum::http::StatusCode::NO_CONTENT.into_response()
 }
 
-async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn push_device_test(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+    request: Request,
+) -> Response {
     let Some(push) = state.push.clone() else {
         return error(503, PUSH_UNAVAILABLE);
     };
@@ -653,11 +676,10 @@ async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -
     auth::response(200, json!({ "ok": true, "devices": device_count }))
 }
 
-async fn routines(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn routines(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let jobs = match state.routines.clone() {
         Some(store) => match blocking(move || store.list(&user.id)).await {
             Some(jobs) => jobs,
@@ -672,12 +694,9 @@ async fn routines(State(state): State<MobileRoutes>, request: Request) -> Respon
 async fn routine_put(
     State(state): State<MobileRoutes>,
     Path(kind): Path<String>,
+    Authenticated(user): Authenticated,
     request: Request,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let Some(store) = state.routines.clone() else {
         return error(503, SCHEDULER_UNAVAILABLE);
     };
@@ -730,11 +749,10 @@ async fn routine_put(
     }
 }
 
-async fn os_tool_sessions(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn os_tool_sessions(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let sessions = if state.native_sessions {
         let owner = user.id;
         match state
@@ -765,11 +783,10 @@ async fn os_tool_sessions(State(state): State<MobileRoutes>, request: Request) -
     auth::response(200, json!({ "sessions": sessions }))
 }
 
-async fn consent_pending(State(state): State<MobileRoutes>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn consent_pending(
+    State(state): State<MobileRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     // The collaborators are synchronous and may wait on the database worker, so they run
     // on the blocking pool and never stall the request runtime.
     let user_id = user.id.clone();
@@ -796,12 +813,8 @@ async fn consent_pending(State(state): State<MobileRoutes>, request: Request) ->
 async fn consent_approve(
     State(state): State<MobileRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id.clone();
     let decided = tokio::task::spawn_blocking(move || state.consent.decide(&id, &user_id, true))
         .await
@@ -815,12 +828,8 @@ async fn consent_approve(
 async fn consent_reject(
     State(state): State<MobileRoutes>,
     Path(id): Path<String>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id.clone();
     let decided = tokio::task::spawn_blocking(move || state.consent.decide(&id, &user_id, false))
         .await

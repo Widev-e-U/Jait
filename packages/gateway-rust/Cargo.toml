@@ -12,6 +12,7 @@ members = [
     "crates/prompts",
     "crates/providers",
     "crates/security",
+    "crates/tui",
 ]
 default-members = [
     ".",
@@ -26,6 +27,7 @@ default-members = [
     "crates/prompts",
     "crates/providers",
     "crates/security",
+    "crates/tui",
 ]
 resolver = "3"
 

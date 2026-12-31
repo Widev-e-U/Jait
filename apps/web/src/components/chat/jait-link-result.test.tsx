@@ -54,6 +54,18 @@ describe('explicit link cards', () => {
     }
     expect(openNotification).not.toHaveBeenCalled()
   })
+  it('lets a user open a page beside chat without double navigation', () => {
+    vi.mocked(openNotification).mockClear()
+    const openBesideChat = vi.fn(() => true)
+    const element = JaitLinkResult({ data, openBesideChat })
+    const click = element.props.onClick as (event: MouseEvent<HTMLAnchorElement>) => void
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    click({ ...event, ctrlKey: true } as unknown as MouseEvent<HTMLAnchorElement>)
+    expect(openBesideChat).not.toHaveBeenCalled()
+    click(event as unknown as MouseEvent<HTMLAnchorElement>)
+    expect(openBesideChat).toHaveBeenCalledWith('/agents')
+    expect(openNotification).not.toHaveBeenCalled()
+  })
   it('revalidates links in the browser and treats labels as plain text', () => {
     const invalid = renderToStaticMarkup(createElement(JaitLinkResult, { data: { ...data, href: 'https://evil.test' } }))
     expect(invalid).not.toContain('href=')

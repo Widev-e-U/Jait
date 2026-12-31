@@ -1,0 +1,3 @@
+- [x] Compare isolated reference callbacks.
+- [x] Apply read protection and verify both methods through isolated binaries.
+- [x] Check separate gates, reviews, log and regenerated matrix.

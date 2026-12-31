@@ -16,7 +16,7 @@ use room_state::RoomArtworkState;
 use teams_invites::{JoinResult, TeamsInvites};
 use typing::RoomTyping;
 
-use super::auth::{self, AuthState};
+use super::auth::{AuthState, Authenticated, ParsedBody};
 use crate::{
     contracts::{bounded_json::Utf16Text, lenient_base64::decode_lenient_base64},
     execution::process_runner::ProcessCancellation,
@@ -37,7 +37,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{RawQuery, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -104,7 +104,7 @@ struct LoadedEvent {
     notification_image: Option<NotificationImage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment: Option<Value>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_encrypted: Option<Value>,
 }
 
@@ -469,6 +469,8 @@ struct PersistedSession {
     #[serde(skip)]
     sync_readiness: SyncReadiness,
     #[serde(skip)]
+    retried_events: HashSet<(String, String)>,
+    #[serde(skip)]
     teams_invites: TeamsInvites,
     owner_id: String,
     homeserver: String,
@@ -503,6 +505,7 @@ struct PersistedSession {
 
 #[derive(Default)]
 struct SyncUpdate {
+    retry_keys: bool,
     next_batch: Option<String>,
     rooms: Vec<LoadedRoom>,
     typing: HashMap<String, Vec<Vec<String>>>,
@@ -1320,6 +1323,10 @@ impl NativeMessengerService {
             "{homeserver}/_matrix/client/v3/presence/{}/status",
             encode_uri_component(peer_id)
         );
+        self.fetch_small_matrix_event(url, token).await
+    }
+
+    async fn fetch_small_matrix_event(&self, url: String, token: &str) -> Value {
         let Ok(response) = self
             .http
             .get(url)
@@ -1340,6 +1347,59 @@ impl NativeMessengerService {
             bytes.extend_from_slice(&chunk);
         }
         serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    // Older cache files omitted the original ciphertext. Fetch only events
+    // already visible in joined rooms, at most four per tick and once per run.
+    async fn missing_ciphertext(
+        &self,
+        session: &str,
+        generation: uuid::Uuid,
+        homeserver: &str,
+        token: &str,
+    ) -> Vec<(String, String, Value)> {
+        let missing = {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.get(session).filter(|s| s.generation == generation) else {
+                return vec![];
+            };
+            s.rooms
+                .iter()
+                .filter(|r| r.joined && r.id.starts_with('!'))
+                .flat_map(|r| {
+                    r.events
+                        .iter()
+                        .rev()
+                        .filter(|e| {
+                            e.event_type.as_deref() == Some("m.room.encrypted")
+                                && e.pending_encrypted.is_none()
+                                && e.id.starts_with('$')
+                                && !r.redacted_event_ids.contains(&e.id)
+                        })
+                        .map(|e| (r.id.clone(), e.id.clone()))
+                })
+                .filter(|pair| !s.retried_events.contains(pair))
+                .take(4)
+                .collect::<Vec<_>>()
+        };
+        futures_util::stream::iter(missing)
+            .map(|(room, id)| async move {
+                let url = format!(
+                    "{homeserver}/_matrix/client/v3/rooms/{}/event/{}",
+                    encode_uri_component(&room),
+                    encode_uri_component(&id)
+                );
+                let raw = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    self.fetch_small_matrix_event(url, token),
+                )
+                .await
+                .unwrap_or_default();
+                (room, id, raw)
+            })
+            .buffer_unordered(4)
+            .collect()
+            .await
     }
 
     /// Background sync tick for `messengerConnection`.
@@ -1389,6 +1449,12 @@ impl NativeMessengerService {
                     since.as_deref(),
                 )
                 .await;
+            let recovered = if update.is_ok() && crypto.is_some() {
+                self.missing_ciphertext(&owner_id, generation, &homeserver, &access_token)
+                    .await
+            } else {
+                Vec::new()
+            };
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let Some(session) = guard.get_mut(&owner_id).filter(|session| {
                 session.generation == generation
@@ -1415,6 +1481,33 @@ impl NativeMessengerService {
             session.invite_state_synced = true;
             let baselined = session.sync_ticks > 0;
             let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
+            for (room_id, id, raw) in recovered {
+                session.retried_events.insert((room_id.clone(), id.clone()));
+                if raw["type"] == "m.room.encrypted"
+                    && raw["room_id"] == room_id
+                    && raw["event_id"] == id
+                    && raw["content"]["ciphertext"].is_string()
+                    && let Some(room) = session.rooms.iter_mut().find(|r| {
+                        r.id == room_id && r.joined && !r.redacted_event_ids.contains(&id)
+                    })
+                    && let Some(event) = room.events.iter_mut().find(|e| {
+                        e.id == id
+                            && e.event_type.as_deref() == Some("m.room.encrypted")
+                            && e.pending_encrypted.is_none()
+                    })
+                    && raw["sender"] == event.sender
+                {
+                    event.pending_encrypted = Some(raw);
+                    update.retry_keys = true;
+                }
+            }
+            // Key-only syncs may have no timeline updates. Also retry once
+            // after loading a persisted session with newly restored keys.
+            if (became_ready || update.retry_keys)
+                && let Some(store) = crypto.as_ref()
+            {
+                changed |= retry_cached_messages(&mut session.rooms, store);
+            }
             for (sender, presence) in update.peer_presence {
                 session.peer_presence_probes.remove(&sender);
                 changed |= session.peer_presence.get(&sender).is_none_or(|old| {
@@ -1687,12 +1780,16 @@ impl NativeMessengerService {
         // Room keys shared by peers arrive as Olm-encrypted to-device events
         // in the same sync; import them before decrypting the timeline so
         // their events clear immediately. A bad message never fails sync.
+        let mut retry_keys = false;
         let mut key_request_jobs: Vec<(String, Value)> = Vec::new();
         if let Some(store) = crypto.as_deref_mut()
             && let Some(events) = body.pointer("/to_device/events").and_then(Value::as_array)
         {
             for event in events {
                 match event["type"].as_str() {
+                    Some("m.room.encrypted") => {
+                        retry_keys |= store.receive_matrix_room_key(user_id, event).is_some();
+                    }
                     Some("m.room_key") => {
                         let (Some(sender_key), Some(ciphertext)) = (
                             event.pointer("/content/sender_key").and_then(Value::as_str),
@@ -1700,7 +1797,9 @@ impl NativeMessengerService {
                         ) else {
                             continue;
                         };
-                        let _ = store.decrypt_room_key_to_device(sender_key, ciphertext);
+                        retry_keys |= store
+                            .decrypt_room_key_to_device(sender_key, ciphertext)
+                            .is_ok();
                     }
                     Some("m.room_key_request") => {
                         let (Some(sender_key), Some(ciphertext), Some(sender)) = (
@@ -1941,6 +2040,7 @@ impl NativeMessengerService {
             }
         }
         Ok(SyncUpdate {
+            retry_keys,
             next_batch,
             rooms,
             typing,
@@ -3155,8 +3255,7 @@ mod tests {
     fn sync_decrypts_room_key_to_device_and_timeline_event() {
         let sender_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut sender = NativeMatrixCryptoStore::open(&sender_dir, Some("SENDERDEV")).unwrap();
-        // Share the current session before encrypting, just as the real sender
-        // does. Exporting afterwards starts at the next message index.
+        // The sender shares the current session before encryption advances it.
         let room_key_content = sender.room_key_to_device_content("!room:local").unwrap();
         let encrypted = sender
             .encrypt_room_event(
@@ -3224,10 +3323,17 @@ mod tests {
             server.abort();
             update
         });
+        let update = update.unwrap();
+        assert!(update.retry_keys);
+        let mut cached = update.rooms.clone();
+        let pending = json!({"type":"m.room.encrypted","event_id":"$late","sender":"@bob:example.org",
+            "origin_server_ts":6,"content":encrypted});
+        cached[0].events = parse_timeline_events([&pending], None).0;
+        assert!(retry_cached_messages(&mut cached, &recipient));
+        assert_eq!(cached[0].events[0].body, "secret hello");
+        assert!(!retry_cached_messages(&mut cached, &recipient));
         std::fs::remove_dir_all(&sender_dir).unwrap();
         std::fs::remove_dir_all(&state_dir).unwrap();
-
-        let update = update.unwrap();
         assert_eq!(update.rooms.len(), 1);
         assert_eq!(update.rooms[0].events.len(), 1);
         assert_eq!(update.rooms[0].events[0].body, "secret hello");
@@ -3548,6 +3654,57 @@ mod tests {
         assert_eq!(plaintext["session_key"], session_key);
     }
 
+    #[tokio::test]
+    async fn sync_recovers_old_cache_ciphertext_without_reconnecting() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let service = NativeMessengerService::new(dir.clone(), Weak::new());
+        let mut store = service.open_crypto_store("owner", "TEST").unwrap();
+        let content = store
+            .encrypt_room_event(
+                "!room:local",
+                "m.room.message",
+                &json!({"body":"recovered","msgtype":"m.text"}),
+                "TEST",
+            )
+            .unwrap();
+        let raw = json!({"event_id":"$old","type":"m.room.encrypted","sender":"@me:local",
+            "room_id":"!room:local","origin_server_ts":123,"content":content});
+        let mut events = parse_timeline_events([&raw], None).0;
+        events[0].pending_encrypted = None;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let homeserver = format!("http://{}", listener.local_addr().unwrap());
+        let router = axum::Router::new()
+            .route(
+                "/_matrix/client/v3/sync",
+                axum::routing::get(|| async { axum::Json(json!({"next_batch":"next"})) }),
+            )
+            .route(
+                "/_matrix/client/v3/rooms/{room}/event/{id}",
+                axum::routing::get(move || {
+                    let raw = raw.clone();
+                    async move { axum::Json(raw) }
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let session: PersistedSession = serde_json::from_value(json!({
+            "owner_id":"owner","homeserver":homeserver,"user_id":"@me:local","device_id":"TEST",
+            "access_token":"fixture","rooms":[{"id":"!room:local","name":"Room","joined":true,"events":events}]
+        })).unwrap();
+        service
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("owner".into(), session);
+        service.sync_all_once().await;
+        server.abort();
+        let guard = service.sessions.lock().unwrap();
+        let session = &guard["owner"];
+        assert_eq!(session.rooms[0].events[0].body, "recovered");
+        assert_eq!(session.next_batch.as_deref(), Some("next"));
+        assert!(!session.assistant_access);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn pending_encrypted_events_retry_after_restore() {
         let encrypted = json!({
@@ -3567,6 +3724,9 @@ mod tests {
         assert_eq!(events[0].event_type.as_deref(), Some("m.room.encrypted"));
         assert!(events[0].pending_encrypted.is_some());
 
+        let saved = serde_json::to_vec(&events).unwrap();
+        events = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(events[0].pending_encrypted.as_ref(), Some(&encrypted));
         let failing = |_: &str, _: &Value| None;
         assert!(!retry_pending_decrypts(
             "!room:localhost",
@@ -3750,6 +3910,12 @@ pub struct MessengerRoutes {
     pub(crate) calendar_callback: Arc<OnceLock<String>>,
 }
 
+impl AsRef<AuthState> for MessengerRoutes {
+    fn as_ref(&self) -> &AuthState {
+        &self.auth
+    }
+}
+
 impl MessengerRoutes {
     pub fn router(self) -> Router {
         Router::new()
@@ -3798,12 +3964,8 @@ impl MessengerRoutes {
 async fn get_snapshot(
     State(state): State<MessengerRoutes>,
     RawQuery(raw): RawQuery,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
     let room_id = raw.as_deref().and_then(|q| query_param(q, "roomId"));
     if let Some(ref rid) = room_id
         && !is_valid_room_id(rid)
@@ -3824,15 +3986,11 @@ async fn get_snapshot(
     no_store_json(200, SnapshotResponse { snapshot })
 }
 
-async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body: Body) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
+async fn connect(
+    State(state): State<MessengerRoutes>,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
+) -> Response {
     let Some(obj) = body.as_object() else {
         return no_store_json(
             400,
@@ -3991,6 +4149,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         generation: uuid::Uuid::new_v4(),
         command_lock: Default::default(),
         membership_revision: 0,
+        retried_events: HashSet::new(),
         sync_readiness: if sync_ticks > 0 {
             SyncReadiness::Ready
         } else {
@@ -4029,11 +4188,10 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
     no_store_json(200, SnapshotResponse { snapshot })
 }
 
-async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
+async fn disconnect(
+    State(state): State<MessengerRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let removed = {
         let mut guard = state
             .service
@@ -4067,11 +4225,8 @@ async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) ->
 async fn get_bridge_status(
     State(state): State<MessengerRoutes>,
     RawQuery(raw): RawQuery,
-    headers: HeaderMap,
+    _: Authenticated,
 ) -> Response {
-    if let Err(e) = auth::require_user(&state.auth, &headers).await {
-        return *e;
-    }
     let force = raw
         .as_deref()
         .and_then(|q| query_param(q, "refresh"))
@@ -4080,19 +4235,15 @@ async fn get_bridge_status(
     no_store_json(200, json!({ "bridges": bridges }))
 }
 
-async fn post_bridge_status(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
-    if let Err(e) = auth::require_user(&state.auth, &headers).await {
-        return *e;
-    }
+async fn post_bridge_status(State(state): State<MessengerRoutes>, _: Authenticated) -> Response {
     let bridges = state.service.probe_bridge_statuses(true).await;
     no_store_json(200, json!({ "bridges": bridges }))
 }
 
-async fn get_presence(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
+async fn get_presence(
+    State(state): State<MessengerRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let guard = state
         .service
         .sessions
@@ -4117,17 +4268,9 @@ async fn get_presence(State(state): State<MessengerRoutes>, headers: HeaderMap) 
 
 async fn put_presence(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid presence."}));
     };
@@ -4216,11 +4359,10 @@ async fn put_presence(
     )
 }
 
-async fn get_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
+async fn get_teams_reauth(
+    State(state): State<MessengerRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let guard = state
         .service
         .reauth
@@ -4235,13 +4377,9 @@ async fn get_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderM
 
 async fn start_teams_reauth(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
     let raw_bytes = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
         Err(_) => return no_store_json(400, json!({"error": "Invalid Teams login request."})),
@@ -4302,13 +4440,9 @@ async fn start_teams_reauth(
 
 async fn teams_reauth_passkey(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
     let raw_bytes = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
         Err(_) => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
@@ -4396,11 +4530,10 @@ async fn teams_reauth_passkey(
     no_store_json(200, json!({"status": "unavailable"}))
 }
 
-async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
+async fn cancel_teams_reauth(
+    State(state): State<MessengerRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     {
         let mut guard = state
             .service
@@ -4421,11 +4554,8 @@ async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: Head
 async fn delete_teams_account(
     State(state): State<MessengerRoutes>,
     RawQuery(raw): RawQuery,
-    headers: HeaderMap,
+    _: Authenticated,
 ) -> Response {
-    if let Err(e) = auth::require_user(&state.auth, &headers).await {
-        return *e;
-    }
     let Some(account_id) = teams_host::account_id(raw.as_deref()) else {
         return no_store_json(400, json!({"error":"Invalid account ID."}));
     };
@@ -4459,12 +4589,8 @@ struct MessageSearchResponse {
 async fn search_messages(
     State(state): State<MessengerRoutes>,
     RawQuery(raw): RawQuery,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
     let mut params = url::form_urlencoded::parse(raw.as_deref().unwrap_or_default().as_bytes());
     let Some((key, query)) = params.next() else {
         return no_store_json(400, json!({"error": "Search text is required."}));
@@ -4538,17 +4664,9 @@ async fn search_messages(
 
 async fn restore_keys(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
     let Some(obj) = body.as_object() else {
         return no_store_json(
             400,
@@ -4697,6 +4815,16 @@ fn encrypt_room_send(
 /// Retries events that stayed encrypted when first loaded. TypeScript keeps
 /// the raw encrypted event and re-decrypts it after a history restore; the
 /// retained `pending_encrypted` payload plays that role here.
+fn retry_cached_messages(rooms: &mut [LoadedRoom], store: &NativeMatrixCryptoStore) -> bool {
+    let mut changed = false;
+    for room in rooms {
+        changed |= retry_pending_decrypts(&room.id, &mut room.events, &|id, raw| {
+            Some(decrypt_messenger_event(Some(store), None, id, raw.clone()))
+        });
+    }
+    changed
+}
+
 fn retry_pending_decrypts(
     room_id: &str,
     events: &mut [LoadedEvent],
@@ -4918,17 +5046,9 @@ impl NotificationAvatarLookup<'_> {
 
 async fn notification_avatar(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid avatar reference."}));
     };
@@ -5053,17 +5173,9 @@ async fn notification_avatar(
 
 async fn notification_image(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid image reference."}));
     };
@@ -5136,17 +5248,9 @@ async fn notification_image(
 
 async fn download_media(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
     };
@@ -5189,20 +5293,9 @@ async fn download_media(
 
 async fn run_command(
     State(state): State<MessengerRoutes>,
-    headers: HeaderMap,
-    body: Body,
+    Authenticated(user): Authenticated,
+    ParsedBody(body): ParsedBody<{ route_validation::COMMAND_BODY_LIMIT }>,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(u) => u,
-        Err(e) => return *e,
-    };
-    let body =
-        match auth::parse_body_with_limit(body, &headers, route_validation::COMMAND_BODY_LIMIT)
-            .await
-        {
-            Ok(b) => b,
-            Err(e) => return *e,
-        };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid Messenger action."}));
     };

@@ -173,9 +173,12 @@ describe('provider selector loading state', () => {
     expect(shouldShowProviderLoginAction({ login: true, authenticated: null, loading: true })).toBe(false)
     expect(shouldShowProviderLoginAction({ login: true, authenticated: false, loading: true })).toBe(false)
     expect(shouldShowProviderLoginAction({ login: true, authenticated: undefined, loading: true })).toBe(false)
-    // Settled states keep their previous behaviour.
+  })
+
+  it('only offers login after a provider confirms it is signed out', () => {
+    expect(shouldShowProviderLoginAction({ login: true, loading: false })).toBe(false)
     expect(shouldShowProviderLoginAction({ login: true, authenticated: false, loading: false })).toBe(true)
-    expect(shouldShowProviderLoginAction({ login: true, authenticated: null, loading: false })).toBe(true)
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: null, loading: false })).toBe(false)
     expect(shouldShowProviderLoginAction({ login: true, authenticated: true, loading: false })).toBe(false)
     expect(shouldShowProviderLoginAction({ login: false, authenticated: false, loading: false })).toBe(false)
   })

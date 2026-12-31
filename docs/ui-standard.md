@@ -66,6 +66,17 @@ The icon drawing and its interactive target have separate sizes.
 - Transition only the properties that need feedback. Prefer opacity or a small transform. Keep sustained motion for activity that is still in progress and pair it with text or a recognizable static state. With reduced motion, CSS effects settle immediately and `scrollBehavior()` makes programmatic scrolling instant. JavaScript and canvas animations also need to respect the preference.
 - Use sentence case and action-led labels such as “New job”, “Retry connection”, and “Save API settings”. Use the same term for the same thing. Saved agents and teams live under **Agents**, active execution work lives under **Threads**, and a configured **provider account** is distinct from its model. Keep the account’s display name where users need to choose or verify it.
 
+## Guide people through the interface
+
+Apply the [Jait Bible rule for agent guidance](../openspec/JAIT-BIBLE.md#let-agents-operate-jait-and-guide-the-user-on-screen) to new and existing controls. Use the [interface scenarios](../openspec/changes/define-agent-ui-control/specs/agent-ui-control/spec.md) when reviewing a guided interaction.
+
+- Use the catalog page ID and the existing [Web guide](mcp-ui-guide.md) for all pages. Render the real page beside chat. Use the same navigation for the picker, page shortcuts, message links and tool results. Preserve parameters on links to specific records. A walkthrough must leave saved preferences, read receipts, drafts and the chat URL alone.
+- Register a page-local name and static explanation in [guide-targets.ts](../apps/web/src/components/app-shell/guide-targets.ts). Use `guideTarget` for pointing, `guideButton` for safe navigation and `guideTab` for controlled tabs. Keep private values out of names and explanations. Only explicit handlers can run. Test the complete page in the [Web walkthrough](../tests/e2e/ui-guide.spec.ts).
+- Keep the same chat and draft in a floating, non-modal panel. Leave the page interactive. Show who is guiding, with **Pause** and **Stop** in reach. Offer keyboard and touch controls to move, pin, minimize and reopen chat.
+- Keep the panel still while it fits. If it covers the next target, move it to the nearest free space. Respect a pin. On narrow screens, dock or minimize chat so the target and its actions stay usable. Never cover an approval or move a control under the user's pointer.
+- Reveal one target at a time. Pair a temporary outline or soft glow with a short, accessible explanation. Keep focus and selection distinct. The highlight stays aligned through scrolling and resizing, passes clicks through and clears when the step ends. Honor reduced motion.
+- Let the user take over immediately. Preserve drafts and the user's place. Offer a way back to the starting view. If the target disappears, stop and explain the gap.
+
 ## Check before merging a UI change
 
 - Compare the changed component with at least one counterpart where it serves the same role. Inspect the rendered page at a desktop width and 390 px, and check 320 CSS px reflow where the region can appear full width. Check text resize to 200%, long values, and real pane widths for wrapping or clipping. [WCAG 2.2 reflow](https://www.w3.org/TR/WCAG22/#reflow)

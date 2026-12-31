@@ -486,6 +486,33 @@ mod tests {
     }
 
     #[test]
+    fn utcp_intake_remote_urls_before_digest() {
+        for (url, allowed) in [
+            ("https://example.com/openapi.json", true),
+            ("http://example.com/openapi.json", false),
+            ("https://10.0.0.1/openapi.json", false),
+            ("https://127.0.0.1/openapi.json", false),
+            ("https://example.com/ping?api_key=literal", false),
+            ("https://example.com/${API_KEY}", false),
+            (
+                "https://example.com/openapi.json#access_token=fixture",
+                false,
+            ),
+        ] {
+            let mut entry = tool();
+            entry["tool_call_template"]["url"] = json!(url);
+            let body = serde_json::to_vec(&json!({"tools": [entry]})).unwrap();
+            let result = descriptors(&body, false, "", None, None);
+            if allowed {
+                assert!(result.is_ok(), "{url}");
+            } else {
+                assert!(matches!(result, Err(Review::Invalid)), "{url}");
+            }
+            assert_eq!(response_digest(&body, false).is_some(), allowed, "{url}");
+        }
+    }
+
+    #[test]
     fn utcp_intake_discovery_limits() {
         let check =
             |tools: Value| response_digest(json!({"tools":tools}).to_string().as_bytes(), false);

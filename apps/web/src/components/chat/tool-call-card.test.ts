@@ -36,6 +36,7 @@ let trimRepeatedTrailingTerminalPrompt: typeof import('./tool-call-card')['trimR
 let getStructuredTerminalResult: typeof import('./tool-call-card')['getStructuredTerminalResult']
 let isTerminalCreationCall: typeof import('./tool-call-card')['isTerminalCreationCall']
 let getToolSearchResultItems: typeof import('./tool-call-card')['getToolSearchResultItems']
+let getToolSearchResults: typeof import('./tool-call-card')['getToolSearchResults']
 let humanizeStructuredKey: typeof import('./tool-call-card')['humanizeStructuredKey']
 let StructuredDataView: typeof import('./tool-call-card')['StructuredDataView']
 let ToolSearchResultsView: typeof import('./tool-call-card')['ToolSearchResultsView']
@@ -82,6 +83,7 @@ beforeAll(async () => {
     getStructuredTerminalResult,
     isTerminalCreationCall,
     getToolSearchResultItems,
+    getToolSearchResults,
     humanizeStructuredKey,
     StructuredDataView,
     ToolSearchResultsView,
@@ -872,6 +874,61 @@ describe('structured tool result views', () => {
     },
   }
 
+  it('shows independent queries, misses and shared tools in a single search card', () => {
+    const queries = ['project files', 'read a file', 'no such tool']
+    const data = {
+      results: [
+        { query: queries[0], names: ['file.list', 'file.read'] },
+        { query: queries[1], names: ['file.read'] },
+        { query: queries[2], names: [] },
+      ],
+      matches: [
+        { name: 'file.list', description: 'List files.' },
+        { name: 'file.read', description: 'Read one file.', parameters: { type: 'object' } },
+      ],
+    }
+    const wrapped = { result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } }
+    const args = { arguments: JSON.stringify({ queries, limitPerQuery: 2 }) }
+    expect(getCallSummary('tools.search', args)).toBe('3 queries')
+    expect(getCallSummary('Run mcp_jait_core_tools_search', args, wrapped)).toBe('3 queries · 2 tools')
+    expect(getCallSummary('tools.search', {}, { queryCount: 3, count: 2 })).toBe('3 queries · 2 tools')
+    const collapsed = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'batch', tool: 'mcp__jait_core__tools_search', args, status: 'success',
+      startedAt: 1, completedAt: 2, result: { ok: true, message: 'Completed', data: wrapped },
+    } }))
+    expect(collapsed).toContain('3 queries · 2 tools')
+    expect(collapsed).not.toContain('parameters')
+    const result = getToolSearchResults(wrapped)
+    expect(result?.groups).toEqual(data.results)
+    const markup = renderToStaticMarkup(createElement(ToolSearchResultsView, result!))
+    expect(markup).toContain('file.list · file.read')
+    expect(markup).toContain('No matches')
+    expect(markup.split('Read one file.')).toHaveLength(2)
+    expect(markup).not.toContain('parameters')
+    const output = formatOutput({ ok: true, message: 'Completed', data: wrapped }, 'tools.search')
+    expect(output).toContain('project files → file.list, file.read')
+    expect(output).toContain('no such tool → No matches')
+    expect(output).not.toContain('parameters')
+  })
+
+  it('reports zero results and keeps the original query for single searches', () => {
+    expect(getCallSummary('tools.search', { query: 'files' }, toolSearchPayload)).toBe('files · 2 found')
+    const single = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'single', tool: 'tools.search', args: { query: 'files' }, status: 'success',
+      startedAt: 1, completedAt: 2, result: { ok: true, message: 'Completed', data: toolSearchPayload },
+    } }))
+    expect(single).toContain('Searched tools:')
+    expect(single).toContain('files · 2 found')
+    expect(getCallSummary('tools.search', { query: 'other' }, { matches: [] })).toBe('other · 0 found')
+    const data = { results: [{ query: '<b>missing</b>', names: [] }], matches: [] }
+    expect(getCallSummary('tools.search', {}, data)).toBe('1 query · 0 tools')
+    const markup = renderToStaticMarkup(createElement(ToolSearchResultsView, getToolSearchResults(data)!))
+    expect(markup).toContain('&lt;b&gt;missing&lt;/b&gt;')
+    expect(markup).toContain('No matches')
+    expect(markup).not.toContain('Tool descriptions')
+    expect(getToolSearchResults({ results: [null, { names: [1], query: 'bad' }], matches: [] })?.groups).toEqual([])
+  })
+
   it('extracts concise search rows from nested MCP envelopes', () => {
     expect(getToolSearchResultItems(toolSearchPayload)).toEqual([
       {
@@ -1186,6 +1243,25 @@ describe('ToolCallGroup', () => {
         }
       }
     }
+  })
+
+  it('shows a failed browser check when only the provider transport succeeded', () => {
+    const message = 'A shared, non-secret preview is required for this session.'
+    for (const [tool, data] of [['browser.network', message], ['mcp__jait_core__browser_check', { available: false, message }]] as const) {
+      const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+        callId: 'unavailable', tool, args: {}, status: 'success', startedAt: 1, completedAt: 2,
+        result: { ok: true, message: 'Completed', data },
+      } }))
+      expect(html, tool).toContain(' failed')
+    }
+  })
+
+  it('does not treat an availability field in page data as a failed tool call', () => {
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'extracted', tool: 'browser.extract', args: {}, status: 'success', startedAt: 1, completedAt: 2,
+      result: { ok: true, message: 'Extracted product', data: { available: false, message: 'Out of stock' } },
+    } }))
+    expect(html).not.toContain(' failed')
   })
 
   it('does not announce success or show a requested file for a failed browser action', () => {

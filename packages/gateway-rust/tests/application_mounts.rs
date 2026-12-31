@@ -3,40 +3,54 @@ use jait_gateway::config::GatewayConfig;
 use jait_gateway::runtime::application::{Application, ApplicationConfig};
 use std::time::Duration;
 
-async fn start() -> (
-    String,
-    tokio::sync::oneshot::Sender<()>,
-    tokio::task::JoinHandle<()>,
-    std::path::PathBuf,
-) {
+struct RunningApp {
+    stop: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+    dir: std::path::PathBuf,
+}
+
+impl RunningApp {
+    async fn finish(self) {
+        self.stop
+            .send(())
+            .expect("application exited before shutdown");
+        tokio::time::timeout(Duration::from_secs(10), self.task)
+            .await
+            .expect("application did not stop in time")
+            .expect("application task failed");
+        std::fs::remove_dir_all(self.dir).expect("remove application test directory");
+    }
+}
+
+fn mount_directory() -> std::path::PathBuf {
+    let root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts/mounts");
+    std::fs::create_dir_all(&root).unwrap();
+    let dir = root
+        .canonicalize()
+        .unwrap()
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+
+fn test_client(seconds: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(seconds))
+        .build()
+        .unwrap()
+}
+
+async fn start() -> (String, RunningApp) {
     start_with_web(false).await
 }
 
-async fn start_with_web(
-    web: bool,
-) -> (
-    String,
-    tokio::sync::oneshot::Sender<()>,
-    tokio::task::JoinHandle<()>,
-    std::path::PathBuf,
-) {
+async fn start_with_web(web: bool) -> (String, RunningApp) {
     start_seeded(web, |_| {}).await
 }
 
-async fn start_seeded(
-    web: bool,
-    seed: impl FnOnce(&std::path::Path),
-) -> (
-    String,
-    tokio::sync::oneshot::Sender<()>,
-    tokio::task::JoinHandle<()>,
-    std::path::PathBuf,
-) {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.jait/artifacts/mounts")
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+async fn start_seeded(web: bool, seed: impl FnOnce(&std::path::Path)) -> (String, RunningApp) {
+    let dir = mount_directory();
     seed(&dir);
     let web_root = web.then(|| {
         let root = dir.join("web");
@@ -78,7 +92,7 @@ async fn start_seeded(
         .await
         .unwrap();
     });
-    (base, stop, task, dir)
+    (base, RunningApp { stop, task, dir })
 }
 
 async fn token(client: &reqwest::Client, base: &str) -> String {
@@ -99,14 +113,79 @@ async fn token(client: &reqwest::Client, base: &str) -> String {
         .to_owned()
 }
 
+#[tokio::test]
+async fn unsupported_bodies_keep_each_routes_json_content_type() {
+    use reqwest::{Method, header::CONTENT_TYPE};
+    let (base, mount) = start().await;
+    let client = test_client(10);
+    let access = token(&client, &base).await;
+    let json = "application/json";
+    let utf8 = "application/json; charset=utf-8";
+    for (method, path, expected) in [
+        (Method::POST, "/api/agent-control/halt", json),
+        (Method::POST, "/api/sessions", json),
+        (Method::PATCH, "/api/skills/demo", json),
+        (Method::POST, "/api/jobs", utf8),
+        (Method::POST, "/api/maintenance/run", utf8),
+        (Method::POST, "/api/reminders", utf8),
+        (Method::POST, "/api/code-graph/query", utf8),
+        (Method::POST, "/api/calendar/device/sync", utf8),
+    ] {
+        let response = client
+            .request(method, format!("{base}{path}"))
+            .bearer_auth(&access)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body("ignored")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 415, "{path}");
+        assert_eq!(response.headers()[CONTENT_TYPE], expected, "{path}");
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE",
+            "error":"Unsupported Media Type","message":"Unsupported Media Type"}),
+            "{path}"
+        );
+    }
+    mount.finish().await;
+}
+
+#[tokio::test]
+async fn malformed_route_components_fail_before_authentication() {
+    let (base, mount) = start().await;
+    let client = test_client(5);
+    for route in [
+        "/api/channels/ID/status",
+        "/api/plugins/ID",
+        "/api/agents/ID/github-app",
+        "/api/consent/ID",
+        "/api/jobs/ID",
+        "/api/maintenance/runs/ID",
+    ] {
+        for invalid in ["bad%", "bad%Z1", "%FF"] {
+            let path = route.replace("ID", invalid);
+            let response = client.get(format!("{base}{path}")).send().await.unwrap();
+            assert_eq!(response.status(), 400, "{path}");
+            let body: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(body["code"], "FST_ERR_BAD_URL", "{path}");
+            assert_eq!(body["statusCode"], 400, "{path}");
+        }
+        let path = route.replace("ID", "a%2Fb%25");
+        let response = client.get(format!("{base}{path}")).send().await.unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+    }
+    let dir = mount.dir.clone();
+    mount.finish().await;
+    assert!(!dir.exists());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn scheduler_shutdown_cancels_running_command_and_stops_descendant_effects() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
+    let (base, RunningApp { stop, task, dir }) = start().await;
+    let client = test_client(20);
     let token = token(&client, &base).await;
     let job = client.post(format!("{base}/api/jobs"))
         .bearer_auth(&token)
@@ -172,7 +251,7 @@ async fn scheduler_shutdown_cancels_running_command_and_stops_descendant_effects
 #[tokio::test]
 async fn scheduler_startup_reconciles_interrupted_runs_without_rearming_one_offs() {
     let mut jobs = Vec::new();
-    let (base, stop, task, dir) = start_seeded(false, |dir| {
+    let (base, RunningApp { stop, task, dir }) = start_seeded(false, |dir| {
         let connection = jait_gateway::db::open_database(&dir.join("gateway.sqlite")).unwrap();
         jait_gateway::db::migrate_database(&connection).unwrap();
         let owner = jait_gateway::services::users::UserService::new(&connection)
@@ -242,11 +321,7 @@ async fn scheduler_startup_reconciles_interrupted_runs_without_rearming_one_offs
 
 #[tokio::test]
 async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership() {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.jait/artifacts/mounts")
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = mount_directory();
     let database = dir.join("gateway.sqlite");
     let connection = jait_gateway::db::open_database(&database).unwrap();
     jait_gateway::db::migrate_database(&connection).unwrap();
@@ -321,11 +396,8 @@ async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership()
 
 #[tokio::test]
 async fn threads_and_reminders_are_served_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     for path in ["/api/threads", "/api/reminders"] {
         let anon = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(anon.status(), 401, "{path} must require auth, not 404");
@@ -340,21 +412,13 @@ async fn threads_and_reminders_are_served_and_authenticated() {
             .unwrap();
         assert_eq!(ok.status(), 200, "{path}");
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn thread_create_needs_a_visible_provider_and_an_owned_session() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/threads");
     let anon = client
         .post(&url)
@@ -419,21 +483,13 @@ async fn thread_create_needs_a_visible_provider_and_an_owned_session() {
         .await
         .unwrap();
     assert_eq!(fetched["title"], "T");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn filesystem_and_secrets_are_served_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     for path in ["/api/filesystem/roots", "/api/secrets"] {
         let anon = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(anon.status(), 401, "{path} must require auth, not 404");
@@ -453,17 +509,12 @@ async fn filesystem_and_secrets_are_served_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(secrets.status(), 200);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn git_plans_proposals_and_repositories_are_served_and_authenticated() {
-    let (base, shutdown, task, _dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let token = token(&client, &base).await;
     for path in ["/api/repos"] {
@@ -498,13 +549,12 @@ async fn git_plans_proposals_and_repositories_are_served_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(anon.status(), 401);
-    let _ = shutdown.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn profiles_and_questions_are_served_and_authenticated() {
-    let (base, shutdown, task, _dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let token = token(&client, &base).await;
     for path in ["/api/assistants/profiles", "/api/user-questions/requests"] {
@@ -518,17 +568,13 @@ async fn profiles_and_questions_are_served_and_authenticated() {
             .unwrap();
         assert_eq!(ok.status(), 200, "{path}");
     }
-    let _ = shutdown.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn web_ui_is_served_with_spa_fallback_and_api_stays_json() {
-    let (base, stop, task, dir) = start_with_web(true).await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start_with_web(true).await;
+    let client = test_client(5);
     let root = client.get(format!("{base}/")).send().await.unwrap();
     assert_eq!(root.status(), 200);
     assert!(root.text().await.unwrap().contains("jait-ui"));
@@ -559,9 +605,7 @@ async fn web_ui_is_served_with_spa_fallback_and_api_stays_json() {
         .await
         .unwrap();
     assert!(!traversal.text().await.unwrap().contains("SQLite"));
-    let _ = stop.send(());
-    task.await.unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
@@ -608,11 +652,8 @@ async fn non_loopback_bind_requires_the_explicit_flag() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn code_graph_and_update_are_served_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     for path in [
         "/api/code-graph",
         "/api/code-graph/snapshot",
@@ -649,17 +690,12 @@ async fn code_graph_and_update_are_served_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(apply.status(), 400);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn environment_and_calendar_are_served_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::builder()
         // The snapshot waits for provider availability checks, including subprocesses.
         .timeout(Duration::from_secs(30))
@@ -689,21 +725,13 @@ async fn environment_and_calendar_are_served_and_authenticated() {
         let body = ok.text().await.unwrap();
         assert_eq!(status, 200, "{path}: {body}");
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn voice_is_served_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     // Node parity: the 501 probe precedes auth, so without a configured STT transport this is 501.
     let anonymous = client
         .post(format!("{base}/api/voice/transcribe-audio"))
@@ -749,21 +777,13 @@ async fn voice_is_served_and_authenticated() {
         status != 404 && status != 401 && status < 500,
         "voice/speak: {status} {body}"
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn projects_search_and_graphrag_prepare_are_authenticated_and_scoped() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/projects/search?q=x"))
         .send()
@@ -791,7 +811,9 @@ async fn projects_search_and_graphrag_prepare_are_authenticated_and_scoped() {
     let created = client
         .post(format!("{base}/api/projects"))
         .bearer_auth(&token)
-        .json(&serde_json::json!({"title":"findable-alpha","rootPath": dir.to_str().unwrap()}))
+        .json(
+            &serde_json::json!({"title":"findable-alpha","rootPath": mount.dir.to_str().unwrap()}),
+        )
         .send()
         .await
         .unwrap();
@@ -830,17 +852,12 @@ async fn projects_search_and_graphrag_prepare_are_authenticated_and_scoped() {
         [400, 403, 404, 409, 503].contains(&status),
         "graphrag/prepare outside projects: {status} {body}"
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn skills_are_discovered_toggled_and_authenticated() {
-    let (base, stop, task, dir) = start_seeded(false, |dir| {
+    let (base, mount) = start_seeded(false, |dir| {
         let skill = dir.join(".jait/skills/demo");
         std::fs::create_dir_all(&skill).unwrap();
         std::fs::write(
@@ -850,10 +867,7 @@ async fn skills_are_discovered_toggled_and_authenticated() {
         .unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let client = test_client(5);
     assert_eq!(
         client
             .get(format!("{base}/api/skills"))
@@ -900,12 +914,7 @@ async fn skills_are_discovered_toggled_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 /// Minimal OpenAI-compatible streaming endpoint; records the bearer key it was called with.
@@ -951,11 +960,8 @@ async fn fake_openai() -> (
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     let (model_base, seen) = fake_openai().await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     // No model selected: the turn must fail instead of choosing a default for the user.
     let session: serde_json::Value = client
@@ -1004,30 +1010,28 @@ async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "Bearer user-key");
     assert_eq!(calls[0].1["model"], "test-model");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
-/// Fake model: the first streaming request asks for `file.read`; later streaming requests
-/// echo the tool result. The request log records the streaming turn.
-async fn fake_tool_model() -> (
-    String,
-    std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-) {
+type ModelRequests = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+
+async fn fake_tool_model() -> (String, ModelRequests) {
     fake_model_calling("file_read", serde_json::json!({"path": "notes.txt"})).await
 }
 
 async fn fake_model_calling(
     tool: &'static str,
     arguments: serde_json::Value,
-) -> (
-    String,
-    std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-) {
+) -> (String, ModelRequests) {
+    fake_model_steps(vec![(tool, arguments)]).await
+}
+
+/// Ask for one tool per round, then echo the last result. Each chat starts
+/// from its own messages, even when two turns use the same local model.
+async fn fake_model_steps(
+    steps: Vec<(&'static str, serde_json::Value)>,
+) -> (String, ModelRequests) {
+    let steps = std::sync::Arc::new(steps);
     use axum::{Json, Router, response::IntoResponse, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
@@ -1035,7 +1039,7 @@ async fn fake_model_calling(
         "/v1/chat/completions",
         post(move |body: axum::Json<serde_json::Value>| {
             let log = log.clone();
-            let arguments = arguments.clone();
+            let steps = steps.clone();
             async move {
                 if body.0["model"] == "loop-monitor" {
                     log.lock().unwrap().push(body.0);
@@ -1047,21 +1051,19 @@ async fn fake_model_calling(
                     return Json(serde_json::json!({"choices":[{"message":{"content":"Tool completed"}}]}))
                         .into_response();
                 }
-                let tool_text = body.0["messages"]
-                    .as_array()
-                    .and_then(|m| m.iter().rev().find(|m| m["role"] == "tool"))
-                    .map(|m| m["content"].to_string());
-                log.lock().unwrap().push(body.0.clone());
-                let sse = match tool_text {
-                    None => format!(
-                        "data: {}\n\ndata: [DONE]\n\n",
-                        serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":tool,"arguments":arguments.to_string()}}]},"finish_reason":"tool_calls"}]})
-                    ),
-                    Some(t) => format!(
-                        "data: {}\n\ndata: [DONE]\n\n",
-                        serde_json::json!({"choices":[{"delta":{"content":format!("tool said: {t}")},"finish_reason":"stop"}]})
-                    ),
+                let results = body.0["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "tool");
+                let index = results.clone().count();
+                let choice = if let Some((tool, arguments)) = steps.get(index) {
+                    serde_json::json!({"delta":{"tool_calls":[{
+                        "index":0,"id":format!("call_{}", index + 1),"type":"function",
+                        "function":{"name":tool,"arguments":arguments.to_string()}
+                    }]},"finish_reason":"tool_calls"})
+                } else {
+                    let result = &results.last().expect("tool result")["content"];
+                    serde_json::json!({"delta":{"content":format!("tool said: {result}")},"finish_reason":"stop"})
                 };
+                log.lock().unwrap().push(body.0);
+                let sse = format!("data: {}\n\ndata: [DONE]\n\n",serde_json::json!({"choices":[choice]}));
                 ([("content-type", "text/event-stream")], sse).into_response()
             }
         }),
@@ -1077,11 +1079,8 @@ async fn settings_chat_resumes_a_saved_loop_with_its_recorded_native_selection()
     use serde_json::{Value, json};
 
     let (model_base, seen) = fake_model_calling("loop_status", json!({})).await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     client
         .patch(format!("{base}/api/auth/settings"))
@@ -1125,7 +1124,7 @@ async fn settings_chat_resumes_a_saved_loop_with_its_recorded_native_selection()
         "evidence": [], "updatedAt": "2026-01-01T00:00:00.000Z"
     }});
     {
-        let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
         assert_eq!(
             db.execute(
                 "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
@@ -1186,12 +1185,7 @@ async fn settings_chat_resumes_a_saved_loop_with_its_recorded_native_selection()
                 .contains("Read the saved verification notes")
         );
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
@@ -1223,11 +1217,8 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones
         }),
     )
     .await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     client
         .patch(format!("{base}/api/auth/settings"))
@@ -1258,7 +1249,7 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones
         .await
         .unwrap();
     let session_id = session["id"].as_str().unwrap();
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     let metadata = json!({"loop": {
         "id": "saved-goal", "goal": "Verify work", "criteria": ["Pass the check"],
         "milestones": ["Implement", "Verify"], "completedMilestones": 0,
@@ -1362,12 +1353,8 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones
         assert_eq!(saved["loop"]["monitor"]["progress"], "progress");
     }
     assert_eq!(saved["loop"]["checks"], metadata["loop"]["checks"]);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    drop(db);
+    mount.finish().await;
 }
 
 #[tokio::test]
@@ -1383,13 +1370,10 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
         }),
     )
     .await;
-    let (base, stop, task, dir) = start().await;
-    std::fs::create_dir_all(dir.join("tests")).unwrap();
-    std::fs::write(dir.join("tests/original.txt"), "baseline\n").unwrap();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    std::fs::create_dir_all(mount.dir.join("tests")).unwrap();
+    std::fs::write(mount.dir.join("tests/original.txt"), "baseline\n").unwrap();
+    let client = test_client(10);
     let token = token(&client, &base).await;
     client
         .patch(format!("{base}/api/auth/settings"))
@@ -1410,7 +1394,7 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
         .bearer_auth(&token)
         // projectPath links the session to a gateway project (as the web client does),
         // which authorizes pinning the workspace for the protected-file guard.
-        .json(&json!({"projectPath": dir.to_str().unwrap()}))
+        .json(&json!({"projectPath": mount.dir.to_str().unwrap()}))
         .send()
         .await
         .unwrap()
@@ -1454,7 +1438,7 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
         assert!(!has(&calls[0], control), "premature {control}");
         assert!(has(&calls[1], control), "missing {control} after creation");
     }
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     let saved: String = db
         .query_row(
             "SELECT metadata FROM sessions WHERE id = ?1",
@@ -1466,7 +1450,7 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
     assert_eq!(saved["loop"]["checks"][0]["command"], "true", "{saved}");
     assert_eq!(saved["loop"]["checks"][0]["source"], "agent");
     assert_eq!(saved["loop"]["checks"][0]["criterion"], 0);
-    assert_eq!(saved["loop"]["workspaceRoot"], dir.to_str().unwrap());
+    assert_eq!(saved["loop"]["workspaceRoot"], mount.dir.to_str().unwrap());
     assert!(
         saved["loop"]["guard"]["digest"]
             .as_str()
@@ -1479,25 +1463,18 @@ async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
             .is_some_and(|count| count >= 1),
         "{saved}"
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    drop(db);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn disabled_tool_is_not_advertised_or_executed_by_settings_chat() {
     let (model_base, seen) = fake_tool_model().await;
-    let (base, stop, task, dir) = start_seeded(false, |d| {
+    let (base, mount) = start_seeded(false, |d| {
         std::fs::write(d.join("notes.txt"), "disabled-secret-marker").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let saved = client
         .patch(format!("{base}/api/auth/settings"))
@@ -1540,25 +1517,17 @@ async fn disabled_tool_is_not_advertised_or_executed_by_settings_chat() {
             .any(|t| t["function"]["name"] == "file_read")
     );
     assert!(calls[1].to_string().contains("not advertised"));
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_reads_a_project_file_through_the_consent_executor() {
     let (model_base, seen) = fake_tool_model().await;
-    let (base, stop, task, dir) = start_seeded(false, |d| {
+    let (base, mount) = start_seeded(false, |d| {
         std::fs::write(d.join("notes.txt"), "secret-marker-42").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let saved = client
         .patch(format!("{base}/api/auth/settings"))
@@ -1594,12 +1563,113 @@ async fn chat_turn_reads_a_project_file_through_the_consent_executor() {
     let calls = seen.lock().unwrap().clone();
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(calls[0]["tools"][0]["function"]["name"], "file_read");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
+}
+
+struct ConsentChat {
+    client: reqwest::Client,
+    base: String,
+    token: String,
+}
+
+impl ConsentChat {
+    async fn connect(base: &str, model_base: &str) -> Self {
+        let client = test_client(20);
+        let token = token(&client, base).await;
+        let saved = client
+            .patch(format!("{base}/api/auth/settings"))
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "api_keys": {"OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "k"},
+                "selected_model": "m"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(saved.status(), 200);
+        Self {
+            client,
+            base: base.to_owned(),
+            token,
+        }
+    }
+
+    fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .post(format!("{}/api/{path}", self.base))
+            .bearer_auth(&self.token)
+    }
+
+    async fn turn(&self, content: &str) -> tokio::task::JoinHandle<String> {
+        let session: serde_json::Value = self
+            .post("sessions")
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let request = self
+            .post("chat")
+            .json(&serde_json::json!({"sessionId":session["id"], "content":content}));
+        tokio::spawn(async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        })
+    }
+
+    async fn pending(&self, name: &str) -> String {
+        for _ in 0..100 {
+            let listed: serde_json::Value = self
+                .client
+                .get(format!("{}/api/consent/pending", self.base))
+                .bearer_auth(&self.token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
+                assert_eq!(first["toolName"], name);
+                return first["id"].as_str().unwrap().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{name} must wait for consent");
+    }
+
+    async fn decide(&self, id: &str, action: &str) {
+        let decided = self
+            .post(&format!("consent/{id}/{action}"))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(decided.status(), 200);
+    }
+
+    async fn assert_queue_private(&self) {
+        let anonymous = self
+            .client
+            .get(format!("{}/api/consent/pending", self.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), 401);
+    }
 }
 
 #[tokio::test]
@@ -1609,112 +1679,33 @@ async fn chat_write_waits_for_consent_then_applies_or_leaves_the_file() {
         serde_json::json!({"path": "notes.txt", "content": "rewritten"}),
     )
     .await;
-    let (base, stop, task, dir) = start_seeded(false, |d| {
+    let (base, mount) = start_seeded(false, |d| {
         std::fs::write(d.join("notes.txt"), "original").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
-    let token = token(&client, &base).await;
-    let saved = client
-        .patch(format!("{base}/api/auth/settings"))
-        .bearer_auth(&token)
-        .json(&serde_json::json!({
-            "api_keys": {"OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "k"},
-            "selected_model": "m"
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(saved.status(), 200);
+    let chat = ConsentChat::connect(&base, &model_base).await;
     for (action, expected) in [("reject", "original"), ("approve", "rewritten")] {
-        let session: serde_json::Value = client
-            .post(format!("{base}/api/sessions"))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let turn = {
-            let (client, base, token) = (client.clone(), base.clone(), token.clone());
-            let body = serde_json::json!({"sessionId": session["id"], "content": "rewrite notes"});
-            tokio::spawn(async move {
-                client
-                    .post(format!("{base}/api/chat"))
-                    .bearer_auth(&token)
-                    .json(&body)
-                    .send()
-                    .await
-                    .unwrap()
-                    .text()
-                    .await
-                    .unwrap()
-            })
-        };
-        let mut pending = None;
-        for _ in 0..100 {
-            let listed: serde_json::Value = client
-                .get(format!("{base}/api/consent/pending"))
-                .bearer_auth(&token)
-                .send()
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
-            if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
-                pending = Some(first.clone());
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        let pending = pending.expect("write must wait for consent");
-        assert_eq!(pending["toolName"], "file.write");
+        let turn = chat.turn("rewrite notes").await;
+        let pending = chat.pending("file.write").await;
         assert_eq!(
-            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
             "original",
             "file must not change before approval"
         );
-        let decided = client
-            .post(format!(
-                "{base}/api/consent/{}/{action}",
-                pending["id"].as_str().unwrap()
-            ))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(decided.status(), 200);
+        chat.decide(&pending, action).await;
         tokio::time::timeout(Duration::from_secs(20), turn)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(
-            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
             expected,
             "after {action}"
         );
     }
     assert!(seen.lock().unwrap().len() >= 2);
-    // Without a token the consent queue is not readable.
-    let anonymous = client
-        .get(format!("{base}/api/consent/pending"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(anonymous.status(), 401);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    chat.assert_queue_private().await;
+    mount.finish().await;
 }
 
 #[tokio::test]
@@ -1727,90 +1718,30 @@ async fn chat_lists_without_consent_and_patch_waits_for_approval() {
             true,
         ),
     ] {
-        let (model_base, seen) = fake_model_calling(tool, arguments).await;
-        let (base, stop, task, dir) = start_seeded(false, |d| {
+        let mut steps = Vec::new();
+        if tool == "file_list" {
+            steps.push((
+                "tools_search",
+                serde_json::json!({"query":"file list","limit":5}),
+            ));
+        }
+        steps.push((tool, arguments));
+        let (model_base, seen) = fake_model_steps(steps).await;
+        let (base, mount) = start_seeded(false, |d| {
             std::fs::write(d.join("notes.txt"), "original text").unwrap();
             std::fs::create_dir(d.join("subdir")).unwrap();
         })
         .await;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap();
-        let token = token(&client, &base).await;
-        let saved = client
-            .patch(format!("{base}/api/auth/settings"))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({
-                "api_keys": {"OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "k"},
-                "selected_model": "m"
-            }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(saved.status(), 200);
-        let session: serde_json::Value = client
-            .post(format!("{base}/api/sessions"))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let turn = {
-            let (client, base, token) = (client.clone(), base.clone(), token.clone());
-            let body = serde_json::json!({"sessionId": session["id"], "content": "go"});
-            tokio::spawn(async move {
-                client
-                    .post(format!("{base}/api/chat"))
-                    .bearer_auth(&token)
-                    .json(&body)
-                    .send()
-                    .await
-                    .unwrap()
-                    .text()
-                    .await
-                    .unwrap()
-            })
-        };
+        let chat = ConsentChat::connect(&base, &model_base).await;
+        let turn = chat.turn("go").await;
         if consent {
-            let mut pending = None;
-            for _ in 0..100 {
-                let listed: serde_json::Value = client
-                    .get(format!("{base}/api/consent/pending"))
-                    .bearer_auth(&token)
-                    .send()
-                    .await
-                    .unwrap()
-                    .json()
-                    .await
-                    .unwrap();
-                if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
-                    pending = Some(first.clone());
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            let pending = pending.expect("patch must wait for consent");
-            assert_eq!(pending["toolName"], "file.patch");
+            let pending = chat.pending("file.patch").await;
             assert_eq!(
-                std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+                std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
                 "original text",
                 "file must not change before approval"
             );
-            let decided = client
-                .post(format!(
-                    "{base}/api/consent/{}/approve",
-                    pending["id"].as_str().unwrap()
-                ))
-                .bearer_auth(&token)
-                .json(&serde_json::json!({}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(decided.status(), 200);
+            chat.decide(&pending, "approve").await;
         }
         let text = tokio::time::timeout(Duration::from_secs(20), turn)
             .await
@@ -1818,22 +1749,27 @@ async fn chat_lists_without_consent_and_patch_waits_for_approval() {
             .unwrap();
         if consent {
             assert_eq!(
-                std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+                std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
                 "patched text"
             );
         } else {
+            let calls = seen.lock().unwrap();
+            let offers = |round: usize, name: &str| {
+                calls[round]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["function"]["name"] == name)
+            };
+            assert!(offers(0, "tools_search"));
+            assert!(offers(1, "file_list"));
             assert!(
                 text.contains("notes.txt") && text.contains("subdir"),
                 "{text}"
             );
         }
         assert!(seen.lock().unwrap().len() >= 2);
-        stop.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), task)
-            .await
-            .unwrap()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(dir);
+        mount.finish().await;
     }
 }
 
@@ -1844,107 +1780,29 @@ async fn chat_terminal_command_waits_for_consent_then_runs_or_never_starts() {
         serde_json::json!({"command": "printf ran > marker.txt"}),
     )
     .await;
-    let (base, stop, task, dir) = start_seeded(false, |d| {
-        let _ = d;
-    })
-    .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
-    let token = token(&client, &base).await;
-    let saved = client
-        .patch(format!("{base}/api/auth/settings"))
-        .bearer_auth(&token)
-        .json(&serde_json::json!({
-            "api_keys": {"OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "k"},
-            "selected_model": "m"
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(saved.status(), 200);
+    let (base, mount) = start().await;
+    let chat = ConsentChat::connect(&base, &model_base).await;
     for (action, expected) in [("reject", false), ("approve", true)] {
-        let session: serde_json::Value = client
-            .post(format!("{base}/api/sessions"))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let turn = {
-            let (client, base, token) = (client.clone(), base.clone(), token.clone());
-            let body = serde_json::json!({"sessionId": session["id"], "content": "rewrite notes"});
-            tokio::spawn(async move {
-                client
-                    .post(format!("{base}/api/chat"))
-                    .bearer_auth(&token)
-                    .json(&body)
-                    .send()
-                    .await
-                    .unwrap()
-                    .text()
-                    .await
-                    .unwrap()
-            })
-        };
-        let mut pending = None;
-        for _ in 0..100 {
-            let listed: serde_json::Value = client
-                .get(format!("{base}/api/consent/pending"))
-                .bearer_auth(&token)
-                .send()
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
-            if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
-                pending = Some(first.clone());
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        let pending = pending.expect("write must wait for consent");
-        assert_eq!(pending["toolName"], "terminal.run");
+        let turn = chat.turn("rewrite notes").await;
+        let pending = chat.pending("terminal.run").await;
         assert!(
-            !dir.join("marker.txt").exists(),
+            !mount.dir.join("marker.txt").exists(),
             "command must not start before approval"
         );
-        let decided = client
-            .post(format!(
-                "{base}/api/consent/{}/{action}",
-                pending["id"].as_str().unwrap()
-            ))
-            .bearer_auth(&token)
-            .json(&serde_json::json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(decided.status(), 200);
+        chat.decide(&pending, action).await;
         tokio::time::timeout(Duration::from_secs(20), turn)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(dir.join("marker.txt").exists(), expected, "after {action}");
+        assert_eq!(
+            mount.dir.join("marker.txt").exists(),
+            expected,
+            "after {action}"
+        );
     }
     assert!(seen.lock().unwrap().len() >= 2);
-    // Without a token the consent queue is not readable.
-    let anonymous = client
-        .get(format!("{base}/api/consent/pending"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(anonymous.status(), 401);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    chat.assert_queue_private().await;
+    mount.finish().await;
 }
 
 #[tokio::test]
@@ -1966,11 +1824,8 @@ read keep"#;
             serde_json::json!(["-c", script]).to_string(),
         );
     }
-    let (base, stop, task, dir) = start_seeded(false, |_| {}).await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
+    let (base, mount) = start_seeded(false, |_| {}).await;
+    let client = test_client(20);
     let token = token(&client, &base).await;
     // Without the opt-in the ACP agent is never used, and selecting it needs no model.
     let saved = client
@@ -2047,12 +1902,7 @@ read keep"#;
             .unwrap();
         assert!(streamed.contains(expected), "{action}: {streamed}");
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 /// Minimal WebSocket client over the gateway's own frame codec.
@@ -2164,11 +2014,8 @@ async fn consent_prompts_reach_session_owners_but_not_other_users() {
         serde_json::json!({"command": "printf ran > marker.txt"}),
     )
     .await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(20);
     let token = token(&client, &base).await;
     client
         .patch(format!("{base}/api/auth/settings"))
@@ -2297,22 +2144,14 @@ async fn consent_prompts_reach_session_owners_but_not_other_users() {
         "another user's socket must not receive the owner's resolution"
     );
     let _ = tokio::time::timeout(Duration::from_secs(20), turn).await;
-    assert!(!dir.join("marker.txt").exists());
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    assert!(!mount.dir.join("marker.txt").exists());
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn providers_list_the_registered_acp_adapters() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/providers"))
         .send()
@@ -2344,21 +2183,13 @@ async fn providers_list_the_registered_acp_adapters() {
             "unconnected auth-required provider {unconnected} should not be globally listed: {body}"
         );
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn provider_settings_persist_through_the_real_store() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/provider-usage/ollama/session");
     let anon = client
         .post(&url)
@@ -2415,21 +2246,13 @@ async fn provider_settings_persist_through_the_real_store() {
     let body = cleared.text().await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"ok\":true"), "{body}");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn provider_accounts_and_usage_are_served_from_the_database() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     for path in ["/api/provider-accounts", "/api/provider-usage"] {
         let anon = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(anon.status(), 401, "{path}");
@@ -2472,21 +2295,13 @@ async fn provider_accounts_and_usage_are_served_from_the_database() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn maintenance_runs_are_served_and_execution_needs_consent() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/maintenance/runs"))
         .send()
@@ -2516,23 +2331,15 @@ async fn maintenance_runs_are_served_and_execution_needs_consent() {
         .await
         .unwrap();
     assert_eq!(run.status(), 500);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 // The catalogue check lives in binary_jobs_routes, which can isolate the
 // child process's ACP configuration from the developer's installed adapters.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jobs_are_created_listed_and_removed() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client.get(format!("{base}/api/jobs")).send().await.unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
@@ -2562,24 +2369,22 @@ async fn jobs_are_created_listed_and_removed() {
         .send()
         .await
         .unwrap();
-    assert!(deleted.status().is_success());
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(deleted.status(), 204);
+    assert!(
+        !deleted
+            .headers()
+            .contains_key(reqwest::header::CONTENT_TYPE)
+    );
+    assert!(deleted.bytes().await.unwrap().is_empty());
+    mount.finish().await;
 }
 
 // The native channel host bridges sync channel reads with `block_in_place`,
 // which needs the multi-threaded runtime the production binary uses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn channels_are_authenticated_and_report_unconfigured_telegram() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/channels"))
         .send()
@@ -2658,21 +2463,13 @@ async fn channels_are_authenticated_and_report_unconfigured_telegram() {
         .await
         .unwrap();
     assert_eq!(unknown_start.status(), 400);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn plugins_require_authentication_and_reject_unknown_ids() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/plugins"))
         .send()
@@ -2706,37 +2503,24 @@ async fn plugins_require_authentication_and_reject_unknown_ids() {
         .await
         .unwrap();
     assert_eq!(enable.status(), 400);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn pull_requests_are_authenticated_and_owner_scoped() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/repos/missing/pull-requests");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
     let missing = client.get(&url).bearer_auth(&token).send().await.unwrap();
     assert_eq!(missing.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn hooks_require_the_secret_token_and_fail_closed_without_a_runtime() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for path in ["/hooks/wake", "/hooks/agent"] {
         let r = client
@@ -2755,14 +2539,12 @@ async fn hooks_require_the_secret_token_and_fail_closed_without_a_runtime() {
             .unwrap();
         assert_eq!(r.status(), 401, "{path} with a wrong token");
     }
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn email_is_authenticated_and_lists_no_accounts() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/email/accounts"))
@@ -2778,14 +2560,12 @@ async fn email_is_authenticated_and_lists_no_accounts() {
         .await
         .unwrap();
     assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn trust_levels_are_authenticated_and_listed() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/trust/levels"))
@@ -2803,14 +2583,12 @@ async fn trust_levels_are_authenticated_and_listed() {
     assert_eq!(ok.status(), 200);
     let body: serde_json::Value = ok.json().await.unwrap();
     assert!(body["levels"].is_array(), "{body}");
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn read_routes_require_login_and_answer_for_the_caller() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     // (path, status for a logged-in caller)
     let paths = [
@@ -2859,14 +2637,12 @@ async fn read_routes_require_login_and_answer_for_the_caller() {
         .await
         .unwrap();
     assert_eq!(count["count"], 0);
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn tool_settings_list_and_disable_persist_for_the_caller() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let url = format!("{base}/api/auth/settings/tools");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
@@ -2921,21 +2697,16 @@ async fn tool_settings_list_and_disable_persist_for_the_caller() {
         .unwrap();
     // core tools are locked and cannot be disabled; anything else must now be off
     assert_eq!(read["enabled"], read["locked"]);
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn tools_list_and_execute_need_login_and_an_owned_session() {
-    let (base, stop, task, dir) = start_seeded(false, |d| {
+    let (base, mount) = start_seeded(false, |d| {
         std::fs::write(d.join("notes.txt"), "tool-marker-7").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let client = test_client(10);
     assert_eq!(
         client
             .get(format!("{base}/api/tools"))
@@ -3066,17 +2837,12 @@ async fn tools_list_and_execute_need_login_and_an_owned_session() {
     .await;
     let escape: serde_json::Value = escape.json().await.unwrap();
     assert_eq!(escape["ok"], false, "{escape}");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn surfaces_list_is_authenticated_and_owner_scoped() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/surfaces"))
@@ -3106,14 +2872,12 @@ async fn surfaces_list_is_authenticated_and_owner_scoped() {
     if made_status.is_success() {
         assert!(!body["surfaces"].as_array().unwrap().is_empty(), "{body}");
     }
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn agent_control_halts_resumes_and_reports_idle_stop() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/agent-control"))
@@ -3148,14 +2912,12 @@ async fn agent_control_halts_resumes_and_reports_idle_stop() {
         .await
         .unwrap();
     assert_eq!(resumed["state"]["halted"], false, "{resumed}");
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn github_apps_are_authenticated_and_fail_closed() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/github-apps"))
@@ -3185,38 +2947,25 @@ async fn github_apps_are_authenticated_and_fail_closed() {
         "{}",
         hook.status()
     );
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn preview_is_authenticated_and_fails_closed_without_a_backend() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/preview/session/missing");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
     let missing = client.get(&url).bearer_auth(&token).send().await.unwrap();
     assert!(matches!(missing.status().as_u16(), 404 | 503));
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn screen_share_requires_auth_and_returns_the_node_capture_placeholder() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/screen-share/state");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
@@ -3239,21 +2988,13 @@ async fn screen_share_requires_auth_and_returns_the_node_capture_placeholder() {
     assert_eq!(body["ok"], true);
     assert_eq!(body["capture"]["mimeType"], "image/png");
     assert_eq!(body["capture"]["data"], "screen-capture-placeholder");
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn network_is_authenticated_and_scans_need_a_scope() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/network/interfaces");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
@@ -3278,21 +3019,13 @@ async fn network_is_authenticated_and_scans_need_a_scope() {
         "scan without scope: {}",
         scan.status()
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn projects_are_created_archived_restored_and_purged_for_their_owner() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let anon = client
         .get(format!("{base}/api/projects"))
         .send()
@@ -3375,18 +3108,13 @@ async fn projects_are_created_archived_restored_and_purged_for_their_owner() {
         .unwrap();
     assert!(!after.to_string().contains(&id), "{after}");
 
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn node_credentials_are_issued_and_revoked_for_owned_nodes_only() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let id = "node-a";
     let url = format!("{base}/api/nodes/{id}/credential");
     assert_eq!(client.post(&url).send().await.unwrap().status(), 401);
@@ -3414,7 +3142,7 @@ async fn node_credentials_are_issued_and_revoked_for_owned_nodes_only() {
         404
     );
     {
-        let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
         let now = "2026-01-01T00:00:00.000Z";
         db.execute(
             "INSERT INTO nodes(node_id,user_id,name,first_seen_at,last_seen_at,created_at,updated_at) \
@@ -3472,7 +3200,7 @@ async fn node_credentials_are_issued_and_revoked_for_owned_nodes_only() {
         .unwrap();
     assert_eq!(revoked["ok"], true);
     {
-        let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
         let left: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM node_credentials WHERE node_id='node-a'",
@@ -3482,18 +3210,13 @@ async fn node_credentials_are_issued_and_revoked_for_owned_nodes_only() {
             .unwrap();
         assert_eq!(left, 0);
     }
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_hierarchy_sessions_and_state_are_owner_scoped() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let token = token(&client, &base).await;
     let make = |title: &'static str| {
         let client = client.clone();
@@ -3629,18 +3352,13 @@ async fn project_hierarchy_sessions_and_state_are_owner_scoped() {
         .unwrap();
     assert_eq!(bad.status(), 400);
 
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn mobile_routes_register_devices_and_guard_consents_by_owner() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let discovery = client
         .get(format!("{base}/api/mobile/discovery"))
         .send()
@@ -3726,18 +3444,13 @@ async fn mobile_routes_register_devices_and_guard_consents_by_owner() {
         assert_eq!(unknown.status(), 404, "{verb}");
     }
 
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn security_assessments_require_auth_and_reject_unscoped_runs() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let list = format!("{base}/api/security/assessments");
     assert_eq!(client.get(&list).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
@@ -3770,21 +3483,13 @@ async fn security_assessments_require_auth_and_reject_unscoped_runs() {
         .await
         .unwrap();
     assert_eq!(unknown.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn security_workbench_is_authenticated_and_refuses_unavailable_engines() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/security/workbench");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
@@ -3822,21 +3527,13 @@ async fn security_workbench_is_authenticated_and_refuses_unavailable_engines() {
         "check must not run: {}",
         run.status()
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn mcp_requires_login_lists_project_tools_and_needs_an_owned_session() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let list = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
     let anon = client
         .post(format!("{base}/mcp"))
@@ -3889,24 +3586,16 @@ async fn mcp_requires_login_lists_project_tools_and_needs_an_owned_session() {
         .await
         .unwrap();
     assert_eq!(foreign.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn mcp_file_write_waits_for_consent_on_an_owned_session() {
-    let (base, stop, task, dir) = start_seeded(false, |d| {
+    let (base, mount) = start_seeded(false, |d| {
         std::fs::write(d.join("notes.txt"), "original").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
+    let client = test_client(20);
     let token = token(&client, &base).await;
     let session: serde_json::Value = client
         .post(format!("{base}/api/sessions"))
@@ -3958,7 +3647,7 @@ async fn mcp_file_write_waits_for_consent_on_an_owned_session() {
         let pending = pending.expect("mcp write must wait for consent");
         assert_eq!(pending["toolName"], "file.write");
         assert_eq!(
-            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
             "original",
             "file must not change before a decision"
         );
@@ -3978,26 +3667,18 @@ async fn mcp_file_write_waits_for_consent_on_an_owned_session() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            std::fs::read_to_string(mount.dir.join("notes.txt")).unwrap(),
             expected,
             "after {action}"
         );
     }
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn browser_devtools_refuse_without_a_browser_host() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(5);
     let url = format!("{base}/api/preview/devtools");
     let body = serde_json::json!({"sessionId":"s1"});
     assert_eq!(
@@ -4021,25 +3702,17 @@ async fn browser_devtools_refuse_without_a_browser_host() {
         .await
         .unwrap();
     assert!(forged.status().is_client_error(), "{}", forged.status());
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_files_are_served_for_the_owner_and_stay_inside_the_root() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
-    let root = dir.join("proj-files");
+    let (base, mount) = start().await;
+    let client = test_client(10);
+    let root = mount.dir.join("proj-files");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/a.txt"), "alpha-marker").unwrap();
-    let outside = dir.join("outside-secret");
+    let outside = mount.dir.join("outside-secret");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("secret.txt"), "top-secret").unwrap();
     std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
@@ -4217,7 +3890,7 @@ async fn project_files_are_served_for_the_owner_and_stay_inside_the_root() {
         assert_eq!(status(r), 400, "rename to {name:?} must be refused");
     }
     assert!(root.join("made/g.txt").is_file());
-    assert!(!dir.join("proj-files/../escaped.txt").exists());
+    assert!(!mount.dir.join("proj-files/../escaped.txt").exists());
     assert_eq!(
         status(
             post(
@@ -4363,20 +4036,16 @@ async fn project_files_are_served_for_the_owner_and_stay_inside_the_root() {
         stolen.status()
     );
 
-    let _ = stop.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn git_generation_uses_saved_model_through_composed_application() {
     let (model_base, seen) = fake_openai().await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(15);
     let token = token(&client, &base).await;
-    let root = dir.join("generation-project");
+    let root = mount.dir.join("generation-project");
     std::fs::create_dir_all(&root).unwrap();
     assert!(
         std::process::Command::new("git")
@@ -4525,19 +4194,15 @@ async fn git_generation_uses_saved_model_through_composed_application() {
         .await
         .expect("model connection remained open after client disconnect")
         .unwrap();
-    let _ = stop.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(30);
     let token = token(&client, &base).await;
-    let root = dir.join("git-proj");
+    let root = mount.dir.join("git-proj");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let created: serde_json::Value = client
@@ -4578,7 +4243,7 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     assert_eq!(s, 400, "empty repository must not contact a model: {b}");
     let (s, b) = call(
         "/api/git/generate-commit-message",
-        serde_json::json!({"cwd": dir}),
+        serde_json::json!({"cwd": mount.dir}),
     )
     .await;
     assert_eq!(s, 403, "generation must enforce project ownership: {b}");
@@ -4776,7 +4441,7 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     let (s, b) = push.await.unwrap();
     assert_eq!(s, 403, "{b}");
     assert_eq!(head(), previous_head);
-    let (s, _) = call("/api/git/status", serde_json::json!({"cwd": dir})).await;
+    let (s, _) = call("/api/git/status", serde_json::json!({"cwd": mount.dir})).await;
     assert_eq!(s, 403, "a directory that is not a project root");
     let (s, _) = call(
         "/api/git/status",
@@ -4785,19 +4450,15 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     .await;
     assert!(s == 403 || s == 400);
 
-    let _ = stop.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn git_fetch_needs_the_owners_consent_for_each_destination() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(60);
     let token = token(&client, &base).await;
-    let root = dir.join("net-proj");
+    let root = mount.dir.join("net-proj");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let created: serde_json::Value = client
@@ -4975,17 +4636,13 @@ async fn git_fetch_needs_the_owners_consent_for_each_destination() {
     );
     assert_eq!(other.await.unwrap().0, 403);
 
-    let _ = stop.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn git_forge_routes_are_authenticated_and_github_calls_need_consent() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(60);
     for path in [
         "/api/git/gh-status",
         "/api/git/gh-auth",
@@ -5003,7 +4660,7 @@ async fn git_forge_routes_are_authenticated_and_github_calls_need_consent() {
         assert_eq!(anon.status(), 401, "{path} must require auth");
     }
     let token = token(&client, &base).await;
-    let root = dir.join("forge-proj");
+    let root = mount.dir.join("forge-proj");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let created: serde_json::Value = client
@@ -5060,7 +4717,7 @@ async fn git_forge_routes_are_authenticated_and_github_calls_need_consent() {
     };
 
     // Only a project the caller owns is reachable.
-    let (s, _, text) = post("forge-status", serde_json::json!({"cwd": dir}))
+    let (s, _, text) = post("forge-status", serde_json::json!({"cwd": mount.dir}))
         .await
         .unwrap();
     assert_eq!(s, 403, "{text}");
@@ -5176,17 +4833,13 @@ async fn git_forge_routes_are_authenticated_and_github_calls_need_consent() {
         "the token must never be echoed: {text}"
     );
 
-    let _ = stop.send(());
-    let _ = task.await;
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn team_rooms_are_stored_per_user_and_authenticated() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     for (method, path) in [("GET", "/api/team-rooms"), ("POST", "/api/team-rooms")] {
         let anon = client
             .request(method.parse().unwrap(), format!("{base}{path}"))
@@ -5237,7 +4890,7 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
         "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
         "notificationChannels": [], "notificationEvents": []
     });
-    let inserted = jait_gateway::db::open_database(&dir.join("gateway.sqlite"))
+    let inserted = jait_gateway::db::open_database(&mount.dir.join("gateway.sqlite"))
         .unwrap()
         .execute(
             "INSERT INTO persona_agents (id,user_id,data,updated_at)
@@ -5312,7 +4965,7 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
     let template = &detail["messages"][0];
     let first = template["id"].as_str().unwrap();
     {
-        let db = jait_gateway::db::open_database(&dir.join("gateway.sqlite")).unwrap();
+        let db = jait_gateway::db::open_database(&mount.dir.join("gateway.sqlite")).unwrap();
         assert_eq!(db.execute(
             "UPDATE team_room_deliveries SET status='running' WHERE room_id=?1 AND message_id=?2",
             rusqlite::params![room, first],
@@ -5449,21 +5102,13 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(redeleted.status(), 404);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn voice_assistant_status_and_streaming_sessions_are_served() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let anonymous_status = client
         .get(format!("{base}/api/voice-assistant/status"))
         .send()
@@ -5497,18 +5142,13 @@ async fn voice_assistant_status_and_streaming_sessions_are_served() {
         .await
         .unwrap();
     assert_eq!(streaming["sessionIds"], serde_json::json!([]));
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_runtime_reports_idle_for_owned_sessions_only() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let session: serde_json::Value = client
         .post(format!("{base}/api/sessions"))
@@ -5545,19 +5185,14 @@ async fn session_runtime_reports_idle_for_owned_sessions_only() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_undo_backup_and_apply_diff_restore_pre_write_state() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
-    let root = dir.join("proj-undo");
+    let (base, mount) = start().await;
+    let client = test_client(10);
+    let root = mount.dir.join("proj-undo");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("a.txt"), "orig").unwrap();
     let anon = client
@@ -5653,7 +5288,7 @@ async fn project_undo_backup_and_apply_diff_restore_pre_write_state() {
     .await
     .unwrap();
     assert_eq!(escape.status(), 400);
-    assert!(!dir.join("escape.txt").exists());
+    assert!(!mount.dir.join("escape.txt").exists());
 
     let applied = post(
         "/api/project/apply-diff",
@@ -5673,21 +5308,13 @@ async fn project_undo_backup_and_apply_diff_restore_pre_write_state() {
         .unwrap();
     assert_eq!(after.status(), 404, "apply-diff clears the backup");
 
-    let _ = stop.send(());
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_loop_is_read_and_controlled_only_by_its_owner() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let session: serde_json::Value = client
         .post(format!("{base}/api/sessions"))
@@ -5756,7 +5383,7 @@ async fn session_loop_is_read_and_controlled_only_by_its_owner() {
     assert_eq!(no_goal.status(), 409, "no loop goal to pause");
 
     {
-        let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
         jait_gateway::services::chat_loops::ChatLoopService::new(&db, Default::default())
             .goal(
                 id,
@@ -5822,18 +5449,13 @@ async fn session_loop_is_read_and_controlled_only_by_its_owner() {
         .await
         .unwrap();
     assert_eq!(stopped["loop"]["status"], "stopped");
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_fork_creates_a_new_owned_branch() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let session: serde_json::Value = client
         .post(format!("{base}/api/sessions"))
@@ -5878,18 +5500,13 @@ async fn session_fork_creates_a_new_owned_branch() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn thread_stop_and_interrupt_respect_ownership_and_session_state() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let created: serde_json::Value = client
         .post(format!("{base}/api/threads"))
@@ -5942,19 +5559,14 @@ async fn thread_stop_and_interrupt_respect_ownership_and_session_state() {
         .await
         .unwrap();
     assert_eq!(fetched["status"], "interrupted");
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
     let (model_base, seen) = fake_openai().await;
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let saved = client
         .patch(format!("{base}/api/auth/settings"))
@@ -5995,7 +5607,7 @@ async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
         }
     };
     let thread = create(serde_json::json!({"providerId": "jait", "sessionId": session_id})).await;
-    let orphan = create(serde_json::json!({"providerId": "jait"})).await;
+    let unbound = create(serde_json::json!({"providerId": "jait"})).await;
     let post = |path: String, body: serde_json::Value, auth: bool| {
         let (client, token) = (client.clone(), token.clone());
         async move {
@@ -6008,7 +5620,7 @@ async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
             request.send().await.unwrap()
         }
     };
-    let status_of = |id: String| {
+    let read_thread = |id: String| {
         let (client, base, token) = (client.clone(), base.clone(), token.clone());
         async move {
             let thread: serde_json::Value = client
@@ -6020,8 +5632,12 @@ async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
                 .json()
                 .await
                 .unwrap();
-            thread["status"].as_str().unwrap_or_default().to_owned()
+            thread
         }
+    };
+    let status_of = |id: String| {
+        let response = read_thread(id);
+        async move { response.await["status"].as_str().unwrap().to_owned() }
     };
     let wait_for = |id: String, want: &'static str| async move {
         for _ in 0..100 {
@@ -6056,7 +5672,8 @@ async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
             .status(),
         400
     );
-    let url = format!("{base}/api/threads/{orphan}/start");
+    // A send cannot allocate an execution session.
+    let url = format!("{base}/api/threads/{unbound}/send");
     assert_eq!(
         post(url, serde_json::json!({"message": "hi"}), true)
             .await
@@ -6179,18 +5796,35 @@ async fn thread_start_send_and_resume_run_real_turns_on_the_thread_session() {
     );
     assert_eq!(post(approve_url, decision, true).await.status(), 409);
     assert_eq!(seen.lock().unwrap().len(), 3);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+
+    // A first start creates a private execution, separate from a personal chat.
+    let url = format!("{base}/api/threads/{unbound}/start");
+    assert_eq!(
+        post(url, serde_json::json!({"message":"hi"}), true)
+            .await
+            .status(),
+        200
+    );
+    wait_for(unbound.clone(), "completed").await;
+    let details = read_thread(unbound).await;
+    let execution = details["sessionId"].as_str().unwrap();
+    assert!(execution.starts_with("thread-run-"));
+    assert_ne!(execution, session_id);
+    let personal = client
+        .get(format!("{base}/api/sessions/{execution}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal.status(), 404);
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    mount.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_plan_and_prewarm_respect_auth_and_ownership() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(10);
     let token = token(&client, &base).await;
     let session: serde_json::Value = client
         .post(format!("{base}/api/sessions"))
@@ -6276,14 +5910,12 @@ async fn session_plan_and_prewarm_respect_auth_and_ownership() {
         .await
         .unwrap();
     assert_eq!(anon.status(), 401);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn consent_routes_are_owner_scoped_and_toggle_session_approve_all() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for path in [
         "/api/consent/policy",
@@ -6397,14 +6029,12 @@ async fn consent_routes_are_owner_scoped_and_toggle_session_approve_all() {
         .await
         .unwrap();
     assert_eq!(cleared["approveAllEnabled"], false, "{cleared}");
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_lifecycle_routes_archive_move_view_and_keep_state() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for (method, path) in [
         ("GET", "/api/sessions/last-active"),
@@ -6444,7 +6074,7 @@ async fn session_lifecycle_routes_archive_move_view_and_keep_state() {
     let made = send(
         "POST",
         "/api/sessions".into(),
-        serde_json::json!({"name": "lifecycle", "projectPath": dir.to_string_lossy()}),
+        serde_json::json!({"name": "lifecycle", "projectPath": mount.dir.to_string_lossy()}),
     )
     .await;
     assert_eq!(made.status(), 201);
@@ -6646,14 +6276,12 @@ async fn session_lifecycle_routes_archive_move_view_and_keep_state() {
         .status(),
         404
     );
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn terminal_routes_are_owner_scoped_and_validate_input() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for (method, path) in [
         ("GET", "/api/terminals/shells"),
@@ -6801,9 +6429,7 @@ async fn terminal_routes_are_owner_scoped_and_validate_input() {
             404
         );
     }
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 async fn call(
@@ -6829,7 +6455,7 @@ async fn call(
 #[tokio::test]
 async fn repo_todo_proposal_and_plan_routes_validate_and_isolate_owners() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for (method, path) in [
         ("GET", "/api/repos/x/todos"),
@@ -6853,7 +6479,7 @@ async fn repo_todo_proposal_and_plan_routes_validate_and_isolate_owners() {
     let intruder = second_token(&client, &base, &owner).await;
     let owner = Some(owner.as_str());
     let intruder = Some(intruder.as_str());
-    let local = dir.join("repo-under-test");
+    let local = mount.dir.join("repo-under-test");
     std::fs::create_dir_all(&local).unwrap();
     let (status, repo) = call(
         &client,
@@ -7085,15 +6711,13 @@ async fn repo_todo_proposal_and_plan_routes_validate_and_isolate_owners() {
     assert_eq!(status, 200);
     let (status, _) = call(&client, &base, owner, "DELETE", &repo_path, json!(null)).await;
     assert_eq!(status, 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_context_flow_and_sub_agent_routes_read_persisted_rows() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for path in [
         "/api/sessions/s/messages/0/context-flow",
@@ -7115,7 +6739,7 @@ async fn session_context_flow_and_sub_agent_routes_read_persisted_rows() {
     .await;
     assert_eq!(status, 201, "{created}");
     let session = created["id"].as_str().unwrap().to_owned();
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     let flow = json!({"rounds":[{"n":1}]}).to_string();
     for (id, role, content, calls, flow, at) in [
         (
@@ -7223,15 +6847,13 @@ async fn session_context_flow_and_sub_agent_routes_read_persisted_rows() {
     )
     .await;
     assert_eq!(status, 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for (method, path) in [
         ("POST", "/api/sessions/s/approve"),
@@ -7308,7 +6930,7 @@ async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
     )
     .await;
     assert_eq!(status, 404);
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     db.execute(
         "INSERT INTO session_events(session_id, log_id, type, payload, created_at) VALUES(?1, 1, 'rust.chat.stream', '{\"type\":\"token\",\"text\":\"hi\"}', 1700000000000), (?1, 2, 'rust.chat.stream', '{\"type\":\"token\",\"text\":\"again\"}', 1700000000001)",
         [&session],
@@ -7364,15 +6986,13 @@ async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
     assert!(text.contains("\"log_id\":2"), "{text}");
     assert!(!text.contains("\"log_id\":1"), "{text}");
     drop(resumed);
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_retry_tool_route_enforces_auth_ownership_and_records() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let (status, _) = call(
         &client,
@@ -7423,15 +7043,13 @@ async fn session_retry_tool_route_enforces_auth_ownership_and_records() {
     .await;
     assert_eq!(status, 404);
     assert_eq!(body["details"], "No tool calls recorded for this session");
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn session_restart_from_truncates_persisted_messages() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let (status, _) = call(
         &client,
@@ -7456,7 +7074,7 @@ async fn session_restart_from_truncates_persisted_messages() {
     .await;
     assert_eq!(status, 201, "{created}");
     let session = created["id"].as_str().unwrap().to_owned();
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     for (id, role, content, at) in [
         ("r1", "user", "first", "2030-01-01T00:00:01Z"),
         ("r2", "assistant", "answer one", "2030-01-01T00:00:02Z"),
@@ -7537,15 +7155,14 @@ async fn session_restart_from_truncates_persisted_messages() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(count(), 0);
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    drop(db);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn user_question_routes_validate_and_report_missing_requests() {
     use serde_json::json;
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for path in [
         "/api/user-questions/requests/q/submit",
@@ -7600,9 +7217,7 @@ async fn user_question_routes_validate_and_report_missing_requests() {
     .await;
     assert_eq!(status, 409);
     assert_eq!(body, json!({"error":"Question request already resolved"}));
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 async fn second_token(client: &reqwest::Client, base: &str, owner: &str) -> String {
@@ -7634,7 +7249,7 @@ async fn second_token(client: &reqwest::Client, base: &str, owner: &str) -> Stri
 
 #[tokio::test]
 async fn reminder_item_routes_validate_and_isolate_owners() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     for (method, path) in [
         ("PATCH", "/api/reminders/x"),
@@ -7769,14 +7384,12 @@ async fn reminder_item_routes_validate_and_isolate_owners() {
         .await
         .unwrap();
     assert_eq!(again.status(), 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn trust_level_item_routes_need_login_and_reset_state() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon_get = client
         .get(format!("{base}/api/trust/levels/file.write"))
@@ -7811,14 +7424,12 @@ async fn trust_level_item_routes_need_login_and_reset_state() {
     assert_eq!(reset.status(), 200);
     let reset: serde_json::Value = reset.json().await.unwrap();
     assert!(reset.is_object(), "{reset}");
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn assistant_profile_item_routes_validate_and_isolate_owners() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let anon = client
         .get(format!("{base}/api/assistants/profiles/x"))
@@ -7910,17 +7521,15 @@ async fn assistant_profile_item_routes_validate_and_isolate_owners() {
         .await
         .unwrap();
     assert_eq!(again.status(), 404);
-    let _ = stop.send(());
-    let _ = task.await;
-    drop(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_repository_rejects_assignment_if_ownership_changes_during_update() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    let root = dir.join("assignment-race");
+    let root = mount.dir.join("assignment-race");
     std::fs::create_dir_all(&root).unwrap();
     let project: serde_json::Value = client
         .post(format!("{base}/api/projects"))
@@ -7942,7 +7551,7 @@ async fn project_repository_rejects_assignment_if_ownership_changes_during_updat
         .json()
         .await
         .unwrap();
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     db.execute_batch("CREATE TRIGGER change_project_owner AFTER UPDATE OF metadata ON projects BEGIN UPDATE projects SET user_id = NULL WHERE id = NEW.id; END;").unwrap();
     let result = client
         .post(format!(
@@ -7984,17 +7593,15 @@ async fn project_repository_rejects_assignment_if_ownership_changes_during_updat
             .contains("repositoryId")
     );
     drop(db);
-    stop.send(()).unwrap();
-    task.await.unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_repository_does_not_discover_remote_node_on_gateway() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    let root = dir.join("remote-project");
+    let root = mount.dir.join("remote-project");
     std::fs::create_dir_all(root.join(".git")).unwrap();
     let project: serde_json::Value = client.post(format!("{base}/api/projects"))
         .bearer_auth(&owner).json(&serde_json::json!({"title":"Remote", "rootPath":root.to_string_lossy(), "nodeId":"remote-node"}))
@@ -8041,17 +7648,15 @@ async fn project_repository_does_not_discover_remote_node_on_gateway() {
             .unwrap_or_default()
             .contains("repositoryId")
     );
-    stop.send(()).unwrap();
-    task.await.unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_repository_propagates_existing_lookup_failure() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    let root = dir.join("lookup-failure");
+    let root = mount.dir.join("lookup-failure");
     std::fs::create_dir_all(&root).unwrap();
     let project: serde_json::Value = client
         .post(format!("{base}/api/projects"))
@@ -8087,7 +7692,7 @@ async fn project_repository_propagates_existing_lookup_failure() {
     assert_eq!(assigned.status(), 200);
 
     // With no .git, swallowing the lookup failure would return PROJECT_NOT_GIT.
-    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(mount.dir.join("gateway.sqlite")).unwrap();
     db.execute("DROP TABLE automation_repositories", [])
         .unwrap();
     let failed = client
@@ -8101,17 +7706,15 @@ async fn project_repository_propagates_existing_lookup_failure() {
     let body: serde_json::Value = failed.json().await.unwrap();
     assert_eq!(body["error"], "INTERNAL_ERROR");
     drop(db);
-    stop.send(()).unwrap();
-    task.await.unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_repository_reconciles_gateway_device() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    let root = dir.join("reconcile-repo");
+    let root = mount.dir.join("reconcile-repo");
     std::fs::create_dir_all(root.join(".git")).unwrap();
     let project: serde_json::Value = client.post(format!("{base}/api/projects"))
         .bearer_auth(&owner).json(&serde_json::json!({"title":"Reconcile", "rootPath":root.to_string_lossy(), "nodeId":"gateway"}))
@@ -8144,7 +7747,7 @@ async fn project_repository_reconciles_gateway_device() {
     assert_eq!(event["payload"]["repo"]["id"], repo["repo"]["id"]);
     assert!(event["payload"]["repo"]["deviceId"].is_null());
 
-    let discovery_root = dir.join("existing-path");
+    let discovery_root = mount.dir.join("existing-path");
     std::fs::create_dir_all(discovery_root.join(".git")).unwrap();
     let existing_repo: serde_json::Value = client
         .post(format!("{base}/api/repos"))
@@ -8174,7 +7777,7 @@ async fn project_repository_reconciles_gateway_device() {
     assert_eq!(discovered["assigned"], true);
     assert_eq!(discovered["created"], false);
 
-    let other_root = dir.join("different-root");
+    let other_root = mount.dir.join("different-root");
     std::fs::create_dir_all(other_root.join(".git")).unwrap();
     let other_project: serde_json::Value = client.post(format!("{base}/api/projects"))
         .bearer_auth(&owner).json(&serde_json::json!({"title":"Different root", "rootPath":other_root.to_string_lossy(), "nodeId":"gateway"}))
@@ -8194,18 +7797,16 @@ async fn project_repository_reconciles_gateway_device() {
         .await
         .unwrap();
     assert_eq!(different["repo"]["deviceId"], "remote");
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn project_repository_rejects_non_file_git_metadata() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    let root = dir.join("s");
+    let root = mount.dir.join("s");
     std::fs::create_dir_all(&root).unwrap();
     #[cfg(target_os = "linux")]
     let _socket = {
@@ -8239,14 +7840,12 @@ async fn project_repository_rejects_non_file_git_metadata() {
     assert_eq!(response.status(), 400);
     let body: serde_json::Value = response.json().await.unwrap();
     assert_eq!(body["error"], "PROJECT_NOT_GIT");
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn project_repository_assignment_enforces_ownership_and_is_idempotent() {
-    let (base, stop, task, dir) = start().await;
+    let (base, mount) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
     let other = second_token(&client, &base, &owner).await;
@@ -8261,7 +7860,7 @@ async fn project_repository_assignment_enforces_ownership_and_is_idempotent() {
         .await
         .unwrap();
     let id = project["id"].as_str().unwrap();
-    let root = dir.join("assignment-repo");
+    let root = mount.dir.join("assignment-repo");
     std::fs::create_dir_all(&root).unwrap();
     let repo: serde_json::Value = client
         .post(format!("{base}/api/repos"))
@@ -8274,7 +7873,7 @@ async fn project_repository_assignment_enforces_ownership_and_is_idempotent() {
         .await
         .unwrap();
     let repo_id = repo["repo"]["id"].as_str().unwrap();
-    let other_root = dir.join("other-repo");
+    let other_root = mount.dir.join("other-repo");
     std::fs::create_dir_all(&other_root).unwrap();
     let foreign: serde_json::Value = client
         .post(format!("{base}/api/repos"))
@@ -8295,7 +7894,7 @@ async fn project_repository_assignment_enforces_ownership_and_is_idempotent() {
         .await
         .unwrap();
     assert_eq!(cross_owner.status(), 404);
-    let discovery_root = dir.join("discovery-pending");
+    let discovery_root = mount.dir.join("discovery-pending");
     std::fs::create_dir_all(discovery_root.join(".git")).unwrap();
     let discovery_project: serde_json::Value = client
         .post(format!("{base}/api/projects"))
@@ -8392,18 +7991,13 @@ async fn project_repository_assignment_enforces_ownership_and_is_idempotent() {
             .await
             .is_none()
     );
-    let _ = stop.send(());
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn question_requests_are_mounted_and_require_authentication() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(60);
     let url = format!("{base}/api/user-questions/requests");
     assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     let token = token(&client, &base).await;
@@ -8411,21 +8005,13 @@ async fn question_requests_are_mounted_and_require_authentication() {
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();
     assert_eq!(body["requests"], serde_json::json!([]));
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn websocket_session_subscribe_requires_owned_session() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .unwrap();
+    let (base, mount) = start().await;
+    let client = test_client(20);
     let token = token(&client, &base).await;
     let response = client
         .post(format!("{base}/api/sessions"))
@@ -8453,24 +8039,16 @@ async fn websocket_session_subscribe_requires_owned_session() {
     assert_eq!(accepted["sessionId"], id);
     assert_eq!(accepted["payload"]["subscribed"], true);
     drop(socket);
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }
 
 #[tokio::test]
 async fn mcp_enforces_each_owners_live_disabled_tool_settings() {
-    let (base, stop, task, dir) = start_seeded(false, |dir| {
+    let (base, mount) = start_seeded(false, |dir| {
         std::fs::write(dir.join("policy.txt"), "mcp-policy-marker").unwrap();
     })
     .await;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap();
+    let client = test_client(15);
     let owner = token(&client, &base).await;
     let invite: serde_json::Value = client
         .post(format!("{base}/api/auth/invitations"))
@@ -8594,10 +8172,5 @@ async fn mcp_enforces_each_owners_live_disabled_tool_settings() {
             .unwrap()
             .contains("mcp-policy-marker")
     );
-    stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(dir);
+    mount.finish().await;
 }

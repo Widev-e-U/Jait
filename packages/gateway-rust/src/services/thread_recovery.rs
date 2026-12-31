@@ -42,12 +42,9 @@ use super::{
     execution_guard::ExecutionCheckpoint, sessions::SessionService,
     thread_activity::MAX_ACTIVITY_PAYLOAD_BYTES,
 };
+use crate::routes::chat::team_execution;
 use crate::runtime::team_chat_mount::with_service;
 use crate::services::agent_control::AgentControlService;
-use crate::services::projects::{ProjectService, local_execution_allowed};
-use crate::services::repositories::RepositoryService;
-use crate::services::team_chat::{PersonaAgentProfile, TeamRoom, TeamRoomMessage};
-use crate::services::team_handoff_authority;
 
 /// Status while boot recovery records interrupted work for manual continuation.
 pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
@@ -94,35 +91,30 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecoveryEntry> {
     })
 }
 
-/// `select * from agent_threads where status = 'running' order by updated_at desc`
+fn row_to_thread(row: &rusqlite::Row<'_>) -> Result<RecoveryThread> {
+    Ok(RecoveryThread {
+        id: row.get(0)?,
+        status: row.get(1)?,
+        provider_session_id: row.get(2)?,
+    })
+}
+
+/// Running threads, most recently updated first.
 pub fn list_running(connection: &Connection) -> Result<Vec<RecoveryThread>> {
     let mut statement = connection.prepare(
         "select id, status, provider_session_id from agent_threads \
          where status = 'running' order by updated_at desc, id asc",
     )?;
-    let rows = statement.query_map([], |row| {
-        Ok(RecoveryThread {
-            id: row.get(0)?,
-            status: row.get(1)?,
-            provider_session_id: row.get(2)?,
-        })
-    })?;
-    rows.collect()
+    statement.query_map([], row_to_thread)?.collect()
 }
 
-/// Single-row read used to join `thread_recovery` back onto its thread.
+/// Read one thread by its stable identifier.
 pub fn get_thread(connection: &Connection, id: &str) -> Result<Option<RecoveryThread>> {
     connection
         .query_row(
             "select id, status, provider_session_id from agent_threads where id = ?1",
             params![id],
-            |row| {
-                Ok(RecoveryThread {
-                    id: row.get(0)?,
-                    status: row.get(1)?,
-                    provider_session_id: row.get(2)?,
-                })
-            },
+            row_to_thread,
         )
         .optional()
 }
@@ -238,170 +230,13 @@ pub(crate) struct LocalDelivery {
     pub(crate) handoff: Option<super::team_handoff_authority::ThreadHandoff>,
 }
 
-/// The stored profile, room and message are read again at each irreversible boundary.
-#[derive(PartialEq, Eq)]
-struct Assignment {
-    owner: String,
-    thread: String,
-    room: TeamRoom,
-    agent: PersonaAgentProfile,
-    profile: Value,
-    message: TeamRoomMessage,
-    base: Option<String>,
-    mode: String,
-    node: String,
-}
-
-fn current_assignment(db: &Connection, id: &str, recovering: bool) -> Result<Option<Assignment>> {
-    let row = db.query_row(
-        "SELECT r.user_id, d.session_id, d.room_id, d.agent_id, d.message_id, m.data, p.data,
-                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway')
-         FROM team_room_deliveries d
-         JOIN team_room_messages m ON m.id = d.message_id AND m.room_id = d.room_id
-         JOIN team_rooms r ON r.id = d.room_id
-         JOIN agent_threads t ON t.id = d.session_id AND t.user_id = r.user_id AND t.persona_agent_id = d.agent_id
-         JOIN persona_agents p ON p.id = d.agent_id AND p.user_id = r.user_id
-         WHERE d.id = ?1 AND d.status = 'running' AND t.kind = 'delivery'
-           AND ((NOT ?2 AND t.status IN ('idle','completed'))
-                OR (?2 AND t.status IN ('blocked','interrupted','running','completed','error')))",
-        params![id, recovering], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
-            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
-            r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
-            r.get::<_,String>(10)?)),
-    ).optional()?;
-    let Some((
-        owner,
-        thread,
-        room_id,
-        agent_id,
-        message_id,
-        raw,
-        profile,
-        provider,
-        model,
-        mode,
-        node,
-    )) = row
-    else {
-        return Ok(None);
-    };
-    if halted(db, &owner)? {
-        return Ok(None);
-    }
-    let Some((room, agent)) = with_service(db, |service| {
-        let room = service.get(&owner, &room_id).ok()?;
-        let agent = service
-            .room_members(&owner, &room_id)
-            .ok()?
-            .into_iter()
-            .find(|agent| agent.id == agent_id)?;
-        Some((room, agent))
-    })?
-    else {
-        return Ok(None);
-    };
-    let (Ok(message), Ok(profile)) = (
-        serde_json::from_str::<TeamRoomMessage>(&raw),
-        serde_json::from_str::<Value>(&profile),
-    ) else {
-        return Ok(None);
-    };
-    if agent.paused
-        || agent.provider_id.trim().is_empty()
-        || agent.provider_id != provider
-        || agent.model != model
-        || !matches!(mode.as_str(), "supervised" | "full-access")
-        || room.id != room_id
-        || message.id != message_id
-        || message.room_id != room_id
-        || !message.recipient_ids.contains(&agent_id)
-        || message.content.trim().is_empty()
-        || (message.sender.kind == "user" && message.sender.id != owner)
-        || (message.sender.kind != "user"
-            && team_handoff_authority::for_thread(db, &owner, &thread)?.is_none())
-    {
-        return Ok(None);
-    }
-    if let Some(tools) = profile.get("allowedTools")
-        && !tools
-            .as_array()
-            .is_some_and(|tools| tools.iter().all(Value::is_string))
-    {
-        return Ok(None);
-    }
-    let (Some(project), Some(root)) = (room.project_id.as_deref(), room.project_path.as_deref())
-    else {
-        return Ok(None);
-    };
-    let Some(project_row) = ProjectService::new(db).get(project, Some(&owner))? else {
-        return Ok(None);
-    };
-    if project_row.root_path.as_deref() != Some(root)
-        || project_row.user_id.as_deref() != Some(&owner)
-    {
-        return Ok(None);
-    }
-    let repo = RepositoryService::new(db).find_by_path(root, Some(&owner))?;
-    if node == "gateway" {
-        if !local_execution_allowed(db, &owner, Some(project))? {
-            return Ok(None);
-        }
-        if repo
-            .as_ref()
-            .and_then(|repo| repo.device_id.as_deref())
-            .is_some_and(|node| node != "gateway")
-        {
-            return Ok(None);
-        }
-    } else {
-        let project_node = project_row.node_id.as_deref().unwrap_or("gateway");
-        let repo_node = repo
-            .as_ref()
-            .and_then(|repo| repo.device_id.as_deref())
-            .unwrap_or("gateway");
-        if (project_node != node && repo_node != node)
-            || (project_node != "gateway" && project_node != node)
-            || (repo_node != "gateway" && repo_node != node)
-        {
-            return Ok(None);
-        }
-    }
-    Ok(Some(Assignment {
-        owner,
-        thread,
-        room,
-        agent,
-        profile,
-        message,
-        mode,
-        node,
-        base: repo.map(|repo| repo.default_branch),
-    }))
-}
-
 impl LocalDelivery {
     pub(crate) fn may_recover(&self, db: &Connection, owner: &str, thread: &str) -> Result<bool> {
         // Team metadata limits auto routing to native models. External provider
         // sessions have their own recovery path and cannot use this checkpoint.
-        if self.owner != owner || !matches!(self.provider.as_str(), "jait" | "auto") {
-            return Ok(false);
-        }
-        let Some(work) = current_assignment(db, &self.id, true)? else {
-            return Ok(false);
-        };
-        if work.owner != owner
-            || work.thread != thread
-            || work.node != "gateway"
-            || work.room.id != self.room_id
-            || work.room.project_id != self.project_id
-            || work.room.project_path != self.project_root
-            || work.agent.id != self.agent_id
-            || work.agent.provider_id != self.provider
-            || work.agent.model != self.model
-            || work.profile["allowedTools"] != self.allowed_tools
-            || work.mode != self.runtime_mode
-            || !team_handoff_authority::for_thread(db, owner, thread)
-                .is_ok_and(|scope| scope == self.handoff)
+        if self.owner != owner
+            || !matches!(self.provider.as_str(), "jait" | "auto")
+            || !team_execution::matches_recovery(db, self, thread)?
         {
             return Ok(false);
         }
@@ -421,7 +256,6 @@ impl LocalDelivery {
             || metadata["teamDelivery"].as_object().is_none()
             || metadata["teamDelivery"]["allowedTools"] != self.allowed_tools
             || !session.allows_local_execution(db, owner)?
-            || work.message.id != self.message_id
         {
             return Ok(false);
         }
@@ -514,12 +348,7 @@ impl LocalDelivery {
             None,
         )?;
         if settled {
-            crate::routes::chat::team_execution::coordination::review_exhausted(
-                tx,
-                owner,
-                self,
-                guard_reason,
-            )?;
+            team_execution::coordination::review_exhausted(tx, owner, self, guard_reason)?;
         }
         Ok(())
     }
@@ -761,24 +590,16 @@ pub(crate) fn pending_recovery_node(
 /// Returns the queued thread ids in the reference's iteration order so callers
 /// and tests can observe the exact set without re-querying.
 pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<Vec<String>> {
-    let mut targets: Vec<RecoveryThread> = Vec::new();
-    for thread in list_running(connection)? {
-        if !targets.iter().any(|seen| seen.id == thread.id) {
-            targets.push(thread);
-        }
+    let mut targets = list_running(connection)?;
+    // Both keys are unique. These interrupted rows cannot also be running.
+    let mut statement = connection.prepare(
+        "SELECT t.id, t.status, t.provider_session_id FROM thread_recovery r
+         JOIN agent_threads t ON t.id = r.thread_id
+         WHERE t.status = 'interrupted' ORDER BY r.rowid",
+    )?;
+    for thread in statement.query_map([], row_to_thread)? {
+        targets.push(thread?);
     }
-    let mut statement = connection.prepare(SELECT_RECOVERY)?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let entry = row_to_entry(row)?;
-        if let Some(thread) = get_thread(connection, &entry.thread_id)?
-            && thread.status == "interrupted"
-            && !targets.iter().any(|seen| seen.id == thread.id)
-        {
-            targets.push(thread);
-        }
-    }
-    drop(rows);
     drop(statement);
 
     connection.execute(
@@ -792,22 +613,14 @@ pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<
     queued.reserve(targets.len());
     for thread in targets {
         let transaction = connection.transaction()?;
-        match thread.provider_session_id.as_deref() {
-            Some(session) => transaction.execute(
-                "insert into thread_recovery \
-                     (thread_id, attempts, stale_provider_session_id, pending) \
-                 values (?1, 0, ?2, 1) \
-                 on conflict(thread_id) do update set \
-                     stale_provider_session_id = excluded.stale_provider_session_id, \
-                     pending = 1",
-                params![thread.id, session],
-            )?,
-            None => transaction.execute(
-                "insert into thread_recovery (thread_id, attempts, pending) values (?1, 0, 1) \
-                 on conflict(thread_id) do update set pending = 1",
-                params![thread.id],
-            )?,
-        };
+        transaction.execute(
+            "INSERT INTO thread_recovery (thread_id, attempts, stale_provider_session_id, pending)
+             VALUES (?1, 0, ?2, 1)
+             ON CONFLICT(thread_id) DO UPDATE SET
+                 stale_provider_session_id = coalesce(excluded.stale_provider_session_id, thread_recovery.stale_provider_session_id),
+                 pending = 1",
+            params![thread.id, thread.provider_session_id],
+        )?;
         transaction.execute(
             "update agent_threads \
                 set status = 'interrupted', \
@@ -1095,7 +908,7 @@ fn halted(db: &Connection, owner: &str) -> Result<bool> {
 
 /// The status and room reply commit with the corresponding thread activity.
 /// A concurrent stop, deletion or a different owner must win over a late result.
-pub(super) fn settle(
+pub(crate) fn settle(
     db: &Connection,
     id: &str,
     owner: &str,
@@ -1166,7 +979,7 @@ pub(super) fn settle(
         // A guard block goes to the room for visibility without queuing a manager turn.
         _ if status == "blocked" => return Ok(true),
         _ => {
-            crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
+            team_execution::coordination::review(db, owner, id)?;
             return Ok(true);
         }
     };
@@ -1197,7 +1010,7 @@ pub(super) fn settle(
         params![message, room, format!("{id}:{kind}"), data.to_string()],
     )?;
     if kind == "result" {
-        crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
+        team_execution::coordination::review(db, owner, id)?;
     }
     Ok(true)
 }
@@ -1357,6 +1170,38 @@ mod tests {
             assert_eq!(blocked.provider_session_id.as_deref(), session);
             assert!(get_recovery(&connection, id).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn restart_preserves_prior_handles_and_attempts_in_queue_order() {
+        let mut db = database();
+        insert_thread(&db, "running", "running", Some("new"));
+        insert_thread(&db, "later", "running", None);
+        insert_thread(&db, "first", "interrupted", None);
+        insert_thread(&db, "second", "interrupted", Some("updated"));
+        insert_thread(&db, "manual", "interrupted", None);
+        db.execute_batch(
+            "UPDATE agent_threads SET updated_at='t2' WHERE id='running';
+             INSERT INTO thread_recovery (thread_id, attempts, pending, stale_provider_session_id)
+             VALUES ('first',2,0,'keep'),('running',1,1,'old'),('second',3,1,'old');",
+        )
+        .unwrap();
+        assert_eq!(
+            queue_restart_recovery(&mut db, "t3").unwrap(),
+            ["running", "later", "first", "second"]
+        );
+        for (id, attempts, handle) in [
+            ("running", 1, Some("new")),
+            ("later", 0, None),
+            ("first", 2, Some("keep")),
+            ("second", 3, Some("updated")),
+        ] {
+            let entry = get_recovery(&db, id).unwrap().unwrap();
+            assert!(entry.pending);
+            assert_eq!(entry.attempts, attempts);
+            assert_eq!(entry.stale_provider_session_id.as_deref(), handle);
+        }
+        assert!(get_recovery(&db, "manual").unwrap().is_none());
     }
 
     #[test]

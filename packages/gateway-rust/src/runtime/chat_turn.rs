@@ -18,6 +18,7 @@ use crate::{
     },
     security::project_tool_batch,
     tools::{
+        browser_tools::password_preview,
         request_context::{ToolExcerptReferences, ToolExcerptSource, ToolExcerptSources},
         tool_schema_depth,
     },
@@ -155,6 +156,7 @@ pub struct RequestPromptPositions {
 /// Provenance carried separately from the native provider request.
 #[derive(Clone, Copy, Default)]
 pub struct RequestSources<'a> {
+    pub(super) presentation: super::chat_instructions::Presentation,
     pub(super) excerpts: Option<ToolExcerptReferences<'a>>,
     pub(super) checkpoint: Option<RequestCheckpoint<'a>>,
     pub(super) prior_instruction: Option<RequestPriorInstruction<'a>>,
@@ -174,6 +176,11 @@ pub(super) struct RequestCheckpoint<'a> {
 }
 
 pub trait TurnProvider: Send + Sync {
+    /// Some providers receive ordinary project tools on a separate transport.
+    fn has_external_project_grant(&self) -> bool {
+        false
+    }
+
     fn periodic_reminder(&self) -> Option<&str> {
         None
     }
@@ -439,6 +446,7 @@ pub(crate) struct NativeSteeringMessage {
 
 #[derive(Default)]
 pub(super) struct TurnInputs<'a> {
+    pub presentation: super::chat_instructions::Presentation,
     pub initial_deadline: Option<Instant>,
     pub skill_card: Option<SkillCard>,
     pub steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
@@ -557,7 +565,7 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
             let id = child.action_id.clone();
             sink(json!({
                 "type":"tool_start", "call_id":id, "tool":name,
-                "args":args, "parent_call_id":call_id,
+                "args":password_preview(&name, &args).as_ref().unwrap_or(&args), "parent_call_id":call_id,
             }))
             .await
             .map_err(|_| "Event delivery stopped")?;
@@ -596,6 +604,35 @@ pub(super) fn json_encoded_len<T: serde::Serialize + ?Sized>(
     let mut counter = ByteCounter(0);
     serde_json::to_writer(&mut counter, value)?;
     Ok(counter.0)
+}
+
+fn bounded_tool_result(name: &str, mut result: ToolResult, budget: usize) -> ToolResult {
+    let fits = |result: &ToolResult| json_encoded_len(result).is_ok_and(|bytes| bytes <= budget);
+    if fits(&result) {
+        return result;
+    }
+    // A native turn advertises trusted schemas separately. Keep every ranked
+    // name for activation instead of losing the whole batch to duplicate schemas.
+    if name == "tools.search"
+        && result.ok
+        && let Some(data) = result.data.as_mut()
+        && data["results"].is_array()
+        && let Some(matches) = data.get_mut("matches").and_then(Value::as_array_mut)
+    {
+        for entry in matches.iter_mut().filter_map(Value::as_object_mut) {
+            entry.remove("parameters");
+        }
+        result.message =
+            "Parameter schemas omitted to fit the result. Use the advertised tools.".into();
+        if fits(&result) {
+            return result;
+        }
+        return ToolResult::message(
+            false,
+            "Search results exceed the size limit. Reduce limitPerQuery or split the batch.",
+        );
+    }
+    ToolResult::message(false, "Tool result exceeds size limit; output omitted")
 }
 
 fn wire_tool_schema(tool: &TurnTool) -> Value {
@@ -721,6 +758,7 @@ impl TurnCoordinator<'_> {
         inputs: TurnInputs<'_>,
     ) -> Result<TurnOutcome, TurnError> {
         let TurnInputs {
+            presentation,
             initial_deadline,
             mut skill_card,
             mut steering,
@@ -991,6 +1029,7 @@ impl TurnCoordinator<'_> {
                 sources: &tool_sources,
             });
             let sources = RequestSources {
+                presentation,
                 excerpts,
                 checkpoint: checkpoint_source.as_ref().map(|source| RequestCheckpoint {
                     chat_id: &context.session_id,
@@ -1372,7 +1411,7 @@ impl TurnCoordinator<'_> {
             let calls = parsed
                 .tool_calls
                 .into_iter()
-                .map(|call| {
+                .map(|mut call| {
                     // Even a configured tool is unavailable when its schema
                     // was omitted from this request for lack of context.
                     let tool = tools
@@ -1383,6 +1422,14 @@ impl TurnCoordinator<'_> {
                         .then(|| serde_json::from_str::<Value>(&call.function.arguments).ok())
                         .flatten()
                         .filter(Value::is_object);
+                    // Execution uses the parsed input. The assistant record is
+                    // also replayed to the model, so mask before persisting it.
+                    if let Some(preview) = password_preview(
+                        &call.function.name,
+                        input.as_ref().unwrap_or(&Value::Null),
+                    ) {
+                        call.function.arguments = preview.to_string();
+                    }
                     let steps = tool
                         .filter(|tool| tool.name == project_tool_batch::NAME)
                         .and(input.as_ref())
@@ -1521,7 +1568,9 @@ impl TurnCoordinator<'_> {
                     ToolResult::message(false, "Cancelled before execution")
                 } else if let (Some(tool), Some(input)) = (tool, input.as_ref()) {
                     total_calls += steps;
-                    let start = json!({"type":"tool_start","call_id":call.id,"tool":tool.name,"args":input});
+                    let visible = password_preview(&tool.name, input);
+                    let start = json!({"type":"tool_start","call_id":call.id,"tool":tool.name,
+                        "args":visible.as_ref().unwrap_or(input)});
                     if let Err(error) =
                         emit_tool_event(&sink, start, &context.cancellation, deadline).await
                     {
@@ -1634,16 +1683,10 @@ impl TurnCoordinator<'_> {
                         }
                     }
                 }
-                let result = if json_encoded_len(&result)
-                    .map_or(true, |len| len > self.config.max_tool_result_bytes)
-                {
-                    ToolResult::message(false, "Tool result exceeds size limit; output omitted")
-                } else {
-                    result
-                };
                 let name = tool
                     .map(|tool| tool.name.clone())
                     .unwrap_or(call.function.name);
+                let result = bounded_tool_result(&name, result, self.config.max_tool_result_bytes);
                 if schedule
                     && let Some(input) = input.as_ref()
                     && tool.is_some()
@@ -2053,6 +2096,7 @@ fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
 #[cfg(test)]
 mod tests {
     mod context;
+    mod discovery;
     mod scheduler;
     use super::*;
     use crate::{
@@ -2583,6 +2627,55 @@ mod tests {
             && e["tool"] == "file.read"
             && e["parent_call_id"] == "nested"));
         assert!(store.events.lock().unwrap().iter().any(|e|matches!(e,TurnEvent::Tool{result,..} if !result.ok && result.message.contains("Turn tool call limit"))));
+    }
+
+    #[tokio::test]
+    async fn password_entry_reaches_execution_but_not_tool_history_or_events() {
+        let args = json!({"selector":"#login","password":"fixture-secret"});
+        let provider = Provider::new(vec![
+            reply(vec![
+                call("fill", "browser_type", &args.to_string()),
+                call(
+                    "incomplete",
+                    "browser_type",
+                    r#"{"password":"fixture-secret"#,
+                ),
+            ]),
+            reply(vec![]),
+        ]);
+        let mut config = config();
+        config.tools[0].name = "browser.type".into();
+        let tools = Tools::new(ToolResult::message(true, "Filled"));
+        let store = Store::default();
+        let sink: EventSink = Arc::new(|event| {
+            assert!(!event.to_string().contains("fixture-secret"));
+            if event["type"] == "tool_start" {
+                assert_eq!(event["args"]["password"], "[redacted]");
+            }
+            Box::pin(async { Ok(()) })
+        });
+        TurnCoordinator {
+            config,
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        }
+        .run(vec![], "Sign in".into(), &context(), sink)
+        .await
+        .unwrap();
+        assert_eq!(tools.calls.lock().unwrap().len(), 1);
+        assert_eq!(tools.calls.lock().unwrap()[0].1, args);
+        for event in store.events.lock().unwrap().iter() {
+            assert!(!event.to_message().to_string().contains("fixture-secret"));
+        }
+        let requests = provider.requests.lock().unwrap();
+        assert!(!requests[1].to_string().contains("fixture-secret"));
+        let visible = &requests[1]["messages"][1]["tool_calls"][0]["function"]["arguments"];
+        let visible: Value = serde_json::from_str(visible.as_str().unwrap()).unwrap();
+        assert_eq!(
+            visible,
+            json!({"selector":"#login","password":"[redacted]"})
+        );
     }
 
     #[tokio::test]

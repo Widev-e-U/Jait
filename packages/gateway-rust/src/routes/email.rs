@@ -36,24 +36,24 @@ pub struct EmailRoutes {
 impl EmailRoutes {
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/email/config", get(handle))
+            .route("/api/email/config", get(handle_private_read))
             .route("/api/email/config/{provider}", post(handle))
-            .route("/api/email/accounts", get(handle).post(handle))
+            .route("/api/email/accounts", get(handle_private_read).post(handle))
             .route(
                 "/api/email/accounts/{id}",
                 axum::routing::patch(handle).delete(handle),
             )
-            .route("/api/email/discover", get(handle))
-            .route("/api/email/connect/{provider}", get(handle))
+            .route("/api/email/discover", get(handle_private_read))
+            .route("/api/email/connect/{provider}", get(handle_private_read))
             .route("/api/email/oauth/callback", get(handle))
-            .route("/api/email/messages", get(handle))
+            .route("/api/email/messages", get(handle_private_read))
             .route("/api/email/images", post(handle))
-            .route("/api/email/messages/{id}", get(handle))
+            .route("/api/email/messages/{id}", get(handle_private_read))
             .route("/api/email/messages/{id}/tag", post(handle))
             .route("/api/email/messages/{id}/delete", post(handle))
             .route("/api/email/draft", post(handle))
             .route("/api/email/send", post(handle))
-            .route("/api/email/folders", get(handle))
+            .route("/api/email/folders", get(handle_private_read))
             .with_state(self)
     }
     fn redirect_uri(&self, headers: &HeaderMap) -> String {
@@ -101,7 +101,7 @@ fn callback_html(message: &str, ok: bool) -> Response {
     let color = if ok { "#34d399" } else { "#f87171" };
     let icon = if ok { "✅" } else { "⚠️" };
     let delay = if ok { 1200 } else { 4000 };
-    ([(axum::http::header::CONTENT_TYPE,"text/html; charset=utf-8")],format!(r#"<!doctype html><html><head><meta charset="utf-8"><title>Email connection</title><style>body{{font-family:system-ui,sans-serif;background:#0b0b0f;color:#e5e7eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}.card{{text-align:center;max-width:360px;padding:24px}}.icon{{font-size:48px}}.msg{{margin-top:12px;color:{color}}}</style></head><body><div class="card"><div class="icon">{icon}</div><h2>{title}</h2><p class="msg">{message}</p><p style="color:#9ca3af;font-size:13px">You can close this window.</p></div><script>try{{window.opener&&window.opener.postMessage({{type:'jait-email-oauth',ok:{ok}}},'*')}}catch(e){{}}setTimeout(function(){{window.close()}},{delay})</script></body></html>"#)).into_response()
+    ([(axum::http::header::CONTENT_TYPE,"text/html; charset=utf-8"),(axum::http::header::CACHE_CONTROL,"private, no-store")],format!(r#"<!doctype html><html><head><meta charset="utf-8"><title>Email connection</title><style>body{{font-family:system-ui,sans-serif;background:#0b0b0f;color:#e5e7eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}.card{{text-align:center;max-width:360px;padding:24px}}.icon{{font-size:48px}}.msg{{margin-top:12px;color:{color}}}</style></head><body><div class="card"><div class="icon">{icon}</div><h2>{title}</h2><p class="msg">{message}</p><p style="color:#9ca3af;font-size:13px">You can close this window.</p></div><script>try{{window.opener&&window.opener.postMessage({{type:'jait-email-oauth',ok:{ok}}},'*')}}catch(e){{}}setTimeout(function(){{window.close()}},{delay})</script></body></html>"#)).into_response()
 }
 fn path_segment(s: &str) -> Result<String, String> {
     percent_encoding::percent_decode_str(s)
@@ -124,21 +124,18 @@ fn labels(body: &Value, key: &str) -> Result<Vec<String>, String> {
         _ => Err("Invalid email label list".into()),
     }
 }
+async fn handle_private_read(state: State<EmailRoutes>, request: Request) -> Response {
+    let mut response = handle(state, request).await;
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
 async fn handle(state: State<EmailRoutes>, request: Request) -> Response {
     match tokio::time::timeout(std::time::Duration::from_secs(60), dispatch(state, request)).await {
-        Ok(mut result) => {
-            if result
-                .headers()
-                .get(axum::http::header::CONTENT_TYPE)
-                .is_some_and(|v| v == "application/json")
-            {
-                result.headers_mut().insert(
-                    axum::http::header::CONTENT_TYPE,
-                    "application/json; charset=utf-8".parse().unwrap(),
-                );
-            }
-            result
-        }
+        Ok(result) => auth::with_json_charset(result),
         Err(_) => error(
             504,
             "Email request timed out; any in-flight send may have completed",
@@ -222,8 +219,8 @@ async fn dispatch(State(state): State<EmailRoutes>, request: Request) -> Respons
     let result: Result<Value, crate::services::email::service::Error> = async {
         match path.as_str(){
             "/api/email/config"=>Ok(json!({"providers":state.email.configured_providers(user).await?})),
-            "/api/email/accounts" if method==axum::http::Method::GET=>Ok(json!({"accounts":state.email.list_accounts(user).await?})),
-            "/api/email/accounts"=>{
+            "/api/email/accounts" if matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)=>Ok(json!({"accounts":state.email.list_accounts(user).await?})),
+            "/api/email/accounts" if method==axum::http::Method::POST=>{
                 connection::connect_mailbox(body.clone()).map_err(|_| "Valid email, IMAP and SMTP credentials are required (TLS or STARTTLS).")?;
                 Ok(json!({"account":state.email.connect_mailbox(user,body.clone()).await?}))
             },

@@ -332,6 +332,9 @@ test('opens an interactive OpenCode login from the provider picker', async ({ pa
   let closed = false
   await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
     providers: [...providers, {
+      id: 'vibe-fixture', providerType: 'mistral-vibe', name: 'Mistral Vibe: Privat', available: true,
+      auth: { login: true, authenticated: null, logout: false, deviceCode: false },
+    }, {
       id: providerId, providerType: 'opencode', name: 'OpenCode: Privat', available: true,
       auth: { login: true, authenticated: completed, logout: false, deviceCode: false },
     }], remoteProviders: [],
@@ -365,7 +368,12 @@ test('opens an interactive OpenCode login from the provider picker', async ({ pa
   await page.route('**/api/settings', route => route.fulfill({ json: {} }))
   await page.goto('/')
   await page.getByRole('button', { name: /^Provider Jait \(Built-in\), model/ }).click()
-  await page.getByRole('button', { name: 'Login to OpenCode: Privat', exact: true }).click()
+  const login = page.getByRole('button', { name: 'Login to OpenCode: Privat', exact: true })
+  await expect(login).toBeVisible()
+  await expect(page.getByRole('option', { name: /Mistral Vibe/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Login to / })).toHaveCount(1)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/provider-login-state.png') })
+  await login.click()
   const dialog = page.getByRole('dialog', { name: 'OpenCode: Privat login' })
   const terminal = dialog.getByRole('textbox', { name: 'OpenCode login terminal' })
   await expect(terminal).toBeFocused()

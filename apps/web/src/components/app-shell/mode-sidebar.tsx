@@ -231,8 +231,9 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
         {account && (account.loading ? (
           <div className="h-10 animate-pulse rounded-md bg-muted" aria-label="Loading account" />
         ) : account.username ? (
-          <div className={collapsed ? 'flex flex-col items-center' : 'flex items-center gap-1'}>
-            {collapsed && showNotificationBell && <NotificationBell side="right" />}
+          <div className="flex flex-col items-center">
+            {/* Keep the same rows while the rail changes width. */}
+            {showNotificationBell && <NotificationBell side="right" sidebarCollapsed={collapsed} />}
             <div className="w-full min-w-0 flex-1">
               <DropdownMenu>
                 <Tooltip>
@@ -271,7 +272,6 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            {!collapsed && showNotificationBell && <NotificationBell side="top" />}
           </div>
         ) : (
           <Button variant="ghost" className="h-10 w-full shrink-0 justify-start gap-0 overflow-hidden px-0" onClick={account.onLogin} aria-label="Sign in">

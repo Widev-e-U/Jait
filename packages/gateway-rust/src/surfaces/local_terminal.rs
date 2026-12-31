@@ -875,6 +875,10 @@ impl Forward {
 /// Local control plane: one PTY-backed shell per terminal surface.
 pub struct LocalTerminalControl {
     handles: Mutex<HashMap<String, HandleEntry>>,
+    /// Detached PTY holders spawned or rediscovered across gateway restarts.
+    reattached_holders: Mutex<HashMap<String, (SurfaceRef, Arc<super::pty_holder::PtyHolderClient>)>>,
+    /// Optional runtime directory for detached `jait-pty-holder` sockets.
+    holder_dir: Mutex<Option<std::path::PathBuf>>,
     /// Weak handle handed to surfaces so `stop` can reap the shell.
     self_ref: Weak<LocalTerminalControl>,
     forward: Option<tokio::sync::mpsc::Sender<PairedOutput>>,
@@ -889,9 +893,66 @@ impl Default for LocalTerminalControl {
     fn default() -> Self {
         Self {
             handles: Mutex::new(HashMap::new()),
+            reattached_holders: Mutex::new(HashMap::new()),
+            holder_dir: Mutex::new(None),
             self_ref: Weak::new(),
             forward: None,
         }
+    }
+}
+
+struct ReattachedHolderSurface {
+    record: super::pty_holder::HolderRecord,
+    state: Mutex<SurfaceState>,
+    client: Arc<super::pty_holder::PtyHolderClient>,
+    control: Weak<LocalTerminalControl>,
+}
+
+impl Surface for ReattachedHolderSurface {
+    fn id(&self) -> &str {
+        &self.record.id
+    }
+    fn kind(&self) -> &str {
+        TERMINAL_KIND
+    }
+    fn state(&self) -> SurfaceState {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn session_id(&self) -> Option<String> {
+        Some(self.record.session_id.clone())
+    }
+    fn start(&self, _input: SurfaceStartInput) -> SurfaceFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop(&self, _reason: Option<String>) -> SurfaceFuture<'_, ()> {
+        Box::pin(async move {
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = SurfaceState::Stopped;
+            let _ = self.client.kill_holder();
+            if let Some(ctrl) = self.control.upgrade()
+                && let Ok(mut map) = ctrl.reattached_holders.lock()
+            {
+                map.remove(&self.record.id);
+            }
+            Ok(())
+        })
+    }
+    fn snapshot(&self) -> SurfaceResult<SurfaceSnapshot> {
+        let mut metadata = Map::new();
+        metadata.insert("projectRoot".into(), json!(self.record.project_root));
+        metadata.insert("shell".into(), json!(self.record.shell));
+        metadata.insert("cols".into(), json!(self.record.cols));
+        metadata.insert("rows".into(), json!(self.record.rows));
+        metadata.insert("holderPid".into(), json!(self.record.holder_pid));
+        metadata.insert("keep".into(), json!(self.record.keep));
+        metadata.insert("reattached".into(), json!(true));
+        Ok(SurfaceSnapshot {
+            id: self.record.id.clone(),
+            kind: TERMINAL_KIND.to_owned(),
+            state: self.state(),
+            session_id: self.record.session_id.clone(),
+            started_at: None,
+            metadata,
+        })
     }
 }
 
@@ -976,6 +1037,79 @@ impl LocalTerminalControl {
         }
     }
 
+    /// Configure the private runtime directory used for detached `jait-pty-holder` sockets.
+    pub fn set_holder_dir(&self, dir: std::path::PathBuf) {
+        if let Ok(mut slot) = self.holder_dir.lock() {
+            *slot = Some(dir);
+        }
+    }
+
+    fn holder_binary_if_enabled(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        if self.forward.is_some() {
+            return None;
+        }
+        let enabled = std::env::var("JAIT_PTY_HOLDER").ok().is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        });
+        if !enabled {
+            return None;
+        }
+        let bin = std::env::var_os("JAIT_PTY_HOLDER_BIN")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|dir| dir.join("jait-pty-holder")))
+            })?;
+        if !bin.is_file() {
+            return None;
+        }
+        let dir = self
+            .holder_dir
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(super::pty_holder::default_holder_dir);
+        Some((bin, dir))
+    }
+
+    /// Rediscover live decoupled PTY holder processes after a gateway restart and
+    /// register them back into `registry` without disturbing their running shells.
+    pub fn reattach_live_holders(
+        &self,
+        registry: &SurfaceRegistry,
+        holder_dir: &std::path::Path,
+    ) -> Vec<String> {
+        let mut reattached = Vec::new();
+        for (record, client) in super::pty_holder::discover_live_holders(holder_dir) {
+            let id = record.id.clone();
+            let owner = record.user_id.clone();
+            let client = Arc::new(client);
+            let surface: SurfaceRef = Arc::new(ReattachedHolderSurface {
+                record,
+                state: Mutex::new(SurfaceState::Running),
+                client: Arc::clone(&client),
+                control: Weak::clone(&self.self_ref),
+            });
+            if let Some(reservation) = registry.reserve_owner(&id, &owner) {
+                if registry.register_reserved_instance(&id, &reservation, surface.clone()) {
+                    if let Ok(mut map) = self.reattached_holders.lock() {
+                        map.insert(id.clone(), (surface, client));
+                    }
+                    let _ = registry.finish_reservation(&id, &reservation, false);
+                    reattached.push(id);
+                } else {
+                    let _ = registry.finish_reservation(&id, &reservation, true);
+                }
+            }
+        }
+        reattached
+    }
+
     /// Release the index entry only while it names the captured PTY.
     fn remove_handle(&self, id: &str, handle: &Arc<LocalTerminalHandle>) {
         if let Ok(mut handles) = self.handles.lock()
@@ -1012,6 +1146,80 @@ impl TerminalControl for LocalTerminalControl {
             .filter(|shell| !shell.is_empty())
             .map(str::to_string)
             .unwrap_or_else(default_shell);
+
+        if let Some((holder_bin, holder_dir)) = self.holder_binary_if_enabled() {
+            let owner = registry
+                .owner(request.id)
+                .unwrap_or_else(|| "local".to_owned());
+            let cfg = super::pty_holder::HolderSpawnConfig {
+                holder_dir: holder_dir.clone(),
+                id: request.id.to_owned(),
+                session_id: request.session_id.to_owned(),
+                user_id: owner.clone(),
+                project_root: request.project_root.to_owned(),
+                shell: shell.clone(),
+                cols,
+                rows,
+                keep: true,
+            };
+            match super::pty_holder::spawn_detached_holder(&holder_bin, &cfg) {
+                Ok(client) => {
+                    let record = std::fs::read_to_string(super::pty_holder::holder_record_path(
+                        &holder_dir,
+                        request.id,
+                    ))
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<super::pty_holder::HolderRecord>(&raw).ok())
+                    .unwrap_or(super::pty_holder::HolderRecord {
+                        id: request.id.to_owned(),
+                        session_id: request.session_id.to_owned(),
+                        user_id: owner,
+                        project_root: request.project_root.to_owned(),
+                        shell: shell.clone(),
+                        cols,
+                        rows,
+                        keep: true,
+                        holder_pid: 0,
+                        child_pid: 0,
+                        osc7577_token: None,
+                        resume_argv: None,
+                        resume_cwd: None,
+                        created_at: 0,
+                    });
+                    let client = Arc::new(client);
+                    let surface: SurfaceRef = Arc::new(ReattachedHolderSurface {
+                        record,
+                        state: Mutex::new(SurfaceState::Running),
+                        client: Arc::clone(&client),
+                        control: Weak::clone(&self.self_ref),
+                    });
+                    let mut holders = self
+                        .reattached_holders
+                        .lock()
+                        .map_err(|_| "terminal holder registry poisoned".to_string())?;
+                    if !registry.register_reserved_instance(
+                        request.id,
+                        request.reservation,
+                        surface.clone(),
+                    ) {
+                        let _ = client.kill_holder();
+                        return Err(format!(
+                            "terminal {} could not be registered (id taken or reservation lost)",
+                            request.id
+                        ));
+                    }
+                    holders.insert(request.id.to_owned(), (surface, Arc::clone(&client)));
+                    drop(holders);
+                    return Ok(client);
+                }
+                Err(error) => {
+                    eprintln!(
+                        "PTY holder spawn failed for {}, falling back to in-process PTY: {error}",
+                        request.id
+                    );
+                }
+            }
+        }
 
         let pty = open_pty(cols, rows)?;
         let master = Arc::new(pty.master);
@@ -1093,11 +1301,19 @@ impl TerminalControl for LocalTerminalControl {
     }
 
     fn handle_for_surface(&self, surface: &SurfaceRef) -> Option<Arc<dyn TerminalHandle>> {
-        let handles = self.handles.lock().ok()?;
-        handles
+        if let Ok(handles) = self.handles.lock()
+            && let Some(found) = handles
+                .values()
+                .find(|entry| Arc::ptr_eq(&entry.surface, surface))
+                .map(|entry| Arc::clone(&entry.handle) as Arc<dyn TerminalHandle>)
+        {
+            return Some(found);
+        }
+        let holders = self.reattached_holders.lock().ok()?;
+        holders
             .values()
-            .find(|entry| Arc::ptr_eq(&entry.surface, surface))
-            .map(|entry| Arc::clone(&entry.handle) as Arc<dyn TerminalHandle>)
+            .find(|(s, _)| Arc::ptr_eq(s, surface))
+            .map(|(_, client)| Arc::clone(client) as Arc<dyn TerminalHandle>)
     }
 
     fn shell_list(&self) -> Vec<TerminalShell> {

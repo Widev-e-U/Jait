@@ -1,0 +1,1 @@
+Reuse the private read handler on the calendar list GET mount. Its header applies after dispatch, including HEAD and early denials. Test with a synced phone and a second user who has no accounts. Use only offline data.

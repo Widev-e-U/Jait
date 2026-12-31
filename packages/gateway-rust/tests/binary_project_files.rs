@@ -1,73 +1,15 @@
 //! Project filesystem routes through the production binary, confined to the project root.
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
-
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+use std::{path::PathBuf, time::Duration};
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable")
-            .join(format!("binary-project-files-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("project-files", "isolated-repos-secret", |directory, _| {
+            std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        })
     }
 }
 #[tokio::test]
@@ -917,11 +859,12 @@ impl OpenWorkspace {
     }
 
     fn get(&self, route: &str, query: &[(&str, &str)]) -> reqwest::RequestBuilder {
-        self.client
-            .get(format!("{}/api/project/{route}", self.gateway.base))
-            .bearer_auth(&self.token)
-            .query(&[("surfaceId", self.surface_id.as_str())])
-            .query(query)
+        let url = reqwest::Url::parse_with_params(
+            &format!("{}/api/project/{route}", self.gateway.base),
+            std::iter::once(("surfaceId", self.surface_id.as_str())).chain(query.iter().copied()),
+        )
+        .unwrap();
+        self.client.get(url).bearer_auth(&self.token)
     }
 
     fn post(&self, route: &str, mut body: Value) -> reqwest::RequestBuilder {
@@ -1234,20 +1177,15 @@ async fn project_panel_content_search_can_include_ignored_files() {
         "Draft handoff checklist\n",
     )
     .unwrap();
-    let query = [("mode", "content"), ("query", "handoff checklist")];
+    let mut query = vec![("mode", "content"), ("query", "handoff checklist")];
     let ordinary = expect_json(workspace.get("search", &query), 200).await;
     let notes_match = json!({"file": "notes.md", "line": 2, "content": "Handoff checklist"});
     assert_eq!(ordinary["query"], "handoff checklist");
     assert_eq!(ordinary["mode"], "content");
     assert_eq!(ordinary["matches"], json!([notes_match]));
 
-    let expanded = expect_json(
-        workspace
-            .get("search", &query)
-            .query(&[("includeIgnoredFiles", "true")]),
-        200,
-    )
-    .await;
+    query.push(("includeIgnoredFiles", "true"));
+    let expanded = expect_json(workspace.get("search", &query), 200).await;
     let matches = expanded["matches"].as_array().unwrap();
     assert_eq!(matches.len(), 2, "{expanded}");
     assert!(matches.contains(&notes_match), "{expanded}");

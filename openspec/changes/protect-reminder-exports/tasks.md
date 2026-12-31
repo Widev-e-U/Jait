@@ -1,0 +1,3 @@
+- [x] Compare six isolated callback responses.
+- [x] Protect exports and check two accounts and anonymous requests through the binary.
+- [x] Verify native preflight, coverage, inventory, reviews, log and regenerated matrix.

@@ -736,13 +736,22 @@ try {
 await (async()=>{
 
     registry.register({ ...createThreadControlTool({ threadService: threads, providerRegistry: providers }), tier: "core" });
-    scripted.push(stream(toolReply("thread_control", { action: "create", title: "Relay helper", message: "Post my result to the team" })), stream(finalReply));
-    await post("no-relay-helper");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "relay restriction");
-    const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
-    const result = threads.getActivities(thread.id).find(activity => activity.kind === "tool.error");
-    __jait_capture(1, (result?.summary));
-    __jait_capture(2, (threads.list(userId))); __jait_capture(3, (requests));
+    scripted.push(stream(toolReply("thread_control", {
+      action: "create", title: "Verify fixture", prompt: "Check the fixture.",
+      providerId: "jait", model: "fixture-model", start: true,
+    })), stream(finalReply), stream(finalReply));
+    await post("start-own-thread");
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "parent work finished");
+    const state = await snapshot();
+    const parent = threads.getById(state.deliveries[0].sessionId)!;
+    const child = threads.list(userId).find(thread => thread.id !== parent.id);
+    __jait_capture(1, (child), ({
+      title: "Verify fixture", userId, personaAgentId: "Developer", workingDirectory: parent.workingDirectory,
+      sessionId: parent.id, status: "completed",
+    }));
+    __jait_capture(2, (threads.getActivities(child!.id)));
+    __jait_capture(3, (state.deliveries));
+    __jait_capture(4, (requests));
 
 })();
 

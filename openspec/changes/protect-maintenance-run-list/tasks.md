@@ -1,0 +1,3 @@
+- [x] Compare six list responses in the isolated reference.
+- [x] Apply private, no-store to list reads and verify each scenario through the binary.
+- [x] Check native preflight and contract coverage separately, verify frozen files and regenerate and check the matrix.

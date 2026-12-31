@@ -2,6 +2,11 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test.use({ screenshot: 'off' })
+
+// Exercise native new-tab behavior without sending a browser to a public site.
+test.beforeEach(async ({ context }) => {
+  await context.route('https://example.com/**', route => route.fulfill({ contentType: 'text/plain', body: 'Example page' }))
+})
 for (const width of [1280, 390]) {
   test(`message links navigate without opening bubble actions at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })

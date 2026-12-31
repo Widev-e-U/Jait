@@ -106,16 +106,17 @@ async fn direct_execution_tracks_live_disabled_tool_settings() {
     assert_eq!(session.status(), 201);
     let session: Value = session.json().await.unwrap();
     let session_id = session["id"].as_str().unwrap();
-    let execute = || async {
-        let response = client
+    let dispatch = || {
+        client
             .post(url("/api/tools/execute"))
             .bearer_auth(token)
             .json(
                 &json!({"tool":"file.read", "sessionId":session_id, "input":{"path":"notes.txt"}}),
             )
             .send()
-            .await
-            .unwrap();
+    };
+    let execute = || async {
+        let response = dispatch().await.unwrap();
         assert_eq!(response.status(), 200);
         response.json::<Value>().await.unwrap()
     };
@@ -174,6 +175,56 @@ async fn direct_execution_tracks_live_disabled_tool_settings() {
             );
         }
     }
+
+    {
+        let database =
+            rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        database.busy_timeout(Duration::from_secs(5)).unwrap();
+        let changed = database
+            .execute(
+                "UPDATE user_settings SET disabled_tools=?1 WHERE user_id=?2",
+                [
+                    r#"["file.write",false]"#,
+                    registered["user"]["id"].as_str().unwrap(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+    let assert_refused = || async {
+        let response = dispatch().await.unwrap();
+        assert_eq!(response.status(), 500);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["message"], "Internal Server Error");
+        assert!(!body.to_string().contains("binary-policy-marker"));
+    };
+    assert_refused().await;
+
+    let preference = client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"theme":"dark"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preference.status(), 200);
+    let preference: Value = preference.json().await.unwrap();
+    assert_eq!(preference["theme"], "dark");
+    assert_refused().await;
+
+    let repair = client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"disabled_tools":[]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(repair.status(), 200);
+    let restored = execute().await;
+    assert!(
+        restored.to_string().contains("binary-policy-marker"),
+        "{restored}"
+    );
 }
 
 #[tokio::test]
@@ -1063,6 +1114,241 @@ async fn tool_catalogue_lists_the_runnable_web_calls_but_consent_never_survives_
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn local_agent_terminals_recheck_named_source_policy_through_the_binary() {
+    use std::os::unix::fs::MetadataExt;
+
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let account: Value = client
+        .post(url("auth/register"))
+        .json(&json!({"username": "owner", "password": "owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = account["access_token"].as_str().unwrap();
+    let root = gateway.directory.join("terminal-project");
+    std::fs::create_dir(&root).unwrap();
+    let source = root.join("private.md");
+    std::fs::write(&source, "isolated-source-content").unwrap();
+    let project: Value = client
+        .post(url("projects"))
+        .bearer_auth(token)
+        .json(&json!({"title": "Local", "rootPath": root, "nodeId": "gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let new_session = async || {
+        let session: Value = client
+            .post(url("sessions"))
+            .bearer_auth(token)
+            .json(&json!({"projectId": project["id"], "projectPath": root}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        session["id"].as_str().unwrap().to_owned()
+    };
+    let idle = new_session().await;
+    let active = new_session().await;
+    let fresh = new_session().await;
+    let tool = |session: &str, name: &str, input: Value| {
+        client
+            .post(url("tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({"tool": name, "sessionId": session, "input": input}))
+    };
+    let pending_consent = async |session: &str| {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let pending: Value = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(request) =
+                    pending["requests"].as_array().unwrap().iter().find(|row| {
+                        row["toolName"] == "terminal.run" && row["sessionId"] == session
+                    })
+                {
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("terminal command must request consent")
+    };
+    let approve = async |id: &str| {
+        client
+            .post(url(&format!("consent/{id}/approve")))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    };
+    let run_approved = async |session: &str, input: Value| -> Value {
+        let running = tokio::spawn(tool(session, "terminal.run", input).send());
+        approve(&pending_consent(session).await).await;
+        running
+            .await
+            .unwrap()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    };
+
+    let warm = run_approved(&idle, json!({"command":"printf terminal-ready"})).await;
+    assert_eq!(warm["ok"], true, "{warm}");
+    assert_eq!(warm["data"]["output"], "terminal-ready");
+    let terminal_id = warm["data"]["terminalId"].as_str().unwrap();
+
+    let running = run_approved(
+        &active,
+        json!({
+            "command": "sleep 20",
+            "timeout": 25_000,
+            "yieldTimeMs": 50,
+        }),
+    )
+    .await;
+    assert_eq!(running["ok"], true, "{running}");
+    assert_eq!(running["data"]["watched"], true, "{running}");
+
+    let first = tokio::spawn(
+        tool(
+            &fresh,
+            "terminal.run",
+            json!({
+                "command": "touch restricted-new-shell",
+            }),
+        )
+        .send(),
+    );
+    let approval = pending_consent(&fresh).await;
+    {
+        let metadata = std::fs::metadata(&source).unwrap();
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.busy_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            db.execute(
+                "INSERT INTO project_source_restrictions
+                 (user_id,project_id,source_path,is_directory,device,inode)
+                 SELECT id,?1,?2,0,?3,?4 FROM users WHERE username='owner'",
+                rusqlite::params![
+                    project["id"].as_str().unwrap(),
+                    source.to_str().unwrap(),
+                    metadata.dev() as i64,
+                    metadata.ino() as i64,
+                ],
+            )
+            .unwrap(),
+            1,
+        );
+    }
+    approve(&approval).await;
+    let blocked: Value = first
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let reused = run_approved(
+        &idle,
+        json!({
+            "command": "touch restricted-reused-shell",
+            "terminalId": terminal_id,
+        }),
+    )
+    .await;
+    for denied in [blocked, reused] {
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert_eq!(
+            denied["message"],
+            "Reading this project source is restricted by account policy"
+        );
+        assert!(denied["data"].get("output").is_none(), "{denied}");
+        assert!(denied["data"].get("terminalId").is_none(), "{denied}");
+        assert!(!denied.to_string().contains("private.md"));
+    }
+    assert!(!root.join("restricted-new-shell").exists());
+    assert!(!root.join("restricted-reused-shell").exists());
+    let terminals: Value = client
+        .get(url("terminals"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let terminals = terminals["terminals"].as_array().unwrap();
+    assert_eq!(terminals.len(), 2, "{terminals:?}");
+    assert!(terminals.iter().any(|entry| entry["id"] == terminal_id));
+
+    for (session, action, expected) in [
+        (&fresh, "inspect", false),
+        (&active, "inspect", true),
+        (&active, "cancel", true),
+    ] {
+        let result: Value = tool(
+            session,
+            "terminal.execution",
+            json!({
+                "action": action,
+                "terminalId": running["data"]["terminalId"],
+                "executionId": running["data"]["executionId"],
+            }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(result["ok"], expected, "{result}");
+    }
+}
+
 #[tokio::test]
 async fn project_revocation_stops_running_terminal_effect() {
     assert_terminal_revocation(false).await;
@@ -1908,6 +2194,12 @@ async fn full_access_acp_chat_runs_project_terminal_without_prompting() {
     run_acp_question(AcpQuestion::FullAccessProjectTools).await;
 }
 
+#[tokio::test]
+#[cfg(unix)]
+async fn configured_acp_chat_denies_a_named_source_before_provider_startup() {
+    run_acp_question(AcpQuestion::RestrictedSources).await;
+}
+
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AcpQuestion {
@@ -1917,11 +2209,13 @@ enum AcpQuestion {
     Moved,
     ProjectTools,
     FullAccessProjectTools,
+    RestrictedSources,
 }
 
 #[cfg(unix)]
 async fn run_acp_question(scenario: AcpQuestion) {
-    let full_access = scenario == AcpQuestion::FullAccessProjectTools;
+    let restricted_sources = scenario == AcpQuestion::RestrictedSources;
+    let full_access = restricted_sources || scenario == AcpQuestion::FullAccessProjectTools;
     let project_tools = full_access || scenario == AcpQuestion::ProjectTools;
     // The test agent exposes its own test-only MCP references to the harness and
     // stays in the prompt until the harness verifies what they authorize.
@@ -1942,6 +2236,7 @@ async function request(method) {
 function respond(req,result) {
   console.log(JSON.stringify({jsonrpc:"2.0",id:req.id,result}));
 }
+if (trackProviderStartup) writeFileSync(new URL("./acp-started",import.meta.url), "");
 respond(await request("initialize"), {protocolVersion:1});
 const session = await request("session/new");
 const turn = existsSync("mcp-refs-1.json") ? 2 : 1;
@@ -1976,7 +2271,11 @@ await lines.next();
             })
             .expect("the offline fixture needs Node");
         let script = directory.join("agent.mjs");
-        std::fs::write(&script, agent).unwrap();
+        std::fs::write(
+            &script,
+            format!("const trackProviderStartup = {restricted_sources};\n{agent}"),
+        )
+        .unwrap();
         command
             .env("JAIT_ACP_COMMAND", &node)
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
@@ -2076,6 +2375,42 @@ await lines.next();
             .bearer_auth(token)
             .json(&body)
     };
+    if restricted_sources {
+        use std::os::unix::fs::MetadataExt;
+
+        let source = gateway.directory.join("notes.txt");
+        let metadata = std::fs::metadata(&source).unwrap();
+        {
+            let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+            db.busy_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(
+                db.execute(
+                    "INSERT INTO project_source_restrictions
+                     (user_id,project_id,source_path,is_directory,device,inode)
+                     SELECT id,?1,?2,0,?3,?4 FROM users WHERE username='acp-tool-owner'",
+                    rusqlite::params![
+                        session_body["projectId"].as_str().unwrap(),
+                        source.to_str().unwrap(),
+                        metadata.dev() as i64,
+                        metadata.ino() as i64,
+                    ],
+                )
+                .unwrap(),
+                1,
+            );
+        }
+        let response = chat_request("Use the configured provider")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"PROJECT_SOURCE_RESTRICTED"})
+        );
+        assert!(!gateway.directory.join("acp-started").exists());
+        return;
+    }
     let chat = chat_request("Use the question tool");
     let turn = tokio::spawn(async move {
         chat.send()
@@ -3658,7 +3993,7 @@ async fn native_chat_continues_across_tool_round_checkpoints() {
             model: request["model"].as_str().unwrap().into(),
             ..Default::default()
         };
-        let reminder = jait_gateway::prompts::PromptRegistry::builtin()
+        let reminder = jait_gateway::prompts::PromptRegistry::for_chat()
             .reminder("agent", &endpoint)
             .unwrap();
         let reminders = messages

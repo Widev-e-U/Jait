@@ -1,0 +1,3 @@
+- [x] Compare four isolated TypeScript requests.
+- [x] Verify owner, member, unrelated and anonymous GET responses through the binary.
+- [x] Check native preflight, coverage, inventory, reviews, log and regenerated matrix.

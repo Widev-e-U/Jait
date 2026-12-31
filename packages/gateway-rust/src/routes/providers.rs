@@ -46,7 +46,7 @@ use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::{
     contracts::ProviderAuthStatus, login_terminal::LoginTerminals, provider_auth::AuthResult,
 };
-use crate::routes::auth::{self, AuthState};
+use crate::routes::auth::{self, AuthState, Authenticated};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
 use crate::services::provider_updates::{ProviderUpdateService, supports_provider_update};
 use crate::services::subscription_usage_fetchers::normalize_ollama_session;
@@ -202,6 +202,12 @@ impl ProviderLoginWatches {
                 }
             }
         });
+    }
+}
+
+impl AsRef<AuthState> for ProviderRoutes {
+    fn as_ref(&self) -> &AuthState {
+        &self.auth
     }
 }
 
@@ -940,11 +946,10 @@ pub const ROUTE_TABLE: [(&str, &str); 23] = [
 // Account handlers
 // ---------------------------------------------------------------------------
 
-async fn list_accounts(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn list_accounts(
+    State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let (accounts, provider_types) = match state.directory.as_ref() {
         Some(directory) => (
             directory.list_accounts(&user.id).await.unwrap_or_default(),
@@ -963,13 +968,10 @@ async fn list_accounts(State(state): State<ProviderRoutes>, headers: HeaderMap) 
 
 async fn create_account(
     State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let directory = match state.directory() {
         Ok(directory) => directory.clone(),
         Err(response) => return response,
@@ -994,13 +996,10 @@ async fn create_account(
 async fn rename_account(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let directory = match state.directory() {
         Ok(directory) => directory.clone(),
         Err(response) => return response,
@@ -1022,12 +1021,8 @@ async fn rename_account(
 async fn delete_account(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let directory = match state.directory() {
         Ok(directory) => directory.clone(),
         Err(response) => return response,
@@ -1045,13 +1040,10 @@ async fn delete_account(
 async fn connect_opencode_go(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let directory = match state.directory() {
         Ok(directory) => directory.clone(),
         Err(response) => return response,
@@ -1077,11 +1069,10 @@ async fn connect_opencode_go(
 // Usage handlers
 // ---------------------------------------------------------------------------
 
-async fn list_usage(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn list_usage(
+    State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let listed = match state.directory.as_ref() {
         Some(directory) => directory.list_accounts(&user.id).await.ok(),
         None => None,
@@ -1108,13 +1099,9 @@ async fn list_usage(State(state): State<ProviderRoutes>, headers: HeaderMap) -> 
 
 async fn usage_summary(
     State(state): State<ProviderRoutes>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     uri: axum::http::Uri,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let query = query_params(&uri);
     let profile = query.get("profileId").cloned();
     if profile.as_deref() == Some("") {
@@ -1160,13 +1147,10 @@ fn unique_reset_credit_fields(text: &str) -> bool {
 async fn codex_reset_credit(
     State(state): State<ProviderRoutes>,
     Path(account_id): Path<String>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let Some(directory) = state.directory.as_ref() else {
         return fail(503, "Provider accounts are unavailable");
     };
@@ -1204,13 +1188,10 @@ async fn codex_reset_credit(
 
 async fn ollama_session(
     State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let settings = match state.settings() {
         Ok(settings) => settings.clone(),
         Err(response) => return response,
@@ -1246,13 +1227,10 @@ async fn ollama_session(
 
 async fn ollama_api_key(
     State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let settings = match state.settings() {
         Ok(settings) => settings.clone(),
         Err(response) => return response,
@@ -1293,12 +1271,8 @@ async fn ollama_api_key(
 async fn list_providers(
     State(state): State<ProviderRoutes>,
     uri: axum::http::Uri,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1399,12 +1373,8 @@ async fn list_providers(
 async fn update_provider(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let account = match &state.directory {
         Some(directory) => directory.get_account(&id, &user.id).await,
         None => None,
@@ -1465,12 +1435,8 @@ async fn update_provider(
 async fn auth_status(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1494,12 +1460,8 @@ async fn auth_status(
 async fn auth_login(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1675,13 +1637,10 @@ async fn auth_login_terminal_close(
 async fn auth_login_input(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1712,12 +1671,8 @@ async fn auth_login_input(
 async fn auth_logout(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1791,13 +1746,9 @@ async fn parse_probe_body(body: Body) -> Result<Map<String, Value>, Response> {
 /// body win over the saved settings, which win over the gateway configuration.
 async fn omniroute_test(
     State(state): State<ProviderRoutes>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     body: Body,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let body = match parse_probe_body(body).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -1840,13 +1791,9 @@ async fn omniroute_test(
 /// TS `POST /api/providers/backend/test`: any Jait backend through its model catalogue.
 async fn backend_test(
     State(state): State<ProviderRoutes>,
-    headers: HeaderMap,
+    _: Authenticated,
     body: Body,
 ) -> Response {
-    let _user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let body = match parse_probe_body(body).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -1890,11 +1837,10 @@ async fn backend_test(
     }
 }
 
-async fn models_reset(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn models_reset(
+    State(state): State<ProviderRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     match state.runtime() {
         Ok(runtime) => {
             runtime.reset_models(&user.id);
@@ -1953,13 +1899,9 @@ impl ProviderRoutes {
 async fn list_models(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     uri: axum::http::Uri,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,

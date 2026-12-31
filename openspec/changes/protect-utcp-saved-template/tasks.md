@@ -1,0 +1,3 @@
+- [x] Compare offline header preservation on denial and one-time approval.
+- [x] Guard matching templates and test both snapshot checks.
+- [x] Verify disabled writes, separate gates and matrix. Record results.

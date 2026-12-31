@@ -9,9 +9,9 @@
 //! is a host port here: the adapter owns only argument validation, permission
 //! checks, the call sequence and the operator-facing wording.
 use super::{
+    adapter::{fail, success, validated},
     core_io::HostError,
     core_jait::JaitPort,
-    validate::{ToolInput, validate_tool_input},
 };
 use crate::services::calendar::js_text;
 use crate::services::thread_defaults::{
@@ -85,20 +85,22 @@ pub(crate) fn create_metadata() -> &'static Value {
 /// `PREVIEW_MAX_ITEMS` from `list-preview.ts`.
 const PREVIEW_MAX_ITEMS: usize = 8;
 
-fn fail(message: impl Into<String>) -> Value {
-    json!({"ok":false,"message":message.into()})
-}
-
 fn fail_with_data(message: impl Into<String>, data: Value) -> Value {
     json!({"ok":false,"message":message.into(),"data":data})
 }
 
-fn success_with_data(message: impl Into<String>, data: Value) -> Value {
-    json!({"ok":true,"message":message.into(),"data":data})
+fn str_of(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.trim().to_owned(),
+        _ => js_text(value).trim().to_owned(),
+    }
 }
 
-fn str_of(value: &Value) -> String {
-    js_text(value).trim().to_string()
+// Session and thread IDs are optional strings. Never coerce a missing ID
+// to the name of a real thread or provider session.
+fn identifier(value: &Value) -> Option<&str> {
+    value.as_str().map(str::trim).filter(|id| !id.is_empty())
 }
 
 /// `normalizePrompt(message, prompt)` prefers a non-empty prompt.
@@ -407,22 +409,9 @@ pub struct ThreadTools<C> {
 
 impl<C: Send + Sync> ThreadTools<C> {
     pub async fn execute(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = {
-            let mut validated = ToolInput::new(input);
-            let validation = validate_tool_input(&metadata()["parameters"], &mut validated)
-                .expect("static thread.control schema");
-            if !validation.valid {
-                return fail(format!(
-                    "Input validation failed: {}",
-                    validation
-                        .errors
-                        .iter()
-                        .map(|s| String::from_utf16_lossy(&s.0))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-            validated.value()
+        let input = match validated(metadata(), input) {
+            Ok(input) => input,
+            Err(error) => return error,
         };
         match self.dispatch(&input, context, host).await {
             Ok(value) => value,
@@ -459,19 +448,41 @@ impl<C: Send + Sync> ThreadTools<C> {
             return Ok(fail_with_data(message, Value::Object(body)));
         }
 
-        match action.as_str() {
-            "list" => self.list(input, &user_id, host).await,
-            "get" => self.get(input, &user_id, host).await,
-            "create" => self.create(input, context, &user_id, host).await,
-            "create_many" => self.create_many(input, context, &user_id, host).await,
-            "update" => self.update(input, &user_id, host).await,
-            "delete" => self.delete(input, &user_id, host).await,
-            "start" => self.start(input, context, &user_id, host).await,
-            "send" => self.send(input, context, &user_id, host).await,
-            "stop" => self.stop(input, &user_id, host).await,
-            "interrupt" => self.interrupt(input, &user_id, host).await,
-            "activities" => self.activities(input, &user_id, host).await,
-            "create_pr" => self.create_pr(input, context, &user_id, host).await,
+        let action = action.as_str();
+        match action {
+            "list" => return self.list(input, &user_id, host).await,
+            "create" => return self.create(input, context, &user_id, host).await,
+            "create_many" => return self.create_many(input, context, &user_id, host).await,
+            "create_pr" => return self.create_pr(input, context, &user_id, host).await,
+            _ => {}
+        }
+
+        // All other actions require an accessible thread. Report missing input
+        // before asking the service for it, including on start and send.
+        let Some(thread_id) = identifier(&input["threadId"]) else {
+            return Ok(fail(format!("{action} requires `threadId`.")));
+        };
+        let prompt = match action {
+            "start" | "send" => {
+                let Some(prompt) = prompt_of(input) else {
+                    return Ok(fail(format!("{action} requires non-empty `prompt`.")));
+                };
+                Some(prompt)
+            }
+            _ => None,
+        };
+        let Some(thread) = accessible_thread(&self.threads, thread_id, &user_id, host).await else {
+            return Ok(fail("Thread not found."));
+        };
+        match (action, prompt) {
+            ("get", _) => Ok(success("Thread loaded", json!({ "thread": thread }))),
+            ("update", _) => self.update(input, thread_id, host).await,
+            ("delete", _) => self.delete(thread, host).await,
+            ("start", Some(prompt)) => self.start(input, context, thread, prompt, host).await,
+            ("send", Some(prompt)) => self.send(input, context, thread, prompt, host).await,
+            ("stop", _) => self.stop(thread, host).await,
+            ("interrupt", _) => self.interrupt(thread, host).await,
+            ("activities", _) => self.activities(input, thread, host).await,
             _ => Ok(fail(format!("Unsupported action: {action}"))),
         }
     }
@@ -528,21 +539,7 @@ impl<C: Send + Sync> ThreadTools<C> {
                 format_ellipsed_list(&lines, PREVIEW_MAX_ITEMS)
             )
         };
-        Ok(success_with_data(message, json!({ "threads": threads })))
-    }
-
-    async fn get(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("get requires `threadId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
-        Ok(success_with_data(
-            "Thread loaded",
-            json!({ "thread": thread }),
-        ))
+        Ok(success(message, json!({ "threads": threads })))
     }
 
     /// Shared front half of `create` / `create_many`: resolve the provider that
@@ -862,10 +859,7 @@ impl<C: Send + Sync> ThreadTools<C> {
                 host,
             )
             .await?;
-            return Ok(success_with_data(
-                "Thread created",
-                json!({ "thread": thread }),
-            ));
+            return Ok(success("Thread created", json!({ "thread": thread })));
         }
 
         let started = self
@@ -877,7 +871,7 @@ impl<C: Send + Sync> ThreadTools<C> {
             } else {
                 started["thread"].clone()
             };
-            return Ok(success_with_data(
+            return Ok(success(
                 "Thread created and started",
                 json!({ "thread": thread }),
             ));
@@ -1094,74 +1088,53 @@ impl<C: Send + Sync> ThreadTools<C> {
                 format_ellipsed_list(&created_lines, PREVIEW_MAX_ITEMS)
             ));
         }
-        Ok(success_with_data(
+        Ok(success(
             message,
             json!({"threads": created, "failures": failures}),
         ))
     }
 
-    async fn update(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("update requires `threadId`."));
-        }
-        if accessible_thread(&self.threads, &thread_id, user_id, host)
-            .await
-            .is_none()
-        {
-            return Ok(fail("Thread not found."));
-        }
-        let thread = (*self.threads)(
-            "update",
-            vec![
-                json!(thread_id),
-                json!({
-                    "title": input["title"],
-                    "model": input["model"],
-                    "kind": match str_of(&input["kind"]).as_str() {
-                        "delegation" => json!("delegation"),
-                        "delivery" => json!("delivery"),
-                        _ => Value::Null,
-                    },
-                    "workingDirectory": input["workingDirectory"],
-                    "branch": input["branch"],
-                    "prUrl": patchable_string(&input["prUrl"]),
-                    "prNumber": patchable_number(&input["prNumber"]),
-                    "prTitle": patchable_string(&input["prTitle"]),
-                    "prBaseBranch": patchable_string(&input["prBaseBranch"]),
-                    "prState": match str_of(&input["prState"]).as_str() {
-                        "creating" => json!("creating"),
-                        "open" => json!("open"),
-                        "closed" => json!("closed"),
-                        "merged" => json!("merged"),
-                        _ => Value::Null,
-                    },
-                }),
-            ],
-            host,
-        )
-        .await?
-        .unwrap_or(Value::Null);
+    async fn update(&self, input: &Value, thread_id: &str, host: &C) -> Result<Value, HostError> {
+        // Only forward editable fields the caller supplied. A provider switch
+        // uses an explicit null model to select the new provider's default.
+        let patch: Map<_, _> = [
+            "title",
+            "model",
+            "kind",
+            "workingDirectory",
+            "branch",
+            "prUrl",
+            "prNumber",
+            "prTitle",
+            "prBaseBranch",
+            "prState",
+        ]
+        .into_iter()
+        .filter_map(|key| input.get(key).map(|value| (key.to_owned(), value.clone())))
+        .collect();
+        let thread = (*self.threads)("update", vec![json!(thread_id), Value::Object(patch)], host)
+            .await?
+            .unwrap_or(Value::Null);
         if thread.is_null() {
             return Ok(fail("Thread not found after update."));
         }
-        Ok(success_with_data(
-            "Thread updated",
-            json!({ "thread": thread }),
-        ))
+        Ok(success("Thread updated", json!({ "thread": thread })))
     }
 
-    async fn delete(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("delete requires `threadId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
-        // Live provider sessions are stopped before the row disappears.
-        let session_id = str_of(&thread["providerSessionId"]);
-        if !session_id.is_empty() {
+    async fn has_provider(&self, thread: &Value, host: &C) -> Result<bool, HostError> {
+        Ok(self
+            .optional_call(
+                &self.providers,
+                "get",
+                vec![thread["providerId"].clone()],
+                host,
+            )
+            .await?
+            .is_some_and(|provider| !provider.is_null()))
+    }
+
+    async fn stop_provider_session(&self, thread: &Value, host: &C) -> Result<(), HostError> {
+        if let Some(session_id) = identifier(&thread["providerSessionId"]) {
             self.optional_call(
                 &self.providers,
                 "stopSession",
@@ -1170,9 +1143,15 @@ impl<C: Send + Sync> ThreadTools<C> {
             )
             .await?;
         }
+        Ok(())
+    }
+
+    async fn delete(&self, thread: Value, host: &C) -> Result<Value, HostError> {
+        // Live provider sessions are stopped before the row disappears.
+        self.stop_provider_session(&thread, host).await?;
         self.call(&self.threads, "delete", vec![thread["id"].clone()], host)
             .await?;
-        Ok(success_with_data(
+        Ok(success(
             "Thread deleted",
             json!({ "threadId": thread["id"] }),
         ))
@@ -1245,17 +1224,7 @@ impl<C: Send + Sync> ThreadTools<C> {
             effective_reasoning_effort(stored.reasoning_effort, provider_changed, &selection);
         // Retire the old provider session best-effort: after a quota failure
         // it is usually already gone.
-        let old_session = str_of(&thread["providerSessionId"]);
-        if !old_session.is_empty() {
-            let _ = self
-                .optional_call(
-                    &self.providers,
-                    "stopSession",
-                    vec![json!(old_session), thread["providerId"].clone()],
-                    host,
-                )
-                .await;
-        }
+        let _ = self.stop_provider_session(thread, host).await;
         let patch = json!({
             "providerId": provider_id,
             "model": model,
@@ -1318,19 +1287,10 @@ impl<C: Send + Sync> ThreadTools<C> {
         &self,
         input: &Value,
         context: &Value,
-        user_id: &str,
+        thread: Value,
+        prompt: String,
         host: &C,
     ) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("start requires `threadId`."));
-        }
-        let Some(prompt) = prompt_of(input) else {
-            return Ok(fail("start requires non-empty `prompt`."));
-        };
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
         // A start may carry a new provider/model/effort pick (e.g. the
         // previous provider ran out of quota): apply it to this same thread
         // first, persona link preserved, then start on it.
@@ -1352,7 +1312,7 @@ impl<C: Send + Sync> ThreadTools<C> {
             } else {
                 started["thread"].clone()
             };
-            return Ok(success_with_data(
+            return Ok(success(
                 str_of(&started["message"]),
                 json!({ "thread": thread }),
             ));
@@ -1364,21 +1324,10 @@ impl<C: Send + Sync> ThreadTools<C> {
         &self,
         input: &Value,
         context: &Value,
-        user_id: &str,
+        current_thread: Value,
+        prompt: String,
         host: &C,
     ) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("send requires `threadId`."));
-        }
-        let Some(prompt) = prompt_of(input) else {
-            return Ok(fail("send requires non-empty `prompt`."));
-        };
-        let Some(current_thread) =
-            accessible_thread(&self.threads, &thread_id, user_id, host).await
-        else {
-            return Ok(fail("Thread not found."));
-        };
         // Like a chat follow-up, a send may pick a new provider/model/effort/
         // runtime (e.g. after the old provider ran out of quota): continue
         // this same thread -- persona agent link preserved -- on a fresh
@@ -1387,7 +1336,7 @@ impl<C: Send + Sync> ThreadTools<C> {
         let selection = turn_selection_from_input(input);
         if session_turn_selection_differs(&stored_selection(&current_thread), &selection)
             && str_of(&current_thread["status"]) == "running"
-            && !str_of(&current_thread["providerSessionId"]).is_empty()
+            && identifier(&current_thread["providerSessionId"]).is_some()
         {
             return Ok(fail_with_data(
                 format!(
@@ -1410,8 +1359,8 @@ impl<C: Send + Sync> ThreadTools<C> {
             TurnSwitch::Unchanged(thread) => (thread, false),
             TurnSwitch::Changed(thread) => (thread, true),
         };
-        let session_id = str_of(&thread["providerSessionId"]);
-        if switched || session_id.is_empty() {
+        let Some(session_id) = identifier(&thread["providerSessionId"]).filter(|_| !switched)
+        else {
             // No live session to reuse (stopped/failed thread, or a selection
             // switch retired it): restart through the normal start path,
             // which replays the saved history.
@@ -1423,24 +1372,15 @@ impl<C: Send + Sync> ThreadTools<C> {
                 .start_thread(context, &thread, &restart_input, &prompt, host)
                 .await?;
             return Ok(if matches!(restarted["ok"], Value::Bool(true)) {
-                success_with_data("Turn sent", json!({ "threadId": thread["id"] }))
+                success("Turn sent", json!({ "threadId": thread["id"] }))
             } else {
                 fail_with_data(
                     str_of(&restarted["message"]),
                     json!({ "threadId": thread["id"] }),
                 )
             });
-        }
-        let provider_ok = self
-            .optional_call(
-                &self.providers,
-                "get",
-                vec![thread["providerId"].clone()],
-                host,
-            )
-            .await?
-            .is_some_and(|provider| !provider.is_null());
-        if !provider_ok {
+        };
+        if !self.has_provider(&thread, host).await? {
             return Ok(fail(format!(
                 "Provider '{}' not found",
                 str_of(&thread["providerId"])
@@ -1480,30 +1420,11 @@ impl<C: Send + Sync> ThreadTools<C> {
             host,
         )
         .await?;
-        Ok(success_with_data(
-            "Turn sent",
-            json!({ "threadId": thread["id"] }),
-        ))
+        Ok(success("Turn sent", json!({ "threadId": thread["id"] })))
     }
 
-    async fn stop(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("stop requires `threadId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
-        let session_id = str_of(&thread["providerSessionId"]);
-        if !session_id.is_empty() {
-            self.optional_call(
-                &self.providers,
-                "stopSession",
-                vec![json!(session_id), thread["providerId"].clone()],
-                host,
-            )
-            .await?;
-        }
+    async fn stop(&self, thread: Value, host: &C) -> Result<Value, HostError> {
+        self.stop_provider_session(&thread, host).await?;
         self.call(
             &self.threads,
             "markInterrupted",
@@ -1516,34 +1437,14 @@ impl<C: Send + Sync> ThreadTools<C> {
             .await?
             .filter(|updated| !updated.is_null())
             .unwrap_or(thread);
-        Ok(success_with_data(
-            "Thread stopped",
-            json!({ "thread": updated }),
-        ))
+        Ok(success("Thread stopped", json!({ "thread": updated })))
     }
 
-    async fn interrupt(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("interrupt requires `threadId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
-        let session_id = str_of(&thread["providerSessionId"]);
-        if session_id.is_empty() {
+    async fn interrupt(&self, thread: Value, host: &C) -> Result<Value, HostError> {
+        let Some(session_id) = identifier(&thread["providerSessionId"]) else {
             return Ok(fail("Thread has no active session."));
-        }
-        let provider_ok = self
-            .optional_call(
-                &self.providers,
-                "get",
-                vec![thread["providerId"].clone()],
-                host,
-            )
-            .await?
-            .is_some_and(|provider| !provider.is_null());
-        if !provider_ok {
+        };
+        if !self.has_provider(&thread, host).await? {
             return Ok(fail(format!(
                 "Provider '{}' not found",
                 str_of(&thread["providerId"])
@@ -1556,20 +1457,13 @@ impl<C: Send + Sync> ThreadTools<C> {
             host,
         )
         .await?;
-        Ok(success_with_data(
+        Ok(success(
             "Thread turn interrupted",
             json!({ "threadId": thread["id"] }),
         ))
     }
 
-    async fn activities(&self, input: &Value, user_id: &str, host: &C) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
-        if thread_id.is_empty() {
-            return Ok(fail("activities requires `threadId`."));
-        }
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
-            return Ok(fail("Thread not found."));
-        };
+    async fn activities(&self, input: &Value, thread: Value, host: &C) -> Result<Value, HostError> {
         let limit = match input["limit"].as_f64() {
             Some(limit) if limit < 1.0 => json!(1),
             Some(limit) if limit > 500.0 => json!(500),
@@ -1602,7 +1496,7 @@ impl<C: Send + Sync> ThreadTools<C> {
                 format_ellipsed_list(&lines, PREVIEW_MAX_ITEMS)
             )
         };
-        Ok(success_with_data(
+        Ok(success(
             message,
             json!({ "activities": activities, "threadId": thread["id"] }),
         ))
@@ -1615,10 +1509,9 @@ impl<C: Send + Sync> ThreadTools<C> {
         user_id: &str,
         host: &C,
     ) -> Result<Value, HostError> {
-        let thread_id = str_of(&input["threadId"]);
         let mut thread = Value::Null;
-        if !thread_id.is_empty() {
-            match accessible_thread(&self.threads, &thread_id, user_id, host).await {
+        if let Some(thread_id) = identifier(&input["threadId"]) {
+            match accessible_thread(&self.threads, thread_id, user_id, host).await {
                 Some(found) => thread = found,
                 None => return Ok(fail("Thread not found.")),
             }
@@ -1631,21 +1524,12 @@ impl<C: Send + Sync> ThreadTools<C> {
                 return Ok(fail("Delegation threads do not support PR creation."));
             }
         }
-        let cwd = {
-            // Absent/null cwd falls back to the thread's working directory
-            // (JS text conversion would read it as the string "null").
-            let explicit = input["cwd"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            match explicit {
-                Some(value) => value.to_owned(),
-                None => thread["workingDirectory"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-            }
-        };
+        let cwd = input["cwd"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| thread["workingDirectory"].as_str())
+            .unwrap_or_default();
         if cwd.is_empty() {
             return Ok(fail(
                 "create_pr requires `cwd` or a thread with `workingDirectory`.",
@@ -1661,22 +1545,13 @@ impl<C: Send + Sync> ThreadTools<C> {
         // credential, and only from their assigned worktree.
         let mut github_token = Value::Null;
         if thread.is_object() {
-            let caller = {
-                let caller_id = {
-                    let context_thread = str_of(&context["threadId"]);
-                    if context_thread.is_empty() {
-                        str_of(&context["sessionId"])
-                    } else {
-                        context_thread
-                    }
-                };
-                if caller_id.is_empty() {
-                    Value::Null
-                } else {
-                    (*self.threads)("getById", vec![json!(caller_id)], host)
-                        .await?
-                        .unwrap_or(Value::Null)
-                }
+            let caller = match identifier(&context["threadId"])
+                .or_else(|| identifier(&context["sessionId"]))
+            {
+                Some(id) => (*self.threads)("getById", vec![json!(id)], host)
+                    .await?
+                    .unwrap_or(Value::Null),
+                None => Value::Null,
             };
             // Only saved-agent threads publish under a GitHub App identity
             // (TS parity); owner threads run the git action directly.
@@ -1759,13 +1634,9 @@ impl<C: Send + Sync> ThreadTools<C> {
             }
         };
 
-        let pr_base_branch = {
-            let base = null_if_absent(&result["pr"]["baseBranch"]);
-            if base.is_null() {
-                input["baseBranch"].clone()
-            } else {
-                base
-            }
+        let pr_base_branch = match &result["pr"]["baseBranch"] {
+            Value::Null => &input["baseBranch"],
+            branch => branch,
         };
 
         let mut updated_thread = Value::Null;
@@ -1777,10 +1648,10 @@ impl<C: Send + Sync> ThreadTools<C> {
                     vec![
                         thread["id"].clone(),
                         json!({
-                            "branch": null_if_absent(&result["push"]["branch"]),
-                            "prUrl": null_if_absent(&result["pr"]["url"]),
-                            "prNumber": null_if_absent(&result["pr"]["number"]),
-                            "prTitle": null_if_absent(&result["pr"]["title"]),
+                            "branch": result["push"]["branch"],
+                            "prUrl": result["pr"]["url"],
+                            "prNumber": result["pr"]["number"],
+                            "prTitle": result["pr"]["title"],
                             "prBaseBranch": pr_base_branch,
                             "prState": match str_of(&result["pr"]["status"]).as_str() {
                                 "created" | "opened_existing" => json!("open"),
@@ -1823,7 +1694,7 @@ impl<C: Send + Sync> ThreadTools<C> {
         } else {
             "Git action completed, but no pull request link is available.".to_string()
         };
-        Ok(success_with_data(
+        Ok(success(
             message,
             json!({
                 "action": action,
@@ -1867,32 +1738,6 @@ fn thread_title(thread: &Value) -> String {
     match str_of(&thread["title"]) {
         title if title.is_empty() => "Untitled".to_string(),
         title => title,
-    }
-}
-
-/// `undefined` (absent) and `null` are distinct in the TS update patch, so an
-/// absent key is left out and an explicit `null` clears the column.
-fn patchable_string(value: &Value) -> Value {
-    match value {
-        Value::String(_) => value.clone(),
-        Value::Null => Value::Null,
-        _ => Value::Null,
-    }
-}
-
-fn patchable_number(value: &Value) -> Value {
-    match value {
-        Value::Number(_) => value.clone(),
-        Value::Null => Value::Null,
-        _ => Value::Null,
-    }
-}
-
-fn null_if_absent(value: &Value) -> Value {
-    if value.is_null() {
-        Value::Null
-    } else {
-        value.clone()
     }
 }
 
@@ -1941,6 +1786,53 @@ mod batch_validation_tests {
             runner: None,
             git: None,
             agent_github: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn existing_thread_actions_validate_input_then_check_access_before_dispatch() {
+        let mut tools = tools();
+        tools.threads = Arc::new(|method, args, host| {
+            assert_eq!(method, "getById");
+            assert_eq!(args[0], "thread");
+            host.calls.lock().unwrap().push(method.into());
+            Box::pin(async { Ok(Some(json!({"id":"thread","userId":"bob"}))) })
+        });
+        let host = Host::default();
+        let context = json!({"userId":"alice"});
+        for action in [
+            "get",
+            "update",
+            "delete",
+            "start",
+            "send",
+            "stop",
+            "interrupt",
+            "activities",
+        ] {
+            let mut input = json!({"action":action});
+            assert_eq!(
+                tools.execute(&input, &context, &host).await,
+                fail(format!("{action} requires `threadId`."))
+            );
+            input["threadId"] = json!("thread");
+            if matches!(action, "start" | "send") {
+                assert_eq!(
+                    tools.execute(&input, &context, &host).await,
+                    fail(format!("{action} requires non-empty `prompt`."))
+                );
+                input["prompt"] = json!("task");
+            }
+            assert!(host.calls.lock().unwrap().is_empty());
+            assert_eq!(
+                tools.execute(&input, &context, &host).await,
+                fail("Thread not found."),
+                "{action}"
+            );
+            assert_eq!(
+                host.calls.lock().unwrap().drain(..).collect::<Vec<_>>(),
+                ["getById"]
+            );
         }
     }
 
@@ -2479,26 +2371,128 @@ mod batch_validation_tests {
         })
     }
 
+    async fn send_with_selection(
+        tools: &ThreadTools<Host>,
+        host: &Host,
+        model: Option<&str>,
+    ) -> Value {
+        let mut input = json!({
+            "action": "send", "threadId": "t1",
+            "message": "Continue please", "providerId": "claude-code"
+        });
+        if let Some(model) = model {
+            input["model"] = json!(model);
+        }
+        tools
+            .execute(&input, &json!({"userId":"alice"}), host)
+            .await
+    }
+
+    #[tokio::test]
+    async fn stopping_or_deleting_stops_the_session_but_interrupting_keeps_it() {
+        for (action, expected) in [
+            ("delete", &["providers.stopSession", "threads.delete"][..]),
+            (
+                "stop",
+                &[
+                    "providers.stopSession",
+                    "threads.markInterrupted",
+                    "threads.getById",
+                ],
+            ),
+            ("interrupt", &["providers.get", "providers.interruptTurn"]),
+        ] {
+            let host = Host::default();
+            let (tools, _, _, _) = switch_fixture(switch_thread("running"), true);
+            let input = json!({"action":action,"threadId":"t1"});
+            let result = tools
+                .execute(&input, &json!({"userId":"alice"}), &host)
+                .await;
+            assert_eq!(result["ok"], true, "{action}: {result}");
+            let calls = host.calls.lock().unwrap();
+            assert_eq!(calls[0], "threads.getById");
+            assert_eq!(&calls[1..], expected, "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn absent_session_never_sends_or_stops_a_phantom_turn() {
+        for action in ["delete", "stop", "interrupt", "send"] {
+            let host = Host::default();
+            let mut thread = switch_thread("error");
+            thread["providerSessionId"] = Value::Null;
+            let (tools, _, _, started) = switch_fixture(thread, true);
+            let input = json!({"action":action,"threadId":"t1","prompt":"resume"});
+            let result = tools
+                .execute(&input, &json!({"userId":"alice"}), &host)
+                .await;
+            if action == "interrupt" {
+                assert_eq!(result, fail("Thread has no active session."));
+            } else {
+                assert_eq!(result["ok"], true, "{action}: {result}");
+            }
+            assert_eq!(started.lock().unwrap().is_object(), action == "send");
+            assert!(
+                host.calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|c| !c.starts_with("providers.")),
+                "{action}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn create_pr_requires_a_location_and_respects_the_agent_worktree() {
+        let host = Host::default();
+        let (tools, _, _, _) = switch_fixture(switch_thread("completed"), true);
+        let owner = json!({"userId":"alice"});
+        let missing = json!({"action":"create_pr"});
+        assert_eq!(
+            tools.execute(&missing, &owner, &host).await,
+            fail("create_pr requires `cwd` or a thread with `workingDirectory`.")
+        );
+        assert!(host.calls.lock().unwrap().is_empty());
+        let elsewhere = json!({"action":"create_pr","threadId":"t1","cwd":"/another"});
+        assert_eq!(
+            tools.execute(&elsewhere, &owner, &host).await,
+            fail("Agent publishing must use its assigned thread working directory.")
+        );
+        assert_eq!(*host.calls.lock().unwrap(), ["threads.getById"]);
+    }
+
+    #[tokio::test]
+    async fn title_edit_keeps_selection_until_a_provider_switch_resets_it() {
+        let host = Host::default();
+        let mut original = switch_thread("error");
+        let (tools, state, _, started) = switch_fixture(original.clone(), true);
+        let edit = json!({
+            "action":"update", "threadId":"t1", "title":"renamed", "providerId":"ignored"
+        });
+        let result = tools
+            .execute(&edit, &json!({"userId":"alice"}), &host)
+            .await;
+        assert_eq!(result["ok"], true, "{result}");
+        original["title"] = json!("renamed");
+        assert_eq!(*state.lock().unwrap(), original);
+
+        let result = send_with_selection(&tools, &host, None).await;
+        assert_eq!(result["ok"], true, "{result}");
+        let thread = started.lock().unwrap();
+        assert_eq!(thread["providerId"], "claude-code");
+        assert_eq!(thread["title"], "renamed");
+        for key in ["model", "reasoningEffort", "providerSessionId"] {
+            assert_eq!(thread.get(key), Some(&Value::Null), "{key}");
+        }
+    }
+
     #[tokio::test]
     async fn send_with_new_provider_continues_the_same_persona_thread() {
         let host = Host::default();
         let (tools, thread_state, stopped, started_thread) =
             switch_fixture(switch_thread("error"), true);
-        let result = tools
-            .send(
-                &json!({
-                    "action": "send",
-                    "threadId": "t1",
-                    "message": "Continue please",
-                    "providerId": "claude-code",
-                    "model": "new-model"
-                }),
-                &json!({ "userId": "alice" }),
-                "alice",
-                &host,
-            )
-            .await
-            .unwrap();
+        let result = send_with_selection(&tools, &host, Some("new-model")).await;
         assert_eq!(result["ok"], true);
         assert_eq!(result["message"], "Turn sent");
         assert_eq!(
@@ -2522,21 +2516,7 @@ mod batch_validation_tests {
         let host = Host::default();
         let (tools, thread_state, stopped, started_thread) =
             switch_fixture(switch_thread("running"), true);
-        let result = tools
-            .send(
-                &json!({
-                    "action": "send",
-                    "threadId": "t1",
-                    "message": "Continue please",
-                    "providerId": "claude-code",
-                    "model": "new-model"
-                }),
-                &json!({ "userId": "alice" }),
-                "alice",
-                &host,
-            )
-            .await
-            .unwrap();
+        let result = send_with_selection(&tools, &host, Some("new-model")).await;
         assert_eq!(result["ok"], false);
         assert!(
             result["message"]
@@ -2562,20 +2542,7 @@ mod batch_validation_tests {
         let host = Host::default();
         let (tools, thread_state, stopped, started_thread) =
             switch_fixture(switch_thread("error"), false);
-        let result = tools
-            .send(
-                &json!({
-                    "action": "send",
-                    "threadId": "t1",
-                    "message": "Continue please",
-                    "providerId": "claude-code"
-                }),
-                &json!({ "userId": "alice" }),
-                "alice",
-                &host,
-            )
-            .await
-            .unwrap();
+        let result = send_with_selection(&tools, &host, None).await;
         assert_eq!(result["ok"], false);
         assert!(
             result["message"]

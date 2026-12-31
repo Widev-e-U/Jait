@@ -305,24 +305,54 @@ async fn floorplan_serves_status_stores_and_viewer_hooks() {
     assert_eq!(dismissed["dismissed"][0]["id"], "cycle-1", "{dismissed}");
     assert!(dismissed["dismissed"][0]["at"].is_string(), "{dismissed}");
     assert!(dismissed.get("ok").is_none(), "{dismissed}");
-    let listed: Value = client
-        .get(format!(
-            "{}/api/floorplan/api/health/dismissed?{query}",
-            gateway.base
-        ))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(listed["dismissed"][0]["id"], "cycle-1");
+    let dismissals_url = format!("{}/api/floorplan/api/health/dismissed", gateway.base);
+    let populated_url = format!("{dismissals_url}?{query}");
+    let empty_project = gateway.directory.join("empty-project");
+    std::fs::create_dir_all(&empty_project).unwrap();
+    let empty_url = format!("{dismissals_url}?{}", encode(&empty_project));
+    for (url, authenticated, status, expected) in [
+        (populated_url.as_str(), true, 200, Some(dismissed)),
+        (
+            empty_url.as_str(),
+            true,
+            200,
+            Some(json!({"dismissed": []})),
+        ),
+        (
+            dismissals_url.as_str(),
+            true,
+            400,
+            Some(json!({"error": "projectRoot is required"})),
+        ),
+        (populated_url.as_str(), false, 401, None),
+    ] {
+        for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+            let request = client.request(method.clone(), url);
+            let request = if authenticated {
+                request.bearer_auth(&token)
+            } else {
+                request
+            };
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status().as_u16(), status, "{method} {url}");
+            assert_eq!(
+                response.headers()[reqwest::header::CACHE_CONTROL],
+                "private, no-store",
+                "{method} {url}"
+            );
+            if method == reqwest::Method::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty(), "{url}");
+            } else if let Some(expected) = &expected {
+                assert_eq!(response.json::<Value>().await.unwrap(), *expected, "{url}");
+            } else {
+                let body: Value = response.json().await.unwrap();
+                assert!(body.get("dismissed").is_none(), "{body}");
+            }
+        }
+    }
+
     let cleared: Value = client
-        .delete(format!(
-            "{}/api/floorplan/api/health/dismissed?{query}",
-            gateway.base
-        ))
+        .delete(&populated_url)
         .bearer_auth(&token)
         .json(&json!({"id": "cycle-1"}))
         .send()

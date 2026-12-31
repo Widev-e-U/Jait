@@ -1,0 +1,3 @@
+- [x] Handle source policy errors in the project adapter.
+- [x] Verify restricted and unverifiable reads, permission failures and remote error masking with focused tests.
+- [x] Verify the paired device cases in the isolated binary.

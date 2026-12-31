@@ -1,0 +1,1 @@
+Use the existing private read wrapper around the connection handler. Keep authentication, state generation, redirects and challenge generation unchanged. Exercise GET and HEAD locally without following the Google URL.

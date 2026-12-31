@@ -15,6 +15,19 @@ test('inventory includes the scoped GitHub webhook and is current', () => {
 });
 
 
+test('routes referenced using either shared gateway launcher stay in the binary list', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
+  const registration = inventory.entries.find((r) => r.method === 'POST' && r.path === '/api/auth/register');
+  const tests = 'packages/gateway-rust/tests/';
+  for (const file of ['binary_assistant_profiles.rs', 'binary_chat_session_routes.rs']) {
+    assert.ok(registration.binaryTests.includes(tests + file), file);
+    assert.ok(!registration.inProcessTests.includes(tests + file), file);
+  }
+  assert.ok(registration.inProcessTests.includes(tests + 'application_mounts.rs'));
+  assert.ok(!registration.binaryTests.includes(tests + 'application_mounts.rs'));
+  assert.equal(registration.status, 'unreviewed');
+});
+
 test('main WebSocket dispatch candidates stay explicitly unreviewed', () => {
   const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
   for (const type of ['authenticate', 'resource.subscribe', 'terminal.input', 'tool.op-response']) {

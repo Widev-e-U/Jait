@@ -10,12 +10,14 @@ use crate::{
             borrowed_turn_tool, default_project_permissions, project_tool_definitions_cached,
         },
         chat_turn::{TurnTool, TurnTools},
+        tools_mount::PairedSourceCheck,
     },
     security::{
         consent_executor::{
             ConsentAwareExecutor, ConsentExecutorOptions, ToolDelegate, ToolResult,
         },
         consent_manager::ConsentManager,
+        project_source_restrictions::{ProjectSourceRestrictions, RESTRICTED},
         trust_worker::TrustWorker,
     },
     services::{
@@ -79,6 +81,16 @@ impl TerminalProject {
             && session.project_id.as_deref() == Some(self.project_id.as_str())
             && session.project_path.as_deref() == Some(self.root.as_str())
             && terminal_session_matches(db, session, &self.owner, &self.node)?)
+    }
+
+    pub(crate) async fn permits_unverified_source_reads(&self) -> bool {
+        let owner = self.owner.clone();
+        self.auth
+            .with_read_database(move |db| {
+                Ok(ProjectSourceRestrictions::load(db, &owner)?.is_empty())
+            })
+            .await
+            .unwrap_or(false)
     }
 
     pub(crate) fn dispatch_check(self: &Arc<Self>, name: &str) -> ProviderDispatchCheck {
@@ -206,14 +218,19 @@ pub(super) async fn prepare_tools(
                 }
                 args.remove("terminalId");
             }
+            let source = PairedSourceCheck::new(&project.auth, &project.owner, name, check);
             let result = tokio::select! {
                 biased;
                 _ = context.cancellation.wait_cancelled() => return Err("The terminal chat turn was cancelled".into()),
                 result = hub.request_terminal_chat_tool(
-                    &project.owner, &project.node, name, Value::Object(args), &project.session, &project.root, check,
+                    &project.owner, &project.node, name, Value::Object(args), &project.session, &project.root, source.authorize.clone(),
                 ) => result,
-            }
-            .map_err(|_| "The node declined the request or went offline")?;
+            };
+            let result = match result {
+                Ok(result) => result,
+                Err(_) if source.denied() => return Ok(ToolResult::message(false, RESTRICTED)),
+                Err(_) => return Err("The node declined the request or went offline".into()),
+            };
             serde_json::from_value::<ToolResult>(result)
                 .map_err(|_| "The node returned an invalid tool response".into())
         })

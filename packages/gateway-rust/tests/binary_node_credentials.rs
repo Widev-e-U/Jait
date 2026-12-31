@@ -1,16 +1,18 @@
 //! Paired-node credentials and filesystem registration through the production binary.
 
+#[path = "support/gateway.rs"]
+mod gateway_process;
 #[cfg(unix)]
 #[path = "nodes/command.rs"]
 mod node_command;
 #[path = "nodes/resource_workers.rs"]
 mod resource_workers;
+use gateway_process::binary as gateway_binary;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc,
     time::Duration,
 };
 
@@ -20,58 +22,18 @@ struct Gateway {
     base: String,
 }
 
-fn gateway_binary() -> &'static str {
-    option_env!("CARGO_BIN_EXE_gateway-native")
-        .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
-        .expect("gateway executable")
-}
-
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-node-credentials-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("node-credentials-test");
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(gateway_binary())
-            .env_clear()
-            .env("HOME", &directory)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
+        let (child, base) =
+            gateway_process::launch(&directory, "isolated-repos-secret", |command| {
+                command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+            });
         Self {
             child,
             directory,
-            base: format!("http://{address}"),
+            base,
         }
     }
 }
@@ -934,6 +896,148 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         403
     );
     assert_eq!(read_inventory(token, "C:\\different").await.status(), 403);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        async fn without_device_request<T>(
+            socket: &mut tokio::net::TcpStream,
+            task: impl std::future::Future<Output = T>,
+        ) -> T {
+            tokio::select! {
+                biased;
+                frame = node_ws_read(socket) => panic!("Restricted read reached the device: {}", frame["type"]),
+                result = task => result,
+            }
+        }
+
+        let file = gateway.directory.join("restricted-device-metadata.txt");
+        std::fs::write(&file, "fixture only").unwrap();
+        let identity = file.metadata().unwrap();
+        let local_project = local["id"].as_str().unwrap();
+        let file = file.to_str().unwrap();
+        let restrict = || {
+            assert_eq!(
+                db.execute(
+                    "INSERT INTO project_source_restrictions
+                        (user_id,project_id,source_path,is_directory,device,inode)
+                     VALUES (?1,?2,?3,0,?4,?5)",
+                    rusqlite::params![
+                        owner_id,
+                        local_project,
+                        file,
+                        identity.dev() as i64,
+                        identity.ino() as i64
+                    ],
+                )
+                .unwrap(),
+                1
+            );
+        };
+        let clear = || {
+            assert_eq!(
+                db.execute(
+                    "DELETE FROM project_source_restrictions
+                     WHERE user_id = ?1 AND project_id = ?2 AND source_path = ?3",
+                    rusqlite::params![owner_id, local_project, file],
+                )
+                .unwrap(),
+                1
+            );
+        };
+        let reason = "Reading this project source is restricted by account policy";
+        let denied_browse = (502, json!({"error":"NODE_BROWSE_FAILED", "message":reason}));
+        let assert_denied_inventory = |response: reqwest::Response| async move {
+            assert_eq!(response.status(), 403);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"error":reason})
+            );
+        };
+
+        restrict();
+        assert_denied_inventory(
+            without_device_request(&mut message, read_inventory(token, windows_root)).await,
+        )
+        .await;
+        for operation in [roots, browse] {
+            assert_eq!(
+                without_device_request(&mut message, filesystem_read(operation, token)).await,
+                denied_browse,
+            );
+        }
+        let (status, detail) = without_device_request(&mut message, project_detail(token)).await;
+        assert_eq!(status, 200);
+        assert_eq!(detail["rootPathStatus"], "unreachable");
+        for path in project_collections {
+            let projects =
+                without_device_request(&mut message, project_collection(path, token)).await;
+            assert_eq!(projects[project_id], "unreachable");
+            assert_eq!(projects[local_project], "available");
+        }
+        clear();
+
+        let pending = tokio::spawn(read_inventory(token, windows_root));
+        let inventory = node_ws_read(&mut message).await;
+        assert_eq!(inventory["payload"]["op"], "git-inventory");
+        node_ws_send(
+            &mut message,
+            json!({"type":"fs.op-response","payload":{
+                "requestId":inventory["payload"]["requestId"],
+                "error":"Unsupported fs op: git-inventory",
+            }}),
+        )
+        .await;
+        let command = node_ws_read(&mut message).await;
+        assert_eq!(command["payload"]["op"], "git");
+        assert_eq!(
+            command["payload"]["args"],
+            "branch --list --no-color --no-abbrev -v"
+        );
+        restrict();
+        node_ws_send(
+            &mut message,
+            json!({"type":"fs.op-response","payload":{
+                "requestId":command["payload"]["requestId"],
+                "result":{"stdout":"* private abc1234","exitCode":0},
+            }}),
+        )
+        .await;
+        assert_denied_inventory(
+            without_device_request(&mut message, async { pending.await.unwrap() }).await,
+        )
+        .await;
+        clear();
+
+        let pending_browse = tokio::spawn(filesystem_read(browse, token));
+        let listing = node_ws_read(&mut message).await;
+        assert_eq!(listing["type"], "fs.browse-request");
+        let pending_probe = tokio::spawn(project_detail(token));
+        let probe = node_ws_read(&mut message).await;
+        assert_eq!(probe["payload"]["op"], "exists");
+        restrict();
+        node_ws_send(
+            &mut message,
+            json!({"type":"fs.browse-response","payload":{
+                "requestId":listing["payload"]["requestId"],
+                "path":"/","entries":[{"name":"private","path":"/private","type":"dir"}],
+            }}),
+        )
+        .await;
+        node_ws_send(
+            &mut message,
+            json!({"type":"fs.op-response","payload":{
+                "requestId":probe["payload"]["requestId"],"result":true,
+            }}),
+        )
+        .await;
+        assert_eq!(pending_browse.await.unwrap(), denied_browse);
+        let (status, detail) = pending_probe.await.unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(detail["rootPathStatus"], "unreachable");
+        clear();
+    }
+
     // A legacy device falls back only after the gateway-side project-record
     // check, and only with Node's four fixed read-only command strings.
     let legacy = tokio::spawn(read_inventory(token, windows_root));
@@ -2211,6 +2315,7 @@ async fn assert_web_ask_reads_device(
     session_id: &Value,
     socket: &mut tokio::net::TcpStream,
     requests: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+    restricted: bool,
 ) {
     let read = async {
         let body = json!({
@@ -2227,24 +2332,38 @@ async fn assert_web_ask_reads_device(
             .unwrap();
         response.text().await.unwrap()
     };
-    let device = async {
-        let event = node_ws_read(socket).await;
-        assert_eq!(event["type"], "tool.op-request");
-        let payload = &event["payload"];
-        assert_eq!(payload["terminalChat"], true);
-        assert_eq!(payload["sessionId"], *session_id);
-        assert_eq!(payload["projectRoot"], "/home/approved/notes");
-        assert_eq!(payload["tool"], "file.read");
-        assert_eq!(payload["args"]["path"], "notes.txt");
-        let reply = json!({
-            "type":"tool.op-response", "payload":{
-                "requestId":payload["requestId"],
-                "result":{"ok":true,"message":"File read","data":{"content":"paired-marker"}}
-            }
-        });
-        node_ws_send(socket, reply).await;
+    eprintln!("Awaiting paired chat read (restricted={restricted})");
+    let stream = if restricted {
+        tokio::select! {
+            biased;
+            frame = node_ws_read(socket) => panic!("restricted Chat read reached the device: {}", frame["type"]),
+            stream = read => stream,
+        }
+    } else {
+        let device = async {
+            let event = node_ws_read(socket).await;
+            assert_eq!(event["type"], "tool.op-request");
+            let payload = &event["payload"];
+            assert_eq!(payload["terminalChat"], true);
+            assert_eq!(payload["sessionId"], *session_id);
+            assert_eq!(payload["projectRoot"], "/home/approved/notes");
+            assert_eq!(payload["tool"], "file.read");
+            assert_eq!(payload["args"]["path"], "notes.txt");
+            let reply = json!({
+                "type":"tool.op-response", "payload":{
+                    "requestId":payload["requestId"],
+                    "result":{"ok":true,"message":"File read","data":{"content":"paired-marker"}}
+                }
+            });
+            node_ws_send(socket, reply).await;
+        };
+        tokio::pin!(read);
+        tokio::select! {
+            biased;
+            () = device => read.await,
+            _ = &mut read => panic!("authorized chat finished without a device reply"),
+        }
     };
-    let (stream, ()) = tokio::join!(read, device);
     assert!(
         stream.contains("Answer for the approved terminal"),
         "{stream}"
@@ -2263,13 +2382,29 @@ async fn assert_web_ask_reads_device(
     }
     assert!(!first["messages"].to_string().contains("paired-marker"));
     let followup = requests.try_recv().unwrap();
-    assert!(
-        followup["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["role"] == "tool" && m["content"].to_string().contains("paired-marker"))
-    );
+    let reply = followup["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|message| message["role"] == "tool")
+        .unwrap();
+    let call_id = reply["tool_call_id"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(call_id).is_ok());
+    let assistant = followup["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|message| message["role"] == "assistant")
+        .unwrap();
+    assert_eq!(assistant["tool_calls"][0]["id"], call_id);
+    assert!(!first["messages"].to_string().contains(call_id));
+    let result = reply["content"].to_string();
+    if restricted {
+        assert!(result.contains("Reading this project source is restricted by account policy"));
+        assert!(!result.contains("paired-marker"));
+    } else {
+        assert!(result.contains("paired-marker"));
+    }
 }
 
 // The browser opens the file panel separately from POST /api/chat. Verify the
@@ -2313,10 +2448,11 @@ async fn assert_browser_project_files(
     client: &reqwest::Client,
     owner: &str,
     socket: &mut tokio::net::TcpStream,
-    terminal: &Value,
-    web: &Value,
+    sessions: [&Value; 2],
     node: &str,
+    requests: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
 ) {
+    let [terminal, web] = sessions;
     let root = "/home/approved/notes";
     let url = |route: &str| format!("{}/api/project/{route}", gateway.base);
     let open = |session: &Value, path: &str, target: &str, show: bool| {
@@ -2441,6 +2577,104 @@ async fn assert_browser_project_files(
     ] {
         let response = invalid.send().await.unwrap();
         assert!(response.status().is_client_error(), "{response:?}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let local_root = gateway.directory.join("restricted-source");
+        std::fs::create_dir(&local_root).unwrap();
+        let source = local_root.join("notes.txt");
+        std::fs::write(&source, "standing restriction fixture").unwrap();
+        let project = client
+            .post(format!("{}/api/projects", gateway.base))
+            .bearer_auth(owner)
+            .json(&json!({"title":"Restricted source fixture","rootPath":local_root}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let project_id = project["id"].as_str().unwrap();
+        let metadata = std::fs::metadata(&source).unwrap();
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "INSERT INTO project_source_restrictions
+                 (user_id, project_id, source_path, is_directory, device, inode)
+                 SELECT user_id, id, ?1, 0, ?2, ?3 FROM projects WHERE id = ?4",
+                rusqlite::params![
+                    source.to_str().unwrap(),
+                    metadata.dev() as i64,
+                    metadata.ino() as i64,
+                    project_id,
+                ],
+            )
+            .unwrap(),
+            1,
+        );
+        for (route, path) in [("list", root), ("stat", file), ("read", "notes.txt")] {
+            let response = tokio::select! {
+                biased;
+                frame = node_ws_read(socket) => panic!("restricted {route} reached the node: {}", frame["type"]),
+                response = get(route, &last, path).send() => response.unwrap(),
+            };
+            assert_eq!(response.status(), 403, "{route}");
+            let error: Value = response.json().await.unwrap();
+            assert_eq!(error["error"], "SOURCE_RESTRICTED", "{route}");
+            assert!(error.get("content").is_none());
+            assert!(error.get("entries").is_none());
+        }
+        assert_web_ask_reads_device(
+            client
+                .post(format!("{}/api/chat", gateway.base))
+                .bearer_auth(owner),
+            &web["id"],
+            socket,
+            requests,
+            true,
+        )
+        .await;
+        for (tool, input) in [
+            ("read", json!({"path":"notes.txt"})),
+            ("file.search", json!({"query":"notes"})),
+        ] {
+            let request = client
+                .post(format!("{}/api/tools/execute", gateway.base))
+                .bearer_auth(owner)
+                .json(&json!({"nodeId":node,"sessionId":web["id"],"tool":tool,"input":input}));
+            let response = tokio::select! {
+                biased;
+                frame = node_ws_read(socket) => panic!("restricted {tool} reached the device: {}", frame["type"]),
+                response = request.send() => response.unwrap(),
+            };
+            assert_eq!(response.status(), 403, "{tool}");
+            let result: Value = response.json().await.unwrap();
+            assert_eq!(result["error"], "SOURCE_RESTRICTED", "{result}");
+            assert!(result.get("data").is_none());
+        }
+        assert_eq!(
+            db.execute(
+                "DELETE FROM project_source_restrictions WHERE project_id = ?1",
+                [project_id],
+            )
+            .unwrap(),
+            1,
+        );
+        browser_file_request(
+            get("read", &last, "notes.txt"),
+            socket,
+            &web["id"],
+            "file.read",
+            file,
+            json!({"content":"source access restored","size":22}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
     }
     // A grant can disappear while the socket remains connected. Never try the
     // gateway, another trusted root or an unscoped filesystem message.
@@ -2710,13 +2944,19 @@ async fn assert_terminal_device_chat(
                     .into_response();
                 }
                 let messages = body["messages"].as_array().unwrap();
-                let read = messages.iter().any(|m| {
-                    m["role"] == "user" && m["content"].to_string().contains("Read my paired note")
-                }) && !messages.iter().any(|m| m["role"] == "tool");
+                let read = messages
+                    .iter()
+                    .rfind(|m| m["role"] == "user")
+                    .is_some_and(|m| m["content"].to_string().contains("Read my paired note"))
+                    && messages
+                        .iter()
+                        .rev()
+                        .take_while(|m| m["role"] != "user")
+                        .all(|m| m["role"] != "tool");
                 observed.send(body).unwrap();
                 let delta = if read {
                     json!({"choices":[{"index":0, "finish_reason":"tool_calls",
-                        "delta":{"tool_calls":[{"index":0,"id":"read-note","type":"function",
+                        "delta":{"tool_calls":[{"index":0,"id":uuid::Uuid::new_v4().to_string(),"type":"function",
                             "function":{"name":"file_read","arguments":r#"{"path":"notes.txt"}"#}}]}
                     }]})
                 } else {
@@ -3047,9 +3287,9 @@ async fn assert_terminal_device_chat(
             client,
             owner,
             socket,
-            &session,
-            &web_session,
+            [&session, &web_session],
             node_id,
+            &mut requests,
         )
         .await;
         assert_web_ask_reads_device(
@@ -3057,6 +3297,7 @@ async fn assert_terminal_device_chat(
             &web_session["id"],
             socket,
             &mut requests,
+            false,
         )
         .await;
     }

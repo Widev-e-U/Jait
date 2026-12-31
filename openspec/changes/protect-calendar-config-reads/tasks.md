@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript requests.
+- [x] Protect configuration reads and verify provider isolation, redirect, refusal and empty HEAD responses.
+- [x] Verify native preflight and coverage separately, review evidence, log and check the matrix.

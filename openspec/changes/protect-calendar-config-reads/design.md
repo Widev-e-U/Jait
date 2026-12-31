@@ -1,0 +1,1 @@
+Reuse the private read wrapper after dispatch for GET and HEAD only. Keep the existing provider lookup, redirect construction, authentication and configuration writes. Exercise two users with different settings against the same isolated binary.

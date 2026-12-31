@@ -1,0 +1,3 @@
+- [x] Replay the reference handlers offline with owner and other accounts.
+- [x] Extend the isolated Rust ownership fixture and verify both GitHub App cases.
+- [x] Check the decoder dependency against the frozen inputs and record matrix and migration checks.

@@ -111,6 +111,52 @@ export interface ChatRequestInfo {
   runtimeMode?: string;
 }
 
+export type ChatApprovalDecision = "approve" | "approve-forever" | "reject";
+
+export interface ChatApprovalRequest {
+  id: string;
+  toolName: string;
+  summary?: string;
+  risk?: string;
+  previewText?: string;
+  canApproveForever?: boolean;
+  individualApproval?: boolean;
+}
+
+export interface ChatQuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface ChatQuestionItem {
+  id: string;
+  header?: string;
+  question: string;
+  options?: ChatQuestionOption[];
+  multiSelect?: boolean;
+  allowFreeformInput?: boolean;
+}
+
+export interface ChatQuestionRequest {
+  id: string;
+  title: string;
+  questions: ChatQuestionItem[];
+}
+
+export interface ChatQuestionAnswer {
+  selected: string[];
+  freeText?: string;
+  skipped: boolean;
+}
+
+export interface ChatHistoryMessage {
+  id?: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAt?: string;
+}
+
 type ChatStatus = "tool" | "permission" | "question" | "responding";
 type ChatResult = { kind: "answer"; content: string; truncated: boolean } | { kind: "cancelled" | "queued" };
 
@@ -129,6 +175,8 @@ interface SendOptions {
   onTool?: (event: ChatToolEvent) => void;
   onContextUsage?: (usage: ChatContextUsage) => void;
   onNotice?: (message: string) => void;
+  onApprovalRequired?: (request?: ChatApprovalRequest) => void;
+  onUserQuestion?: (request?: ChatQuestionRequest) => void;
 }
 
 const DEFAULT_REASONING_EFFORTS: ChatReasoningEffortOption[] = [
@@ -224,13 +272,14 @@ export class ChatGateway {
     let response: Response;
     try {
       const route = this.scopedNodeChat ? path.replace(/^api\//u, "api/terminal-chat/") : path;
-      response = await fetch(new URL(route, this.base), {
+      const requestInit: RequestInit = {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
         signal,
-      });
+      };
+      if (body !== undefined) requestInit.body = JSON.stringify(body);
+      response = await fetch(new URL(route, this.base), requestInit);
     } catch (error) {
       if (signal.aborted) throw error;
       throw new Error("Could not reach the Jait gateway");
@@ -474,6 +523,151 @@ export class ChatGateway {
     return (await readSmallJson(response)).cancelled === true;
   }
 
+  async getSessionMessages(sessionId: string, limit = 50): Promise<ChatHistoryMessage[]> {
+    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
+    const clamped = Math.max(1, Math.min(100, Math.floor(limit)));
+    const response = await this.request(`api/sessions/${sessionId}/messages?limit=${clamped}`, AbortSignal.timeout(8_000));
+    const payload = await readJson(response, MAX_CATALOG_BYTES);
+    const rawList = isJsonObject(payload) && Array.isArray(payload.messages) ? payload.messages : [];
+    const messages: ChatHistoryMessage[] = [];
+    for (const item of rawList) {
+      if (!isJsonObject(item)) continue;
+      const role = item.role === "user" || item.role === "assistant" || item.role === "system" ? item.role : undefined;
+      if (!role || typeof item.content !== "string") continue;
+      const content = this.renderSafe(item.content).trim();
+      if (!content) continue;
+      messages.push({
+        id: typeof item.id === "string" ? this.sanitizeLabel(item.id) : undefined,
+        role,
+        content,
+        createdAt: typeof item.createdAt === "string" ? item.createdAt : undefined,
+      });
+    }
+    return messages;
+  }
+
+  private parseApprovalRequest(raw: Record<string, unknown>): ChatApprovalRequest | undefined {
+    const id = typeof raw.id === "string" ? raw.id
+      : typeof raw.requestId === "string" ? raw.requestId
+      : typeof raw.request_id === "string" ? raw.request_id
+      : undefined;
+    if (!id || !validChatSessionId(id)) return undefined;
+    const toolRaw = typeof raw.toolName === "string" ? raw.toolName
+      : typeof raw.tool === "string" ? raw.tool
+      : "tool";
+    const summary = typeof raw.summary === "string" && raw.summary.trim()
+      ? this.sanitizeLabel(raw.summary)
+      : typeof raw.reason === "string" && raw.reason.trim()
+        ? this.sanitizeLabel(raw.reason)
+        : undefined;
+    const risk = typeof raw.risk === "string" && raw.risk.trim() ? this.sanitizeLabel(raw.risk) : undefined;
+    const previewSource = isJsonObject(raw.preview) ? raw.preview : isJsonObject(raw.args) ? raw.args : undefined;
+    let previewText: string | undefined;
+    if (previewSource) {
+      const entries = Object.entries(previewSource)
+        .slice(0, 6)
+        .map(([k, v]) => `${this.sanitizeLabel(k)}: ${this.sanitizeLabel(typeof v === "string" ? v : JSON.stringify(v))}`)
+        .filter(Boolean);
+      if (entries.length > 0) previewText = entries.join(" · ");
+    }
+    return {
+      id,
+      toolName: this.sanitizeLabel(toolRaw) || "tool",
+      summary,
+      risk,
+      previewText,
+      canApproveForever: raw.canApproveForever === true || raw.can_approve_forever === true,
+      individualApproval: raw.individualApproval === true || raw.individual_approval === true,
+    };
+  }
+
+  private parseQuestionRequest(raw: Record<string, unknown>): ChatQuestionRequest | undefined {
+    const id = typeof raw.id === "string" ? raw.id
+      : typeof raw.requestId === "string" ? raw.requestId
+      : typeof raw.request_id === "string" ? raw.request_id
+      : undefined;
+    if (!id || !validChatSessionId(id)) return undefined;
+    const rawQuestions = Array.isArray(raw.questions) ? raw.questions : [];
+    const questions: ChatQuestionItem[] = [];
+    for (let i = 0; i < rawQuestions.length; i++) {
+      const item = rawQuestions[i];
+      if (!isJsonObject(item) || typeof item.question !== "string" || !item.question.trim()) continue;
+      const qId = typeof item.id === "string" && item.id.trim() ? this.sanitizeLabel(item.id) : String(i);
+      const options: ChatQuestionOption[] | undefined = Array.isArray(item.options)
+        ? item.options.flatMap((opt) => {
+            if (!isJsonObject(opt) || typeof opt.label !== "string" || !opt.label.trim()) return [];
+            return [{
+              label: this.sanitizeLabel(opt.label),
+              ...(typeof opt.description === "string" && opt.description.trim()
+                ? { description: this.sanitizeLabel(opt.description) }
+                : {}),
+              ...(opt.recommended === true ? { recommended: true } : {}),
+            }];
+          })
+        : undefined;
+      questions.push({
+        id: qId,
+        header: typeof item.header === "string" && item.header.trim() ? this.sanitizeLabel(item.header) : undefined,
+        question: this.sanitizeLabel(item.question),
+        options: options?.length ? options : undefined,
+        multiSelect: item.multiSelect === true,
+        allowFreeformInput: item.allowFreeformInput !== false,
+      });
+    }
+    if (questions.length === 0) return undefined;
+    const title = typeof raw.title === "string" && raw.title.trim() ? this.sanitizeLabel(raw.title) : "Question from Jait";
+    return { id, title, questions };
+  }
+
+  async listPendingApprovals(sessionId: string): Promise<ChatApprovalRequest[]> {
+    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
+    const response = await this.request(`api/consent/pending/${sessionId}`, AbortSignal.timeout(5_000));
+    const payload = await readJson(response, MAX_CATALOG_BYTES);
+    const list = isJsonObject(payload) && Array.isArray(payload.requests) ? payload.requests : [];
+    return list.flatMap((item) => {
+      if (!isJsonObject(item)) return [];
+      const parsed = this.parseApprovalRequest(item);
+      return parsed ? [parsed] : [];
+    });
+  }
+
+  async decideApproval(requestId: string, decision: ChatApprovalDecision, reason?: string): Promise<void> {
+    if (!validChatSessionId(requestId)) throw new Error("Invalid approval request ID");
+    const action = decision === "reject" ? "reject" : "approve";
+    const body: Record<string, unknown> = decision === "approve-forever"
+      ? { scope: "forever" }
+      : decision === "approve"
+        ? { scope: "once" }
+        : { reason: reason ?? "Rejected in terminal chat" };
+    const response = await this.request(`api/consent/${requestId}/${action}`, AbortSignal.timeout(8_000), body);
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  async listPendingQuestions(sessionId: string): Promise<ChatQuestionRequest[]> {
+    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
+    const query = new URLSearchParams({ sessionId });
+    const response = await this.request(`api/user-questions/requests?${query}`, AbortSignal.timeout(5_000));
+    const payload = await readJson(response, MAX_CATALOG_BYTES);
+    const list = isJsonObject(payload) && Array.isArray(payload.requests) ? payload.requests : [];
+    return list.flatMap((item) => {
+      if (!isJsonObject(item)) return [];
+      const parsed = this.parseQuestionRequest(item);
+      return parsed ? [parsed] : [];
+    });
+  }
+
+  async submitQuestion(requestId: string, answers: Record<string, ChatQuestionAnswer>): Promise<void> {
+    if (!validChatSessionId(requestId)) throw new Error("Invalid question request ID");
+    const response = await this.request(`api/user-questions/requests/${requestId}/submit`, AbortSignal.timeout(8_000), { answers });
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  async cancelQuestion(requestId: string): Promise<void> {
+    if (!validChatSessionId(requestId)) throw new Error("Invalid question request ID");
+    const response = await this.request(`api/user-questions/requests/${requestId}/cancel`, AbortSignal.timeout(8_000), {});
+    await response.body?.cancel().catch(() => undefined);
+  }
+
   async availableSkills(): Promise<ChatSkill[]> {
     const response = await this.request("api/skills", AbortSignal.timeout(5_000));
     const skills = await readJson(response, MAX_CATALOG_BYTES);
@@ -625,8 +819,14 @@ export class ChatGateway {
             options.onNotice(this.sanitizeLabel(event.content));
           }
           break;
-        case "approval_required": report("permission"); break;
-        case "user_question": report("question"); break;
+        case "approval_required":
+          report("permission");
+          options.onApprovalRequired?.(this.parseApprovalRequest(event));
+          break;
+        case "user_question":
+          report("question");
+          options.onUserQuestion?.(this.parseQuestionRequest(event));
+          break;
         case "queued": queued = true; break;
         case "error": throw new Error("The Jait turn failed. Open the session in Jait for details");
         case "done":

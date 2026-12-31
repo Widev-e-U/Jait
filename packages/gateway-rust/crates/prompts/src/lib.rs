@@ -147,9 +147,6 @@ impl AgentPrompt for BuiltinPrompt {
             "gpt5" => {
                 (m.starts_with("gpt-5") || m.starts_with("o3") || m.starts_with("o4-"))
                     && !m.contains("codex")
-                    // Specific variants follow this resolver in the asset list.
-                    && !gpt_minor(&m, "gpt-5.1")
-                    && !gpt_minor(&m, "gpt-5.2")
             }
             "gpt5-codex" => m == "gpt-5-codex",
             "gpt52" => gpt_minor(&m, "gpt-5.2"),
@@ -209,6 +206,23 @@ impl PromptRegistry {
                 .collect(),
         }
     }
+    /// Live chat uses the version-specific templates and their matching
+    /// reminders. Keep standalone registration order and backend precedence.
+    pub fn for_chat() -> Self {
+        let mut registry = Self::builtin();
+        let fallback = registry.resolvers.iter().position(|r| r.name() == "gpt5");
+        let last_version = registry
+            .resolvers
+            .iter()
+            .rposition(|r| matches!(r.name(), "gpt51" | "gpt52"));
+        if let (Some(first), Some(last)) = (fallback, last_version)
+            && first < last
+        {
+            registry.resolvers[first..=last].rotate_left(1);
+        }
+        registry
+    }
+
     pub fn register(&mut self, resolver: Arc<dyn AgentPrompt>) {
         self.resolvers.insert(0, resolver);
     }
@@ -493,7 +507,15 @@ impl GlobalInstructions {
         })
     }
     pub fn load(&self) -> Option<Utf16Text> {
-        read_instructions(std::fs::File::open(self.path()).ok()?)
+        self.load_with(|path| std::fs::File::open(path).ok())
+    }
+
+    /// Decode the instructions from the descriptor accepted by the caller's opener.
+    pub fn load_with(
+        &self,
+        open: impl FnOnce(&Path) -> Option<std::fs::File>,
+    ) -> Option<Utf16Text> {
+        read_instructions(open(&self.path())?)
     }
 }
 
@@ -685,7 +707,9 @@ mod tests {
 
     #[test]
     fn hosted_model_keeps_the_coding_and_mode_instructions_without_host_tutorials() {
-        let registry = PromptRegistry::builtin();
+        let registry = PromptRegistry::for_chat();
+        assert!(default_identity().contains("personal assistant"));
+        assert!(default_identity().contains("coding partner"));
         for (model, expected) in [
             ("gpt-5", "gpt5"),
             ("gpt-5-mini", "gpt5"),
@@ -702,11 +726,36 @@ mod tests {
             };
             assert_eq!(registry.resolve(&ep).unwrap().name(), expected, "{model}");
             let text = registry.model_instructions("plan", &ep).unwrap();
+            assert!(text.contains(default_identity()));
             assert!(text.contains(mode_instructions("plan")));
             assert!(text.contains(default_safety()));
             assert!(text.contains("coding agent"));
             assert!(!text.contains("<openUI>") && !text.contains("<liveBrowserUpdates>"));
             assert!(!text.contains("<jaitExternalProvider>"));
+        }
+    }
+
+    #[test]
+    fn chat_specific_versions_preserve_standalone_and_local_precedence() {
+        let ordinary = PromptRegistry::builtin();
+        let chat = PromptRegistry::for_chat();
+        for (model, selected) in [("gpt-5.1", "gpt51"), ("gpt-5.2", "gpt52")] {
+            let mut ep = ModelEndpoint {
+                model: model.into(),
+                ..Default::default()
+            };
+            assert_eq!(ordinary.resolve(&ep).unwrap().name(), "gpt5");
+            assert_eq!(chat.resolve(&ep).unwrap().name(), selected);
+            let resolved = BuiltinPrompt::named(selected).unwrap();
+            let expected = resolved
+                .reminder("agent", &ep)
+                .unwrap_or_else(|| default_reminder().into());
+            assert_eq!(
+                chat.reminder("agent", &ep).as_deref(),
+                Some(expected.as_str())
+            );
+            ep.backend = Some("ollama".into());
+            assert_eq!(chat.resolve(&ep).unwrap().name(), "ollama");
         }
     }
 

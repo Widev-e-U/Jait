@@ -472,6 +472,53 @@ async fn git_routes_operate_on_owned_repositories_through_the_binary() {
         std::fs::read_to_string(repo.join("README.md")).unwrap(),
         "unstaged content\n"
     );
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let source = repo.join("README.md");
+        let metadata = std::fs::metadata(&source).unwrap();
+        let database =
+            rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            database
+                .execute(
+                    "INSERT INTO project_source_restrictions
+                     (user_id, project_id, source_path, is_directory, device, inode)
+                     SELECT user_id, id, ?1, 0, ?2, ?3 FROM projects WHERE root_path = ?4",
+                    rusqlite::params![
+                        source.to_str().unwrap(),
+                        metadata.dev() as i64,
+                        metadata.ino() as i64,
+                        repo.to_str().unwrap(),
+                    ],
+                )
+                .unwrap(),
+            1,
+        );
+        let restricted =
+            json!({"error":"Reading this project source is restricted by account policy"});
+        for path in [
+            "/api/git/status",
+            "/api/git/diff",
+            "/api/git/diff-stats",
+            "/api/git/file-diffs",
+        ] {
+            assert_eq!(
+                api.post(path, json!({"cwd": repo})).await,
+                (403, restricted.clone()),
+                "{path}"
+            );
+        }
+        let renamed = repo.join("renamed.md");
+        std::fs::rename(source, renamed).unwrap();
+        let request = json!({"cwd": repo, "paths": ["renamed.md"]});
+        assert_eq!(
+            api.post("/api/git/file-diffs", request).await,
+            (403, restricted)
+        );
+    }
 }
 
 /// A stand-in `gh`: it logs its argv and the token it was given, answers the version

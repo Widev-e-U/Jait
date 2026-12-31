@@ -13,6 +13,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::security::{
     path_guard::PathGuard,
+    project_source_restrictions::ProjectSourceRestrictions,
     windows_file::{
         ChildCreation, ChildKind, delete_on_close, directory_path, ensure_private_writes,
         file_information, open_child, open_directory_chain, rename_new, require_persistent_acl,
@@ -136,15 +137,38 @@ impl Directory {
             .collect())
     }
 
+    pub(crate) fn check_source(
+        &self,
+        path: &Path,
+        sources: &ProjectSourceRestrictions,
+    ) -> io::Result<()> {
+        sources.check_open_source(path, &self.0.file)
+    }
+
     pub fn read(&self, child: &str, limit: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(child, limit, false)
+        self.read_verified(child, limit, |_| Ok(()))
     }
 
     pub fn read_single_link(&self, child: &str, limit: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(child, limit, true)
+        self.read_checked(child, limit, true, |_| Ok(()))
     }
 
-    fn read_checked(&self, child: &str, limit: usize, single_link: bool) -> io::Result<Vec<u8>> {
+    pub(crate) fn read_verified(
+        &self,
+        child: &str,
+        limit: usize,
+        verify: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        self.read_checked(child, limit, false, verify)
+    }
+
+    fn read_checked(
+        &self,
+        child: &str,
+        limit: usize,
+        single_link: bool,
+        verify: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
         let file = self.open_child(
             child,
             FILE_READ_DATA | FILE_READ_ATTRIBUTES,
@@ -158,6 +182,7 @@ impl Directory {
                 "Invalid skill input file",
             ));
         }
+        verify(&file)?;
         let mut bytes = Vec::new();
         file.take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)?;

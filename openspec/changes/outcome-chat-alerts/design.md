@@ -1,0 +1,1 @@
+Keep ordinary replies local. Remove common first-person action prefixes conservatively, preserve uncertainty and mark truncation. Ask existing Agent summaries for outcomes. Split matching expanded text at the headline in browsers. Keep Android payloads and delivery guards intact.

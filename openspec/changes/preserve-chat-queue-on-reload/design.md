@@ -1,0 +1,1 @@
+Track the origin of restored queue arrays and pending local message IDs within the active chat. Merge pending additions after saved entries by ID. Keep delivery and consumed-ID filtering with the gateway. Never store message bodies in browser storage.

@@ -96,12 +96,19 @@ test('a stopped browser can be restarted from its chat while retaining user cont
     await route.fulfill({ json: { session } })
   })
   await page.route('**/api/preview/access', route => route.fulfill({ json: { url: '/noVNC/vnc_lite.html?path=preview/scoped/live/6081/websockify' } }))
+  await page.route('**/api/preview/reopen', route => route.fulfill({ status: 400, json: { error: 'No saved URL' } }))
+  await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+    contentType: 'text/html', body: '<script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script>',
+  }))
   await openFixture(page, '?mode=chat')
+  await page.getByRole('button', { name: 'Expand browser', exact: true }).click()
   await expect(page.getByText('No live browser is available for this chat.')).toBeVisible()
-  await page.getByLabel('Browser view options', { exact: true }).click()
+  await page.getByLabel(/^(Browser menu|Browser view settings)$/).click()
+  const action = page.waitForRequest(/\/api\/preview\/(?:restart|reopen)$/)
   await page.getByRole('button', { name: 'Restart browser', exact: true }).click()
+  expect(new URL((await action).url()).pathname).toBe('/api/preview/restart')
+  await expect(page.getByRole('button', { name: 'Share with agent', exact: true })).toBeEnabled()
   expect(restarts).toBe(1)
-  await expect(page.getByRole('button', { name: /^(Share with agent|Take control)$/ })).toHaveText('Share with agent')
   await expect(page.locator('iframe[title="Agent browser"]')).toHaveAttribute('src', /6081/)
 })
 

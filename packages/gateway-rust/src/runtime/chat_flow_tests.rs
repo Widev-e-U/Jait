@@ -18,7 +18,10 @@ use std::{
     future::IntoFuture,
     num::NonZeroU16,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -149,30 +152,8 @@ async fn actual_model_tool_and_sqlite_flow_resumes_after_storage_restart() {
             ))
         })
     });
-    let executor = ConsentAwareExecutor::new(
-        ConsentExecutorOptions {
-            user_id: "owner".into(),
-            session_id: "session".into(),
-            permissions: HashMap::new(),
-            session_approvals: Default::default(),
-            profile_name: None,
-            max_concurrent: NonZeroU16::new(1).unwrap(),
-        },
-        consent,
-        Arc::new(LowTrust),
-        delegate,
-    );
-    let context = ToolExecutionContext {
-        user_id: "owner".into(),
-        session_id: "session".into(),
-        action_id: "turn".into(),
-        project_root: work,
-        origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
-        cancellation: ProcessCancellation::default(),
-        on_output: None,
-        on_nested_event: None,
-    };
+    let executor = guarded_executor(consent, delegate);
+    let context = tool_context("turn", work);
     let emissions = Arc::new(Mutex::new(Vec::<Value>::new()));
     let sink: EventSink = {
         let emissions = emissions.clone();
@@ -265,25 +246,8 @@ async fn actual_model_tool_and_sqlite_flow_resumes_after_storage_restart() {
     server.await.unwrap().unwrap();
 }
 
-#[tokio::test]
-async fn cancelling_waiting_consent_removes_request_without_executing_tool() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let requested = Arc::new(tokio::sync::Notify::new());
-    let observer = requested.clone();
-    let consent = ConsentManager::new(ConsentManagerOptions {
-        on_request: Some(Arc::new(move |_| {
-            observer.notify_one();
-            Ok(())
-        })),
-        ..ConsentManagerOptions::default()
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed_calls = calls.clone();
-    let delegate: ToolDelegate = Arc::new(move |_, _, _, _permit| {
-        observed_calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(ToolResult::message(true, "executed")) })
-    });
-    let executor = ConsentAwareExecutor::new(
+fn guarded_executor(consent: ConsentManager, delegate: ToolDelegate) -> ConsentAwareExecutor {
+    ConsentAwareExecutor::new(
         ConsentExecutorOptions {
             user_id: "owner".into(),
             session_id: "session".into(),
@@ -292,198 +256,132 @@ async fn cancelling_waiting_consent_removes_request_without_executing_tool() {
             profile_name: None,
             max_concurrent: NonZeroU16::new(1).unwrap(),
         },
-        consent.clone(),
+        consent,
         Arc::new(LowTrust),
         delegate,
-    );
-    let cancellation = ProcessCancellation::default();
-    let context = ToolExecutionContext {
+    )
+}
+
+fn tool_context(action: &str, work: PathBuf) -> ToolExecutionContext {
+    ToolExecutionContext {
         user_id: "owner".into(),
         session_id: "session".into(),
-        action_id: "action".into(),
-        project_root: PathBuf::from("."),
+        action_id: action.into(),
+        project_root: work,
         origin: ExecutionOrigin::Agent,
         runtime_mode: RuntimeMode::Guarded,
-        cancellation: cancellation.clone(),
+        cancellation: ProcessCancellation::default(),
         on_output: None,
         on_nested_event: None,
-    };
-    let task = tokio::spawn(async move {
-        executor
-            .execute(
-                "terminal.run",
-                &json!({}),
-                &context,
-                ExecuteOptions::default(),
-            )
+    }
+}
+
+struct PendingExecution {
+    consent: ConsentManager,
+    calls: Arc<AtomicUsize>,
+    executor: Arc<ConsentAwareExecutor>,
+    context: ToolExecutionContext,
+    task: tokio::task::JoinHandle<Result<ToolResult, String>>,
+}
+
+impl PendingExecution {
+    async fn start(options: ConsentManagerOptions) -> Self {
+        let requested = Arc::new(tokio::sync::Notify::new());
+        let observer = requested.clone();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |_| {
+                observer.notify_one();
+                Ok(())
+            })),
+            ..options
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed_calls = calls.clone();
+        let delegate: ToolDelegate = Arc::new(move |_, _, _, _permit| {
+            observed_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(ToolResult::message(true, "executed")) })
+        });
+        let executor = Arc::new(guarded_executor(consent.clone(), delegate));
+        let context = tool_context("action", PathBuf::from("."));
+        let task_executor = executor.clone();
+        let task_context = context.clone();
+        let task = tokio::spawn(async move {
+            task_executor
+                .execute(
+                    "terminal.run",
+                    &json!({}),
+                    &task_context,
+                    ExecuteOptions::default(),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), requested.notified())
             .await
-    });
-    tokio::time::timeout(Duration::from_secs(2), requested.notified())
-        .await
-        .unwrap();
-    assert_eq!(consent.list_pending(Some("session")).len(), 1);
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_secs(2), task)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(!result.ok);
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !consent.list_pending(Some("session")).is_empty() {
-            tokio::task::yield_now().await;
+            .unwrap();
+        assert_eq!(consent.list_pending(Some("session")).len(), 1);
+        Self {
+            consent,
+            calls,
+            executor,
+            context,
+            task,
         }
-    })
-    .await
-    .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    async fn result(&mut self) -> ToolResult {
+        tokio::time::timeout(Duration::from_secs(2), &mut self.task)
+            .await
+            .expect("tool did not finish")
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn assert_cancelled(mut self) {
+        assert!(!self.result().await.ok);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !self.consent.list_pending(Some("session")).is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(self.calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn cancelling_waiting_consent_removes_request_without_executing_tool() {
+    let pending = PendingExecution::start(Default::default()).await;
+    pending.context.cancellation.cancel();
+    pending.assert_cancelled().await;
 }
 
 #[tokio::test]
 async fn cancellation_wins_when_consent_is_approved_before_waiter_resumes() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let requested = Arc::new(tokio::sync::Notify::new());
-    let observer = requested.clone();
-    let consent = ConsentManager::new(ConsentManagerOptions {
-        on_request: Some(Arc::new(move |_| {
-            observer.notify_one();
-            Ok(())
-        })),
-        ..ConsentManagerOptions::default()
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed_calls = calls.clone();
-    let delegate: ToolDelegate = Arc::new(move |_, _, _, _permit| {
-        observed_calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(ToolResult::message(true, "executed")) })
-    });
-    let executor = ConsentAwareExecutor::new(
-        ConsentExecutorOptions {
-            user_id: "owner".into(),
-            session_id: "session".into(),
-            permissions: HashMap::new(),
-            session_approvals: Default::default(),
-            profile_name: None,
-            max_concurrent: NonZeroU16::new(1).unwrap(),
-        },
-        consent.clone(),
-        Arc::new(LowTrust),
-        delegate,
-    );
-    let cancellation = ProcessCancellation::default();
-    let context = ToolExecutionContext {
-        user_id: "owner".into(),
-        session_id: "session".into(),
-        action_id: "action".into(),
-        project_root: PathBuf::from("."),
-        origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
-        cancellation: cancellation.clone(),
-        on_output: None,
-        on_nested_event: None,
-    };
-    let task = tokio::spawn(async move {
-        executor
-            .execute(
-                "terminal.run",
-                &json!({}),
-                &context,
-                ExecuteOptions::default(),
-            )
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(2), requested.notified())
-        .await
-        .unwrap();
-    assert_eq!(consent.list_pending(Some("session")).len(), 1);
-    let request_id = consent.list_pending(Some("session"))[0].snapshot().id;
-    cancellation.cancel();
-    assert!(consent.approve(&request_id, None, None).unwrap());
-    let result = tokio::time::timeout(Duration::from_secs(2), task)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(!result.ok);
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !consent.list_pending(Some("session")).is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let pending = PendingExecution::start(Default::default()).await;
+    let request_id = pending.consent.list_pending(Some("session"))[0]
+        .snapshot()
+        .id;
+    pending.context.cancellation.cancel();
+    assert!(pending.consent.approve(&request_id, None, None).unwrap());
+    pending.assert_cancelled().await;
 }
 
 #[tokio::test]
 async fn cancellation_with_invalid_clock_removes_pending_consent() {
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicI64;
     let clock = Arc::new(AtomicI64::new(0));
     let current = clock.clone();
-    let requested = Arc::new(tokio::sync::Notify::new());
-    let observer = requested.clone();
-    let consent = ConsentManager::new(ConsentManagerOptions {
+    let mut pending = PendingExecution::start(ConsentManagerOptions {
         clock: Arc::new(move || current.load(Ordering::SeqCst)),
-        on_request: Some(Arc::new(move |_| {
-            observer.notify_one();
-            Ok(())
-        })),
-        ..ConsentManagerOptions::default()
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed_calls = calls.clone();
-    let delegate: ToolDelegate = Arc::new(move |_, _, _, _permit| {
-        observed_calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(ToolResult::message(true, "executed")) })
-    });
-    let executor = ConsentAwareExecutor::new(
-        ConsentExecutorOptions {
-            user_id: "owner".into(),
-            session_id: "session".into(),
-            permissions: HashMap::new(),
-            session_approvals: Default::default(),
-            profile_name: None,
-            max_concurrent: NonZeroU16::new(1).unwrap(),
-        },
-        consent.clone(),
-        Arc::new(LowTrust),
-        delegate,
-    );
-    let cancellation = ProcessCancellation::default();
-    let context = ToolExecutionContext {
-        user_id: "owner".into(),
-        session_id: "session".into(),
-        action_id: "action".into(),
-        project_root: PathBuf::from("."),
-        origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
-        cancellation: cancellation.clone(),
-        on_output: None,
-        on_nested_event: None,
-    };
-    let task = tokio::spawn(async move {
-        executor
-            .execute(
-                "terminal.run",
-                &json!({}),
-                &context,
-                ExecuteOptions::default(),
-            )
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(2), requested.notified())
-        .await
-        .unwrap();
-    assert_eq!(consent.list_pending(Some("session")).len(), 1);
-    let request = consent.list_pending(Some("session"))[0].clone();
+        ..Default::default()
+    })
+    .await;
+    let request = pending.consent.list_pending(Some("session"))[0].clone();
     clock.store(i64::MAX, Ordering::SeqCst);
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_secs(2), task)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(!result.ok);
+    pending.context.cancellation.cancel();
+    assert!(!pending.result().await.ok);
+    let consent = &pending.consent;
     tokio::time::timeout(Duration::from_secs(2), async {
         // Cancellation claims the request off the pending queue under the queue
         // lock, while the terminal status is written by the deferred transition.
@@ -498,26 +396,17 @@ async fn cancellation_with_invalid_clock_removes_pending_consent() {
     .unwrap();
     assert_eq!(request.snapshot().status, ConsentStatus::Rejected);
     assert!(!consent.approve(&request.snapshot().id, None, None).unwrap());
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(pending.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
 async fn cancellation_claim_blocks_approval_and_retains_permit_until_finalized() {
-    use std::sync::{
-        Condvar,
-        atomic::{AtomicUsize, Ordering},
-    };
-    let requested = Arc::new(tokio::sync::Notify::new());
-    let request_notice = requested.clone();
+    use std::sync::Condvar;
     let entered = Arc::new(tokio::sync::Notify::new());
     let entered_notice = entered.clone();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let observer_release = release.clone();
-    let consent = ConsentManager::new(ConsentManagerOptions {
-        on_request: Some(Arc::new(move |_| {
-            request_notice.notify_one();
-            Ok(())
-        })),
+    let mut pending = PendingExecution::start(ConsentManagerOptions {
         on_decision: Some(Arc::new(move |_| {
             entered_notice.notify_one();
             let (lock, wake) = &*observer_release;
@@ -528,75 +417,30 @@ async fn cancellation_claim_blocks_approval_and_retains_permit_until_finalized()
             Ok(())
         })),
         ..ConsentManagerOptions::default()
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = calls.clone();
-    let delegate: ToolDelegate = Arc::new(move |_, _, _, _permit| {
-        observed.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(ToolResult::message(true, "executed")) })
-    });
-    let executor = Arc::new(ConsentAwareExecutor::new(
-        ConsentExecutorOptions {
-            user_id: "owner".into(),
-            session_id: "session".into(),
-            permissions: HashMap::new(),
-            session_approvals: Default::default(),
-            profile_name: None,
-            max_concurrent: NonZeroU16::new(1).unwrap(),
-        },
-        consent.clone(),
-        Arc::new(LowTrust),
-        delegate,
-    ));
-    let cancellation = ProcessCancellation::default();
-    let context = ToolExecutionContext {
-        user_id: "owner".into(),
-        session_id: "session".into(),
-        action_id: "action".into(),
-        project_root: PathBuf::from("."),
-        origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
-        cancellation: cancellation.clone(),
-        on_output: None,
-        on_nested_event: None,
-    };
-    let task_executor = executor.clone();
-    let task_context = context.clone();
-    let task = tokio::spawn(async move {
-        task_executor
-            .execute(
-                "terminal.run",
-                &json!({}),
-                &task_context,
-                ExecuteOptions::default(),
-            )
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(2), requested.notified())
-        .await
-        .unwrap();
-    let request_id = consent.list_pending(Some("session"))[0].snapshot().id;
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_secs(2), task)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    })
+    .await;
+    let request_id = pending.consent.list_pending(Some("session"))[0]
+        .snapshot()
+        .id;
+    pending.context.cancellation.cancel();
+    let result = pending.result().await;
     let entered_result = tokio::time::timeout(Duration::from_secs(2), entered.notified()).await;
-    let approval = consent.approve(&request_id, None, None);
-    let mut next_context = context;
+    let approval = pending.consent.approve(&request_id, None, None);
+    let mut next_context = pending.context;
     next_context.cancellation = ProcessCancellation::default();
-    let capacity = executor
-        .execute(
+    let input = json!({});
+    let probe = || {
+        pending.executor.execute(
             "terminal.run",
-            &json!({}),
+            &input,
             &next_context,
             ExecuteOptions {
                 dry_run: true,
                 ..ExecuteOptions::default()
             },
         )
-        .await;
+    };
+    let capacity = probe().await;
     {
         let (lock, wake) = &*release;
         *lock.lock().unwrap() = true;
@@ -607,26 +451,11 @@ async fn cancellation_claim_blocks_approval_and_retains_permit_until_finalized()
     assert!(!approval.unwrap());
     assert_eq!(capacity.unwrap_err(), "tool execution capacity unavailable");
     tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if executor
-                .execute(
-                    "terminal.run",
-                    &json!({}),
-                    &next_context,
-                    ExecuteOptions {
-                        dry_run: true,
-                        ..ExecuteOptions::default()
-                    },
-                )
-                .await
-                .is_ok()
-            {
-                break;
-            }
+        while probe().await.is_err() {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(pending.calls.load(Ordering::SeqCst), 0);
 }

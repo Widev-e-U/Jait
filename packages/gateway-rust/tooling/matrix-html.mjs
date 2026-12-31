@@ -8,7 +8,22 @@ function table(headers, rows, id = '') {
   <tbody>${rows.map(row => '<tr>' + row.map(cell => '<td>' + plain(cell) + '</td>').join('') + '</tr>').join('\n')}</tbody></table></div>`;
 }
 
-export function browserMatrix({ sources, read, page, groups, state, verified, live, pending, all, breakdown }) {
+// Preserve the historical comparison key without changing the socket inventory.
+export function comparisonItems(items, callbacks) {
+  const type = 'tool.approval-required';
+  const name = 'server-to-client-candidate ' + type;
+  const internal = callbacks.some(c => c.type === type && c.source === 'providers/acp-provider.ts'
+    && c.emitter === 'this.provider.emitEvent');
+  if (!internal || items.some(([area, key]) => area === 'WebSocket' && key === name)) return items;
+  const index = items.findIndex(([area, key]) => area === 'Services'
+    || (area === 'WebSocket' && key.localeCompare(name) > 0));
+  const result = items.slice();
+  result.splice(index < 0 ? items.length : index, 0,
+    ['WebSocket', name, 'Internal provider callback', 'providers/acp-provider.ts', '—']);
+  return result;
+}
+
+export function browserMatrix({ callbacks, sources, read, page, groups, state, verified, live, pending, all, breakdown }) {
   const section = heading => {
     const start = page.indexOf('## ' + heading);
     if (start < 0) throw Error('Missing ' + heading);
@@ -32,7 +47,7 @@ export function browserMatrix({ sources, read, page, groups, state, verified, li
     ];
   }));
   const log = page[page.indexOf('## Improvement log and refresh') + 2];
-  const map = translationMap({sources,items,read,escape});
+  const map = translationMap({ sources, items: comparisonItems(items, callbacks), read, escape });
   const focus = pending.length ? 'Open interfaces' : 'Private events';
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

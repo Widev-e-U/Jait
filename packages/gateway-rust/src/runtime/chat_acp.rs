@@ -8,8 +8,10 @@
 //! The command is chosen by the gateway operator; users can only select it, never supply one.
 mod delivery;
 
-use super::chat_turn::TurnProvider;
+use super::chat_instructions::Presentation;
+use super::chat_turn::{RequestPromptPositions, RequestSources, TurnProvider};
 use crate::{
+    db::worker::DatabaseWorker,
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_provider::{
@@ -28,6 +30,7 @@ use crate::{
     security::{
         consent_manager::{ConsentHandle, ConsentManager, ConsentRequestPolicy, RequestConsent},
         contracts::Risk,
+        project_source_restrictions::ProjectSourceRestrictions,
         tool_permissions::{ConsentLevel, PolicySource},
     },
     time::Clock,
@@ -387,6 +390,23 @@ impl AcpSessionPool {
         }
     }
 
+    async fn stop_parked_for_owner(&self, session_id: &str, owner: &str) {
+        let parked = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if sessions.get(session_id).is_some_and(|entry| {
+                entry.parked.is_some() && entry.fingerprint.owner_id.as_deref() == Some(owner)
+            }) {
+                self.0.idle.forget(session_id);
+                sessions.remove(session_id).and_then(|entry| entry.parked)
+            } else {
+                None
+            }
+        };
+        if let Some(parked) = parked {
+            stop_parked(parked).await;
+        }
+    }
+
     /// Reap any idle sessions past the 10-minute lease right now and await their
     /// graceful teardown.
     pub async fn reap_expired_now(&self) -> Vec<String> {
@@ -466,6 +486,43 @@ async fn stop_parked(mut parked: ParkedAcpSession) {
     drop(parked.mcp_lease);
 }
 
+pub(crate) enum AcpProjectSources {
+    Owner {
+        database: DatabaseWorker,
+        owner: String,
+    },
+    #[cfg(test)]
+    Fixture(Option<String>),
+}
+
+impl AcpProjectSources {
+    pub(crate) fn for_owner(database: DatabaseWorker, owner: impl Into<String>) -> Self {
+        Self::Owner {
+            database,
+            owner: owner.into(),
+        }
+    }
+
+    fn owner(&self) -> Option<&str> {
+        match self {
+            Self::Owner { owner, .. } => Some(owner),
+            #[cfg(test)]
+            Self::Fixture(owner) => owner.as_deref(),
+        }
+    }
+
+    pub(crate) async fn check(&self) -> std::io::Result<()> {
+        match self {
+            Self::Owner { database, owner } => {
+                // A provider can read independently of Jait's mediated tools.
+                ProjectSourceRestrictions::require_unrestricted_reads(database, owner).await
+            }
+            #[cfg(test)]
+            Self::Fixture(_) => Ok(()),
+        }
+    }
+}
+
 pub struct AcpModel {
     /// Only ordinary chats may inherit a revocable session grant.
     pub(crate) thread_execution: bool,
@@ -475,7 +532,7 @@ pub struct AcpModel {
     pub(crate) workflow: Option<WorkflowApproval>,
     pub(crate) account: Option<crate::providers::account_process::AccountScope>,
     pub(crate) pool: Option<AcpSessionPool>,
-    pub(crate) owner_id: Option<String>,
+    pub(crate) project_sources: AcpProjectSources,
     pub config: AcpProviderConfig,
     pub(crate) env: Vec<(String, String)>,
     pub cwd: PathBuf,
@@ -790,8 +847,9 @@ impl AcpModel {
     fn fingerprint(&self, cwd: &str) -> AcpSessionFingerprint {
         AcpSessionFingerprint {
             owner_id: self
-                .owner_id
-                .clone()
+                .project_sources
+                .owner()
+                .map(str::to_owned)
                 .or_else(|| self.mcp.as_ref().map(|(_, owner, _)| owner.clone())),
             provider_id: self.config.id.clone(),
             provider_type: self.config.provider_type.clone(),
@@ -843,6 +901,16 @@ impl AcpModel {
             .map_err(|e| Err(failure(e)))?
             .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
             .collect();
+        self.project_sources
+            .check()
+            .await
+            .map_err(|error| Err(failure(error)))?;
+        if cancellation.is_cancelled() {
+            return Err(Ok(ParsedStream {
+                interrupted: true,
+                ..ParsedStream::default()
+            }));
+        }
         let (mut transport, events, _) = AcpTransport::spawn_configured(
             &self.config,
             cwd,
@@ -1011,6 +1079,12 @@ enum AcpDeltaKind {
 }
 
 impl TurnProvider for AcpModel {
+    fn has_external_project_grant(&self) -> bool {
+        self.mcp.as_ref().is_some_and(|(grants, _, scope)| {
+            grants.permits_project_skills(self.question_branch, scope)
+        })
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,
@@ -1018,6 +1092,18 @@ impl TurnProvider for AcpModel {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         self.stream_with_generation_authority(body, cancellation, sink, None)
+    }
+
+    fn stream_with_prompt_positions<'a>(
+        &'a self,
+        body: Value,
+        _prompts: RequestPromptPositions,
+        _input_budget: f64,
+        sources: RequestSources<'a>,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_request(body, cancellation, sink, None, sources.presentation)
     }
 }
 
@@ -1028,6 +1114,23 @@ impl AcpModel {
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
         generation: Option<&'a Authority>,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_request(
+            body,
+            cancellation,
+            sink,
+            generation,
+            Presentation::default(),
+        )
+    }
+
+    fn stream_request<'a>(
+        &'a self,
+        body: Value,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+        generation: Option<&'a Authority>,
+        presentation: Presentation,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
             let approval_authority = self
@@ -1111,6 +1214,18 @@ impl AcpModel {
                 ) = if !tried_reuse
                     && let (Some(pool), Some(fp)) = (reusable_pool, fingerprint.as_ref())
                 {
+                    if let Err(error) = self.project_sources.check().await {
+                        if let Some(owner) = self.project_sources.owner() {
+                            pool.stop_parked_for_owner(&self.session_id, owner).await;
+                        }
+                        return Err(failure(error));
+                    }
+                    if cancellation.is_cancelled() {
+                        return Ok(ParsedStream {
+                            interrupted: true,
+                            ..ParsedStream::default()
+                        });
+                    }
                     match pool.checkout(
                         &self.session_id,
                         fp,
@@ -1131,11 +1246,6 @@ impl AcpModel {
                                 #[cfg(target_os = "linux")]
                                 {
                                     prior_vibe = parked.vibe_progress.map(|p| *p);
-                                }
-                                if let (Some(lease), Some((_, _, scope))) =
-                                    (&parked.mcp_lease, &self.mcp)
-                                {
-                                    lease.resume_turn(scope.clone(), self.question_branch);
                                 }
                                 (
                                     parked.transport,
@@ -1244,6 +1354,23 @@ impl AcpModel {
                     return Err(failure("Provider selection changed before the prompt."));
                 }
 
+                let source_policy = self.project_sources.check().await;
+                if source_policy.is_err() || cancellation.is_cancelled() {
+                    if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                        pool.discard(&self.session_id, id);
+                    }
+                    drop(mcp_lease);
+                    let mut transport = transport;
+                    transport.shutdown_session(Some(&acp_session)).await;
+                    source_policy.map_err(failure)?;
+                    return Ok(ParsedStream {
+                        interrupted: true,
+                        ..ParsedStream::default()
+                    });
+                }
+                if reused && let (Some(lease), Some((_, _, scope))) = (&mcp_lease, &self.mcp) {
+                    lease.resume_turn(scope.clone(), self.question_branch);
+                }
                 let turn_id = uuid::Uuid::new_v4().to_string();
                 let mut turn_body = body.clone();
                 if let Some(messages) = turn_body["messages"].as_array_mut() {
@@ -1261,16 +1388,8 @@ impl AcpModel {
                     }
                     // A follow-up can request a visual without restarting the
                     // agent or resending the project and durable transcript.
-                    if let (Some(lease), Some(chat), Some(message)) = (
-                        mcp_lease.as_ref(),
-                        self.instructions.as_ref(),
-                        messages.last(),
-                    ) && message["role"] == "user"
-                        && message["synthetic"] != true
-                    {
-                        let request =
-                            crate::tools::agent_loop::conversation_text(&message["content"]);
-                        guidance.extend(lease.turn_details(chat.workflow_tools, &request));
+                    if let (Some(lease), Some(chat)) = (&mcp_lease, &self.instructions) {
+                        guidance.extend(lease.turn_details(chat.workflow_tools, presentation));
                     }
                     // Goals can change on every turn, including live follow-ups.
                     if let Some(goal) = self
@@ -1903,7 +2022,7 @@ IFS= read -r done
             workflow: None,
             account: None,
             pool: None,
-            owner_id: None,
+            project_sources: AcpProjectSources::Fixture(None),
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test".into(),
@@ -1971,7 +2090,7 @@ IFS= read -r done
             workflow: None,
             account: None,
             pool: None,
-            owner_id: None,
+            project_sources: AcpProjectSources::Fixture(None),
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test".into(),
@@ -2151,6 +2270,143 @@ IFS= read -r done
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn named_source_restrictions_gate_acp_start_prompt_and_reuse() {
+        use crate::security::project_source_restrictions::{RESTRICTED, insert_fixture_source};
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let users = crate::services::users::UserService::new(&db);
+        let owner = users.create_user_with_hash("owner", "fixture").unwrap().id;
+        let other = users.create_user_with_hash("other", "fixture").unwrap().id;
+        let database = DatabaseWorker::new(db, std::num::NonZeroU16::MIN).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("acp-source-policy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let pool = AcpSessionPool::new();
+        let script = r#"
+import json, pathlib, sys, time
+path = pathlib.Path
+with path("launches").open("a") as log:
+    log.write("started\n")
+for line in sys.stdin:
+    call = json.loads(line)
+    method = call.get("method")
+    result = {}
+    if method == "session/new":
+        path("setup-ready").touch()
+        deadline = time.monotonic() + 8
+        while path("hold-setup").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if path("hold-setup").exists():
+            sys.exit(1)
+        result["sessionId"] = "policy-fixture"
+    elif method == "session/prompt":
+        with path("prompts").open("a") as log:
+            log.write("prompt\n")
+        result["stopReason"] = "end_turn"
+    elif method == "session/close":
+        path("closed").touch()
+    if "id" in call:
+        print(json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": result}), flush=True)
+    if method == "session/close":
+        break
+"#;
+        let make_model = |name: &str, owner: &str| {
+            let cwd = root.join(name);
+            std::fs::create_dir_all(&cwd).unwrap();
+            let mut model = backpressure_tests::burst_model(1);
+            model.config.command = "python3".into();
+            model.config.args = vec!["-u".into(), "-c".into(), script.into()];
+            model.cwd = cwd;
+            model.session_id = name.to_owned();
+            model.project_sources = AcpProjectSources::for_owner(database.clone(), owner);
+            model.pool = Some(pool.clone());
+            model
+        };
+        async fn run(model: &AcpModel) -> Result<ParsedStream, StreamFailure> {
+            let body = json!({"messages":[{"role":"user","content":"fixture request"}]});
+            model
+                .stream(
+                    body,
+                    &ProcessCancellation::default(),
+                    Arc::new(|_| Box::pin(async { Ok(()) })),
+                )
+                .await
+        }
+        let warm = make_model("warm", &owner);
+        let independent = make_model("independent", &other);
+        assert!(run(&warm).await.is_ok());
+        assert!(run(&independent).await.is_ok());
+        assert!(pool.has_session(&warm.session_id));
+        assert!(pool.has_session(&independent.session_id));
+
+        let setup = make_model("setup", &owner);
+        let hold = setup.cwd.join("hold-setup");
+        std::fs::write(&hold, "").unwrap();
+        let source = root.join("private.md");
+        std::fs::write(&source, "excluded fixture").unwrap();
+        let save_policy = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !setup.cwd.join("setup-ready").exists() {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+            })
+            .await
+            .expect("provider must enter setup");
+            let owner = owner.clone();
+            database
+                .run(move |db| {
+                    Ok(insert_fixture_source(
+                        db,
+                        &owner,
+                        "fixture-project",
+                        &source,
+                    )?)
+                })
+                .await
+                .unwrap();
+            std::fs::remove_file(hold).unwrap();
+        };
+        let (blocked_setup, ()) = tokio::join!(run(&setup), save_policy);
+        assert!(
+            matches!(blocked_setup, Err(StreamFailure::Other(ref value)) if value == RESTRICTED),
+            "expected the named-source denial after setup, got {blocked_setup:?}"
+        );
+        assert!(!setup.cwd.join("prompts").exists());
+        assert!(setup.cwd.join("closed").exists());
+        assert!(!pool.has_session(&setup.session_id));
+
+        let mut fresh = make_model("fresh", &owner);
+        fresh.pool = None;
+        for model in [&fresh, &warm] {
+            let blocked = run(model).await;
+            assert!(matches!(blocked, Err(StreamFailure::Other(ref value)) if value == RESTRICTED));
+        }
+        assert!(!fresh.cwd.join("launches").exists());
+        assert_eq!(
+            std::fs::read_to_string(warm.cwd.join("launches")).unwrap(),
+            "started\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(warm.cwd.join("prompts")).unwrap(),
+            "prompt\n"
+        );
+        assert!(warm.cwd.join("closed").exists());
+        assert!(!pool.has_session(&warm.session_id));
+        assert!(pool.has_session(&independent.session_id));
+        assert!(run(&independent).await.is_ok());
+        assert_eq!(
+            std::fs::read_to_string(independent.cwd.join("prompts")).unwrap(),
+            "prompt\nprompt\n"
+        );
+        pool.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn acp_session_pool_reuses_live_process_across_turns_and_reaps_after_idle_timeout() {
@@ -2211,7 +2467,7 @@ for line in sys.stdin:
             workflow: None,
             account: None,
             pool: Some(pool.clone()),
-            owner_id: Some("owner-1".into()),
+            project_sources: AcpProjectSources::Fixture(Some("owner-1".into())),
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test-acp".into(),
@@ -2383,7 +2639,7 @@ for line in sys.stdin:
             workflow: None,
             account: None,
             pool: Some(pool.clone()),
-            owner_id: Some("owner-1".into()),
+            project_sources: AcpProjectSources::Fixture(Some("owner-1".into())),
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test-acp".into(),
@@ -2502,7 +2758,7 @@ for line in sys.stdin:
             workflow: None,
             account: None,
             pool: Some(pool.clone()),
-            owner_id: Some("owner-1".into()),
+            project_sources: AcpProjectSources::Fixture(Some("owner-1".into())),
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test-acp".into(),

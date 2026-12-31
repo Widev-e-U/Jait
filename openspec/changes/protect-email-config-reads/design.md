@@ -1,0 +1,1 @@
+Reuse the private read handler on the configuration GET route, including implicit HEAD. Keep the provider write handler separate. Exercise two users in the existing offline fixture after saving synthetic credentials for one. Compare with the isolated TypeScript handler using synthetic provider flags.

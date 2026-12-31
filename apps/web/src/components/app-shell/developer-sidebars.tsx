@@ -30,6 +30,7 @@ interface DeveloperSidebarsProps {
   voiceControls?: VoiceSidebarControlProps
   currentView: AppView
   onNavigate: (view: AppView) => void
+  keepChatItem?: ModeSidebarItem
   activeProject: ActiveProjectState
   activeProjectId: string | null
   openSessionIds?: ReadonlySet<string>
@@ -99,6 +100,7 @@ export function DeveloperSidebars({
   voiceControls,
   currentView,
   onNavigate,
+  keepChatItem,
   activeProject,
   activeProjectId,
   activeSessionId,
@@ -173,6 +175,7 @@ export function DeveloperSidebars({
               { id: 'files', label: 'Files', icon: FolderOpen, active: showSidebar && sidebarView === 'files', onSelect: () => onSelectSidebarView('files') },
               { id: 'git', label: 'Source Control', icon: GitBranch, active: showSidebar && sidebarView === 'git', badge: changedFilesCount, onSelect: () => onSelectSidebarView('git') },
             ] : []),
+            ...(keepChatItem ? [keepChatItem] : []),
             { id: 'terminal', label: 'Terminal', icon: TerminalIcon, active: showTerminal, onSelect: onToggleTerminal },
             ...((activeProjectId || activeProject) ? [
               { id: 'architecture', label: 'Architecture', icon: Boxes, active: showArchitecture, disabled: authLoading || projectsLoading, onSelect: onToggleArchitecture },

@@ -1,0 +1,2 @@
+- [x] Document private prompts and recovery checks.
+- [x] Validate metadata and review cancellation and uncertain connection scenarios.

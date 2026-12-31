@@ -53,14 +53,18 @@ describe('MobileNavDrawer', () => {
     expect(markup).toContain('aria-label="Agents" aria-current="page"')
   })
 
-  it('honors the saved order and hides disconnected integrations', () => {
+  it('keeps Messenger in its saved position without a Matrix session', () => {
+    vi.mocked(useIntegrationConnections).mockReturnValueOnce({ messenger: false })
     vi.mocked(useAuth).mockReturnValueOnce({
       settings: { navigation_order: ['messenger', 'jobs', 'removed', 'jobs', 'chat'] },
     } as ReturnType<typeof useAuth>)
     const markup = renderToStaticMarkup(
       <MobileNavDrawer open onClose={() => {}} currentView="chat" onNavigate={() => {}} sessionSelector={null} />,
     )
-    expect(markup).not.toContain('aria-label="Messenger"')
+    expect(markup.match(/aria-label="Messenger"/g)).toHaveLength(1)
+    expect(markup.indexOf('aria-label="Messenger"')).toBeLessThan(markup.indexOf('aria-label="Jobs"'))
+    expect(markup).not.toContain('aria-label="Email"')
+    expect(markup).not.toContain('aria-label="Calendar"')
     expect(markup).not.toContain('aria-label="removed"')
     expect(markup.match(/aria-label="Jobs"/g)).toHaveLength(1)
     expect(markup.indexOf('aria-label="Jobs"')).toBeLessThan(markup.indexOf('aria-label="Chat"'))

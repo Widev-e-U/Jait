@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ed25519-dalek = "3"
+vodozemac = { version = "=0.12.0", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream", "gzip", "brotli", "deflate", "zstd"] }
 subtle = "2.6"
 aws-lc-rs = { version = "1.18", default-features = false, features = ["non-fips"] }

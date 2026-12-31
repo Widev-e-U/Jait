@@ -1,4 +1,4 @@
-"""RFB 3.8 for the gateway's authenticated noVNC relay inside the isolated container."""
+"""RFB 3.8 for the gateway's authenticated noVNC relay inside the browser sandbox."""
 
 import asyncio
 import base64
@@ -316,7 +316,7 @@ class ViewerServer(asyncio.AbstractServer):
 
 
 async def serve_viewer(call, path) -> asyncio.AbstractServer:
-    """Bind the owner-only RFB socket in the container's private control directory."""
+    """Bind the owner-only RFB socket in the sandbox's private control directory."""
     viewer = ViewerServer(call, path)
     parent = viewer.path.parent.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid() or parent.st_mode & 0o077:

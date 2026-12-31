@@ -296,7 +296,7 @@ fn fits_fields(result: &Map<String, Value>, fields: &[&str]) -> bool {
         })
 }
 
-fn project_tool_result(result: &mut Map<String, Value>) {
+fn project_tool_result(result: &mut Map<String, Value>, tool: &str) {
     for key in RESULT_FIELDS {
         let Some(value) = result.remove(key) else {
             continue;
@@ -306,7 +306,19 @@ fn project_tool_result(result: &mut Map<String, Value>) {
         } else {
             preview_text(&value)
         };
-        if let Some(preview) = preview {
+        if let Some(mut preview) = preview {
+            // Search cards need counts even when definitions and long inputs
+            // are deferred until expansion. Keep the full result unchanged.
+            if key == "data"
+                && tool == "tools.search"
+                && let Some(matches) = value["matches"].as_array()
+                && let Some(summary) = preview.as_object_mut()
+            {
+                summary.insert("count".into(), matches.len().into());
+                if let Some(queries) = value["results"].as_array() {
+                    summary.insert("queryCount".into(), queries.len().into());
+                }
+            }
             result.insert(key.to_owned(), preview);
         }
     }
@@ -315,10 +327,14 @@ fn project_tool_result(result: &mut Map<String, Value>) {
 /// Replace oversized completed tool responses with their transcript preview.
 /// The caller keeps the original response available through the detail route.
 pub(crate) fn summarize_tool_result(result: &mut Map<String, Value>) -> bool {
-    if fits_fields(result, &RESULT_FIELDS) || !can_summarize(result, &tool_name(result)) {
+    if fits_fields(result, &RESULT_FIELDS) {
         return false;
     }
-    project_tool_result(result);
+    let tool = tool_name(result);
+    if !can_summarize(result, &tool) {
+        return false;
+    }
+    project_tool_result(result, &tool);
     true
 }
 
@@ -390,7 +406,7 @@ pub(crate) fn summarize_tool_call(value: &mut Value) -> bool {
         call.insert("args".to_owned(), preview);
     }
     if large_result {
-        project_tool_result(call);
+        project_tool_result(call, &tool);
     }
     if large_stream {
         call.remove("streamingArgs");
@@ -410,6 +426,25 @@ pub(crate) fn summarize_tool_call(value: &mut Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn batch_search_counts_survive_a_deferred_transcript() {
+        let mut call = json!({
+            "callId":"search-1", "tool":"mcp__jait_core__tools_search", "status":"success",
+            "args":{"queries":vec!["query".repeat(90);3]},
+            "data":{
+                "results":[{"names":["a","b"]},{"names":["b"]},{"names":[]}],
+                "matches":[{"name":"a","description":"x".repeat(2048)},{"name":"b"}]
+            }
+        });
+        let mut result = call.clone();
+        assert!(summarize_tool_call(&mut call));
+        assert_eq!(call["detailsDeferred"], true);
+        assert!(call["args"].get("queries").is_none());
+        assert_eq!(call["data"], json!({"count":2,"queryCount":3}));
+        assert!(summarize_tool_result(result.as_object_mut().unwrap()));
+        assert_eq!(result["data"], call["data"]);
+    }
 
     #[test]
     fn antigravity_wrapped_arguments_keep_command_preview_and_inline_exemptions() {

@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { getChatTranscriptColumnClassName } from './message-edit-layout'
 import { estimateMessageHeight, estimateMessageHeightFromMessage } from '@/lib/pretext-height'
 import { TooltipHint } from '@/components/ui/tooltip'
-import { ChatBrowserView } from './chat-browser-view'
+import { ConversationBrowser } from './chat-browser-view'
 import { ChatScreenShareView } from './chat-screen-share-view'
 import { findConversationBrowser } from '@/lib/conversation-browser'
 import { findConversationScreenShare } from '@/lib/conversation-screen-share'
@@ -1691,7 +1691,10 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     return () => scrollElement.removeEventListener('scroll', loadNearEnd)
   }, [committedSize, historyError, historyRequest, initialScrollReady, onLoadLater, scrollElement])
 
-  const browser = useMemo(() => variant === 'assistant' ? findConversationBrowser(messageEstimateInputs ?? [], sessionId) : null, [variant, messageEstimateInputs, sessionId])
+  const browser = useMemo(() => variant === 'assistant' ? findConversationBrowser(messageEstimateInputs ?? [], sessionId, true) : null, [variant, messageEstimateInputs, sessionId])
+  const turnIndex = userMessageIndices.at(-1) ?? -1
+  const turnMessage = messageEstimateInputs?.[turnIndex]
+  const browserTurn = turnMessage?.clientMessageId ?? turnMessage?.id ?? turnIndex
   // A screen share is only shown in the chat that owns it; shares owned by other
   // conversations (or gateway-wide shares) never render here.
   const screenShare = useMemo(() => variant === 'assistant' ? findConversationScreenShare(messageEstimateInputs ?? [], sessionId) : null, [variant, messageEstimateInputs, sessionId])
@@ -1701,7 +1704,9 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
 
   return (
     <AIConversation className={cn('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
-      {browser && <ChatBrowserView key={sessionId ?? 'conversation-browser'} data={browser.data} sessionId={sessionId} authToken={authToken} autoOpen />}
+      {variant === 'assistant' && (browser || (sessionId && !!messageEstimateInputs?.length)) && (
+        <ConversationBrowser key={sessionId ?? 'conversation-browser'} turn={browserTurn} activity={browser} sessionId={sessionId} authToken={authToken} />
+      )}
       {screenShare && sessionId && (
         <ChatScreenShareView key={screenShare.sessionId} chatId={sessionId} authToken={authToken} />
       )}

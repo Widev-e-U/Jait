@@ -1,7 +1,7 @@
 //! Generate a title on a fresh, supervised provider session. The HTTP
 //! completion fallback keeps its own credentials and receives no chat history.
 use super::{
-    chat_acp::{AcpModel, Authority},
+    chat_acp::{AcpModel, AcpProjectSources, Authority},
     chat_turn::TurnProvider,
 };
 use crate::{
@@ -138,7 +138,11 @@ impl SessionTitles {
         let route = self
             .routing(owner, &request.session, provider, remote_node.as_deref())
             .await?;
+        let project_sources = AcpProjectSources::for_owner(self.auth.worker(), owner);
         let local = if remote_node.is_none() {
+            if adapter.acp_launch().is_some() {
+                project_sources.check().await.ok()?;
+            }
             tokio::time::timeout_at(deadline, adapter.check_availability())
                 .await
                 .ok()?
@@ -261,7 +265,7 @@ impl SessionTitles {
             env: launch.env,
             account: launch.account,
             pool: None,
-            owner_id: None,
+            project_sources,
             cwd: route.cwd,
             consent: self.consent.clone(),
             session_id: crate::db::identifiers::uuidv7().to_string(),

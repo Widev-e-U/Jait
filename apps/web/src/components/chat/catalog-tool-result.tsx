@@ -1,6 +1,7 @@
 import { JAIT_INTEGRATION_SETUP, JAIT_PAGES, JAIT_PAGE_IDS, listJaitDestinations, type JaitPageContract, type JaitPageId } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { openNotification } from '@/lib/notification-navigation'
+import { useGuideLinks } from '@/components/app-shell/guide-targets'
 
 /** External providers may preserve the MCP text envelope rather than raw data. */
 export function unwrapCatalogData(value: unknown, depth = 0): Record<string, unknown> {
@@ -27,6 +28,7 @@ export function unwrapCatalogData(value: unknown, depth = 0): Record<string, unk
 }
 
 export function CatalogToolResult({ data }: { data: unknown }) {
+  const guide = useGuideLinks()
   const record = unwrapCatalogData(data)
   const pages = Array.isArray(record.pages) ? record.pages : []
   return <div className="space-y-3" data-testid="jait-catalog-result">
@@ -42,7 +44,9 @@ export function CatalogToolResult({ data }: { data: unknown }) {
         <p className="text-sm">{feature.description}</p>
         {entry.availability === 'restricted' && <p className="text-xs text-muted-foreground">Assistant access is restricted.</p>}
         {entry.availability === 'unknown' && <p className="text-xs text-muted-foreground">Connection status is unavailable.</p>}
-        <Button type="button" size="sm" variant="outline" onClick={() => openNotification({ id: `catalog:${feature.id}`, link: href })}>
+        <Button type="button" size="sm" variant="outline" onClick={() => {
+          if (!guide?.open(href)) openNotification({ id: `catalog:${feature.id}`, link: href })
+        }}>
           {setup?.label ?? (feature.id === 'team_chat' ? 'Open Team Chats' : feature.id === 'meeting_recording' ? 'Open meeting settings' : `Open ${page.title}`)}
         </Button>
       </section>

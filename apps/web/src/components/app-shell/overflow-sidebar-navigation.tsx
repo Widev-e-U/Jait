@@ -1,5 +1,5 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useState, type DragEvent, type ReactNode } from 'react'
+import { useRef, useState, type DragEvent, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -37,6 +37,7 @@ interface OverflowSidebarNavigationProps {
  * rail-allocation.ts; this component only renders the decision.
  */
 export function OverflowSidebarNavigation({ label, moreLabel, items, collapsed, renderItem, separated = false, visibleCount = items.length, menuDragProps }: OverflowSidebarNavigationProps) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuDragging, setMenuDragging] = useState(false)
   const shownItems = items.slice(0, visibleCount)
@@ -57,7 +58,7 @@ export function OverflowSidebarNavigation({ label, moreLabel, items, collapsed, 
           // drag source stays in the DOM for dragend.
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant={hasActiveItem ? 'secondary' : 'ghost'} size="sm"
+              <Button ref={trigger} variant={hasActiveItem ? 'secondary' : 'ghost'} size="sm"
                 className="h-9 w-full shrink-0 justify-start gap-0 overflow-hidden rounded-md px-0"
                 aria-label={moreLabel}>
                 <span className="flex w-[39px] shrink-0 items-center justify-center">
@@ -70,7 +71,11 @@ export function OverflowSidebarNavigation({ label, moreLabel, items, collapsed, 
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" sideOffset={10} aria-label={moreLabel}
-              onInteractOutside={(event) => { if (menuDragging) event.preventDefault() }}
+              onInteractOutside={(event) => {
+                // A quick reopen can land during the previous close animation. The
+                // trigger handles its own toggle and is never an outside dismissal.
+                if (menuDragging || trigger.current?.contains(event.target as Node)) event.preventDefault()
+              }}
               className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-60 overflow-y-auto">
               {hiddenItems.map(item => {
                 const Icon = item.icon

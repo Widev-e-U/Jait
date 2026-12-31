@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript handler for two users and an anonymous caller.
+- [x] Protect configuration reads and verify provider flags, empty HEAD bodies and anonymous refusals offline.
+- [x] Check native preflight and coverage separately, review frozen inputs and regenerate and check the matrix.

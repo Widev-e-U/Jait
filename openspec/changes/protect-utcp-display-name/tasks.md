@@ -1,0 +1,3 @@
+- [x] Compare denial and one-time approval in isolation.
+- [x] Guard the saved name and verify before consent and under lock.
+- [x] Verify offline binary protections, separate gates, log and matrix.

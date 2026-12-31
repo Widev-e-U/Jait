@@ -799,6 +799,15 @@ interface SendMessageOptions {
   reuseOptimisticAssistantId?: string
 }
 
+// A snapshot can have been taken before the user's latest enqueue.
+export function mergePendingQueue<T extends { id: string }>(
+  saved: T[], local: T[], pending: Set<string>,
+): T[] {
+  for (const item of saved) pending.delete(item.id)
+  const additions = local.filter(item => pending.has(item.id))
+  return additions.length ? [...saved, ...additions] : saved
+}
+
 interface QueuedChatMessage extends QueuedMessage {
   personaAgentId?: string
   provider?: string
@@ -879,6 +888,8 @@ export function useChat(
   // (StrictMode), so the mirror is only ever touched through `updateQueue`,
   // never from inside a setState updater.
   const messageQueueRef = useRef<QueuedChatMessage[]>([])
+  const pendingQueueIdsRef = useRef(new Set<string>())
+  const restoredQueueRef = useRef<QueuedChatMessage[] | null>(null)
   const deliveredSteerIdsRef = useRef(new Set<string>())
   const updateQueue = useCallback((action: QueuedChatMessage[] | ((prev: QueuedChatMessage[]) => QueuedChatMessage[])) => {
     const next = typeof action === 'function' ? action(messageQueueRef.current) : action
@@ -887,6 +898,10 @@ export function useChat(
       ? next.filter(item => !delivered.has(item.id) && !delivered.has(item.steerQueuedMessageId ?? ''))
       : next
     const queue = fresh.length === next.length ? next : fresh
+    // A user removal or turn start also retires an unacknowledged addition.
+    for (const id of pendingQueueIdsRef.current) {
+      if (!queue.some(item => item.id === id)) pendingQueueIdsRef.current.delete(id)
+    }
     messageQueueRef.current = queue
     setMessageQueue(queue)
   }, [])
@@ -2264,7 +2279,9 @@ export function useChat(
       id: item.id ?? `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       queuedAt: item.queuedAt ?? Date.now(),
     }
-    updateQueue(prev => prev.some(entry => entry.id === queueItem.id) ? prev : [...prev, queueItem])
+    if (messageQueueRef.current.some(entry => entry.id === queueItem.id)) return
+    pendingQueueIdsRef.current.add(queueItem.id)
+    updateQueue(prev => [...prev, queueItem])
   }, [updateQueue])
 
   const dequeueMessage = useCallback((id: string) => {
@@ -2395,7 +2412,11 @@ export function useChat(
   const setMessageQueueState = useCallback((items: QueuedChatMessage[]) => {
     const startedContent = startedTurnContentRef.current
     const nextItems = reconcileQueuedMessagesAtTurnStart(items, startedContent, startedTurnQueuedIdRef.current, startedTurnAttachmentsRef.current)
-    updateQueue(nextItems)
+    const merged = mergePendingQueue(nextItems, messageQueueRef.current, pendingQueueIdsRef.current)
+    updateQueue(merged)
+    // Only the exact restored array is passive. A local edit in the same
+    // React batch or an addition missing from the snapshot still needs saving.
+    restoredQueueRef.current = merged === nextItems ? messageQueueRef.current : null
     if (items.length === 0) {
       startedTurnContentRef.current = null
       startedTurnQueuedIdRef.current = null
@@ -2990,6 +3011,7 @@ export function useChat(
     reorderQueueItem,
     toggleHoldQueueItem,
     setMessageQueueState,
+    restoredQueueRef,
     acceptFile,
     rejectFile,
     acceptAllFiles,

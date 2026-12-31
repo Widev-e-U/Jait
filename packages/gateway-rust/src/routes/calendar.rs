@@ -24,15 +24,15 @@ pub struct CalendarRoutes {
 impl CalendarRoutes {
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/calendar/config", get(handle))
+            .route("/api/calendar/config", get(handle_private_read))
             .route("/api/calendar/config/google", post(handle))
-            .route("/api/calendar/accounts", get(handle))
+            .route("/api/calendar/accounts", get(handle_private_read))
             .route("/api/calendar/accounts/{id}", delete(handle))
             .route("/api/calendar/device/sync", post(handle))
-            .route("/api/calendar/connect/google", get(handle))
-            .route("/api/calendar/oauth/callback", get(handle))
-            .route("/api/calendar/calendars", get(handle))
-            .route("/api/calendar/events", get(handle))
+            .route("/api/calendar/connect/google", get(handle_private_read))
+            .route("/api/calendar/oauth/callback", get(handle_private_read))
+            .route("/api/calendar/calendars", get(handle_private_read))
+            .route("/api/calendar/events", get(handle_private_read))
             .with_state(self)
     }
     fn redirect_uri(&self, headers: &HeaderMap) -> String {
@@ -158,19 +158,17 @@ fn field_string<'a>(body: &'a Value, key: &str) -> Result<&'a str, ()> {
         _ => Err(()),
     }
 }
-async fn handle(state: State<CalendarRoutes>, request: Request) -> Response {
-    let mut result = dispatch(state, request).await;
-    if result
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|v| v == "application/json")
-    {
-        result.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-    }
+async fn handle_private_read(state: State<CalendarRoutes>, request: Request) -> Response {
+    let mut result = handle(state, request).await;
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
     result
+}
+
+async fn handle(state: State<CalendarRoutes>, request: Request) -> Response {
+    auth::with_json_charset(dispatch(state, request).await)
 }
 async fn dispatch(State(state): State<CalendarRoutes>, request: Request) -> Response {
     let method = request.method().clone();

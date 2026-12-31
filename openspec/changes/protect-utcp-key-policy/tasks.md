@@ -1,0 +1,3 @@
+- [x] Compare six saved flag states offline.
+- [x] Guard the target snapshot and run warm staging regressions.
+- [x] Check isolated binaries, separate gates, log and matrix.

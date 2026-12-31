@@ -33,6 +33,7 @@ use tokio::sync::Notify;
 pub(crate) struct TeamTools {
     db: DatabaseWorker,
     chat: Arc<OnceLock<Weak<ChatRoutes>>>,
+    github: Arc<OnceLock<crate::services::agent_github_port::GithubPort>>,
     // Tool calls run on a temporary LocalSet. Admitted turns and push
     // notifications must outlive the source turn's tool executor.
     gateway: tokio::runtime::Handle,
@@ -52,7 +53,43 @@ impl TeamTools {
             db,
             wake: Arc::default(),
             chat: Arc::default(),
+            github: Arc::default(),
             gateway: tokio::runtime::Handle::current(),
+        }
+    }
+
+    pub(crate) fn bind_github(&self, port: crate::services::agent_github_port::GithubPort) {
+        assert!(self.github.set(port).is_ok());
+    }
+
+    pub(crate) async fn github(&self, input: Value, ctx: &ToolExecutionContext) -> Value {
+        use crate::services::agent_github_port::GithubOperation;
+        let Some(port) = self.github.get() else {
+            return failed("GitHub Apps unavailable.");
+        };
+        if input.get("agentId").is_some() || ctx.cancellation.is_cancelled() {
+            return failed("Only the current agent can inspect its board.");
+        }
+        let owner = ctx.user_id.clone();
+        let session = ctx.session_id.clone();
+        let Ok(Some(agent)) = self
+            .db
+            .run(move |db| Ok(board_agent(db, &owner, &session)?))
+            .await
+        else {
+            return failed("An active assigned agent thread is required.");
+        };
+        let op = match input["action"].as_str() {
+            Some("project") => GithubOperation::Project(ctx.user_id.clone(), agent, input),
+            Some("test") => GithubOperation::Test(ctx.user_id.clone(), agent),
+            _ => return failed("Expected project or test."),
+        };
+        tokio::select! {
+            _=ctx.cancellation.wait_cancelled()=>failed("Cancelled"),
+            result=port(op)=>match result{
+                Ok(data)=>json!({"ok":true,"message":"GitHub App result.","data":data}),
+                Err(_)=>failed("Check the agent's GitHub App connection, organization, project number and Projects read permission.")
+            }
         }
     }
 
@@ -110,6 +147,37 @@ impl TeamTools {
             Err(_) => failed("Team chat operation failed."),
         }
     }
+}
+
+fn board_agent(db: &Connection, owner: &str, session: &str) -> rusqlite::Result<Option<String>> {
+    if let Some((agent, _)) =
+        crate::services::persona_self_check::assigned_room(db, owner, session)?
+    {
+        return Ok(Some(agent));
+    }
+    if AgentControlService::new(db, &String::new).is_halted(owner)? {
+        return Ok(None);
+    }
+    let mut stmt = db.prepare(
+        "SELECT t.id,t.persona_agent_id FROM agent_threads t
+        JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id
+        WHERE t.user_id=?1 AND s.id=?2 AND t.kind='delivery' AND t.status='running'
+          AND s.status='active' AND t.persona_agent_id IS NOT NULL LIMIT 2",
+    )?;
+    let mut rows = stmt.query(params![owner, session])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let thread: String = row.get(0)?;
+    let agent: String = row.get(1)?;
+    if rows.next()?.is_some() {
+        return Ok(None);
+    }
+    with_service(db, |service| {
+        let work = service.work_for_session(owner, &thread, None)?;
+        let profile = service.profile_for_session(owner, &thread)?;
+        (work.agent_id == agent && profile.id == agent && !profile.paused).then_some(agent)
+    })
 }
 
 fn failed(message: &str) -> Value {
@@ -548,6 +616,7 @@ impl Host<'_> {
                 }
             }
         }
+        let mut source_in_room = false;
         if prior.is_none() {
             let kind = optional("kind");
             let executable = sender.kind != "agent"
@@ -574,10 +643,20 @@ impl Host<'_> {
                     .map_err(invalid)?
                     .flatten()
             };
-            let source_in_room = self
+            source_in_room = self
                 .work
                 .as_ref()
-                .is_some_and(|work| work.room_id == room.id);
+                .is_some_and(|work| work.room_id == room.id)
+                || (executable
+                    && sender.kind == "agent"
+                    && self.thread.is_some()
+                    && crate::services::persona_self_check::assigned_room(
+                        self.db,
+                        owner,
+                        &self.ctx.session_id,
+                    )
+                    .map_err(invalid)?
+                    .is_some_and(|(agent, id)| agent == sender.id && id == room.id));
             validate_handoff_scope(
                 room.project_path.as_deref(),
                 &sender.kind,
@@ -675,7 +754,7 @@ impl Host<'_> {
                 return Err(error("The team project is unavailable."));
             }
             if room.project_id.as_deref() != Some(project)
-                || (self.work.is_none() && room.project_path.as_deref() != Some(root))
+                || (!source_in_room && room.project_path.as_deref() != Some(root))
             {
                 return Err(error("Team room is bound to another project."));
             }
@@ -1272,6 +1351,34 @@ mod tests {
                 .get::<_, i64>(0))
                 .unwrap(),
             0
+        );
+    }
+
+    #[test]
+    fn assigned_checkout_can_send_an_executable_question() {
+        let (db, session, _) =
+            crate::services::persona_self_check::provider_check_at(true, "/repo-check");
+        assert_eq!(
+            board_agent(&db, "u", &session).unwrap().as_deref(),
+            Some("a")
+        );
+        assert!(board_agent(&db, "other", &session).unwrap().is_none());
+        let (_, mut ctx) = fixture();
+        ctx.user_id = "u".into();
+        ctx.session_id = session;
+        ctx.runtime_mode = RuntimeMode::FullAccess;
+        ctx.project_root = "/repo-check".into();
+        let input = json!({"action":"send","roomId":"room","recipientIds":["lead"],"kind":"question","content":"Please verify the updated candidate."});
+        let out = execute(&db, &input, &ctx, Scope::default()).unwrap();
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM team_room_deliveries WHERE agent_id='lead'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
         );
     }
 

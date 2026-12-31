@@ -1,0 +1,2 @@
+- [x] Return the fixed denial for a blocked paired chat read.
+- [x] Verify refusal before delivery, the exact policy message and authorized retry in the existing offline pairing test.

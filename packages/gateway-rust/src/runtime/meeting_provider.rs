@@ -1,7 +1,7 @@
 //! One provider selection per meeting question or summary, including all chunks.
 use super::{
     auto_provider,
-    chat_acp::{AcpModel, Authority},
+    chat_acp::{AcpModel, AcpProjectSources, Authority},
     chat_turn::TurnProvider,
 };
 use crate::{
@@ -80,6 +80,10 @@ pub(super) fn private_review(
             let adapter = supervised_launch(&session.runtime.registry, &session.owner, &id)
                 .ok_or("Saved provider unavailable for supervised review")?
                 .adapter;
+            AcpProjectSources::for_owner(session.auth.worker(), &session.owner)
+                .check()
+                .await
+                .map_err(|_| "Private review requires unrestricted project access")?;
             adapter
                 .check_availability()
                 .await
@@ -215,6 +219,10 @@ impl Session {
                 return None;
             }
             let adapter = supervised_launch(&self.runtime.registry, &self.owner, &id)?.adapter;
+            AcpProjectSources::for_owner(self.auth.worker(), &self.owner)
+                .check()
+                .await
+                .ok()?;
             adapter.check_availability().await.ok()?;
             Target::Agent { adapter, model }
         };
@@ -302,7 +310,7 @@ impl Session {
             workflow: None,
             account: launch.account,
             pool: None,
-            owner_id: None,
+            project_sources: AcpProjectSources::for_owner(self.auth.worker(), &self.owner),
             config: launch.config,
             env: launch.env,
             cwd: work.0.clone(),

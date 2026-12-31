@@ -1,85 +1,15 @@
 //! Reminder requests through the real gateway executable and isolated storage.
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
+use std::time::Duration;
 
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+const SECRET: &str = "isolated-binary-reminder-test-secret";
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable/binary-reminder-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        let (child, base) = Self::launch(&directory);
-        Self {
-            child,
-            directory,
-            base,
-        }
-    }
-
-    fn launch(directory: &std::path::Path) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-binary-reminder-test-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
-    }
-
-    fn restart(&mut self) {
-        self.child.kill().unwrap();
-        self.child.wait().unwrap();
-        let (child, base) = Self::launch(&self.directory);
-        self.child = child;
-        self.base = base;
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("reminders", SECRET, |_, _| {})
     }
 }
 
@@ -164,25 +94,39 @@ async fn reminders_are_isolated_by_owner_through_the_binary() {
     assert_eq!(reminder["content"], "Call Alice");
     let id = reminder["id"].as_str().unwrap();
     let item = url(&format!("/api/reminders/{id}"));
+    let anonymous = client.get(&reminders).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(anonymous.headers()["cache-control"], "private, no-store");
+    assert!(!anonymous.text().await.unwrap().contains("Call Alice"));
+    for account in [Some(token), Some(other_token), None] {
+        let mut request = client.head(&reminders);
+        if let Some(bearer) = account {
+            request = request.bearer_auth(bearer);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), if account.is_some() { 200 } else { 401 });
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
     let list = client
         .get(&reminders)
         .bearer_auth(token)
         .send()
         .await
-        .unwrap()
-        .json::<Value>()
-        .await
         .unwrap();
+    assert_eq!(list.status(), 200);
+    assert_eq!(list.headers()["cache-control"], "private, no-store");
+    let list = list.json::<Value>().await.unwrap();
     assert_eq!(list["reminders"].as_array().unwrap().len(), 1);
     let other_list = client
         .get(&reminders)
         .bearer_auth(other_token)
         .send()
         .await
-        .unwrap()
-        .json::<Value>()
-        .await
         .unwrap();
+    assert_eq!(other_list.status(), 200);
+    assert_eq!(other_list.headers()["cache-control"], "private, no-store");
+    let other_list = other_list.json::<Value>().await.unwrap();
     assert!(other_list["reminders"].as_array().unwrap().is_empty());
     assert_eq!(
         client
@@ -235,10 +179,42 @@ async fn reminders_are_isolated_by_owner_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(export.status(), 200);
+    let check_export = |response: &reqwest::Response| {
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/markdown; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()["content-disposition"],
+            r#"inline; filename="jait-memory.md""#
+        );
+    };
+    check_export(&export);
     assert!(export.text().await.unwrap().contains("Call Alice"));
+    let export_url = url("/api/reminders/export.md");
+    let denied = client.get(&export_url).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()["cache-control"], "private, no-store");
+    assert!(!denied.text().await.unwrap().contains("Call Alice"));
+    for account in [Some(token), Some(other_token), None] {
+        let mut request = client.head(&export_url);
+        if let Some(bearer) = account {
+            request = request.bearer_auth(bearer);
+        }
+        let response = request.send().await.unwrap();
+        if account.is_some() {
+            assert_eq!(response.status(), 200);
+            check_export(&response);
+        } else {
+            assert_eq!(response.status(), 401);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+        }
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
 
     // The actual process is stopped and restarted against the same database.
-    gateway.restart();
+    gateway.restart(SECRET);
     let item = format!("{}/api/reminders/{id}", gateway.base);
     let persisted = client
         .get(format!("{}/api/reminders/export.md", gateway.base))
@@ -247,6 +223,7 @@ async fn reminders_are_isolated_by_owner_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(persisted.status(), 200);
+    check_export(&persisted);
     assert!(persisted.text().await.unwrap().contains("Call Alice"));
     let other_export = client
         .get(format!("{}/api/reminders/export.md", gateway.base))
@@ -255,6 +232,7 @@ async fn reminders_are_isolated_by_owner_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(other_export.status(), 200);
+    check_export(&other_export);
     assert!(!other_export.text().await.unwrap().contains("Call Alice"));
     assert_eq!(
         client
@@ -648,6 +626,7 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(failed.status(), 500);
+    assert_eq!(failed.headers()["cache-control"], "private, no-store");
     let error = failed.json::<Value>().await.unwrap();
     assert_eq!(error["message"], "Memory service unavailable");
     assert!(!error.to_string().contains("private failure"));
@@ -678,6 +657,7 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         async move {
             let response = request.send().await.unwrap();
             assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
             response.json::<Value>().await.unwrap()["reminders"]
                 .as_array()
                 .unwrap()
@@ -878,7 +858,7 @@ async fn restart_preserves_memory_schedule_and_account_settings() {
         seed_source_chat(&db, "fixture", "owner");
         db.execute("INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at) VALUES('restart','project','Tuesday','tool','fixture','chat','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", []).unwrap();
     }
-    gateway.restart();
+    gateway.restart(SECRET);
     let get = |path: &str| {
         read(
             client

@@ -20,7 +20,7 @@
 //! Note: `ThreadService.addActivity` in TypeScript is called from the PATCH
 //! handler on PR-state changes; that path is reproduced here.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -36,7 +36,7 @@ use rusqlite::{
 use serde_json::{Map, Value, json};
 
 use crate::execution::process_runner::ProcessCancellation;
-use crate::routes::auth::{self, AuthState};
+use crate::routes::auth::{self, AuthState, Authenticated};
 use crate::security::consent_executor::{ExecutionOrigin, ToolExecutionContext};
 use crate::services::history_tool_summary::summarize_tool_result;
 use crate::services::team_handoff_authority;
@@ -146,6 +146,12 @@ pub struct ThreadRoutes {
 }
 
 mod responsibilities;
+impl AsRef<AuthState> for ThreadRoutes {
+    fn as_ref(&self) -> &AuthState {
+        &self.auth
+    }
+}
+
 impl ThreadRoutes {
     pub(crate) fn with_responsibility_sources(
         mut self,
@@ -192,20 +198,8 @@ impl ThreadRoutes {
 
     pub fn with_provider_check(auth: AuthState, check: ProviderCheck) -> Self {
         Self {
-            auth,
             provider_check: Some(check),
-            persona_node_provider_check: None,
-            responsibility_sources: None,
-            self_check: None,
-            events: None,
-            lifecycle: None,
-            cancel_turn: Arc::new(Mutex::new(None)),
-            ws_hub: None,
-            pr_runner: None,
-            turn_starter: Arc::new(Mutex::new(None)),
-            git_runner: Arc::new(Mutex::new(None)),
-            paired_mcp: None,
-            plan_worker: None,
+            ..Self::new(auth)
         }
     }
 
@@ -541,52 +535,9 @@ fn parse_thread_list_limit(value: Option<&str>) -> Option<i64> {
     Some(parsed.min(100.0) as i64)
 }
 
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hi = (bytes[i + 1] as char).to_digit(16);
-                let lo = (bytes[i + 2] as char).to_digit(16);
-                match (hi, lo) {
-                    (Some(hi), Some(lo)) => {
-                        out.push((hi * 16 + lo) as u8);
-                        i += 3;
-                    }
-                    _ => {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
-                }
-            }
-            byte => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn parse_query(query: Option<&str>) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Some(query) = query else { return out };
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let mut parts = pair.splitn(2, '=');
-        let key = percent_decode(parts.next().unwrap_or(""));
-        let value = percent_decode(parts.next().unwrap_or(""));
-        out.insert(key, value);
-    }
-    out
+fn query_values<'a>(query: &'a str, name: &'a str) -> impl Iterator<Item = Cow<'a, str>> {
+    url::form_urlencoded::parse(query.as_bytes())
+        .filter_map(move |(key, value)| (key == name).then_some(value))
 }
 
 pub(crate) fn now_iso() -> String {
@@ -785,14 +736,11 @@ pub(crate) fn select_owned_thread(
     id: &str,
     user_id: &str,
 ) -> rusqlite::Result<Option<Value>> {
-    let thread = select_thread(conn, id)?;
-    Ok(thread.filter(|value| {
-        value
-            .get("userId")
-            .and_then(Value::as_str)
-            .map(|owner| owner == user_id)
-            .unwrap_or(false)
-    }))
+    Ok(owned_thread(select_thread(conn, id)?, user_id))
+}
+
+fn owned_thread(thread: Option<Value>, user_id: &str) -> Option<Value> {
+    thread.filter(|row| row["userId"].as_str() == Some(user_id))
 }
 
 pub(crate) fn select_owned_threads(
@@ -949,6 +897,41 @@ pub(crate) fn insert_owned_thread(
     select_owned_thread(conn, &id, owner)?.ok_or(rusqlite::Error::InvalidQuery)
 }
 
+enum ThreadEdit {
+    Http,
+    Tool,
+}
+
+fn thread_edits(patch: &Value, source: ThreadEdit) -> Vec<(&'static str, SqlValue)> {
+    let mut assignments = Vec::new();
+    for (key, column) in [
+        ("title", "title"),
+        ("model", "model"),
+        ("kind", "kind"),
+        ("workingDirectory", "working_directory"),
+        ("branch", "branch"),
+        ("prTitle", "pr_title"),
+        ("prBaseBranch", "pr_base_branch"),
+    ] {
+        match patch.get(key) {
+            Some(Value::String(value)) => assignments.push((column, SqlValue::Text(value.clone()))),
+            // A partial Git result may lack branch or PR metadata. Only HTTP
+            // edits can clear those fields. Both paths can reset the model.
+            Some(Value::Null) if key == "model" || matches!(source, ThreadEdit::Http) => {
+                assignments.push((column, SqlValue::Null));
+            }
+            _ => {}
+        }
+    }
+    if let Some(effort) = patch
+        .get("reasoningEffort")
+        .and_then(normalize_reasoning_effort)
+    {
+        assignments.push(("reasoning_effort", effort));
+    }
+    assignments
+}
+
 /// Applies a camelCase patch to one owned thread and returns the stored row.
 pub(crate) fn update_owned_thread(
     conn: &Connection,
@@ -977,71 +960,30 @@ pub(crate) fn update_owned_thread(
             ));
         }
     }
-    // The tool layer sends explicit nulls for absent optional fields, so
-    // null means "leave unchanged" — except the session fields a send or
-    // selection switch clears deliberately (`providerSessionId`, `error`,
-    // `completedAt`).
-    let string_field = |key: &str,
-                        column: &'static str,
-                        clearable: bool,
-                        assignments: &mut Vec<(&'static str, SqlValue)>| {
-        if !patch
-            .as_object()
-            .is_some_and(|object| object.contains_key(key))
-        {
-            return;
-        }
-        match &patch[key] {
-            Value::Null if clearable => assignments.push((column, SqlValue::Null)),
-            Value::Null => {}
-            Value::String(value) => assignments.push((column, SqlValue::Text(value.clone()))),
+    let mut assignments = thread_edits(patch, ThreadEdit::Tool);
+    for (key, column) in [
+        ("providerId", "provider_id"),
+        ("providerSessionId", "provider_session_id"),
+        ("personaAgentId", "persona_agent_id"),
+        ("status", "status"),
+        ("error", "error"),
+        ("completedAt", "completed_at"),
+        ("runtimeMode", "runtime_mode"),
+        ("prUrl", "pr_url"),
+        ("prState", "pr_state"),
+    ] {
+        match patch.get(key) {
+            Some(Value::String(value)) => assignments.push((column, SqlValue::Text(value.clone()))),
+            Some(Value::Null) if matches!(key, "providerSessionId" | "error" | "completedAt") => {
+                assignments.push((column, SqlValue::Null));
+            }
             _ => {}
         }
-    };
-    let mut assignments: Vec<(&'static str, SqlValue)> = Vec::new();
-    string_field("title", "title", false, &mut assignments);
-    string_field("model", "model", false, &mut assignments);
-    string_field("kind", "kind", false, &mut assignments);
-    string_field(
-        "workingDirectory",
-        "working_directory",
-        false,
-        &mut assignments,
-    );
-    string_field("branch", "branch", false, &mut assignments);
-    string_field("providerId", "provider_id", false, &mut assignments);
-    string_field(
-        "providerSessionId",
-        "provider_session_id",
-        true,
-        &mut assignments,
-    );
-    string_field(
-        "personaAgentId",
-        "persona_agent_id",
-        false,
-        &mut assignments,
-    );
-    string_field("status", "status", false, &mut assignments);
-    string_field("error", "error", true, &mut assignments);
-    string_field("completedAt", "completed_at", true, &mut assignments);
-    string_field("runtimeMode", "runtime_mode", false, &mut assignments);
-    string_field("prUrl", "pr_url", false, &mut assignments);
-    string_field("prTitle", "pr_title", false, &mut assignments);
-    string_field("prBaseBranch", "pr_base_branch", false, &mut assignments);
-    string_field("prState", "pr_state", false, &mut assignments);
-    if patch
-        .as_object()
-        .is_some_and(|o| o.contains_key("reasoningEffort"))
-        && let Some(effort) = normalize_reasoning_effort(&patch["reasoningEffort"])
-    {
-        assignments.push(("reasoning_effort", effort));
     }
     if let Some(number) = patch["prNumber"].as_f64() {
         assignments.push(("pr_number", SqlValue::Integer(number as i64)));
     }
-    let updated = update_thread(conn, id, &assignments)?;
-    Ok(updated.filter(|_| select_owned_thread(conn, id, owner).is_ok_and(|row| row.is_some())))
+    Ok(owned_thread(update_thread(conn, id, &assignments)?, owner))
 }
 
 /// Deletes one owned thread together with its activities and recovery row.
@@ -1347,12 +1289,10 @@ async fn manual_persona_check(
     }
 }
 
-async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn list_persona_agents(
+    State(state): State<ThreadRoutes>,
+    Authenticated(user): Authenticated,
+) -> Response {
     let user_id = user.id;
     let agents = match run(&state, move |conn| {
         let mut profiles = conn.prepare(
@@ -1521,91 +1461,45 @@ async fn delete_persona_agent(
 // threads
 // ---------------------------------------------------------------------------
 
-async fn list_threads(State(state): State<ThreadRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let query = parse_query(request.uri().query());
-    // Fastify supplies repeated sessionId keys as an array. The TypeScript
-    // SQLite query cannot bind it and returns an internal error.
-    let session_values = request
-        .uri()
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .filter(|pair| percent_decode(pair.split('=').next().unwrap_or("")) == "sessionId")
-        .count();
-    if session_values > 1 {
+async fn list_threads(
+    State(state): State<ThreadRoutes>,
+    Authenticated(user): Authenticated,
+    uri: axum::http::Uri,
+) -> Response {
+    let query = uri.query().unwrap_or("");
+    let mut sessions = query_values(query, "sessionId");
+    let session_id = sessions
+        .next()
+        .filter(|v| !v.is_empty())
+        .map(Cow::into_owned);
+    // Fastify supplies duplicate keys as arrays. The session query cannot
+    // bind an array, whereas a repeated limit is simply ignored.
+    if sessions.next().is_some() {
         return error_response(500, "Internal Server Error");
     }
-    let limit_values = request
-        .uri()
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .filter(|pair| percent_decode(pair.split('=').next().unwrap_or("")) == "limit")
-        .count();
-    let limit = if limit_values == 1 {
-        parse_thread_list_limit(query.get("limit").map(String::as_str))
-    } else {
-        None
-    };
-    let session_id = query
-        .get("sessionId")
-        .filter(|value| !value.is_empty())
-        .cloned();
+    let mut limits = query_values(query, "limit");
+    let limit =
+        parse_thread_list_limit(limits.next().as_deref()).filter(|_| limits.next().is_none());
     let user_id = user.id.clone();
-    let filter_user_id = user_id.clone();
+    let filter_user_id = user.id;
     let session_filter = session_id.is_some();
     let fetch_limit = limit.map(|value| value + 1);
 
-    let mut threads = match run(&state, move |conn| match session_id {
-        Some(session) => {
-            let sql = format!(
-                "SELECT {} FROM agent_threads WHERE session_id = ?1 \
-                     ORDER BY updated_at DESC{}",
-                THREAD_COLUMNS,
-                if fetch_limit.is_some() {
-                    " LIMIT ?2"
-                } else {
-                    ""
-                }
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = match fetch_limit {
-                Some(limit) => stmt.query_map(params![session, limit], thread_json)?,
-                None => stmt.query_map(params![session], thread_json)?,
-            };
-            let mut threads = Vec::new();
-            for row in rows {
-                threads.push(row?);
-            }
-            Ok(threads)
-        }
-        None => {
-            let sql = format!(
-                "SELECT {} FROM agent_threads WHERE user_id = ?1 \
-                     ORDER BY updated_at DESC{}",
-                THREAD_COLUMNS,
-                if fetch_limit.is_some() {
-                    " LIMIT ?2"
-                } else {
-                    ""
-                }
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = match fetch_limit {
-                Some(limit) => stmt.query_map(params![user_id, limit], thread_json)?,
-                None => stmt.query_map(params![user_id], thread_json)?,
-            };
-            let mut threads = Vec::new();
-            for row in rows {
-                threads.push(row?);
-            }
-            Ok(threads)
-        }
+    let mut threads = match run(&state, move |conn| {
+        let (column, value) = match session_id {
+            Some(session) => ("session_id", session),
+            None => ("user_id", user_id),
+        };
+        let limit_clause = if fetch_limit.is_some() { " LIMIT ?2" } else { "" };
+        let sql = format!(
+            "SELECT {THREAD_COLUMNS} FROM agent_threads WHERE {column} = ?1 ORDER BY updated_at DESC{limit_clause}"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = match fetch_limit {
+            Some(limit) => stmt.query_map(params![value, limit], thread_json)?,
+            None => stmt.query_map(params![value], thread_json)?,
+        };
+        rows.collect::<rusqlite::Result<Vec<_>>>()
     })
     .await
     {
@@ -1627,12 +1521,11 @@ async fn list_threads(State(state): State<ThreadRoutes>, request: Request) -> Re
 
 /// `POST /api/threads`. The provider is the requested one, else the one chosen on the origin chat;
 /// it is never guessed. A thread may only inherit from, or attach to, a session the caller owns.
-async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+async fn create_thread(
+    State(state): State<ThreadRoutes>,
+    Authenticated(user): Authenticated,
+    request: Request,
+) -> Response {
     let owner = user.id.clone();
     let control = match run(&state, move |conn| {
         crate::services::agent_control::AgentControlService::new(conn, &String::new)
@@ -1830,13 +1723,8 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
 async fn get_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id.clone();
     let thread = match run(&state, move |conn| select_owned_thread(conn, &id, &user_id)).await {
         Ok(thread) => thread,
@@ -2007,7 +1895,7 @@ async fn halt_paired_thread(
     {
         return Err(error);
     }
-    hub.clear_paired_steers(&target.id);
+    hub.clear_paired_session_steers(owner, &target.node, &target.id, &target.provider_session);
 
     // The worker can exit or the thread can be rebound while the acknowledgement is in flight.
     let lookup = owner.to_owned();
@@ -2063,6 +1951,17 @@ fn stop_provider_sessions<'a>(
     }
 }
 
+fn same_thread_binding(current: &Value, snapshot: &Value) -> bool {
+    [
+        "sessionId",
+        "providerId",
+        "providerSessionId",
+        "executionNodeId",
+    ]
+    .iter()
+    .all(|&field| current[field] == snapshot[field])
+}
+
 fn stop_binding_is_current(
     db: &Connection,
     owner: &str,
@@ -2073,9 +1972,7 @@ fn stop_binding_is_current(
     let Some(current) = select_owned_thread(db, thread_id, owner)? else {
         return Ok(false);
     };
-    Ok(["sessionId", "providerSessionId", "executionNodeId"]
-        .iter()
-        .all(|&field| current[field] == snapshot[field])
+    Ok(same_thread_binding(&current, snapshot)
         && get_recovery(db, thread_id)?.as_ref() == recovery
         && stop_provider_sessions(&current, recovery) == stop_provider_sessions(snapshot, recovery))
 }
@@ -2154,7 +2051,25 @@ impl StopThreadError {
     }
 }
 
+// A closed watch channel also means the turn has released its session.
+async fn turn_drained(mut done: tokio::sync::watch::Receiver<bool>) -> bool {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        done.wait_for(|ended| *ended),
+    )
+    .await
+    .is_ok()
+}
+
 impl ThreadRoutes {
+    fn publish_status(&self, owner: &str, payload: Value) {
+        if let Some(lifecycle) = &self.lifecycle {
+            lifecycle(owner, "thread.status", payload);
+        } else if let Some(events) = &self.events {
+            events("thread.status", payload);
+        }
+    }
+
     pub(crate) async fn stop_owned_thread(
         &self,
         id: &str,
@@ -2185,11 +2100,7 @@ impl ThreadRoutes {
         let node = thread["executionNodeId"]
             .as_str()
             .filter(|node| *node != "gateway" && !node.is_empty());
-        let hub = self
-            .ws_hub
-            .as_ref()
-            .and_then(|slot| slot.lock().ok()?.clone());
-        let target = match (provider_session, stale_session, hub, node) {
+        let target = match (provider_session, stale_session, self.paired_hub(), node) {
             (Some(session), _, Some(hub), Some(node)) => Some((session, hub, node)),
             (Some(_), _, _, _) => return Err(StopThreadError::Unavailable),
             (None, Some(session), Some(hub), Some(node)) if hub.has_connected_paired_node(node) => {
@@ -2250,6 +2161,11 @@ impl ThreadRoutes {
         let lookup = id.to_owned();
         let owner_lookup = owner.to_owned();
         let local = stopped.is_none();
+        let notice = if caller.is_some() {
+            "Work on this assignment was stopped."
+        } else {
+            "The owner stopped work on this assignment."
+        };
         let payload = run(self, move |conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             if local
@@ -2262,12 +2178,7 @@ impl ThreadRoutes {
             if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
                 return Ok(Err(StopThreadError::Rebound));
             }
-            let payload = persist_thread_stop(
-                &tx,
-                &owner_lookup,
-                &lookup,
-                "Work on this assignment was stopped.",
-            )?;
+            let payload = persist_thread_stop(&tx, &owner_lookup, &lookup, notice)?;
             tx.commit()?;
             Ok(Ok(payload))
         })
@@ -2280,13 +2191,9 @@ impl ThreadRoutes {
             }
         }
         let updated_thread = payload["thread"].clone();
-        if let Some(lifecycle) = &self.lifecycle {
-            lifecycle(owner, "thread.status", payload);
-        } else if let Some(events) = &self.events {
-            events("thread.status", payload);
-        }
+        self.publish_status(owner, payload);
         if let (Some(cancel), Some(session)) = (self.turn_cancel(), chat_session.as_deref())
-            && let Some(mut done) = cancel(owner, session)
+            && let Some(done) = cancel(owner, session)
             && !caller.is_some_and(|ctx| {
                 matches!(ctx.origin, ExecutionOrigin::Agent | ExecutionOrigin::Mcp)
                     && ctx.session_id == session
@@ -2294,15 +2201,7 @@ impl ThreadRoutes {
         {
             // A tool invoked from the stopped turn already signalled cancellation above. Waiting
             // for that turn to finish would make its tool wait on itself.
-            let drained = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-                while !*done.borrow_and_update() {
-                    if done.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await;
-            if drained.is_err() {
+            if !turn_drained(done).await {
                 return Err(StopThreadError::DrainTimeout);
             }
         }
@@ -2353,44 +2252,29 @@ struct PairedInterruptTarget {
 }
 
 impl PairedInterruptTarget {
-    fn load(
-        db: &Connection,
-        id: String,
-        owner: &str,
-        hub_available: bool,
-    ) -> rusqlite::Result<Result<Self, InterruptThreadError>> {
-        let Some(thread) = select_owned_thread(db, &id, owner)? else {
-            return Ok(Err(InterruptThreadError::NotFound));
-        };
+    fn new(id: String, thread: Value, hub_available: bool) -> Result<Self, InterruptThreadError> {
         let Some(session) = thread["providerSessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
         else {
-            return Ok(Err(InterruptThreadError::NoSession));
+            return Err(InterruptThreadError::NoSession);
         };
         let Some(node) = thread["executionNodeId"]
             .as_str()
             .filter(|node| hub_available && *node != "gateway" && !node.is_empty())
         else {
-            return Ok(Err(InterruptThreadError::Unavailable));
+            return Err(InterruptThreadError::Unavailable);
         };
-        Ok(Ok(Self {
+        Ok(Self {
             id,
             node: node.to_owned(),
             session: session.to_owned(),
             thread,
-        }))
+        })
     }
 
     fn binding_matches(&self, current: &Value) -> bool {
-        [
-            "sessionId",
-            "providerId",
-            "providerSessionId",
-            "executionNodeId",
-        ]
-        .iter()
-        .all(|&field| current[field] == self.thread[field])
+        same_thread_binding(current, &self.thread)
     }
 
     fn turn_matches(&self, current: &Value, interrupted_at: Option<&str>) -> bool {
@@ -2468,90 +2352,63 @@ impl ThreadRoutes {
         }
         // Local threads interrupt by cancelling the chat turn on the
         // thread's session; paired threads dispatch to their node below.
-        {
+        let (lookup, owner_lookup) = (id.to_owned(), owner.to_owned());
+        let thread = run(self, move |db| {
+            select_owned_thread(db, &lookup, &owner_lookup)
+        })
+        .await
+        .map_err(|_| InterruptThreadError::Internal)?
+        .ok_or(InterruptThreadError::NotFound)?;
+        let node = thread["executionNodeId"].as_str().unwrap_or_default();
+        if node.is_empty() || node == "gateway" {
+            let session = thread["sessionId"]
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned);
+            let Some(session) = session else {
+                return Err(InterruptThreadError::NoSession);
+            };
+            let Some(cancel) = self.turn_cancel() else {
+                return Err(InterruptThreadError::Unavailable);
+            };
+            if cancellation.is_cancelled() {
+                return Err(InterruptThreadError::Cancelled);
+            }
+            let Some(done) = cancel(owner, &session) else {
+                return Err(InterruptThreadError::NoSession);
+            };
+            if !turn_drained(done).await {
+                return Err(InterruptThreadError::Internal);
+            }
+            // The turn's own finish path observes the cancellation; mark
+            // the thread interrupted only if it is still the running one
+            // on this session (a natural finish may have landed first).
             let (lookup, owner_lookup) = (id.to_owned(), owner.to_owned());
-            let thread = run(self, move |db| {
-                select_owned_thread(db, &lookup, &owner_lookup)
+            let payload = run(self, move |db| {
+                let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+                let Some(current) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
+                    return Ok(None);
+                };
+                if current["status"] != "running" || !same_thread_binding(&current, &thread) {
+                    return Ok(None);
+                }
+                tx.execute(
+                    "UPDATE agent_threads SET status = 'interrupted', error = NULL, updated_at = ?2 WHERE id = ?1",
+                    params![lookup, now_iso()],
+                )?;
+                let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
+                tx.commit()?;
+                Ok(Some(payload))
             })
             .await
             .map_err(|_| InterruptThreadError::Internal)?;
-            let Some(thread) = thread else {
-                return Err(InterruptThreadError::NotFound);
-            };
-            let node = thread["executionNodeId"].as_str().unwrap_or_default();
-            if node.is_empty() || node == "gateway" {
-                let session = thread["sessionId"]
-                    .as_str()
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_owned);
-                let Some(session) = session else {
-                    return Err(InterruptThreadError::NoSession);
-                };
-                let Some(cancel) = self.turn_cancel() else {
-                    return Err(InterruptThreadError::Unavailable);
-                };
-                let Some(mut done) = cancel(owner, &session) else {
-                    return Err(InterruptThreadError::NoSession);
-                };
-                let drained = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-                    while !*done.borrow_and_update() {
-                        if done.changed().await.is_err() {
-                            break;
-                        }
-                    }
-                })
-                .await;
-                if drained.is_err() {
-                    return Err(InterruptThreadError::Internal);
-                }
-                // The turn's own finish path observes the cancellation; mark
-                // the thread interrupted only if it is still the running one
-                // on this session (a natural finish may have landed first).
-                let (lookup, owner_lookup, session_db) =
-                    (id.to_owned(), owner.to_owned(), session.clone());
-                let payload = run(self, move |db| {
-                    let tx = Transaction::new_unchecked(
-                        db,
-                        TransactionBehavior::Immediate,
-                    )?;
-                    let current = select_owned_thread(&tx, &lookup, &owner_lookup)?;
-                    let Some(current) = current else {
-                        return Ok(None);
-                    };
-                    if current["sessionId"].as_str() != Some(session_db.as_str()) {
-                        return Ok(None);
-                    }
-                    if current["status"].as_str() == Some("running") {
-                        tx.execute(
-                            "UPDATE agent_threads SET status = 'interrupted', error = NULL, updated_at = ?2 WHERE id = ?1",
-                            params![lookup, now_iso()],
-                        )?;
-                    }
-                    let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
-                    tx.commit()?;
-                    Ok(Some(payload))
-                })
-                .await
-                .map_err(|_| InterruptThreadError::Internal)?;
-                if let Some(payload) = payload {
-                    if let Some(lifecycle) = &self.lifecycle {
-                        lifecycle(owner, "thread.status", payload);
-                    } else if let Some(events) = &self.events {
-                        events("thread.status", payload);
-                    }
-                }
-                return Ok(());
+            if let Some(payload) = payload {
+                self.publish_status(owner, payload);
             }
+            return Ok(());
         }
         let hub = self.paired_hub();
-        let hub_available = hub.is_some();
-        let lookup = id.to_owned();
-        let owner_lookup = owner.to_owned();
-        let target = run(self, move |db| {
-            PairedInterruptTarget::load(db, lookup, &owner_lookup, hub_available)
-        })
-        .await
-        .map_err(|_| InterruptThreadError::Internal)??;
+        let target = PairedInterruptTarget::new(id.to_owned(), thread, hub.is_some())?;
         let hub = hub.ok_or(InterruptThreadError::Unavailable)?;
         let result = tokio::select! {
             biased;
@@ -2584,7 +2441,10 @@ async fn interrupt_remote_thread(state: ThreadRoutes, id: String, owner: String)
     let owner_lookup = owner.clone();
     let started = run(&state, move |conn| {
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let target = match PairedInterruptTarget::load(&tx, id, &owner_lookup, hub_available)? {
+        let Some(thread) = select_owned_thread(&tx, &id, &owner_lookup)? else {
+            return Ok(Err(InterruptThreadError::NotFound));
+        };
+        let target = match PairedInterruptTarget::new(id, thread, hub_available) {
             Ok(target) => target,
             Err(error) => return Ok(Err(error)),
         };
@@ -2653,13 +2513,7 @@ async fn interrupt_remote_thread(state: ThreadRoutes, id: String, owner: String)
         })
         .await;
         match payload {
-            Ok(Ok(Some(payload))) => {
-                if let Some(lifecycle) = &state.lifecycle {
-                    lifecycle(&owner, "thread.status", payload);
-                } else if let Some(events) = &state.events {
-                    events("thread.status", payload);
-                }
-            }
+            Ok(Ok(Some(payload))) => state.publish_status(&owner, payload),
             Ok(Err(error)) if may_have_rebound => return error.response(),
             Ok(_) => {}
             Err(response) => return *response,
@@ -2775,153 +2629,19 @@ impl ThreadRoutes {
 async fn stop_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let owner = user.id;
-    let lookup = id.clone();
-    let owner_lookup = owner.clone();
-    let (thread, recovery) = match run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
-        let Some(thread) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some((thread, get_recovery(&tx, &lookup)?)))
-    })
-    .await
-    {
-        Ok(Some(snapshot)) => snapshot,
-        Ok(None) => return error_response(404, "Thread not found"),
-        Err(response) => return *response,
-    };
-    let chat_session = thread["sessionId"].as_str().map(str::to_owned);
-    let (provider_session, stale_session) = stop_provider_sessions(&thread, recovery.as_ref());
-    let node = thread["executionNodeId"]
-        .as_str()
-        .filter(|node| *node != "gateway" && !node.is_empty());
-    let hub = state
-        .ws_hub
-        .as_ref()
-        .and_then(|slot| slot.lock().ok()?.clone());
-    let target = match (provider_session, stale_session, hub, node) {
-        (Some(session), _, Some(hub), Some(node)) => Some((session, hub, node)),
-        (Some(_), _, _, _) => {
-            return json_response(
-                409,
-                json!({"error":"STOP_FAILED","details":"Provider session control is unavailable in this gateway"}),
-            );
-        }
-        (None, Some(session), Some(hub), Some(node)) if hub.has_connected_paired_node(node) => {
-            Some((session, hub, node))
-        }
-        _ => None,
-    };
-    let revoke = target
-        .as_ref()
-        .map(|(session, _, node)| ((*node).to_owned(), (*session).to_owned()));
-    if let Some((session, hub, node)) = target {
-        let dispatch_check: crate::ws::ProviderDispatchCheck = Arc::new({
-            let (auth, owner, id) = (state.auth.clone(), owner.clone(), id.clone());
-            let (thread, recovery) = (thread.clone(), recovery.clone());
-            let (node, session) = (node.to_owned(), session.to_owned());
-            move || {
-                let (auth, owner, id) = (auth.clone(), owner.clone(), id.clone());
-                let (thread, recovery) = (thread.clone(), recovery.clone());
-                let (node, session) = (node.clone(), session.clone());
-                Box::pin(async move {
-                    auth.with_database(move |db| {
-                        let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
-                        if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
-                            return Ok(false);
-                        }
-                        Ok(paired_handle_is_unique(&tx, &owner, &id, &node, &session)?)
-                    })
-                    .await
-                    .unwrap_or(false)
-                })
-            }
-        });
-        let result = hub
-            .request_bound_provider_stop(&owner, node, session, dispatch_check)
-            .await;
-        let failure = provider_stop_failure(result, node, session, provider_session.is_some());
-        if let Some(details) = failure {
-            return json_response(502, json!({"error":"STOP_FAILED","details":details}));
-        }
-        hub.clear_paired_steers(&id);
+    match state.stop_owned_thread(&id, &user.id, None).await {
+        Ok(_) => json_response(200, json!({"ok":true})),
+        Err(error) => error.response(),
     }
-    // Fence the commit against session and recovery changes while the node was answering.
-    // The local turn observes interrupted status before its cancellation is signalled.
-    let lookup = id.clone();
-    let owner_lookup = owner.clone();
-    let payload = match run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
-            return Ok(None);
-        }
-        let payload = persist_thread_stop(
-            &tx,
-            &owner_lookup,
-            &lookup,
-            "The owner stopped work on this assignment.",
-        )?;
-        tx.commit()?;
-        Ok(Some(payload))
-    })
-    .await
-    {
-        Ok(Some(payload)) => payload,
-        Ok(None) => {
-            return json_response(
-                409,
-                json!({"error":"STOP_FAILED","details":"Thread session changed while stopping"}),
-            );
-        }
-        Err(response) => return *response,
-    };
-    if let (Some(grants), Some((node, session))) = (&state.paired_mcp, revoke) {
-        grants.revoke_session(&owner, &node, &session);
-    }
-    if let Some(lifecycle) = &state.lifecycle {
-        lifecycle(&owner, "thread.status", payload);
-    } else if let Some(events) = &state.events {
-        events("thread.status", payload);
-    }
-    if let (Some(cancel), Some(session)) = (state.turn_cancel(), chat_session)
-        && let Some(mut done) = cancel(owner.as_str(), session.as_str())
-    {
-        // Like steering, wait until the stopped turn has released its session, so a consent answer
-        // sent after this response cannot reach the stopped turn.
-        let drained = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-            while !*done.borrow_and_update() {
-                if done.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await;
-        if drained.is_err() {
-            return json_response(
-                500,
-                json!({"error":"STOP_FAILED","details":"Running turn did not stop"}),
-            );
-        }
-    }
-    json_response(200, json!({"ok":true}))
 }
 
 async fn interrupt_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     // Finish the provider request and its persistence even if the HTTP caller disconnects.
     match tokio::spawn(interrupt_remote_thread(state, id, user.id)).await {
         Ok(response) => response,
@@ -2932,13 +2652,9 @@ async fn interrupt_thread(
 async fn patch_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
+    Authenticated(user): Authenticated,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id.clone();
 
     let existing = match run(&state, {
@@ -2959,19 +2675,10 @@ async fn patch_thread(
         Ok(body) => body,
         Err(response) => return *response,
     };
-    let Some(body) = body.as_object().cloned() else {
+    if !body.is_object() {
         return error_response(400, "Invalid request body");
-    };
-
-    let mut assignments: Vec<(&'static str, SqlValue)> = Vec::new();
-
-    if let Some(value) = body.get("title") {
-        match value {
-            Value::Null => assignments.push(("title", SqlValue::Null)),
-            Value::String(title) => assignments.push(("title", SqlValue::Text(title.clone()))),
-            _ => {}
-        }
     }
+    let mut assignments = thread_edits(&body, ThreadEdit::Http);
 
     if let Some(value) = body.get("personaAgentId") {
         match value {
@@ -3028,68 +2735,10 @@ async fn patch_thread(
         assignments.push(("provider_id", SqlValue::Text(provider_id)));
     }
 
-    if let Some(value) = body.get("model") {
-        match value {
-            Value::Null => assignments.push(("model", SqlValue::Null)),
-            Value::String(model) => assignments.push(("model", SqlValue::Text(model.clone()))),
-            _ => {}
-        }
-    }
-
-    if let Some(value) = body.get("reasoningEffort")
-        && let Some(effort) = normalize_reasoning_effort(value)
-    {
-        assignments.push(("reasoning_effort", effort));
-    }
-
-    if let Some(value) = body.get("kind") {
-        match value {
-            Value::Null => assignments.push(("kind", SqlValue::Null)),
-            Value::String(kind) => assignments.push(("kind", SqlValue::Text(kind.clone()))),
-            _ => {}
-        }
-    }
-
     if let Some(value) = body.get("skillIds") {
         match string_list(value) {
             Some(list) => assignments.push(("skill_ids", list)),
             None => return error_response(400, "Invalid skill ids"),
-        }
-    }
-
-    if let Some(value) = body.get("workingDirectory") {
-        match value {
-            Value::Null => assignments.push(("working_directory", SqlValue::Null)),
-            Value::String(path) => {
-                assignments.push(("working_directory", SqlValue::Text(path.clone())))
-            }
-            _ => {}
-        }
-    }
-
-    if let Some(value) = body.get("branch") {
-        match value {
-            Value::Null => assignments.push(("branch", SqlValue::Null)),
-            Value::String(branch) => assignments.push(("branch", SqlValue::Text(branch.clone()))),
-            _ => {}
-        }
-    }
-
-    if let Some(value) = body.get("prTitle") {
-        match value {
-            Value::Null => assignments.push(("pr_title", SqlValue::Null)),
-            Value::String(title) => assignments.push(("pr_title", SqlValue::Text(title.clone()))),
-            _ => {}
-        }
-    }
-
-    if let Some(value) = body.get("prBaseBranch") {
-        match value {
-            Value::Null => assignments.push(("pr_base_branch", SqlValue::Null)),
-            Value::String(branch) => {
-                assignments.push(("pr_base_branch", SqlValue::Text(branch.clone())))
-            }
-            _ => {}
         }
     }
 
@@ -3175,13 +2824,8 @@ async fn patch_thread(
 async fn delete_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id.clone();
 
     let existing = match run(&state, {
@@ -3245,13 +2889,9 @@ async fn delete_thread(
 async fn create_thread_pr(
     State(state): State<ThreadRoutes>,
     Path(id): Path<String>,
+    Authenticated(user): Authenticated,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let body = match json_body(request).await {
         Ok(body) => body,
         Err(response) => return *response,
@@ -3506,13 +3146,8 @@ async fn create_thread_pr(
 async fn thread_runtime(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
     let user_id = user.id;
     let result = run(&state, move |conn| {
         let Some(thread) = select_owned_thread(conn, &id, &user_id)? else {
@@ -3532,19 +3167,13 @@ async fn thread_runtime(
 async fn thread_activities(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
-    request: Request,
+    Authenticated(user): Authenticated,
+    uri: axum::http::Uri,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let query = request.uri().query().unwrap_or("");
-    let mut views = url::form_urlencoded::parse(query.as_bytes())
-        .filter_map(|(key, value)| (key == "view").then_some(value));
+    let query = uri.query().unwrap_or("");
+    let mut views = query_values(query, "view");
     if views.next().as_deref() == Some("transcript") && views.next().is_none() {
-        let mut cursors = url::form_urlencoded::parse(query.as_bytes())
-            .filter_map(|(key, value)| (key == "before").then_some(value));
+        let mut cursors = query_values(query, "before");
         let before = match cursors.next() {
             None => Ok(None),
             Some(raw) => ThreadActivityCursor::parse(&raw)
@@ -3552,8 +3181,7 @@ async fn thread_activities(
                 .map(Some)
                 .ok_or(()),
         };
-        let mut contexts = url::form_urlencoded::parse(query.as_bytes())
-            .filter_map(|(key, value)| (key == "context").then_some(value));
+        let mut contexts = query_values(query, "context");
         let defer_context =
             contexts.next().as_deref() == Some("deferred") && contexts.next().is_none();
         return thread_activity_transcript(state, id, user.id, before, defer_context).await;
@@ -3561,15 +3189,8 @@ async fn thread_activities(
 
     // Fastify represents repeated values as arrays. parseInt coerces that array
     // to a comma-separated string, so the first value supplies its digit prefix.
-    let limit = request
-        .uri()
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .find_map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (percent_decode(key) == "limit").then(|| percent_decode(value))
-        })
+    let limit = query_values(query, "limit")
+        .next()
         .and_then(|raw| js_parse_int(&raw))
         .map(|value| value.clamp(1.0, 2000.0) as i64);
     let user_id = user.id.clone();
@@ -3882,6 +3503,74 @@ async fn thread_activity_detail(
 mod thread_text_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn local_interrupt_only_announces_a_turn_it_interrupted() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch("INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+            VALUES('s','owner','now','now','active');
+            INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,status,created_at,updated_at)
+            VALUES('t','owner','s','work','p','running','now','now')").unwrap();
+        let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+        let (send, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        let (requested, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let state = ThreadRoutes::new(auth.clone())
+            .with_thread_lifecycle(Arc::new(move |owner, kind, value| {
+                assert_eq!((owner, kind), ("owner", "thread.status"));
+                send.send(value).unwrap();
+            }))
+            .with_turn_cancel(Arc::new(move |owner, session| {
+                assert_eq!((owner, session), ("owner", "s"));
+                let (done, wait) = tokio::sync::watch::channel(false);
+                requested.send(done).unwrap();
+                Some(wait)
+            }));
+        for natural_finish in [false, true] {
+            auth.with_database(|db| {
+                db.execute("UPDATE agent_threads SET status='running' WHERE id='t'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let cancel = ProcessCancellation::default();
+            let interrupt = state.interrupt_owned_thread_turn("t", "owner", &cancel);
+            let finish = async {
+                let done = tokio::time::timeout(std::time::Duration::from_secs(3), requests.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if natural_finish {
+                    auth.with_database(|db| {
+                        db.execute(
+                            "UPDATE agent_threads SET status='completed' WHERE id='t'",
+                            [],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                }
+                done.send(true).unwrap();
+            };
+            let (result, ()) = tokio::join!(interrupt, finish);
+            assert!(result.is_ok());
+            let thread = auth
+                .with_database(|db| Ok(select_owned_thread(db, "t", "owner")?.unwrap()))
+                .await
+                .unwrap();
+            if natural_finish {
+                assert_eq!(thread["status"], "completed");
+            } else {
+                assert_eq!(thread["status"], "interrupted");
+                let update = notices.try_recv().unwrap();
+                assert_eq!(update["thread"], thread);
+                assert_eq!(update["status"], "interrupted");
+            }
+            assert!(notices.try_recv().is_err());
+        }
+        auth.shutdown().await.unwrap();
+    }
+
     #[test]
     fn self_check_thread_only_notifies_on_error() {
         let db = Connection::open_in_memory().unwrap();
@@ -3905,6 +3594,56 @@ mod thread_text_tests {
         assert!(!notify("blocked"));
         assert!(notify("error"));
         assert!(!can_notify_thread_finish(&db, "t", "other", "error").unwrap());
+    }
+
+    #[test]
+    fn thread_edits_distinguish_omissions_from_provider_resets() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+             VALUES ('alice', 'alice', 'unused', 'now', 'now');",
+        )
+        .unwrap();
+        let initial = insert_owned_thread(
+            &db,
+            "alice",
+            &json!({"providerId":"old","model":"pinned","reasoningEffort":"high","branch":"work"}),
+        )
+        .unwrap();
+        let id = initial["id"].as_str().unwrap();
+        let edit = json!({"title":"edited","branch":null});
+        assert!(
+            update_owned_thread(&db, id, "bob", &edit)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(select_thread(&db, id).unwrap().unwrap(), initial);
+        let update = |patch: &Value| {
+            update_owned_thread(&db, id, "alice", patch)
+                .unwrap()
+                .unwrap()
+        };
+        let edited = update(&edit);
+        assert_eq!(edited["title"], "edited");
+        assert_eq!(edited["model"], "pinned");
+        assert_eq!(edited["branch"], "work");
+        let fields = thread_edits(&edit, ThreadEdit::Http);
+        let cleared = update_thread(&db, id, &fields).unwrap().unwrap();
+        assert!(cleared["branch"].is_null());
+        assert_eq!(cleared["model"], "pinned");
+        update(&json!({"providerSessionId":"previous"}));
+        let switched = update(&json!({
+            "providerId":"new","model":null,"reasoningEffort":null,"providerSessionId":null
+        }));
+        assert_eq!(switched["providerId"], "new");
+        for key in ["model", "reasoningEffort", "providerSessionId"] {
+            assert_eq!(switched.get(key), Some(&Value::Null), "{key}");
+        }
+        assert_eq!(
+            select_owned_thread(&db, id, "alice").unwrap().unwrap(),
+            switched
+        );
     }
 
     #[test]

@@ -1,0 +1,3 @@
+- [x] Compare four offline handler responses with empty and populated registries.
+- [x] Check authenticated lists, anonymous failures and empty HEAD bodies through the Rust binary.
+- [x] Run preflight and coverage separately, review the frozen build and check the regenerated matrix.

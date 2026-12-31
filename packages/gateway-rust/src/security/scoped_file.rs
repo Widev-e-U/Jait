@@ -8,6 +8,7 @@
 //! compatible with the TypeScript surface's in-place write behavior.
 #[cfg(target_os = "linux")]
 mod linux {
+    use crate::security::project_source_restrictions::{ProjectSourceRestrictions, UNVERIFIED};
     use std::{
         ffi::CString,
         fs::File,
@@ -18,6 +19,65 @@ mod linux {
         },
         path::{Component, Path, PathBuf},
     };
+
+    fn unverified_source() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, UNVERIFIED)
+    }
+
+    fn source_mount(file: &File) -> io::Result<u64> {
+        let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
+            .map_err(|_| unverified_source())?;
+        info.lines()
+            .find_map(|line| line.strip_prefix("mnt_id:"))
+            .and_then(|id| id.trim().parse().ok())
+            .ok_or_else(unverified_source)
+    }
+
+    impl ProjectSourceRestrictions {
+        pub(crate) fn check_open_source(&self, expected: &Path, file: &File) -> io::Result<()> {
+            if self.is_empty() {
+                return Ok(());
+            }
+            self.check_path(expected)?;
+            let metadata = file.metadata()?;
+            self.check_identity(&metadata)?;
+
+            // A directory rule is enforceable only on the same mount, while
+            // the named directory still resolves to its saved identity.
+            let mut directories = self.directories().peekable();
+            if directories.peek().is_some() {
+                use std::os::unix::fs::MetadataExt;
+                if metadata.is_file() && metadata.nlink() != 1 {
+                    return Err(unverified_source());
+                }
+                let mount = source_mount(file)?;
+                let filesystem =
+                    ScopedFileRoot::open(Path::new("/")).map_err(|_| unverified_source())?;
+                for source in directories {
+                    let relative = source
+                        .path()
+                        .strip_prefix("/")
+                        .map_err(|_| unverified_source())?;
+                    let resolved = filesystem
+                        .open_file(relative, libc::O_PATH | libc::O_DIRECTORY, 0)
+                        .map_err(|_| unverified_source())?;
+                    let identity = resolved.metadata().map_err(|_| unverified_source())?;
+                    if !source.matches(&identity) || source_mount(&resolved)? != mount {
+                        return Err(unverified_source());
+                    }
+                }
+            }
+
+            // Compare the path of the live descriptor. A renamed or removed
+            // entry cannot make an earlier pathname judgment grant a read.
+            let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+                .map_err(|_| unverified_source())?;
+            if opened != expected {
+                return Err(unverified_source());
+            }
+            Ok(())
+        }
+    }
 
     const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
     const RESOLVE_NO_SYMLINKS: u64 = 0x04;
@@ -32,6 +92,7 @@ mod linux {
     /// A project root opened once; path resolution is performed by the kernel.
     pub struct ScopedFileRoot {
         root: File,
+        sources: Option<(PathBuf, ProjectSourceRestrictions)>,
     }
 
     #[derive(PartialEq, Eq)]
@@ -47,7 +108,18 @@ mod linux {
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                 .open(root)?;
-            Ok(Self { root })
+            Ok(Self {
+                root,
+                sources: None,
+            })
+        }
+        pub(crate) fn open_with_sources(
+            root: &Path,
+            sources: ProjectSourceRestrictions,
+        ) -> io::Result<Self> {
+            let mut scope = Self::open_canonical(root).map_err(|_| unverified_source())?;
+            scope.sources = Some((root.to_owned(), sources));
+            Ok(scope)
         }
         /// Adopt a directory handle supplied by the owning service.
         pub(crate) fn from_directory(root: File) -> io::Result<Self> {
@@ -57,7 +129,10 @@ mod linux {
                     "expected a directory",
                 ));
             }
-            Ok(Self { root })
+            Ok(Self {
+                root,
+                sources: None,
+            })
         }
         /// Open a previously authorized absolute root without following a link in any ancestor.
         pub(crate) fn open_canonical(root: &Path) -> io::Result<Self> {
@@ -69,8 +144,15 @@ mod linux {
             base.open_directory(path)
         }
         pub(crate) fn open_directory(&self, path: &Path) -> io::Result<Self> {
+            self.check_source_path(path)?;
+            let root = self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+            self.check_open_source(path, &root)?;
             Ok(Self {
-                root: self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
+                root,
+                sources: self
+                    .sources
+                    .as_ref()
+                    .map(|(root, sources)| (root.join(path), sources.clone())),
             })
         }
         pub(crate) fn try_clone_directory(&self) -> io::Result<File> {
@@ -128,7 +210,22 @@ mod linux {
             // SAFETY: successful openat2 returns a new descriptor owned by us.
             Ok(unsafe { File::from_raw_fd(fd as i32) })
         }
+        fn check_source_path(&self, path: &Path) -> io::Result<()> {
+            if let Some((root, sources)) = &self.sources {
+                sources.check_path(&root.join(path))?;
+            }
+            Ok(())
+        }
+
+        fn check_open_source(&self, path: &Path, file: &File) -> io::Result<()> {
+            match &self.sources {
+                Some((root, sources)) => sources.check_open_source(&root.join(path), file),
+                None => Ok(()),
+            }
+        }
+
         pub(crate) fn open_regular(&self, path: &Path) -> io::Result<File> {
+            self.check_source_path(path)?;
             let file = self.open_file(path, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
             use std::os::unix::fs::MetadataExt;
             let metadata = file.metadata()?;
@@ -138,6 +235,7 @@ mod linux {
                     "not a regular file",
                 ));
             }
+            self.check_open_source(path, &file)?;
             Ok(file)
         }
         pub fn metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
@@ -149,10 +247,14 @@ mod linux {
         }
         /// Stat an entry without following a final symlink or opening a special file.
         pub(crate) fn entry_metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
+            self.check_source_path(path)?;
             if path.as_os_str().is_empty() || path == Path::new(".") {
+                self.check_open_source(path, &self.root)?;
                 return self.root.metadata();
             }
-            self.open_file(path, libc::O_PATH, 0)?.metadata()
+            let file = self.open_file(path, libc::O_PATH, 0)?;
+            self.check_open_source(path, &file)?;
+            file.metadata()
         }
 
         pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -170,10 +272,17 @@ mod linux {
         }
         /// Lists a directory beneath the root (`""` or `"."` is the root). Entries are not followed.
         pub fn list_dir(&self, path: &Path) -> io::Result<Vec<(String, bool)>> {
+            if self.sources.is_some() && !path.as_os_str().is_empty() && path != Path::new(".") {
+                return self.open_directory(path)?.list_dir(Path::new(""));
+            }
             let mut entries = Vec::new();
             self.visit_dir(path, |entry| {
+                let name = entry.file_name();
+                if self.sources.is_some() && self.metadata(&path.join(&name)).is_err() {
+                    return Ok(());
+                }
                 entries.push((
-                    entry.file_name().to_string_lossy().into_owned(),
+                    name.to_string_lossy().into_owned(),
                     entry.file_type()?.is_dir(),
                 ));
                 Ok(())
@@ -186,11 +295,13 @@ mod linux {
             path: &Path,
             mut visit: impl FnMut(std::fs::DirEntry) -> io::Result<()>,
         ) -> io::Result<()> {
+            self.check_source_path(path)?;
             let directory = if path.as_os_str().is_empty() || path == Path::new(".") {
                 self.root.try_clone()?
             } else {
                 self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?
             };
+            self.check_open_source(path, &directory)?;
             for entry in std::fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))? {
                 visit(entry?)?;
             }

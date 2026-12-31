@@ -1,0 +1,5 @@
+- [x] Reproduce the stale refresh with offline TypeScript providers and a controlled clock.
+- [x] Add deterministic Rust regressions for reset, shared reads and ordinary invalidation.
+- [x] Apply explicit reset semantics at the gateway without changing account visibility.
+- [ ] Verify focused tests, existing contracts and isolated binary cases.
+- [ ] Run native preflight and contract coverage separately, update the improvement log and verify the regenerated matrix.

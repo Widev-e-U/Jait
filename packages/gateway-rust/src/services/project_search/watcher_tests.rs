@@ -342,14 +342,68 @@ fn native_event_reads_observe_cancel_and_deadline() {
     cancelled.cancel();
     let operation = project_search::Operation::new(Duration::from_secs(1), &cancelled);
     assert!(matches!(
-        native.read(&root, &operation),
+        native.read(&root, &operation, &|| Ok(())),
         Err(Error::Cancelled)
     ));
     let operation = project_search::Operation::new(Duration::ZERO, &Cancellation::default());
     assert!(matches!(
-        native.read(&root, &operation),
+        native.read(&root, &operation, &|| Ok(())),
         Err(Error::TimedOut)
     ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn watch_checks_read_policy_before_start_and_pending_native_metadata() {
+    let fixture = Fixture::new();
+    let allowed = Arc::new(AtomicBool::new(false));
+    let denied_visits = Arc::new(AtomicU64::new(0));
+    let root = fixture.root().with_access(Arc::new({
+        let allowed = allowed.clone();
+        let denied_visits = denied_visits.clone();
+        move |_| {
+            if !allowed.load(Ordering::Acquire) {
+                denied_visits.fetch_add(1, Ordering::Relaxed);
+            }
+            true
+        }
+    }));
+    let supervisor = WatcherSupervisor::new(1).unwrap();
+    let start_watch = || {
+        let allowed = allowed.clone();
+        supervisor
+            .watch_checked(
+                root.clone(),
+                ProjectWatcherOptions {
+                    allow_generated_root: true,
+                    ..Default::default()
+                },
+                Cancellation::default(),
+                move || {
+                    if allowed.load(Ordering::Acquire) {
+                        Ok(())
+                    } else {
+                        Err(Error::Excluded)
+                    }
+                },
+            )
+            .unwrap()
+            .unwrap()
+    };
+
+    let denied = start_watch();
+    until(|| denied.state() == WatchState::Failed);
+    assert_eq!(denied_visits.load(Ordering::Relaxed), 0);
+    drop(denied);
+
+    allowed.store(true, Ordering::Release);
+    let watch = start_watch();
+    until(|| watch.watching());
+    allowed.store(false, Ordering::Release);
+    fs::write(fixture.0.join("withheld.txt"), "withheld").unwrap();
+    until(|| watch.state() == WatchState::Failed);
+    assert_eq!(denied_visits.load(Ordering::Relaxed), 0);
+    assert!(watch.try_recv().is_ok_and(|batch| batch.changes.is_empty()));
 }
 
 #[cfg(target_os = "linux")]

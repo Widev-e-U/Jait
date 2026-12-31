@@ -1,0 +1,1 @@
+Apply a response layer to the list method so authentication rejections receive the same policy as successful responses. Keep the existing extractor, user-specific lookup and routine filtering. Exercise the binary with local synthetic jobs. Remove the layer to roll back.

@@ -33,15 +33,38 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use futures_util::future::BoxFuture;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::adapter::{
+    cancelled, fail, host_error_message, success, validate_with, validation_details,
+};
 use super::core_io::HostError;
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use crate::security::ssrf_guard::SsrfGuard;
 use crate::security::tool_permissions::{
     ToolPermission, requires_consent, resolve_tool_permission,
 };
+
+/// Only the executor needs the supplied password. Keep the target visible for
+/// consent and history, even if a malformed call supplied both inputs.
+pub(crate) fn password_preview(name: &str, input: &Value) -> Option<Value> {
+    if !matches!(name, "browser.type" | "browser_type") {
+        return None;
+    }
+    // A truncated or invalid argument string may still contain a credential.
+    if !input.is_object() {
+        return Some(json!({}));
+    }
+    input.get("password")?;
+    let mut preview = json!({"password":"[redacted]"});
+    for key in ["browserId", "selector", "expected"] {
+        if let Some(value) = input.get(key) {
+            preview[key] = value.clone();
+        }
+    }
+    Some(preview)
+}
 
 /// Default browser surface id when the session has no chat-scoped browser.
 pub const DEFAULT_BROWSER_ID: &str = "browser-default";
@@ -277,41 +300,8 @@ pub fn all_metadata() -> Vec<&'static Value> {
 }
 
 // ---------------------------------------------------------------------------
-// Result helpers
+// Input helpers
 // ---------------------------------------------------------------------------
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-/// Flatten a [`HostError`] into display text without leaking arguments.
-fn error_text(error: &HostError) -> String {
-    match error {
-        HostError::Error(message) => message.clone(),
-        HostError::Thrown(value) => value
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| value.to_string()),
-    }
-}
-
-/// True when the caller aborted before or during the call.
-fn cancelled(context: &Value) -> bool {
-    context
-        .get("aborted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || context
-            .get("signal")
-            .and_then(|signal| signal.get("aborted"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-}
 
 fn present(value: Option<&Value>) -> Option<&Value> {
     match value {
@@ -357,65 +347,66 @@ fn search_limit(input: &Value) -> usize {
     }
 }
 
-fn validation_failure(name: &str, errors: &[crate::contracts::bounded_json::Utf16Text]) -> Value {
-    let detail = errors
-        .iter()
-        .map(|error| String::from_utf16_lossy(&error.0))
-        .collect::<Vec<_>>()
-        .join(", ");
-    fail(format!("Input validation failed for {name}: {detail}"))
+/// Validate a copy. Browser operations deliberately read the original values
+/// for URL and numeric checks, even when the schema allows coercion.
+fn check_input(name: &str, input: &Value, context: &Value) -> Result<(), HostError> {
+    let schema = definition(name)
+        .ok_or_else(|| HostError::Error(format!("Unknown browser tool: {name}")))?;
+    validate_with(schema, input, |errors| {
+        format!(
+            "Input validation failed for {name}: {}",
+            validation_details(errors, ", ")
+        )
+    })
+    .map_err(HostError::Error)?;
+    if let Some(denial) = permission_denied(name, context) {
+        return Err(HostError::Error(denial));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // Permissions
 // ---------------------------------------------------------------------------
 
-/// Consent gate.
-///
-/// The TypeScript tools rely on the executor's permission tier. The native port keeps
-/// that behaviour (no policy in the context means "the executor already decided") but
-/// additionally refuses when the context carries an explicit policy that denies the
-/// tool or still requires consent that has not been granted. This can only ever deny
-/// more, never less.
-fn permission_denied(name: &str, context: &Value) -> Option<String> {
-    let permissions = context.get("permissions")?;
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct BrowserPolicy {
+    denied: HashSet<String>,
+    tools: HashMap<String, ToolPermission>,
+    trust_level: Option<f64>,
+    session_approvals: HashSet<String>,
+    consent_granted: bool,
+}
 
-    if let Some(denied) = permissions.get("denied").and_then(Value::as_array)
-        && denied.iter().any(|entry| entry.as_str() == Some(name))
-    {
+/// Without a policy the executor has already decided. An explicit restriction
+/// can only narrow access, including for aliases of the same operation.
+fn permission_denied(name: &str, context: &Value) -> Option<String> {
+    let raw = context.get("permissions")?;
+    let policy = raw
+        .as_object()
+        .and_then(|_| BrowserPolicy::deserialize(raw).ok());
+    let Some(policy) = policy else {
+        return Some(format!("Permission denied for {name}: invalid tool policy"));
+    };
+    if super::tool_names::is_tool_disabled(name, &policy.denied) {
         return Some(format!(
             "Permission denied for {name}: tool is explicitly denied by policy"
         ));
     }
-
-    let policy = permissions.get("tools")?;
-    let parsed: HashMap<String, ToolPermission> = serde_json::from_value(policy.clone()).ok()?;
-    let resolved = resolve_tool_permission(name, &parsed);
-    let trust_level = permissions
-        .get("trustLevel")
-        .and_then(Value::as_f64)
-        .unwrap_or(1.0);
-    let approvals: HashSet<String> = permissions
-        .get("sessionApprovals")
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| entry.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    if requires_consent(Some(&resolved.permission), trust_level, &approvals) {
-        let granted = permissions
-            .get("consentGranted")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !granted {
-            return Some(format!(
-                "Permission denied for {name}: consent required but not granted"
-            ));
-        }
+    // A deny list alone does not require the caller to supply a tool map.
+    raw.get("tools")?;
+    let resolved = resolve_tool_permission(name, &policy.tools);
+    if !policy.consent_granted
+        && requires_consent(
+            Some(&resolved.permission),
+            policy.trust_level.unwrap_or(1.0),
+            &policy.session_approvals,
+        )
+    {
+        return Some(format!(
+            "Permission denied for {name}: consent required but not granted"
+        ));
     }
     None
 }
@@ -956,24 +947,19 @@ impl<C> BrowserTools<C> {
     }
 }
 
-/// Extract a snapshot out of a driver result, tolerating `{data:{snapshot}}` and
-/// `{data:{...}}` shapes.
-fn unwrap_snapshot(result: &Value) -> Value {
-    let data = present(result.get("data")).cloned().unwrap_or(Value::Null);
-    match present(data.get("snapshot")) {
-        Some(snapshot) => snapshot.clone(),
-        None => data,
+/// Keep driver failures intact. Check cancellation before using successful data.
+fn driver_data(result: Option<Value>, context: &Value, missing: &str) -> Result<Value, Value> {
+    let mut result = result.ok_or_else(|| fail(missing))?;
+    if result["ok"] == false {
+        return Err(result);
     }
+    if cancelled(context) {
+        return Err(fail("Cancelled"));
+    }
+    Ok(result.get_mut("data").map(Value::take).unwrap_or_default())
 }
 
-/// Driver results that already report `ok: false` are passed through unchanged.
-fn driver_failure(result: &Value) -> Option<Value> {
-    if result.get("ok").and_then(Value::as_bool) == Some(false) {
-        Some(result.clone())
-    } else {
-        None
-    }
-}
+const MISSING_BROWSER_RESULT: &str = "The browser surface did not return a result.";
 
 impl<C: CallContext + Send + Sync> BrowserTools<C> {
     // -- browser.navigate ---------------------------------------------------
@@ -982,7 +968,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn navigate(&self, input: &Value, context: &C) -> Value {
         match self.navigate_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1011,20 +997,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
                 ));
             }
         };
-        let mut typed = ToolInput::new(input);
-        let validation = match validate_tool_input(
-            definition("browser.navigate").expect("navigate schema"),
-            &mut typed,
-        ) {
-            Ok(result) => result,
-            Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-        };
-        if !validation.valid {
-            return Ok(validation_failure("browser.navigate", &validation.errors));
-        }
-        if let Some(denial) = permission_denied("browser.navigate", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("browser.navigate", input, ctx)?;
 
         // Parse-level validity is established above; the guard applies
         // the recorded SSRF allowlist / private-host policy.
@@ -1033,24 +1006,19 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         let browser_id = resolve_browser_id(input, ctx);
         let args = json!({ "browserId": browser_id, "url": parsed.as_str() });
         let result = (self.browser)("browser.navigate", vec![args], context).await?;
-        let Some(result) = result else {
-            return Ok(fail("The browser surface did not return a result."));
+        let data = match driver_data(result, ctx, MISSING_BROWSER_RESULT) {
+            Ok(data) => data,
+            Err(failure) => return Ok(failure),
         };
-        if let Some(failure) = driver_failure(&result) {
-            return Ok(failure);
-        }
-        if cancelled(ctx) {
-            return Ok(fail("Cancelled"));
-        }
 
-        let snapshot = unwrap_snapshot(&result);
+        let snapshot = present(data.get("snapshot")).unwrap_or(&data);
         let final_url = present(snapshot.get("url"))
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or(parsed.as_str().to_string());
         Ok(success(
             format!("Navigated to {final_url}"),
-            build_snapshot_payload(&browser_id, &snapshot, ctx, None),
+            build_snapshot_payload(&browser_id, snapshot, ctx, None),
         ))
     }
 
@@ -1060,7 +1028,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn snapshot(&self, input: &Value, context: &C) -> Value {
         match self.snapshot_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1069,20 +1037,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation = match validate_tool_input(
-            definition("browser.snapshot").expect("snapshot schema"),
-            &mut typed,
-        ) {
-            Ok(result) => result,
-            Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-        };
-        if !validation.valid {
-            return Ok(validation_failure("browser.snapshot", &validation.errors));
-        }
-        if let Some(denial) = permission_denied("browser.snapshot", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("browser.snapshot", input, ctx)?;
         // TS `z.number().int().min(1).max(30).default(10).parse(...)`; the
         // schema validator does not enforce numeric bounds, so apply them here.
         let max_elements = match snapshot_max_elements(input) {
@@ -1097,23 +1052,18 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         let browser_id = resolve_browser_id(input, ctx);
         let args = json!({ "browserId": browser_id, "selector": Value::Null });
         let result = (self.browser)("browser.inspect", vec![args], context).await?;
-        let Some(result) = result else {
-            return Ok(fail("The browser surface did not return a result."));
+        let data = match driver_data(result, ctx, MISSING_BROWSER_RESULT) {
+            Ok(data) => data,
+            Err(failure) => return Ok(failure),
         };
-        if let Some(failure) = driver_failure(&result) {
-            return Ok(failure);
-        }
-        if cancelled(ctx) {
-            return Ok(fail("Cancelled"));
-        }
 
-        let snapshot = unwrap_snapshot(&result);
+        let snapshot = present(data.get("snapshot")).unwrap_or(&data);
         // TS `browser.snapshot` renders the full describe text
         // (`describeBrowserSnapshot`), not a truncated body prefix.
-        let description = describe_browser_snapshot(&snapshot);
+        let description = describe_browser_snapshot(snapshot);
 
         let secret = context_secret_safe(ctx);
-        let mut payload = snapshot_payload(&browser_id, &snapshot, ctx, None, max_elements);
+        let mut payload = snapshot_payload(&browser_id, snapshot, ctx, None, max_elements);
         if let Some(object) = payload.as_object_mut() {
             object.insert(
                 "snapshot".into(),
@@ -1141,7 +1091,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn inspect(&self, input: &Value, context: &C) -> Value {
         match self.inspect_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1150,20 +1100,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation = match validate_tool_input(
-            definition("browser.inspect").expect("inspect schema"),
-            &mut typed,
-        ) {
-            Ok(result) => result,
-            Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-        };
-        if !validation.valid {
-            return Ok(validation_failure("browser.inspect", &validation.errors));
-        }
-        if let Some(denial) = permission_denied("browser.inspect", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("browser.inspect", input, ctx)?;
 
         // TS branches on `input.selector` truthiness: "" means no selector.
         let selector = string_field(input, "selector").filter(|value| !value.is_empty());
@@ -1173,17 +1110,12 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             "selector": selector.clone().map(Value::String).unwrap_or(Value::Null),
         });
         let result = (self.browser)("browser.inspect", vec![args], context).await?;
-        let Some(result) = result else {
-            return Ok(fail("The browser surface did not return a result."));
+        let data = match driver_data(result, ctx, MISSING_BROWSER_RESULT) {
+            Ok(data) => data,
+            Err(failure) => return Ok(failure),
         };
-        if let Some(failure) = driver_failure(&result) {
-            return Ok(failure);
-        }
-        if cancelled(ctx) {
-            return Ok(fail("Cancelled"));
-        }
 
-        let snapshot = unwrap_snapshot(&result);
+        let snapshot = present(data.get("snapshot")).unwrap_or(&data);
         let target = present(snapshot.get("target")).cloned();
         let message = if context_secret_safe(ctx) {
             "Browser inspection suppressed because the session is marked secret-safe".to_string()
@@ -1196,7 +1128,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
 
         Ok(success(
             message,
-            build_snapshot_payload(&browser_id, &snapshot, ctx, target),
+            build_snapshot_payload(&browser_id, snapshot, ctx, target),
         ))
     }
 
@@ -1206,7 +1138,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn screenshot(&self, input: &Value, context: &C) -> Value {
         match self.screenshot_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1215,20 +1147,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation = match validate_tool_input(
-            definition("browser.screenshot").expect("screenshot schema"),
-            &mut typed,
-        ) {
-            Ok(result) => result,
-            Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-        };
-        if !validation.valid {
-            return Ok(validation_failure("browser.screenshot", &validation.errors));
-        }
-        if let Some(denial) = permission_denied("browser.screenshot", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("browser.screenshot", input, ctx)?;
 
         let browser_id = resolve_browser_id(input, ctx);
         if context_secret_safe(ctx) {
@@ -1252,18 +1171,12 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             "browserId": browser_id,
             "path": path.clone().map(Value::String).unwrap_or(Value::Null),
         });
-        let result = (self.sandbox_or_browser_screenshot(&args, context)).await?;
-        let Some(result) = result else {
-            return Ok(fail("The browser surface did not return a result."));
+        let result = (self.browser)("browser.screenshot", vec![args], context).await?;
+        let data = match driver_data(result, ctx, MISSING_BROWSER_RESULT) {
+            Ok(data) => data,
+            Err(failure) => return Ok(failure),
         };
-        if let Some(failure) = driver_failure(&result) {
-            return Ok(failure);
-        }
-        if cancelled(ctx) {
-            return Ok(fail("Cancelled"));
-        }
 
-        let data = present(result.get("data")).cloned().unwrap_or(Value::Null);
         let saved_path = present(data.get("path"))
             .and_then(Value::as_str)
             .map(str::to_string)
@@ -1275,22 +1188,11 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             None => "Browser screenshot captured".to_string(),
         };
         let mut payload = match data {
-            Value::Object(map) => Value::Object(map),
-            _ => json!({}),
+            Value::Object(map) => map,
+            _ => Map::new(),
         };
-        if let Some(object) = payload.as_object_mut() {
-            // TS success data is `{ browserId, result }` — no secretSafe key.
-            object.insert("browserId".into(), Value::String(browser_id));
-        }
-        Ok(success(message, payload))
-    }
-
-    async fn sandbox_or_browser_screenshot(
-        &self,
-        args: &Value,
-        context: &C,
-    ) -> Result<Option<Value>, HostError> {
-        (self.browser)("browser.screenshot", vec![args.clone()], context).await
+        payload.insert("browserId".into(), Value::String(browser_id));
+        Ok(success(message, Value::Object(payload)))
     }
 }
 
@@ -1530,7 +1432,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn web_fetch(&self, input: &Value, context: &C) -> Value {
         match self.web_fetch_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1539,22 +1441,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        {
-            let mut typed = ToolInput::new(input);
-            let validation = match validate_tool_input(
-                definition("web.fetch").expect("fetch schema"),
-                &mut typed,
-            ) {
-                Ok(result) => result,
-                Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-            };
-            if !validation.valid {
-                return Ok(validation_failure("web.fetch", &validation.errors));
-            }
-        }
-        if let Some(denial) = permission_denied("web.fetch", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("web.fetch", input, ctx)?;
 
         let raw_url = string_field(input, "url")
             .ok_or_else(|| HostError::Error("web.fetch requires a url".to_string()))?;
@@ -1694,7 +1581,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn web_search(&self, input: &Value, context: &C) -> Value {
         match self.web_search_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1703,22 +1590,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        {
-            let mut typed = ToolInput::new(input);
-            let validation = match validate_tool_input(
-                definition("web.search").expect("search schema"),
-                &mut typed,
-            ) {
-                Ok(result) => result,
-                Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-            };
-            if !validation.valid {
-                return Ok(validation_failure("web.search", &validation.errors));
-            }
-        }
-        if let Some(denial) = permission_denied("web.search", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("web.search", input, ctx)?;
 
         let query = string_field(input, "query")
             .ok_or_else(|| HostError::Error("Search query is required".to_string()))?;
@@ -1906,7 +1778,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
     pub async fn sandbox_start(&self, input: &Value, context: &C) -> Value {
         match self.sandbox_start_inner(input, context).await {
             Ok(value) => value,
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(host_error_message(error)),
         }
     }
 
@@ -1915,23 +1787,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation = match validate_tool_input(
-            definition("browser.sandbox.start").expect("sandbox.start schema"),
-            &mut typed,
-        ) {
-            Ok(result) => result,
-            Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
-        };
-        if !validation.valid {
-            return Ok(validation_failure(
-                "browser.sandbox.start",
-                &validation.errors,
-            ));
-        }
-        if let Some(denial) = permission_denied("browser.sandbox.start", ctx) {
-            return Ok(fail(denial));
-        }
+        check_input("browser.sandbox.start", input, ctx)?;
 
         let mount_mode =
             string_field(input, "mountMode").unwrap_or_else(|| "read-only".to_string());
@@ -1980,18 +1836,13 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         }
         let args = Value::Object(args);
 
-        let result = (self.sandbox)("sandbox.browser.start", vec![args.clone()], context).await?;
-        let Some(result) = result else {
-            return Ok(fail("The sandbox manager did not return a result."));
+        let result = (self.sandbox)("sandbox.browser.start", vec![args], context).await?;
+        let data = match driver_data(result, ctx, "The sandbox manager did not return a result.") {
+            Ok(data) => data,
+            Err(failure) => return Ok(failure),
         };
-        if let Some(failure) = driver_failure(&result) {
-            return Ok(failure);
-        }
-        if cancelled(ctx) {
-            return Ok(fail("Cancelled"));
-        }
 
-        let mut data = match present(result.get("data")).cloned().unwrap_or(Value::Null) {
+        let mut data = match data {
             Value::Object(map) => map,
             _ => Map::new(),
         };
@@ -2711,6 +2562,75 @@ mod tests {
             0,
             "driver must not run when denied"
         );
+    }
+
+    #[tokio::test]
+    async fn invalid_explicit_policy_blocks_dispatch_without_echoing_policy() {
+        let (tools, calls) = tools(snapshot_reply());
+        for policy in [
+            json!("malformed"),
+            json!([]),
+            json!({"denied":"browser.snapshot"}),
+            json!({"denied":[123], "consentGranted":true}),
+            json!({"tools":null}),
+            json!({"tools":{"browser.snapshot":"malformed"}}),
+        ] {
+            let result = tools
+                .snapshot(&json!({}), &json!({"permissions":policy}))
+                .await;
+            assert_eq!(
+                result,
+                fail("Permission denied for browser.snapshot: invalid tool policy")
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn browser_denials_cover_aliases_even_after_consent() {
+        let (tools, calls) = tools(snapshot_reply());
+        for denied in [
+            "browser.open",
+            "preview.open",
+            "preview.inspect",
+            "browser.inspect",
+        ] {
+            let ctx = json!({"permissions":{"denied":[denied], "consentGranted": true}});
+            let reply = tools.inspect(&json!({"selector":"#main"}), &ctx).await;
+            assert_eq!(
+                reply,
+                fail("Permission denied for browser.inspect: tool is explicitly denied by policy")
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn browser_consent_accepts_a_session_approval_or_an_explicit_grant() {
+        let (tools, calls) = tools(snapshot_reply());
+        let policy = json!({"tools":{"browser.snapshot":{
+            "toolName":"browser.snapshot","consentLevel":"once","risk":"high","description":"Read page"
+        }}});
+        let denied = tools
+            .snapshot(&json!({}), &json!({"permissions":policy}))
+            .await;
+        assert_eq!(
+            denied,
+            fail("Permission denied for browser.snapshot: consent required but not granted")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for (key, value) in [
+            ("sessionApprovals", json!(["browser.snapshot"])),
+            ("consentGranted", json!(true)),
+        ] {
+            let mut approved = policy.clone();
+            approved[key] = value;
+            let result = tools
+                .snapshot(&json!({}), &json!({"permissions":approved}))
+                .await;
+            assert_eq!(result["ok"], true);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

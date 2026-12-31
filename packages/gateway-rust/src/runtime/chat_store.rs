@@ -5,10 +5,10 @@ mod replay;
 
 use super::chat_events::{EventBus, client_stream_frame};
 use super::chat_projection::{
-    RuntimeTables, StreamStats, advance_stream_stats_max_log, classify_stream_event,
-    has_foreign_history_with_tables, projected_assistant_id, projected_user_id,
+    IncrementalMessage, RuntimeTables, StreamFrameKind, StreamStats, advance_stream_stats_max_log,
+    has_foreign_history_with_tables, load_stream_stats, projected_assistant_id, projected_user_id,
     read_fresh_stream_stats, recompute_stream_stats, require_native_history, runtime_tables,
-    save_stream_stats, try_project_incremental_assistant, try_project_incremental_user,
+    save_stream_stats, try_project_incremental,
 };
 use super::{
     chat_history_import::{MAX_SUMMARIZED_PROMPTS, valid_summary},
@@ -339,6 +339,118 @@ impl ThreadActivity {
             todo,
         ))
     }
+}
+
+const INSERT_SESSION_EVENT: &str =
+    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)";
+
+// Prepare the durable and client representations before occupying the database worker.
+struct PreparedStreamFrame {
+    event: Value,
+    data: String,
+    client_data: Option<String>,
+    kind: StreamFrameKind,
+    thread_event_type: Option<&'static str>,
+}
+
+impl PreparedStreamFrame {
+    fn new(
+        event: Value,
+        terminal: bool,
+        encoded: Option<String>,
+        client: Option<String>,
+    ) -> Result<Self, String> {
+        let kind = event.get("type").and_then(Value::as_str);
+        if kind.is_none() || matches!(kind, Some("done" | "error")) != terminal {
+            return Err("Invalid stream event".into());
+        }
+        let data = match encoded {
+            Some(data) => data,
+            None => {
+                serde_json::to_string(&event).map_err(|_| "Stream event could not be encoded")?
+            }
+        };
+        if data.len() > MAX_STREAM_EVENT_BYTES {
+            return Err("Stream event exceeds persistence limit".into());
+        }
+        let thread_event_type = match kind {
+            Some("tool_start" | "tool.start") => Some("tool.start"),
+            Some("tool_result" | "tool.result") => Some("tool.result"),
+            Some("activity")
+                if matches!(
+                    event["kind"].as_str(),
+                    Some(
+                        "plan"
+                            | "usage_update"
+                            | "available_commands_update"
+                            | "session_info_update"
+                            | "current_mode_update"
+                            | "config_option_update"
+                            | "user_message_chunk"
+                    )
+                ) =>
+            {
+                Some("activity")
+            }
+            _ => None,
+        };
+        Ok(Self {
+            client_data: client
+                .or_else(|| client_stream_frame(&event).map(|frame| frame.to_string())),
+            kind: StreamFrameKind::classify(&event),
+            thread_event_type,
+            event,
+            data,
+        })
+    }
+
+    fn insert(
+        &self,
+        statement: &mut rusqlite::Statement<'_>,
+        session: &str,
+        stats: &mut StreamStats,
+        now_ms: i64,
+    ) -> rusqlite::Result<i64> {
+        let next = stats.max_log_id + 1;
+        statement.execute(params![session, next, STREAM_EVENT_TYPE, self.data, now_ms])?;
+        stats.record(next, self.data.len() as i64, self.kind);
+        Ok(next)
+    }
+}
+
+// Read and write the review list at most once per transaction, even for a batch.
+fn record_file_changes(
+    tx: &Transaction<'_>,
+    session: &str,
+    frames: &[PreparedStreamFrame],
+) -> rusqlite::Result<()> {
+    let mut changes = frames
+        .iter()
+        .map(|frame| &frame.event)
+        .filter(|event| event["type"] == "file_changed")
+        .filter_map(|event| Some((event["path"].as_str()?, &event["name"])))
+        .peekable();
+    if changes.peek().is_none() {
+        return Ok(());
+    }
+    let state = crate::services::json_state::SessionStateService::new(tx);
+    let key = "changed_files".to_owned();
+    let mut saved = state.get(session, Some(std::slice::from_ref(&key)))?;
+    let mut files = match saved.remove(&key) {
+        Some(Value::Array(files)) => files,
+        _ => Vec::new(),
+    };
+    let original_len = files.len();
+    for (path, name) in changes {
+        if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
+            files.push(json!({"path":path,"name":name,"state":"undecided"}));
+        }
+    }
+    if files.len() != original_len {
+        saved.insert(key, Value::Array(files));
+        state.set(session, &saved)?;
+    }
+    Ok(())
 }
 
 // Timestamp the boundaries inside the worker. A slow connection queue, SQLite
@@ -776,7 +888,7 @@ pub(crate) fn load_history_on_db(
     // Skip scanning all stream rows with json_extract when fresh stats prove
     // this session has zero provider tool/plan frames.
     let skip_provider_frames =
-        read_fresh_stream_stats(tx, session)?.is_some_and(|(stats, _)| !stats.has_provider_frames);
+        read_fresh_stream_stats(tx, session)?.is_some_and(|stats| !stats.has_provider_frames);
     let events = super::chat_edit_history::source(tx, session)?;
     let mut statement = if skip_provider_frames {
         tx.prepare_cached(&format!(
@@ -1015,75 +1127,12 @@ impl SqliteTurnStore {
         if frames.len() == 1 {
             let (event, serialized, client_serialized) = frames.into_iter().next().unwrap();
             return self
-                .append_stream_frame(
-                    event,
-                    false,
-                    None,
-                    Some(serialized),
-                    client_serialized,
-                    None,
-                )
-                .await
-                .map(|_| ());
-        }
-        struct PreparedBatchFrame {
-            event: Value,
-            data: String,
-            client_data: Option<String>,
-            valid_type: bool,
-            is_rollback: bool,
-            is_provider: bool,
-            is_special: bool,
-            thread_event_type: Option<&'static str>,
-            is_file_changed: bool,
+                .append_stream_event_serialized(event, serialized, client_serialized)
+                .await;
         }
         let mut prepared = Vec::with_capacity(frames.len());
-        for (event, data, client_serialized) in frames {
-            let kind = event.get("type").and_then(Value::as_str);
-            if !event.is_object() || kind.is_none() || matches!(kind, Some("done" | "error")) {
-                return Err("Invalid stream event".into());
-            }
-            if data.len() > MAX_STREAM_EVENT_BYTES {
-                return Err("Stream event exceeds persistence limit".into());
-            }
-            let thread_event_type = match kind {
-                Some("tool_start" | "tool.start") => Some("tool.start"),
-                Some("tool_result" | "tool.result") => Some("tool.result"),
-                Some("activity")
-                    if matches!(
-                        event["kind"].as_str(),
-                        Some(
-                            "plan"
-                                | "usage_update"
-                                | "available_commands_update"
-                                | "session_info_update"
-                                | "current_mode_update"
-                                | "config_option_update"
-                                | "user_message_chunk"
-                        )
-                    ) =>
-                {
-                    Some("activity")
-                }
-                _ => None,
-            };
-            let client_data = match client_serialized {
-                Some(s) => Some(s),
-                None => client_stream_frame(&event).map(|frame| frame.to_string()),
-            };
-            let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&event);
-            let is_file_changed = kind == Some("file_changed");
-            prepared.push(PreparedBatchFrame {
-                event,
-                data,
-                client_data,
-                valid_type,
-                is_rollback,
-                is_provider,
-                is_special,
-                thread_event_type,
-                is_file_changed,
-            });
+        for (event, data, client) in frames {
+            prepared.push(PreparedStreamFrame::new(event, false, Some(data), client)?);
         }
         let log_session = self.session.clone();
         let batch_len = prepared.len();
@@ -1106,41 +1155,13 @@ impl SqliteTurnStore {
             for frame in &prepared {
                 if let Some(value) = consume_steer(&tx, &session, &frame.event)? { queue = Some(value); }
             }
+            record_file_changes(&tx, &session, &prepared)?;
             let mut publish_frames = Vec::with_capacity(prepared.len());
             let mut activities = Vec::new();
             {
-                let mut insert = tx.prepare_cached(
-                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                )?;
+                let mut insert = tx.prepare_cached(INSERT_SESSION_EVENT)?;
                 for frame in prepared {
-                    let next = stats.max_log_id + 1;
-                    let data_len = frame.data.len() as i64;
-                    insert.execute(params![session, next, STREAM_EVENT_TYPE, frame.data, now_ms])?;
-                    stats.max_log_id = next;
-                    stats.stream_count += 1;
-                    stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
-                    stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
-                    stats.has_rollback |= frame.is_rollback;
-                    stats.has_provider_frames |= frame.is_provider;
-                    if frame.is_special {
-                        stats.last_special_stream_log_id = next;
-                    }
-                    stats.all_valid_type &= frame.valid_type;
-                    if frame.is_file_changed
-                        && let Some(path) = frame.event["path"].as_str()
-                    {
-                        let state = crate::services::json_state::SessionStateService::new(&tx);
-                        let key = "changed_files".to_owned();
-                        let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
-                        let mut files = match saved.remove(&key) {
-                            Some(Value::Array(files)) => files,
-                            _ => Vec::new(),
-                        };
-                        if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
-                            files.push(json!({"path":path,"name":frame.event["name"],"state":"undecided"}));
-                            state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
-                        }
-                    }
+                    let next = frame.insert(&mut insert, &session, &mut stats, now_ms)?;
                     if let (Some(thread), Some(event_type)) = (&thread_activity, frame.thread_event_type) {
                         let (activity, todo) = thread.append(&tx, &owner, &session, frame.event, event_type)?;
                         if let Some(publish) = thread.events.clone() {
@@ -1190,70 +1211,24 @@ impl SqliteTurnStore {
 
     async fn append_stream_frame(
         &self,
-        mut event: Value,
+        event: Value,
         terminal: bool,
         lease: Option<Box<dyn Send>>,
         pre_serialized: Option<String>,
         pre_client_serialized: Option<String>,
         usage: Option<Value>,
     ) -> Result<Value, String> {
-        let kind = event.get("type").and_then(Value::as_str);
-        if !event.is_object()
-            || kind.is_none()
-            || matches!(kind, Some("done" | "error")) != terminal
-        {
-            return Err("Invalid stream event".into());
-        }
-        let mut data = match pre_serialized {
-            Some(s) => s,
-            None => {
-                serde_json::to_string(&event).map_err(|_| "Stream event could not be encoded")?
-            }
-        };
-        if data.len() > MAX_STREAM_EVENT_BYTES {
-            eprintln!(
-                "[chat_store] stream frame exceeds persistence limit (session={}, kind={:?}, bytes={}, limit={})",
-                self.session,
-                kind,
-                data.len(),
-                MAX_STREAM_EVENT_BYTES,
-            );
-            return Err("Stream event exceeds persistence limit".into());
-        }
+        let mut frame =
+            PreparedStreamFrame::new(event, terminal, pre_serialized, pre_client_serialized)?;
         let log_session = self.session.clone();
-        let log_kind = kind.unwrap_or("unknown").to_owned();
-        let log_bytes = data.len();
+        let log_kind = frame.event["type"].as_str().unwrap_or("unknown").to_owned();
+        let log_bytes = frame.data.len();
         let owner = self.owner.clone();
         let session = self.session.clone();
         let session_events = self.session_events.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
-        let thread_event_type = match kind {
-            Some("tool_start" | "tool.start") => Some("tool.start"),
-            Some("tool_result" | "tool.result") => Some("tool.result"),
-            Some("activity")
-                if matches!(
-                    event["kind"].as_str(),
-                    Some(
-                        "plan"
-                            | "usage_update"
-                            | "available_commands_update"
-                            | "session_info_update"
-                            | "current_mode_update"
-                            | "config_option_update"
-                            | "user_message_chunk"
-                    )
-                ) =>
-            {
-                Some("activity")
-            }
-            _ => None,
-        };
-        let client_data = match pre_client_serialized {
-            Some(s) => Some(s),
-            None => client_stream_frame(&event).map(|frame| frame.to_string()),
-        };
-        let thread_activity = self.thread_activity.clone().zip(thread_event_type);
+        let thread_activity = self.thread_activity.clone().zip(frame.thread_event_type);
         let chat_activity = if terminal && self.thread_activity.is_none() {
             self.chat_activity.clone()
         } else {
@@ -1264,7 +1239,6 @@ impl SqliteTurnStore {
         } else {
             None
         };
-        let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&event);
         let immediate = self.immediate_stream_writes;
         let queued = std::time::Instant::now();
         self.with_database(move |db| {
@@ -1276,30 +1250,19 @@ impl SqliteTurnStore {
             if terminal && turn_started {
                 let stamp = crate::services::sessions::SessionService::new(&tx)
                     .touch_and_get_activity(&session)?;
-                event["last_active_at"] = json!(stamp);
-                data = serde_json::to_string(&event)?;
-                if data.len() > MAX_STREAM_EVENT_BYTES {
+                frame.event["last_active_at"] = json!(stamp);
+                frame.data = serde_json::to_string(&frame.event)?;
+                if frame.data.len() > MAX_STREAM_EVENT_BYTES {
                     return Err("Stream event exceeds persistence limit".into());
                 }
             }
             let mut stats = stream_write_stats(&tx, &session, fast_stats)?;
-            let data_len = data.len() as i64;
-            let next = stats.max_log_id + 1;
-            tx
-                .prepare_cached(
-                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                )?
-                .execute(params![session, next, STREAM_EVENT_TYPE, data, chrono::Utc::now().timestamp_millis()])?;
-            stats.max_log_id = next;
-            stats.stream_count += 1;
-            stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
-            stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
-            stats.has_rollback |= is_rollback;
-            stats.has_provider_frames |= is_provider;
-            if is_special {
-                stats.last_special_stream_log_id = next;
-            }
-            stats.all_valid_type &= valid_type;
+            record_file_changes(&tx, &session, std::slice::from_ref(&frame))?;
+            let next = frame.insert(
+                &mut *tx.prepare_cached(INSERT_SESSION_EVENT)?,
+                &session, &mut stats, chrono::Utc::now().timestamp_millis(),
+            )?;
+            let PreparedStreamFrame { event, data, client_data, .. } = frame;
             save_stream_stats(&tx, &session, stats)?;
             if terminal && let Some(turn_id) = turn_id {
                 // The user event immediately precedes the request frame. Its log
@@ -1328,45 +1291,6 @@ impl SqliteTurnStore {
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
                 tx.prepare_cached("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'")?
                     .execute(params![turn_id, session, owner, next, next])?;
-            }
-            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
-                let state = crate::services::json_state::SessionStateService::new(&tx);
-                let key = "changed_files".to_owned();
-                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
-                let mut files = match saved.remove(&key) {
-                    Some(Value::Array(files)) => files,
-                    _ => Vec::new(),
-                };
-                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
-                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
-                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
-                }
-            }
-            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
-                let state = crate::services::json_state::SessionStateService::new(&tx);
-                let key = "changed_files".to_owned();
-                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
-                let mut files = match saved.remove(&key) {
-                    Some(Value::Array(files)) => files,
-                    _ => Vec::new(),
-                };
-                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
-                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
-                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
-                }
-            }
-            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
-                let state = crate::services::json_state::SessionStateService::new(&tx);
-                let key = "changed_files".to_owned();
-                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
-                let mut files = match saved.remove(&key) {
-                    Some(Value::Array(files)) => files,
-                    _ => Vec::new(),
-                };
-                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
-                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
-                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
-                }
             }
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
@@ -1466,44 +1390,23 @@ impl SqliteTurnStore {
         } else {
             encode_turn_records(&event)?
         };
-        enum IncrementalHint {
-            User {
-                content: String,
-                has_persona: bool,
-            },
-            Assistant {
-                content: String,
-                thinking: String,
-                has_tool_calls: bool,
-            },
-            Full,
-        }
-        let hint = if steering.is_some() || payloads.len() > 1 {
-            IncrementalHint::Full
-        } else {
-            match event {
-                TurnEvent::User { content } => IncrementalHint::User {
-                    content,
-                    has_persona: has_persona_snapshot,
-                },
-                TurnEvent::Assistant {
-                    content,
-                    thinking,
-                    tool_calls,
-                } => IncrementalHint::Assistant {
-                    content,
-                    thinking,
-                    has_tool_calls: !tool_calls.is_empty(),
-                },
-                _ => IncrementalHint::Full,
+        let hint = match event {
+            TurnEvent::User { content } if payloads.len() == 1 && !has_persona_snapshot => {
+                Some(IncrementalMessage::User(content))
             }
+            TurnEvent::Assistant {
+                content,
+                thinking,
+                tool_calls,
+            } if payloads.len() == 1 && tool_calls.is_empty() => {
+                Some(IncrementalMessage::Assistant { content, thinking })
+            }
+            _ => None,
         };
-        let frame_flags = if start.is_some() {
-            Some((true, false, false, false))
-        } else if steering.is_some() {
-            Some((true, false, false, true))
+        let frame_kind = if start.is_some() {
+            StreamFrameKind::Regular
         } else {
-            None
+            StreamFrameKind::Special
         };
         let owner = self.owner.clone();
         let session = self.session.clone();
@@ -1568,8 +1471,7 @@ impl SqliteTurnStore {
                     return Err("Chat turn is no longer active".into());
                 }
             }
-            let mut stream_stats: Option<StreamStats> = read_fresh_stream_stats(&tx, &session)?
-                .map(|(stats, _)| stats);
+            let mut stream_stats: Option<StreamStats> = read_fresh_stream_stats(&tx, &session)?;
             // Allocate against every event type to preserve the shared append-only sequence.
             let prev_max: i64 = match stream_stats {
                 Some(stats) => stats.max_log_id,
@@ -1588,9 +1490,7 @@ impl SqliteTurnStore {
             let event_id = first_id + payloads.len() as i64 - 1;
             // Publish all fragments, the final cursor and the projection atomically.
             {
-                let mut insert = tx.prepare_cached(
-                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                )?;
+                let mut insert = tx.prepare_cached(INSERT_SESSION_EVENT)?;
                 for (offset, payload) in payloads.into_iter().enumerate() {
                     insert.execute(params![session, first_id + offset as i64, EVENT_TYPE, payload, now_ms])?;
                 }
@@ -1638,29 +1538,12 @@ impl SqliteTurnStore {
             if let Some((id, data)) = &frame {
                 let mut stats = match stream_stats {
                     Some(stats) => stats,
-                    None => {
-                        let mut s = recompute_stream_stats(&tx, &session)?;
-                        s.max_log_id = prev_max;
-                        s
-                    }
+                    None => recompute_stream_stats(&tx, &session)?,
                 };
-                let data_len = data.len() as i64;
-                tx.prepare_cached(
-                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                )?
-                .execute(params![session, id, STREAM_EVENT_TYPE, data, now_ms])?;
-                let (valid_type, is_rollback, is_provider, is_special) =
-                    frame_flags.unwrap_or((true, false, false, true));
+                tx.prepare_cached(INSERT_SESSION_EVENT)?
+                    .execute(params![session, id, STREAM_EVENT_TYPE, data, now_ms])?;
                 stats.max_log_id = final_max_log_id;
-                stats.stream_count += 1;
-                stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
-                stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
-                stats.has_rollback |= is_rollback;
-                stats.has_provider_frames |= is_provider;
-                if is_special {
-                    stats.last_special_stream_log_id = *id;
-                }
-                stats.all_valid_type &= valid_type;
+                stats.record(*id, data.len() as i64, frame_kind);
                 save_stream_stats(&tx, &session, stats)?;
                 stream_stats = Some(stats);
             } else if let Some(ref mut stats) = stream_stats {
@@ -1687,36 +1570,11 @@ impl SqliteTurnStore {
                 tx.prepare_cached("INSERT INTO rust_chat_user_segments(session_id,log_id,segments) VALUES(?,?,?)")?
                     .execute(params![session, next, segments])?;
             }
-            let incremental_ok = match &hint {
-                IncrementalHint::User {
-                    content,
-                    has_persona,
-                } => try_project_incremental_user(
-                    &tx,
-                    &session,
-                    event_id,
-                    now_ms,
-                    content,
-                    client_id.as_deref(),
-                    segments.as_deref(),
-                    *has_persona,
-                    stream_stats,
+            let incremental_ok = match hint {
+                Some(message) => try_project_incremental(
+                    &tx, &session, event_id, now_ms, message, client_id, segments, stream_stats,
                 )?,
-                IncrementalHint::Assistant {
-                    content,
-                    thinking,
-                    has_tool_calls,
-                } => try_project_incremental_assistant(
-                    &tx,
-                    &session,
-                    event_id,
-                    now_ms,
-                    content,
-                    thinking,
-                    *has_tool_calls,
-                    stream_stats,
-                )?,
-                IncrementalHint::Full => false,
+                None => false,
             };
             if !incremental_ok {
                 super::chat_projection::project_log(&tx, &session)?;
@@ -2216,12 +2074,9 @@ fn stream_write_stats(
     session: &str,
     cached: Option<StreamStats>,
 ) -> Result<StreamStats, Error> {
-    if let Some(stats) = cached {
-        return Ok(stats);
-    }
-    match read_fresh_stream_stats(db, session)? {
-        Some((stats, _)) => Ok(stats),
-        None => recompute_stream_stats(db, session),
+    match cached {
+        Some(stats) => Ok(stats),
+        None => load_stream_stats(db, session),
     }
 }
 
@@ -2260,16 +2115,7 @@ fn check_stream_write(
         };
         let current_max: i64 = row.get(1)?;
         let stats = if row.get::<_, Option<i64>>(5)? == Some(current_max) {
-            Some(StreamStats {
-                max_log_id: current_max,
-                stream_count: row.get(6)?,
-                stream_bytes: row.get(7)?,
-                max_frame_bytes: row.get(8)?,
-                has_rollback: row.get(9)?,
-                has_provider_frames: row.get(10)?,
-                last_special_stream_log_id: row.get(11)?,
-                all_valid_type: row.get(12)?,
-            })
+            Some(StreamStats::from_row(row, 5)?)
         } else {
             None
         };
@@ -2467,6 +2313,109 @@ mod tests {
     fn store(auth: &AuthState) -> SqliteTurnStore {
         SqliteTurnStore::new(auth.clone(), "owner".into(), "session".into()).unwrap()
     }
+    fn encoded_batch(
+        events: impl IntoIterator<Item = Value>,
+    ) -> Vec<(Value, String, Option<String>)> {
+        events
+            .into_iter()
+            .map(|event| {
+                let data = event.to_string();
+                (event, data, None)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn mixed_stream_writes_preserve_reviews_client_order_and_rebuilt_stats() {
+        let auth = open(Path::new(":memory:"));
+        let adapter = store(&auth);
+        let (mut client, _) = adapter.events.subscribe("session", "owner").unwrap();
+        let change = |path| json!({"type":"file_changed","path":path,"name":path});
+        adapter.append_stream_event(change("a")).await.unwrap();
+        auth.with_database(|db| {
+            db.execute_batch("UPDATE session_state SET value=json_set(value,'$[0].state','accepted')
+                WHERE session_id='session' AND key='changed_files';
+                CREATE TEMP TABLE writes(n INTEGER);
+                CREATE TEMP TRIGGER count_reviews AFTER UPDATE ON session_state WHEN NEW.key='changed_files'
+                BEGIN INSERT INTO writes VALUES(1); END;")?;
+            Ok(())
+        }).await.unwrap();
+        adapter
+            .append_stream_events_batch(encoded_batch([
+                change("a"),
+                change("b"),
+                change("b"),
+                change("c"),
+                json!({"type":"tool.start","sessionId":"session","callId":"id","tool":"Read"}),
+                json!({"type":"content_rollback","providerAttemptId":"private"}),
+                json!({"type":"token","content":"✓"}),
+            ]))
+            .await
+            .unwrap();
+        adapter
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        for (index, kind) in [
+            "file_changed",
+            "file_changed",
+            "file_changed",
+            "file_changed",
+            "file_changed",
+            "tool_start",
+            "content_rollback",
+            "token",
+            "done",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let Message::Durable(frame) = client.try_recv().unwrap() else {
+                panic!("expected durable frame")
+            };
+            assert_eq!(frame.log_id, index as i64 + 1);
+            let event: Value = serde_json::from_str(&frame.data).unwrap();
+            assert_eq!(event["type"], kind);
+            assert!(event.get("providerAttemptId").is_none());
+            if kind == "tool_start" {
+                assert_eq!(event["call_id"], "id");
+            }
+        }
+        assert!(client.try_recv().is_err());
+        auth.with_database(|db| {
+            let state =
+                crate::services::json_state::SessionStateService::new(db).get("session", None)?;
+            assert_eq!(
+                state["changed_files"],
+                json!([
+                    {"path":"a","name":"a","state":"accepted"},
+                    {"path":"b","name":"b","state":"undecided"},
+                    {"path":"c","name":"c","state":"undecided"}
+                ])
+            );
+            assert_eq!(
+                db.query_row("SELECT COUNT(*) FROM writes", [], |row| row
+                    .get::<_, i64>(0))?,
+                1
+            );
+            let stats = read_fresh_stream_stats(db, "session")?.unwrap();
+            assert_eq!(stats, recompute_stream_stats(db, "session")?);
+            assert_eq!(
+                (
+                    stats.max_log_id,
+                    stats.stream_count,
+                    stats.last_special_stream_log_id
+                ),
+                (9, 9, 7)
+            );
+            assert!(stats.has_provider_frames && stats.has_rollback && stats.all_valid_type);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn immediate_stream_writes_wait_for_a_competing_sqlite_transaction() {
         async fn append_during_lock(
@@ -2505,13 +2454,8 @@ mod tests {
             turn.append_stream_event_serialized(event, data, None),
         )
         .await;
-        let batch = ["second", "third"]
-            .map(|content| {
-                let event = json!({"type":"token","content":content});
-                let data = event.to_string();
-                (event, data, None)
-            })
-            .into();
+        let batch =
+            encoded_batch(["second", "third"].map(|text| json!({"type":"token","content":text})));
         append_during_lock(&competing_writer, turn.append_stream_events_batch(batch)).await;
 
         let stored = auth
@@ -2619,6 +2563,19 @@ mod tests {
             .unwrap();
         let start =
             json!({"type":"tool_start","call_id":"a","tool":"file.read","args":{"path":"a"}});
+        let (mut live, _) = adapter.events.subscribe("session", "owner").unwrap();
+        let file = json!({"type":"file_changed","path":"a","name":"first"});
+        let batch = encoded_batch([file.clone(), start.clone()]);
+        assert!(adapter.append_stream_events_batch(batch).await.is_err());
+        auth.with_database(|db| {
+            let state = crate::services::json_state::SessionStateService::new(db).get("session", None)?;
+            assert!(!state.contains_key("changed_files"));
+            db.execute_batch("CREATE TRIGGER reject_review BEFORE INSERT ON session_state
+                WHEN NEW.key='changed_files' BEGIN SELECT RAISE(ABORT, 'fixture review failure'); END;")?;
+            Ok(())
+        }).await.unwrap();
+        assert!(adapter.append_stream_event(file).await.is_err());
+        assert!(live.try_recv().is_err());
         assert!(adapter.append_stream_event(start.clone()).await.is_err());
         let metadata = json!({"type":"activity","sessionId":"session","kind":"session_info_update",
             "summary":"session_info_update","payload":{"sessionUpdate":"session_info_update","title":"Fixture"}});
@@ -2641,7 +2598,7 @@ mod tests {
         assert!(received.try_recv().is_err());
 
         auth.with_database(|db| {
-            db.execute_batch("DROP TRIGGER reject_thread_tool")?;
+            db.execute_batch("DROP TRIGGER reject_thread_tool; DROP TRIGGER reject_review")?;
             Ok(())
         })
         .await
@@ -3463,14 +3420,7 @@ mod tests {
         };
         assert_eq!(start.log_id, OLD_LIMIT + 3);
         assert!(adapter.check_turn_ready().await.is_err());
-        let frames = ["a", "b"]
-            .into_iter()
-            .map(|text| {
-                let frame = json!({"type":"token","content":text});
-                let data = frame.to_string();
-                (frame, data, None)
-            })
-            .collect();
+        let frames = encoded_batch(["a", "b"].map(|text| json!({"type":"token","content":text})));
         turn.append_stream_events_batch(frames).await.unwrap();
         turn.append(TurnEvent::Assistant {
             content: "ab".into(),
@@ -3489,7 +3439,7 @@ mod tests {
         restarted
             .with_database(|db| {
                 let tx = db.unchecked_transaction()?;
-                let cached = read_fresh_stream_stats(&tx, "session")?.unwrap().0;
+                let cached = read_fresh_stream_stats(&tx, "session")?.unwrap();
                 assert_eq!(cached.stream_count, OLD_LIMIT + 4);
                 assert_eq!(cached, recompute_stream_stats(&tx, "session")?);
                 super::super::chat_projection::project_log(&tx, "session")?;
@@ -3576,7 +3526,7 @@ mod tests {
             .await
             .unwrap();
         auth.with_database(|db| {
-            let stats = read_fresh_stream_stats(db, "session")?.unwrap().0;
+            let stats = read_fresh_stream_stats(db, "session")?.unwrap();
             assert!(stats.stream_bytes > OLD_BYTES);
             assert_eq!(recompute_stream_stats(db, "session")?, stats);
             Ok(())

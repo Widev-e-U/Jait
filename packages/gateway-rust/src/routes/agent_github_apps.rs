@@ -397,32 +397,17 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         }
     }
 
-    if let Some(encoded) = path
+    let agent = if let Some(encoded) = path
         .strip_prefix("/api/agents/")
         .and_then(|s| s.split('/').next())
     {
-        let malformed = encoded.as_bytes().iter().enumerate().any(|(i, b)| {
-            *b == b'%'
-                && (encoded
-                    .as_bytes()
-                    .get(i + 1)
-                    .is_none_or(|b| !b.is_ascii_hexdigit())
-                    || encoded
-                        .as_bytes()
-                        .get(i + 2)
-                        .is_none_or(|b| !b.is_ascii_hexdigit()))
-        });
-        if malformed
-            || percent_encoding::percent_decode_str(encoded)
-                .decode_utf8()
-                .is_err()
-        {
-            return response(
-                400,
-                json!({"error":"Bad Request","code":"FST_ERR_BAD_URL","message":format!("'{path}' is not a valid url component"),"statusCode":400}),
-            );
-        }
-    }
+        let Some(id) = auth::decode_url_component(encoded) else {
+            return auth::bad_url(&path);
+        };
+        Some(id.into_owned())
+    } else {
+        None
+    };
 
     if path == "/api/github/apps/callback" {
         return callback(&state, &q).await.unwrap_or_else(failure);
@@ -493,12 +478,10 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         .await
         .unwrap_or_else(failure);
     }
-    let parts: Vec<_> = path.split('/').collect();
-    let agent = match percent_encoding::percent_decode_str(parts[3]).decode_utf8() {
-        Ok(v) => v.into_owned(),
-        Err(_) => return response(400, json!({"detail":"invalid_agent_id"})),
+    let Some(agent) = agent else {
+        return response(400, json!({"detail":"invalid_agent_id"}));
     };
-    let action = parts.get(5).copied().unwrap_or("");
+    let action = path.split('/').nth(5).unwrap_or("");
     if method != Method::DELETE
         && let Some(exists) = &state.agent_exists
     {

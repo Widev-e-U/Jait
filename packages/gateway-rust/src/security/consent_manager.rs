@@ -1494,6 +1494,39 @@ impl ConsentManager {
         Ok((outcomes, claims))
     }
 
+    // Both batch cursors select indices under the queue lock. Only eligible
+    // entries take the normal decision path, including the single notification.
+    fn claim_batch_entry(
+        &self,
+        state: &mut State,
+        index: u64,
+        session: &str,
+        time: &PreparedDecisionTime,
+        reason: Option<&str>,
+    ) -> Option<(String, DecisionClaim)> {
+        let pending = &state.pending.entries[&index];
+        if pending.individual_only {
+            return None;
+        }
+        let request = pending.request.snapshot();
+        if request.session_id != session || Instant::now() >= pending.deadline {
+            return None;
+        }
+        let decision = ConsentDecision {
+            request_id: request.id.clone(),
+            action_id: request.action_id,
+            approved: true,
+            decided_at: time.decided_at.clone(),
+            decided_via: DecisionVia::Click,
+            approval_scope: None,
+            reason: reason.map(str::to_owned),
+        };
+        Some((
+            request.id,
+            self.take_decision_claim(state, index, session, decision),
+        ))
+    }
+
     /// Capture the exclusive sequence boundary for an operation while the caller
     /// holds its session/host authority lease. A boundary conveys no authority.
     #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
@@ -1540,39 +1573,15 @@ impl ConsentManager {
             };
             next_cursor = index + 1; // index is strictly below the boundary.
             scanned += 1;
-            let pending = &state.pending.entries[&index];
-            if pending.individual_only || Instant::now() >= pending.deadline {
-                continue;
+            if let Some(claim) = self.claim_batch_entry(
+                &mut state,
+                index,
+                expected_session,
+                &prepared,
+                reason.as_deref(),
+            ) {
+                claims.push(claim);
             }
-            let request = state.pending.entries[&index].request.snapshot();
-            let decision = ConsentDecision {
-                request_id: request.id.clone(),
-                action_id: request.action_id,
-                approved: true,
-                decided_at: prepared.decided_at.clone(),
-                decided_via: DecisionVia::Click,
-                approval_scope: None,
-                reason: reason.clone(),
-            };
-            let entry = state.pending.remove(index);
-            entry.timer.abort();
-            state.transitions_in_flight += 1;
-            remember_decision(&mut state, expected_session, &decision);
-            let _ = state
-                .pending_changes
-                .send(resolved_event(expected_session, &decision));
-            claims.push((
-                request.id,
-                DecisionClaim {
-                    started: false,
-                    entry,
-                    decision,
-                    finalization: DecisionFinalization {
-                        inner: self.inner.clone(),
-                        finalized: false,
-                    },
-                },
-            ));
         }
         Ok((next_cursor, scanned, claims))
     }
@@ -1615,43 +1624,20 @@ impl ConsentManager {
                 break;
             };
             scanned += 1;
-            let request = state.pending.entries[&index].request.snapshot();
-            let pending = &state.pending.entries[&index];
-            if pending.individual_only || Instant::now() >= pending.deadline {
+            if let Some(claim) = self.claim_batch_entry(
+                &mut state,
+                index,
+                expected_session,
+                &prepared,
+                reason.as_deref(),
+            ) {
+                claims.push(claim);
+            } else {
                 state
                     .pending
                     .scan_after
                     .insert(expected_session.to_owned(), index);
-                continue;
             }
-            let decision = ConsentDecision {
-                request_id: request.id.clone(),
-                action_id: request.action_id,
-                approved: true,
-                decided_at: prepared.decided_at.clone(),
-                decided_via: DecisionVia::Click,
-                approval_scope: None,
-                reason: reason.clone(),
-            };
-            let entry = state.pending.remove(index);
-            entry.timer.abort();
-            state.transitions_in_flight += 1;
-            remember_decision(&mut state, expected_session, &decision);
-            let _ = state
-                .pending_changes
-                .send(resolved_event(expected_session, &decision));
-            claims.push((
-                request.id,
-                DecisionClaim {
-                    started: false,
-                    entry,
-                    decision,
-                    finalization: DecisionFinalization {
-                        inner: self.inner.clone(),
-                        finalized: false,
-                    },
-                },
-            ));
         }
         if claims.is_empty() && limit != 0 && scanned == MAX_LEASED_BATCH_SCAN {
             return Err("consent batch scan incomplete; retry required".into());
@@ -2092,25 +2078,24 @@ mod clock_failure_tests {
         }
     }
 
-    #[tokio::test]
-    async fn owned_claim_requires_host_lease_and_releases_before_callback() {
-        use crate::security::control_access::{ConsentOwnershipLease, claim_owned_consent};
-        struct Host(Arc<Mutex<bool>>);
-        impl ConsentOwnershipLease for Host {
-            type Lease<'a> = std::sync::MutexGuard<'a, bool>;
-            fn acquire<'a>(
-                &'a self,
-                session: &str,
-                user: &str,
-            ) -> Result<Option<Self::Lease<'a>>, String> {
-                let guard = self.0.lock().map_err(|_| "host unavailable".to_string())?;
-                if *guard && session == "session" && user == "owner" {
-                    Ok(Some(guard))
-                } else {
-                    Ok(None)
-                }
+    struct Host(Arc<Mutex<bool>>);
+    impl crate::security::control_access::ConsentOwnershipLease for Host {
+        type Lease<'a> = std::sync::MutexGuard<'a, bool>;
+        fn acquire<'a>(
+            &'a self,
+            session: &str,
+            user: &str,
+        ) -> Result<Option<Self::Lease<'a>>, String> {
+            let guard = self.0.lock().map_err(|_| "host unavailable".to_string())?;
+            if *guard && session == "session" && user == "owner" {
+                Ok(Some(guard))
+            } else {
+                Ok(None)
             }
         }
+    }
+
+    fn manager_with_lease() -> (Host, ConsentManager) {
         let ownership = Arc::new(Mutex::new(true));
         let callback_ownership = ownership.clone();
         let manager = ConsentManager::new(ConsentManagerOptions {
@@ -2123,7 +2108,14 @@ mod clock_failure_tests {
             })),
             ..ConsentManagerOptions::default()
         });
-        let host = Host(ownership.clone());
+        (Host(ownership), manager)
+    }
+
+    #[tokio::test]
+    async fn owned_claim_requires_host_lease_and_releases_before_callback() {
+        use crate::security::control_access::claim_owned_consent;
+        let (host, manager) = manager_with_lease();
+        let ownership = &host.0;
         let mut handle = manager.request_consent(cancellation_request()).unwrap();
         assert!(
             claim_owned_consent(&host, &manager, "other", &handle.id, true, None)
@@ -2590,19 +2582,42 @@ mod clock_failure_tests {
             let candidates = manager.batch_candidates("session");
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].snapshot().id, ordinary.id);
+            let (_, mut changes) = manager.try_subscribe_pending_changes().unwrap();
+            let reason = Some("approved by owner".to_owned());
             let time = manager.prepare_decision_time().unwrap();
             let claims = if window {
                 manager
-                    .claim_batch_window("session", 0, manager.batch_boundary(), 8, None, time)
+                    .claim_batch_window(
+                        "session",
+                        0,
+                        manager.batch_boundary(),
+                        8,
+                        reason.clone(),
+                        time,
+                    )
                     .unwrap()
                     .2
             } else {
                 manager
-                    .claim_batch_for_session("session", 8, None, time)
+                    .claim_batch_for_session("session", 8, reason.clone(), time)
                     .unwrap()
             };
             assert_eq!(claims.len(), 1);
             assert_eq!(claims[0].0, ordinary.id);
+            let ConsentQueueEvent::Resolved {
+                session_id,
+                decision,
+            } = changes.try_recv().unwrap()
+            else {
+                panic!("expected batch resolution");
+            };
+            assert_eq!(session_id, "session");
+            assert_eq!(decision.request_id, ordinary.id);
+            assert_eq!(decision.reason, reason);
+            assert!(matches!(
+                changes.try_recv(),
+                Err(broadcast::error::TryRecvError::Empty)
+            ));
             assert!(finalize_decision_batch(claims).is_empty());
             assert!(ordinary.wait().await.unwrap().approved);
         }
@@ -2626,36 +2641,9 @@ mod clock_failure_tests {
 
     #[tokio::test]
     async fn owned_batch_claim_requires_lease_and_releases_before_callbacks() {
-        use crate::security::control_access::{ConsentOwnershipLease, claim_owned_consent_batch};
-        struct Host(Arc<Mutex<bool>>);
-        impl ConsentOwnershipLease for Host {
-            type Lease<'a> = std::sync::MutexGuard<'a, bool>;
-            fn acquire<'a>(
-                &'a self,
-                session: &str,
-                user: &str,
-            ) -> Result<Option<Self::Lease<'a>>, String> {
-                let guard = self.0.lock().map_err(|_| "host unavailable".to_string())?;
-                if *guard && session == "session" && user == "owner" {
-                    Ok(Some(guard))
-                } else {
-                    Ok(None)
-                }
-            }
-        }
-        let ownership = Arc::new(Mutex::new(true));
-        let callback_ownership = ownership.clone();
-        let manager = ConsentManager::new(ConsentManagerOptions {
-            on_decision: Some(Arc::new(move |_| {
-                assert!(
-                    callback_ownership.try_lock().is_ok(),
-                    "host lease held during callback"
-                );
-                Ok(())
-            })),
-            ..ConsentManagerOptions::default()
-        });
-        let host = Host(ownership.clone());
+        use crate::security::control_access::claim_owned_consent_batch;
+        let (host, manager) = manager_with_lease();
+        let ownership = &host.0;
         let mut first = manager.request_consent(cancellation_request()).unwrap();
         let second = manager.request_consent(cancellation_request()).unwrap();
         let mut foreign = cancellation_request();
@@ -3841,31 +3829,25 @@ mod clock_failure_tests {
         assert_eq!(manager.pending_count(), 0);
     }
 
-    #[tokio::test]
-    async fn failed_decision_timestamp_keeps_expiry_active() {
+    fn expiring_request(timeout_ms: f64) -> (Arc<AtomicI64>, ConsentManager, ConsentHandle) {
         let clock = Arc::new(AtomicI64::new(0));
         let current = clock.clone();
         let manager = ConsentManager::new(ConsentManagerOptions {
             clock: Arc::new(move || current.load(Ordering::SeqCst)),
             ..ConsentManagerOptions::default()
         });
-        let mut handle = manager
+        let handle = manager
             .request_consent(RequestConsent {
-                action_id: "action".into(),
-                tool_name: "tool".into(),
-                summary: "test".into(),
-                preview: Map::new(),
-                risk: Risk::High,
-                policy: ConsentRequestPolicy {
-                    consent_level: ConsentLevel::Always,
-                    description: "test".into(),
-                    known_tool: true,
-                    source: PolicySource::Profile,
-                },
-                session_id: "session".into(),
-                timeout_ms: Some(100.0),
+                timeout_ms: Some(timeout_ms),
+                ..cancellation_request()
             })
             .unwrap();
+        (clock, manager, handle)
+    }
+
+    #[tokio::test]
+    async fn failed_decision_timestamp_keeps_expiry_active() {
+        let (clock, manager, mut handle) = expiring_request(100.0);
         clock.store(i64::MAX, Ordering::SeqCst);
         assert!(manager.approve(&handle.id, None, None).is_err());
         assert_eq!(manager.pending_count(), 1);
@@ -3880,29 +3862,7 @@ mod clock_failure_tests {
     }
     #[tokio::test]
     async fn invalid_clock_at_expiry_fails_closed_and_removes_request() {
-        let clock = Arc::new(AtomicI64::new(0));
-        let current = clock.clone();
-        let manager = ConsentManager::new(ConsentManagerOptions {
-            clock: Arc::new(move || current.load(Ordering::SeqCst)),
-            ..ConsentManagerOptions::default()
-        });
-        let mut handle = manager
-            .request_consent(RequestConsent {
-                action_id: "action".into(),
-                tool_name: "tool".into(),
-                summary: "test".into(),
-                preview: Map::new(),
-                risk: Risk::High,
-                policy: ConsentRequestPolicy {
-                    consent_level: ConsentLevel::Always,
-                    description: "test".into(),
-                    known_tool: true,
-                    source: PolicySource::Profile,
-                },
-                session_id: "session".into(),
-                timeout_ms: Some(50.0),
-            })
-            .unwrap();
+        let (clock, manager, mut handle) = expiring_request(50.0);
         let request = manager.get_request(&handle.id).unwrap();
         clock.store(i64::MAX, Ordering::SeqCst);
         let result = tokio::time::timeout(Duration::from_secs(2), handle.wait())

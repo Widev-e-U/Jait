@@ -23,20 +23,15 @@ pub(crate) fn provider_type(id: &str) -> Option<&str> {
         .then_some(kind)
 }
 
+/// Drive-rooted and UNC paths require a Windows device even on a Unix gateway.
+pub(crate) fn has_windows_root(path: &str) -> bool {
+    path.starts_with("\\\\")
+        || matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
 /// Return true when `path` is an absolute POSIX or Windows path without control characters.
 pub(crate) fn is_absolute_any_os(path: &str) -> bool {
-    if path.is_empty() || path.chars().any(char::is_control) {
-        return false;
-    }
-    if path.starts_with('/') {
-        return true;
-    }
-    let bytes = path.as_bytes();
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/'))
-        || path.starts_with("\\\\")
+    (path.starts_with('/') || has_windows_root(path)) && !path.chars().any(char::is_control)
 }
 
 /// Normalize a POSIX or Windows path into segments and check whether `candidate`

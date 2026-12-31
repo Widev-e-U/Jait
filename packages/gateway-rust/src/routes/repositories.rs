@@ -218,20 +218,28 @@ impl RepositoryRoutes {
     }
 }
 async fn handle(State(s): State<RepositoryRoutes>, req: Request) -> Response {
-    match dispatch(s, req).await {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let mut result = match dispatch(s, req, read).await {
         Ok(r) => r,
         Err(r) => *r,
+    };
+    if read {
+        result.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
     }
+    result
 }
-async fn dispatch(s: RepositoryRoutes, req: Request) -> ApiResult<Response> {
+async fn dispatch(s: RepositoryRoutes, req: Request, read: bool) -> ApiResult<Response> {
     let h = req.headers().clone();
     let method = req.method().clone();
     let parts = segments(req.uri().path());
     let owner = auth::require_user(&s.auth, &h).await?.id;
     let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     if parts.len() == 2 {
-        if method == Method::GET {
-            if let Some(assign) = &s.auto_assign {
+        if read {
+            if let (true, Some(assign)) = (method == Method::GET, &s.auto_assign) {
                 let _permit = effect_permit()?;
                 let cancel = EffectCancellation::default();
                 let _guard = EffectCancellationGuard(cancel.clone());
@@ -293,7 +301,7 @@ async fn dispatch(s: RepositoryRoutes, req: Request) -> ApiResult<Response> {
     }
     let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
     if parts.len() > 3 {
-        if method == Method::GET {
+        if read {
             return Ok(bounded(
                 200,
                 json!({"strategy":repo.strategy.unwrap_or_default()}),

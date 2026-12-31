@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { getApiUrl } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
 import { openNotification } from '@/lib/notification-navigation'
+import { useGuideLinks } from './guide-targets'
 import { buildCatalogueGraph, catalogueEndpointId, getCatalogueBranch, getCataloguePath, layoutCatalogueBranch, type CatalogueGraphData, type CatalogueTool, type CatalogueSkill, type CatalogueNode, type CatalogueLink } from '@/lib/catalogue-graph'
 import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
@@ -52,6 +53,7 @@ function readSkills(data: unknown): CatalogueSkill[] {
 }
 
 export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void }) {
+  const guide = useGuideLinks()
   const connections = useIntegrationConnections()
   const meeting = useContext(MeetingRecordingContext)
   const [tools, setTools] = useState<CatalogueTool[]>([])
@@ -325,7 +327,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
         onToggle={() => setCollapsed((value) => !value)} onChoose={choose} onNavigate={() => {
           if (destination) {
             onNavigate()
-            openNotification({ id: 'catalogue:' + selected.id, link: destination })
+            if (!guide?.open(destination)) openNotification({ id: 'catalogue:' + selected.id, link: destination })
           }
         }} />
     </div>

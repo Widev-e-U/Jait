@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, List, Loader2, RefreshCw, Smartphone } from 'lucide-react'
@@ -183,21 +184,21 @@ export function CalendarPage() {
 
       <div className="ui-inset-surface flex flex-wrap items-center gap-2 rounded-lg border p-2">
         <Select value={accountId} onValueChange={setAccountId}>
-          <SelectTrigger aria-label="Calendar source" className="min-w-0 flex-1 basis-full sm:basis-52"><SelectValue placeholder="Choose a calendar source" /></SelectTrigger>
+          <SelectTrigger {...guideTarget('calendar', 'source')} aria-label="Calendar source" className="min-w-0 flex-1 basis-full sm:basis-52"><SelectValue placeholder="Choose a calendar source" /></SelectTrigger>
           <SelectContent>
             {accounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.displayName || account.email}</SelectItem>)}
           </SelectContent>
         </Select>
         {selectedAccount && <Badge variant="outline">{selectedAccount.provider === 'android' ? 'Samsung / Android - read-only' : selectedAccount.provider === 'microsoft' ? 'Teams - read-only' : 'Google - read-only'}</Badge>}
         <div role="group" aria-label="Calendar view" className="flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
-          <Button variant={view === 'list' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'list'} onClick={() => setView('list')}>
+          <Button variant={view === 'list' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'list'} {...guideButton('calendar', 'list', () => setView('list'))}>
             <List className="h-4 w-4" /> List
           </Button>
-          <Button variant={view === 'month' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'month'} onClick={() => setView('month')}>
+          <Button variant={view === 'month' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'month'} {...guideButton('calendar', 'month', () => setView('month'))}>
             <CalendarDays className="h-4 w-4" /> Calendar
           </Button>
         </div>
-        <Button variant="ghost" size="icon" disabled={!accountId || loading} onClick={retryEvents} aria-label="Refresh events">
+        <Button variant="ghost" size="icon" disabled={!accountId || loading} {...guideTarget('calendar', 'refresh')} onClick={retryEvents} aria-label="Refresh events">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
@@ -228,11 +229,11 @@ export function CalendarPage() {
         <Card className="overflow-hidden">
           <div className="flex items-center justify-between gap-2 border-b p-3">
             <div className="flex min-w-0 flex-1 items-center gap-0 sm:gap-1">
-              <Button variant="ghost" size="icon" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></Button>
-              <span className="min-w-0 flex-1 text-center text-sm font-semibold sm:min-w-[9rem]">{month.label}</span>
-              <Button variant="ghost" size="icon" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="icon" {...guideButton('calendar', 'previous', () => shiftMonth(-1))} aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></Button>
+              <span data-guide-month={month.label} className="min-w-0 flex-1 text-center text-sm font-semibold sm:min-w-[9rem]">{month.label}</span>
+              <Button variant="ghost" size="icon" {...guideButton('calendar', 'next', () => shiftMonth(1))} aria-label="Next month"><ChevronRight className="h-4 w-4" /></Button>
             </div>
-            <Button variant="outline" size="sm" onClick={goToToday}>Today</Button>
+            <Button variant="outline" size="sm" {...guideButton('calendar', 'today', goToToday)}>Today</Button>
           </div>
           <div className="grid grid-cols-7 border-b text-center text-xs font-medium text-muted-foreground">
             {WEEKDAYS.map((day) => (

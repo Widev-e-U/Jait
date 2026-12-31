@@ -1,0 +1,3 @@
+- [x] Guard the saved target in both snapshot checks.
+- [x] Test malformed mappings, late changes and an unrelated mapping.
+- [ ] Compare offline behavior and verify the matrix and separate gates.

@@ -44,6 +44,16 @@ The Rust gateway SHALL check the authenticated owner's saved tool restrictions b
 - **WHEN** the account makes an otherwise authorized project tool call
 - **THEN** the gateway applies the existing empty restriction list and the remaining authorization checks
 
+### Requirement: Preserve project authority through the policy read
+
+When the gateway reads the saved account tool policy for dispatch, it SHALL confirm any bound project effect authority after the read and before starting the effect.
+
+#### Scenario: Project authority is revoked during the final account settings read
+
+- **GIVEN** a project tool call has passed its project authority check and is reading the saved restrictions for dispatch
+- **WHEN** the session loses project authority while the read is in progress
+- **THEN** the gateway refuses the call before starting the effect even if the saved policy allows the tool
+
 ### Requirement: Preserve account tool policy across preference updates
 
 The gateway SHALL preserve the saved account tool policy when writing unrelated settings. Only an explicit update through the account's existing tool settings controls SHALL replace the stored policy.

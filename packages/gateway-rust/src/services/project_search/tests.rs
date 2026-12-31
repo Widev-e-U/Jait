@@ -244,6 +244,7 @@ fn count_budgets_and_index_ignore_provenance_are_enforced() {
     assert!(index.coverage.limited);
     assert!(matches!(
         search_index(
+            &root,
             &index,
             &options("needle", SearchMode::Content),
             &Budgets::default(),
@@ -277,18 +278,15 @@ fn cached_search_rejects_both_ignore_policy_mismatches() {
     let fixture = Fixture::new();
     fixture.put(".gitignore", "private.txt\n");
     fixture.put("private.txt", "needle");
-    let index = build_index(
-        &fixture.root(),
-        &IndexOptions::default(),
-        &Cancellation::default(),
-    )
-    .unwrap();
+    let root = fixture.root();
+    let index = build_index(&root, &IndexOptions::default(), &Cancellation::default()).unwrap();
     let request = SearchOptions {
         include_ignored_files: true,
         ..options("needle", SearchMode::Content)
     };
     assert!(matches!(
         search_index(
+            &root,
             &index,
             &request,
             &Budgets::default(),
@@ -296,6 +294,87 @@ fn cached_search_rejects_both_ignore_policy_mismatches() {
         ),
         Err(Error::Input(_))
     ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn source_restrictions_recheck_index_candidates_and_ignore_files() {
+    use crate::security::project_source_restrictions::{
+        ProjectSourceRestrictions, insert_fixture_source,
+    };
+
+    let fixture = Fixture::new();
+    fixture.put("needle-private.txt", "needle private text");
+    fixture.put("needle-public.txt", "needle public text");
+    fixture.put("needle-ignored.txt", "needle ignored text");
+    fixture.put(".gitignore", "needle-ignored.txt\n");
+    let root = fixture.root();
+    let budgets = Budgets::default();
+    let cancel = Cancellation::default();
+    let indexed = build_index(&root, &IndexOptions::default(), &cancel).unwrap();
+    let indexed_with_ignored = build_index(
+        &root,
+        &IndexOptions {
+            include_ignored_files: true,
+            ..Default::default()
+        },
+        &cancel,
+    )
+    .unwrap();
+    assert!(indexed.entries.contains_key("needle-private.txt"));
+    assert!(!indexed.entries.contains_key("needle-ignored.txt"));
+
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrate_database(&db).unwrap();
+    let owner = crate::services::users::UserService::new(&db)
+        .create_user_with_hash("search-owner", "fixture")
+        .unwrap()
+        .id;
+    let restrict =
+        |name| insert_fixture_source(&db, &owner, "project", &fixture.0.join(name)).unwrap();
+    let current_root = || {
+        fixture
+            .root()
+            .with_source_restrictions(ProjectSourceRestrictions::load(&db, &owner).unwrap())
+            .unwrap()
+    };
+
+    restrict("needle-private.txt");
+    let current = current_root();
+    for (index, include_ignored_files) in [(&indexed, false), (&indexed_with_ignored, true)] {
+        for mode in [SearchMode::Files, SearchMode::Content] {
+            let options = SearchOptions {
+                include_ignored_files,
+                ..options("needle", mode)
+            };
+            let result = search_index(&current, index, &options, &budgets, &cancel).unwrap();
+            let paths: Vec<_> = match result {
+                SearchResult::Files { files, .. } => {
+                    files.into_iter().map(|file| file.relative_path).collect()
+                }
+                SearchResult::Content { matches, .. } => matches
+                    .into_iter()
+                    .map(|entry| entry.relative_path)
+                    .collect(),
+            };
+            assert!(paths.iter().any(|path| path == "needle-public.txt"));
+            assert!(!paths.iter().any(|path| path == "needle-private.txt"));
+            assert_eq!(
+                paths.iter().any(|path| path == "needle-ignored.txt"),
+                include_ignored_files
+            );
+        }
+    }
+
+    restrict(".gitignore");
+    let current = current_root();
+    let options = options("needle", SearchMode::Files);
+    for result in [
+        search_project(&current, &options, &budgets, &cancel),
+        search_index(&current, &indexed, &options, &budgets, &cancel),
+    ] {
+        assert!(matches!(result, Err(Error::Input(message)) if message.contains("ignore file")));
+    }
 }
 
 #[test]
@@ -409,7 +488,7 @@ fn hidden_entries_are_excluded_by_default_in_fresh_and_reused_searches() {
         let opts = options("needle", mode);
         for result in [
             search_project(&root, &opts, &budgets, &cancel).unwrap(),
-            search_index(&index, &opts, &budgets, &cancel).unwrap(),
+            search_index(&root, &index, &opts, &budgets, &cancel).unwrap(),
         ] {
             let paths: Vec<String> = match result {
                 SearchResult::Files { files, .. } => {

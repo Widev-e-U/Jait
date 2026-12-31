@@ -281,8 +281,14 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
       ...(notif.timestamp ? { timestamp: notif.timestamp } : {}),
     } : {}),
   }
+  // Expanded chat previews repeat the headline for Android lock screens.
+  const expanded = notif.kind === 'completion' ? notif.expandedBody : undefined
+  const rest = expanded?.startsWith(notif.title) ? expanded.slice(notif.title.length) : undefined
   const browserInput = {
     ...nativeInput,
+    ...(rest !== undefined && /^(?:[.:;,]*\s|[.:;,]*$)/.test(rest)
+      ? { title: notif.title, body: rest.replace(/^[.:;,]*\s*/, '') }
+      : {}),
     id: notif.replaceId ?? notif.id,
     eventKey: notif.id,
     browserImageUrl: notif.browserImageUrl,

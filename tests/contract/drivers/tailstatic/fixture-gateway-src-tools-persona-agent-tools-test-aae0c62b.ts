@@ -45,7 +45,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3": {
+case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_41_3": {
 
 
 const owner: ToolContext = { userId: "owner", sessionId: "chat", actionId: "test", requestedBy: "agent", projectRoot: "/tmp" };
@@ -54,11 +54,11 @@ let opened: Awaited<ReturnType<typeof openDatabase>>;
 let service: ThreadService;
 let registry: ToolRegistry;
 const create = async (r: ToolRegistry, name: string) => {
-    const result = await r.execute("agent.profiles", { action: "create", profile: { name, providerId: "codex", role: "Developer", skillIds: ["coding"] } }, owner);
+    const result = await r.execute("agent.profiles", { action: "create", profile: { name, providerId: "codex", role: "Developer", skillIds: ["coding"], usesAllSkills: false, allowedTools: ["todo"] } }, owner);
     __jait_capture(0, (result.ok));
     return (result.data as any).agent;
   };
-const __jait_hook_736 = async () => {
+const __jait_hook_786 = async () => {
     opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     service = new ThreadService(opened.db);
@@ -67,8 +67,8 @@ const __jait_hook_736 = async () => {
     registry.register(createPersonaAgentTool(deps));
     registry.register(createPersonaAgentInspectTool(deps));
   };
-const __jait_hook_1138 = () => opened.sqlite.close();
-await __jait_hook_736();
+const __jait_hook_1188 = () => opened.sqlite.close();
+await __jait_hook_786();
 try {
 await (async()=>{
 
@@ -78,11 +78,11 @@ await (async()=>{
     __jait_capture(2, (service.getPersonaAgent(agent.id, "owner")));
     const listed = await registry.execute("agent.profiles.inspect", { action: "list" }, owner);
     __jait_capture(3, ((listed.data as any).agents));
-  
+
 })();
 
 } finally {
-await __jait_hook_1138();
+await __jait_hook_1188();
 }
 }
 

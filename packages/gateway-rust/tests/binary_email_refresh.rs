@@ -33,13 +33,18 @@ struct Gateway {
 
 impl Gateway {
     fn spawn(email_api_base: &str) -> Self {
+        Self::spawn_with(email_api_base, |_| {})
+    }
+
+    fn spawn_with(email_api_base: &str, configure: impl FnOnce(&mut Command)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/disposable")
             .join(format!("binary-email-refresh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::create_dir(directory.join("state")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -48,7 +53,9 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JWT_SECRET", "binary-email-refresh-secret")
             .env("JAIT_EMAIL_API_BASE", email_api_base)
-            .env("JAIT_EMAIL_INBOX_REFRESH_INTERVAL_MS", "200")
+            .env("JAIT_EMAIL_INBOX_REFRESH_INTERVAL_MS", "200");
+        configure(&mut command);
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()

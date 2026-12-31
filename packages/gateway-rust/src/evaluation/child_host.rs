@@ -904,26 +904,13 @@ mod tests {
     }
     fn handoff_fixture(fixture: &Fixture) -> (NativeChildHost, File, usize) {
         use crate::evaluation::{descriptor_transfer, recovery::RecoveryLease};
-        use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+        use std::os::fd::AsFd;
 
         let parent = File::open(&fixture.0).unwrap();
         let directory = private_directory::create_in(&parent, "state").unwrap();
         let lease = RecoveryLease::create_for(&parent, "lease", "state").unwrap();
         let child_lease = lease.duplicate_for_child().unwrap();
-        let mut fds = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    fds.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let (sender, receiver) =
-            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let (sender, receiver) = descriptor_transfer::test_socket_pair();
         let mut handoff = ChildHandoff::new("state").unwrap();
         for (index, dir) in [&parent, &directory.state, &directory.data]
             .iter()

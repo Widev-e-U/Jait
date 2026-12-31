@@ -36,10 +36,18 @@ export function startRun(root, category, detail) {
 }
 
 /** Retain the output as it arrives, even if a terminal loses its output buffer. */
-export async function recordChild(child, log, onPid) {
+export async function recordChild(child, log, onPid, replay = false) {
   const fd = openSync(log, 'a');
+  // The replay index stores signed byte lengths, positive for stdout and
+  // negative for stderr. Keep only one copy of potentially large Cargo logs.
+  const chunks = replay ? [] : undefined;
   const tee = (stream, output) => stream.on('data', chunk => {
     writeSync(fd, chunk);
+    if (chunks) {
+      const length = output === process.stdout ? chunk.length : -chunk.length;
+      if (chunks.at(-1) * length > 0) chunks[chunks.length - 1] += length;
+      else chunks.push(length);
+    }
     if (!output.write(chunk)) {
       stream.pause();
       output.once('drain', () => stream.resume());
@@ -51,12 +59,15 @@ export async function recordChild(child, log, onPid) {
   child.once('error', failure => { error = failure.message; });
   const completion = new Promise(resolve => child.once('close', (exit, signal) => resolve({ exit, signal, error })));
   onPid(child.pid);
-  try { return await completion; }
-  finally { closeSync(fd); }
+  try {
+    const result = await completion;
+    if (chunks) writeEvidence(join(dirname(log), 'channels.json'), chunks);
+    return result;
+  } finally { closeSync(fd); }
 }
 
-export async function finishRun(run, child, started) {
-  const result = await recordChild(child, run.log, child_pid => run.update({ child_pid }));
+export async function finishRun(run, child, started, replay = false) {
+  const result = await recordChild(child, run.log, child_pid => run.update({ child_pid }), replay);
   run.update({ ...result, status: 'finished', duration_ms: Math.round(performance.now() - started), finished_at: new Date().toISOString() });
   if (result.error) console.error(result.error);
   return result.exit ?? 1;

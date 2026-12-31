@@ -57,7 +57,10 @@ impl AgentControlRoutes {
     }
     pub fn router(self) -> Router {
         Router::new()
-            .route("/api/agent-control", get(handle))
+            .route(
+                "/api/agent-control",
+                get(handle).route_layer(axum::middleware::map_response(private_status)),
+            )
             .route("/api/agent-control/halt", post(handle))
             .route("/api/agent-control/resume", post(handle))
             .with_state(self)
@@ -94,6 +97,14 @@ fn halt_reason(body: &Value) -> Result<Option<String>, ()> {
         _ => Err(()),
     }
 }
+async fn private_status(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
 async fn handle(State(state): State<AgentControlRoutes>, request: Request) -> Response {
     let method = request.method().clone();
     let headers = request.headers().clone();
@@ -104,12 +115,6 @@ async fn handle(State(state): State<AgentControlRoutes>, request: Request) -> Re
     let path = request.uri().path().to_string();
     let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(value) => value,
-        Err(error) if error.status().as_u16() == 415 => {
-            return response(
-                415,
-                json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}),
-            );
-        }
         Err(error) => return *error,
     };
     if path == "/api/agent-control" {

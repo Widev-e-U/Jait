@@ -1,0 +1,4 @@
+- [x] Confirm the web method, Rust mount and existing ownership fixture.
+- [x] Require the operation and its ownership evidence in the Rust inventory test.
+- [x] Verify missing, duplicate and unmapped cases and run the complete inventory checks.
+- [x] Regenerate and check the matrix and record results.

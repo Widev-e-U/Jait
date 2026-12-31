@@ -158,8 +158,12 @@ export function NotificationCornerControls({ top }: { top: number }) {
   )
 }
 
-/** App header bell with an unread count and notification popover. */
-export function NotificationBell({ className, side = 'bottom' }: { className?: string; side?: NotificationSide }) {
+/** Header and sidebar share the same unread count and notification popover. */
+export function NotificationBell({ className, side = 'bottom', sidebarCollapsed }: {
+  className?: string
+  side?: NotificationSide
+  sidebarCollapsed?: boolean
+}) {
   const count = useNotifications().length
   const [open, setOpen] = useState(false)
 
@@ -170,11 +174,17 @@ export function NotificationBell({ className, side = 'bottom' }: { className?: s
           type="button"
           aria-label={count > 0 ? `Notifications, ${count} unread` : 'Notifications'}
           className={cn(
-            'relative inline-flex h-10 w-8 !min-w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-foreground',
+            'relative inline-flex shrink-0 items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-foreground',
+            sidebarCollapsed === undefined
+              ? 'h-10 w-8 !min-w-8 justify-center rounded-full'
+              : 'h-9 w-full justify-start overflow-hidden rounded-md text-sm font-medium hover:bg-muted/40',
             className,
           )}
         >
-          <Bell className="h-4 w-4" aria-hidden />
+          {sidebarCollapsed === undefined ? <Bell className="size-icon-md" aria-hidden /> : <>
+            <span className="flex w-[39px] shrink-0 justify-center"><Bell className="size-icon-md" aria-hidden /></span>
+            <span aria-hidden className={cn('shrink-0 transition-opacity duration-150 motion-reduce:transition-none', sidebarCollapsed && 'opacity-0')}>Notifications</span>
+          </>}
           {count > 0 && (
             <span
               className="absolute right-0 top-1.5 min-w-4 rounded-full border border-border bg-secondary px-1 text-center text-[10px] font-semibold leading-4 text-foreground tabular-nums"

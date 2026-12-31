@@ -46,6 +46,7 @@ function setup() {
     loadingProviderRuntimeMode: false,
     managerMessageQueues: {},
     messageQueue: [],
+    restoredQueueRef: { current: null },
     todoList: [],
     consumeSuppressedUiSync: (key) => suppressed.delete(key),
     sendUIState: vi.fn(),
@@ -65,7 +66,11 @@ function setup() {
     useSessionStateSync({ ...options, messageQueue })
     hooks.effects.splice(0).forEach(effect => effect())
   }
-  return { useRender, options, suppressed, persisted, setSavedQueuedMessages }
+  const useRestore = (queue: unknown[]) => {
+    options.restoredQueueRef.current = queue
+    useRender(queue)
+  }
+  return { useRender, useRestore, options, persisted, setSavedQueuedMessages }
 }
 
 beforeEach(() => {
@@ -75,16 +80,37 @@ beforeEach(() => {
 })
 
 describe('queued message persistence', () => {
+  it('does not send a deletion when the initial snapshot omits the queue', () => {
+    const { useRender, options, useRestore, setSavedQueuedMessages } = setup()
+    options.wsFullStateReceivedRef.current = false
+    useRender([])
+    options.wsFullStateReceivedRef.current = true
+    useRestore([])
+    expect(setSavedQueuedMessages).not.toHaveBeenCalled()
+    expect(options.sendUIState).not.toHaveBeenCalledWith('queued_messages', null, 'session-a')
+  })
+
+  it('saves an early addition merged with the first snapshot', () => {
+    const { useRender, options, setSavedQueuedMessages } = setup()
+    const first = { id: 'existing' }
+    const second = { id: 'early' }
+    options.wsFullStateReceivedRef.current = false
+    useRender([second])
+    expect(setSavedQueuedMessages).not.toHaveBeenCalled()
+    options.wsFullStateReceivedRef.current = true
+    useRender([first, second])
+    expect(setSavedQueuedMessages).toHaveBeenCalledWith([first, second], { immediate: true })
+  })
+
   it('saves the second message after the server echoes the first queue', () => {
-    const { useRender, suppressed, persisted, setSavedQueuedMessages } = setup()
+    const { useRender, useRestore, persisted, setSavedQueuedMessages } = setup()
     const first = { id: 'q-1', content: 'first', queuedAt: 1 }
     const second = { id: 'q-2', content: 'second', queuedAt: 2 }
     useRender([first])
     expect(setSavedQueuedMessages).toHaveBeenCalledWith([first], { immediate: true })
 
     // The WS broadcast creates a fresh array with the same persisted value.
-    suppressed.add('queued_messages')
-    useRender([structuredClone(first)])
+    useRestore([structuredClone(first)])
     expect(setSavedQueuedMessages).toHaveBeenCalledTimes(1)
 
     useRender([first, second])
@@ -94,12 +120,11 @@ describe('queued message persistence', () => {
   })
 
   it('does not echo remote updates and still saves the next local edit', () => {
-    const { useRender, suppressed, setSavedQueuedMessages } = setup()
+    const { useRender, useRestore, setSavedQueuedMessages } = setup()
     useRender([])
     setSavedQueuedMessages.mockClear()
     const first = { id: 'q-remote', content: 'remote', queuedAt: 1 }
-    suppressed.add('queued_messages')
-    useRender([first])
+    useRestore([first])
     expect(setSavedQueuedMessages).not.toHaveBeenCalled()
     useRender([])
     expect(setSavedQueuedMessages).toHaveBeenCalledWith(null, { immediate: true })
@@ -113,7 +138,7 @@ describe('queued message persistence', () => {
   })
 
   it('keeps both queued messages and their attachments across a page reload', () => {
-    const { useRender, options, suppressed, persisted, setSavedQueuedMessages } = setup()
+    const { useRender, options, useRestore, persisted, setSavedQueuedMessages } = setup()
     const first = { id: 'q-1', content: 'first', queuedAt: 1 }
     const second = {
       id: 'q-2',
@@ -123,8 +148,7 @@ describe('queued message persistence', () => {
     }
     useRender([first])
     // The server echoes the first queue back while the user queues a second one.
-    suppressed.add('queued_messages')
-    useRender([structuredClone(first)])
+    useRestore([structuredClone(first)])
     useRender([first, second])
     expect(persisted.get('queued_messages')).toEqual([first, second])
 
@@ -141,7 +165,7 @@ describe('queued message persistence', () => {
     // queued messages, including the attachment of the second one.
     options.wsFullStateReceivedRef.current = true
     const serverSnapshot = JSON.parse(JSON.stringify(persisted.get('queued_messages')))
-    useRender(serverSnapshot)
+    useRestore(serverSnapshot)
     expect(persisted.get('queued_messages')).toEqual([first, second])
     const rehydrated = persisted.get('queued_messages') as Array<Record<string, unknown>>
     expect(rehydrated).toHaveLength(2)

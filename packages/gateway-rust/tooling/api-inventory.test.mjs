@@ -68,6 +68,12 @@ test('inventory does not turn path references into tested parity claims', () => 
   }
   assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === '/api/providers')?.serverPathReference, 'a query-suffixed client call maps to its route');
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
+  const draft = routes.find(({ path }) => path === '/api/email/draft');
+  assert.equal(draft.status, 'native-tested');
+  assert.ok(draft.clientFiles.includes('apps/web/src/lib/email-api.ts'));
+  assert.ok(draft.binaryTests.some(({ file, name }) =>
+    file === 'tests/binary_email_routes.rs' &&
+    name === 'email_routes_enforce_auth_ownership_and_native_protocol_host_through_the_binary'));
   const installation = inventory.http.find(({ path }) => path === '/api/agents/{}/github-app/installation-url');
   assert.equal(installation?.method, 'POST');
   assert.equal(installation?.clientOnly, true);

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rustBuildCommand, rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
+import { queueStatus, rustBuildCommand, rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
 import { cgroupLimitGiB, incrementalOverride, nativeBuildDefaults } from './rust-build-resources.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/disposable/', import.meta.url));
@@ -549,4 +549,79 @@ test('snapshot publication pins independent executable bytes and records failed 
   const failedDirectory = failed.stderr.match(/run evidence: (.*)/)[1];
   assert.equal(JSON.parse(readFileSync(join(failedDirectory, 'run.json'), 'utf8')).status, 'finished');
   assert.match(readFileSync(join(failedDirectory, 'validation.log'), 'utf8'), /fixture failure/);
+});
+
+test('deployments get the next turn, then the oldest ordinary job', {
+  skip: process.platform !== 'linux' || !existsSync('/usr/bin/python3'), timeout: 15000,
+}, async t => {
+  const root = fixture(t);
+  const marker = join(root, 'started');
+  const env = { ...fixtureEnv, MARKER: marker };
+  const holder = start(root, touch + 'setInterval(() => {}, 1000)', env);
+  t.after(() => holder.child.kill());
+  await waitFor(marker);
+  const tasks = [];
+  for (const [name, scope] of [['ordinary', true], ['first', 'deploy'], ['second', 'deploy']]) {
+    const job = start(root, "require('fs').appendFileSync('order', process.env.NAME+' ')", { ...env, NAME: name }, scope);
+    tasks.push(job.result);
+    t.after(() => job.child.kill());
+    for (let i = 0; i < 40 && !queueStatus(root, env).some(row => row.pid === job.child.pid); i++) await delay(10);
+    assert.ok(queueStatus(root, env).some(row => row.pid === job.child.pid && row.state === 'waiting'));
+  }
+  const status = queueStatus(root, env);
+  assert.equal(status.filter(row => row.job === 'deploy').length, 2);
+  assert.equal(status.filter(row => row.state === 'running').length, 1);
+  assert.ok(status.every(row => row.waitSeconds >= 0));
+  holder.child.kill();
+  await holder.result;
+  for (const result of await Promise.all(tasks)) assert.equal(result.exit, 0);
+  assert.equal(readFileSync(join(root, 'order'), 'utf8'), 'first ordinary second ');
+  assert.deepEqual(queueStatus(root, env), []);
+});
+
+test('matching builds and tests share only live work and preserve output channels', {
+  skip: process.platform !== 'linux', timeout: 20000,
+}, async t => {
+  const root = fixture(t);
+  const crate = join(root, 'packages/gateway-rust');
+  mkdirSync(join(crate, 'tooling'), { recursive: true });
+  for (const script of ['../run.mjs', 'run-evidence.mjs', 'shared-cargo.mjs', 'rust-build-queue.mjs', 'rust-build-resources.mjs']) {
+    copyFileSync(new URL(script, import.meta.url), join(crate, 'tooling', script));
+  }
+  assert.equal(spawnSync('git', ['init', '-q'], {cwd: root}).status, 0);
+  writeFileSync(join(root, '.gitignore'), '.jait/\n');
+  const cargo = join(root, 'cargo.cjs');
+  writeFileSync(cargo, `#!/usr/bin/env node
+    const fs = require('fs');
+    fs.appendFileSync('.jait/calls', process.argv[2]+' ');
+    console.log('output');
+    console.error('diagnostic');
+    setTimeout(() => process.exit(process.argv[2] === 'test' ? 17 : 0), 650);
+  `, { mode: 0o755 });
+  const env = { ...fixtureEnv, CARGO: cargo, CARGO_BUILD_JOBS: '1', JAIT_RUST_SHARE: '1' };
+  function invoke(mode) {
+    const child = spawn(process.execPath, [join(crate, 'run.mjs'), mode], {cwd: root, env});
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    return new Promise(resolve => child.on('close', exit => resolve({exit, stdout, stderr})));
+  }
+  for (const mode of ['build', 'test']) {
+    const pair = await Promise.all([invoke(mode), invoke(mode)]);
+    for (const r of pair) {
+      assert.equal(r.exit, mode === 'test' ? 17 : 0, r.stderr);
+      assert.equal(r.stdout, 'output\n');
+      assert.match(r.stderr, /diagnostic/);
+    }
+    assert.equal(pair.filter(r => r.stderr.includes('[rust queue] sharing')).length, 1);
+  }
+  assert.equal((await invoke('build')).exit, 0);
+  assert.equal(readFileSync(join(root, '.jait/calls'), 'utf8'), 'build test build ');
+  const {requestKey} = await import('./shared-cargo.mjs');
+  const key = requestKey(root, ['test'], env);
+  assert.ok(key);
+  assert.notEqual(key, requestKey(root, ['test', '--lib'], env));
+  assert.notEqual(key, requestKey(root, ['test'], {...env, RUSTFLAGS: '-g'}));
+  writeFileSync(join(root, 'source.rs'), 'changed');
+  assert.notEqual(key, requestKey(root, ['test'], env));
 });

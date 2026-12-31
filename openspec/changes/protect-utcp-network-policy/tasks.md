@@ -1,0 +1,3 @@
+- [x] Compare six saved policy states with the isolated TypeScript callback.
+- [x] Guard the matching snapshot and verify consent and lock regressions.
+- [x] Verify offline binaries, separate gates, improvement log and matrix.

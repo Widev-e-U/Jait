@@ -1,0 +1,1 @@
+Wrap the existing account list handler at the GET mount so HEAD inherits the policy. Set Cache-Control after dispatch to cover early returns. Exercise the binary with a device owner, a second user and an anonymous client.

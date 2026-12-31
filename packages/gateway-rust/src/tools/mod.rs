@@ -1,3 +1,4 @@
+mod adapter;
 pub mod calendar;
 pub(crate) mod code_mode;
 pub mod command_output_filters;
@@ -116,6 +117,7 @@ pub mod skill_tools;
 pub mod ssh_tools;
 pub mod terminal_tools;
 pub mod thread_tools;
+pub mod ui_control;
 
 pub mod homeassistant_tools;
 pub mod meeting_notes_tools;

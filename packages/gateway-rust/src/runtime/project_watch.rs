@@ -2,7 +2,7 @@
 use crate::{
     security::path_guard::PathGuard,
     services::{
-        project_search::{Cancellation, ProjectRoot},
+        project_search::{Cancellation, Error, ProjectRoot},
         project_watcher::{ProjectWatcherOptions, WatchBatch, WatcherSupervisor},
     },
     surfaces::{
@@ -96,9 +96,9 @@ impl SharedWatch {
                 .filter(|change| sub.guard.is_allowed(&change.path))
                 .collect();
             if !changes.is_empty() || batch.rescan_required {
-                hub.broadcast_to_session(
+                hub.broadcast_filesystem_changes(
+                    &self.owner,
                     &sub.session,
-                    "fs.changes",
                     serde_json::json!({"surfaceId": sub.surface_id, "changes": changes}),
                 );
             }
@@ -110,9 +110,24 @@ impl SharedWatch {
         supervisor: WatcherSupervisor,
         options: ProjectWatcherOptions,
         hub: Weak<WsHub>,
+        runtime: Handle,
     ) {
+        let Some(authority) = hub
+            .upgrade()
+            .and_then(|hub| hub.config().session_authority.clone())
+        else {
+            return;
+        };
+        let owner = self.owner.clone();
+        let check_read = Arc::new(move || {
+            if runtime.block_on(authority.can_read_filesystem_watch(&owner)) {
+                Ok(())
+            } else {
+                Err(Error::Excluded)
+            }
+        });
         let path = self.guard.project_root();
-        if !self.allows(path) || hub.strong_count() == 0 {
+        if check_read().is_err() || !self.allows(path) {
             return;
         }
         let Ok(root) = ProjectRoot::open(path) else {
@@ -122,9 +137,13 @@ impl SharedWatch {
         let root = root.with_access(Arc::new(move |path| group.allows(path)));
         while self.active() && hub.strong_count() != 0 {
             let deadline = Instant::now() + options.lifetime;
-            let Ok(Some(watcher)) =
-                supervisor.watch(root.clone(), options.clone(), Cancellation::default())
-            else {
+            let authorize = check_read.clone();
+            let Ok(Some(watcher)) = supervisor.watch_checked(
+                root.clone(),
+                options.clone(),
+                Cancellation::default(),
+                move || authorize(),
+            ) else {
                 return;
             };
             loop {
@@ -133,6 +152,9 @@ impl SharedWatch {
                 }
                 match watcher.try_recv() {
                     Ok(batch) => {
+                        if check_read().is_err() {
+                            return;
+                        }
                         let Some(hub) = hub.upgrade() else { return };
                         self.deliver(&hub, batch);
                     }
@@ -219,8 +241,9 @@ impl ProjectWatches {
         groups.push(Arc::downgrade(&group));
         drop(groups);
         let supervisor = self.supervisor.clone();
+        let runtime = self.runtime.clone();
         self.runtime
-            .spawn_blocking(move || group.run(supervisor, options, hub));
+            .spawn_blocking(move || group.run(supervisor, options, hub, runtime));
     }
 }
 
@@ -252,7 +275,18 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         let root = path.canonicalize().unwrap();
         let registry = SurfaceRegistry::default();
-        let hub = Arc::new(WsHub::new(WsHubConfig::default()));
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&connection).unwrap();
+        let database =
+            crate::db::worker::DatabaseWorker::new(connection, NonZeroU16::new(4).unwrap())
+                .unwrap();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            session_authority: Some(Arc::new(crate::ws_user_authority::WsUserAuthority::new(
+                database,
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        }));
         let watches = ProjectWatches::new(Handle::current(), Some(root.clone()));
         let lane = BlockingLane::new(NonZeroU16::new(1).unwrap());
         for (id, owner, denied) in [

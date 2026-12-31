@@ -1,0 +1,13 @@
+[package]
+name = "matrix-review-scope"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = "1"
+serde_json = "1"

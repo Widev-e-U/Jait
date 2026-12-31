@@ -272,7 +272,7 @@ mod tests {
     use std::{
         fs,
         os::{
-            fd::{AsFd, FromRawFd, OwnedFd},
+            fd::AsFd,
             unix::fs::{MetadataExt, PermissionsExt},
         },
         path::PathBuf,
@@ -357,20 +357,7 @@ mod tests {
                 })
                 .collect()
         };
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation.begin_handoff(parent).unwrap();
         let mut leases = Vec::new();
         for (index, identity) in expected.iter().enumerate() {
@@ -406,20 +393,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation.begin_handoff(parent).unwrap();
         let mut caps = Vec::new();
         for index in 0..3 {
@@ -475,20 +449,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation
             .begin_handoff_until(parent, Instant::now() + std::time::Duration::from_secs(60))
             .unwrap();
@@ -517,20 +478,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation.begin_handoff(parent).unwrap();
         for _ in 0..3 {
             operation.handoff_step().unwrap();
@@ -560,20 +508,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation
             .begin_handoff_until(parent, Instant::now() + std::time::Duration::from_secs(60))
             .unwrap();
@@ -601,20 +536,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let _child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, _child) = descriptor_transfer::test_socket_pair();
         operation
             .begin_handoff_until(parent, Instant::now() + std::time::Duration::from_secs(60))
             .unwrap();
@@ -630,20 +552,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation
             .begin_handoff_until(parent, Instant::now())
             .unwrap();
@@ -669,20 +578,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         let size: libc::c_int = 4096;
         assert_eq!(
             unsafe {
@@ -738,20 +634,7 @@ mod tests {
         let fixture = Fixture::new();
         let mut operation = ParentOperation::begin(fixture.parent(), "lease", "state").unwrap();
         operation.prepare().unwrap();
-        let mut sockets = [-1; 2];
-        assert_eq!(
-            unsafe {
-                libc::socketpair(
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                    0,
-                    sockets.as_mut_ptr(),
-                )
-            },
-            0
-        );
-        let parent = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
-        let child = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let (parent, child) = descriptor_transfer::test_socket_pair();
         operation.begin_handoff(parent).unwrap();
         drop(child);
         assert!(operation.handoff_step().is_err());

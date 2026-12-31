@@ -1,6 +1,6 @@
 //! Own an isolated browser and its project or public relay for one authorized origin.
 use super::{
-    preview_authority::LocalPreviewSessionAuthority, preview_docker::LocalPreviewDockerHost,
+    preview_authority::LocalPreviewSessionAuthority, preview_mount::ManagedPreviewConfig,
     preview_origin_relay::PreviewOriginRelay,
 };
 use crate::{
@@ -11,14 +11,14 @@ use crate::{
         preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
     },
     security::sandbox_manager::{
-        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewInteraction,
-        PreviewNetworkGrant, PreviewPageMetrics, PreviewRfbAccess,
+        PreviewBrowserAuthority, PreviewDockerHost, PreviewInteraction, PreviewNetworkGrant,
+        PreviewPageMetrics, PreviewRfbAccess,
     },
     services::preview_host::ReadyPreviewOrigin,
     tools::core_io::HostError,
 };
 use futures_util::future::BoxFuture;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use url::Url;
 
@@ -224,10 +224,8 @@ pub struct ManagedPreviewLease {
 }
 
 impl ManagedPreviewLease {
-    pub async fn start(
-        state_dir: &Path,
-        launcher: &PreviewBrowserLauncher,
-        docker: &LocalPreviewDockerHost,
+    pub(super) async fn start(
+        config: &ManagedPreviewConfig,
         database: DatabaseWorker,
         origin: ReadyPreviewOrigin,
         public_grant: Option<ProcessCancellation>,
@@ -250,25 +248,53 @@ impl ManagedPreviewLease {
         });
         let url = authority.origin.url();
         let relay_error = |error| HostError::Error(format!("Browser relay startup: {error}"));
-        let (mut relay, mut browser) = match authority.origin.peer() {
+        let peer = authority.origin.peer();
+        let mut relay = match peer {
             Some(peer) => {
-                let relay =
-                    PreviewOriginRelay::start(state_dir, url, peer.port(), peer, authority.clone())
-                        .await
-                        .map_err(relay_error)?;
-                let browser = launcher
-                    .start_isolated(authority.clone(), relay.socket_path(), url)
-                    .await?;
-                (relay, browser)
+                PreviewOriginRelay::start(
+                    &config.state_dir,
+                    url,
+                    peer.port(),
+                    peer,
+                    authority.clone(),
+                )
+                .await
             }
-            None => {
-                let relay = PreviewOriginRelay::start_public(state_dir, authority.clone())
-                    .await
-                    .map_err(relay_error)?;
-                let browser = launcher
+            None => PreviewOriginRelay::start_public(&config.state_dir, authority.clone()).await,
+        }
+        .map_err(relay_error)?;
+
+        #[cfg(target_os = "linux")]
+        let native = config.native.as_ref().filter(|_| peer.is_none());
+        let unavailable = || HostError::Error("Managed preview launcher is unavailable".into());
+        let docker = config.docker.as_ref();
+
+        #[cfg(target_os = "linux")]
+        let bundled = match native {
+            Some(native) => Some(
+                native
+                    .start(authority.clone(), relay.socket_path(), url)
+                    .await?,
+            ),
+            None => None,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let bundled = None;
+        let mut browser = match (bundled, peer) {
+            (Some(browser), _) => browser,
+            (None, Some(_)) => {
+                docker
+                    .ok_or_else(unavailable)?
+                    .1
+                    .start_isolated(authority.clone(), relay.socket_path(), url)
+                    .await?
+            }
+            (None, None) => {
+                docker
+                    .ok_or_else(unavailable)?
+                    .1
                     .start_public(authority.clone(), relay.socket_path(), url)
-                    .await?;
-                (relay, browser)
+                    .await?
             }
         };
         let (focus, mut focus_requests) = mpsc::channel(1);
@@ -277,7 +303,7 @@ impl ManagedPreviewLease {
         let (close, closed) = oneshot::channel();
         let (finished, supervisor) = oneshot::channel();
         let (metrics, mut requests) = mpsc::channel::<BrowserRequest>(1);
-        docker.supervise_preview(Box::pin(async move {
+        let worker = Box::pin(async move {
             let serve_requests = async {
                 loop {
                     let request = tokio::select! {
@@ -410,7 +436,15 @@ impl ManagedPreviewLease {
                 Ok(()) => Ok(()),
                 Err(result) => result,
             }
-        }));
+        });
+        #[cfg(target_os = "linux")]
+        if let Some(native) = native {
+            native.supervisor.spawn(worker);
+        } else {
+            docker.ok_or_else(unavailable)?.0.supervise_preview(worker);
+        }
+        #[cfg(not(target_os = "linux"))]
+        docker.ok_or_else(unavailable)?.0.supervise_preview(worker);
         Ok(Self {
             owner,
             registration: None,

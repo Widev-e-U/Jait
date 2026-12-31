@@ -25,7 +25,7 @@ impl UserQuestionRoutes {
             .with_state(self)
     }
 }
-fn normalize_answers(value: &Value) -> Option<Value> {
+pub(super) fn normalize_answers(value: &Value) -> Option<Value> {
     let entries: Vec<(String, &Value)> = match value {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
         Value::Array(array) => array

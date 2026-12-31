@@ -8,9 +8,21 @@ import re
 import stat
 import sys
 
+import review_scope
+
 
 ROOT = Path(__file__).resolve().parents[3]
 REVIEWS = "packages/gateway-rust/docs/matrix-reviews.json"
+PINS = Path(__file__).with_name("review-scopes.json")
+
+
+# Nested integration modules share their parent Cargo test target.
+MODULES = {
+    "thread/node_recovery.rs": "binary_thread_routes",
+    "thread/chat_actions.rs": "binary_thread_routes",
+    "nodes/resource_workers.rs": "binary_node_credentials",
+    "boot/utcp.rs": "binary_boot_services",
+}
 
 
 @contextmanager
@@ -43,7 +55,7 @@ def _unique_keys(pairs):
     return result
 
 
-def review_drift(root, sources=None, *, capture=None):
+def review_drift(root, sources=None, *, capture=None, affected=None):
     """Report differences for every row, hashing each shared input only once."""
     with _open_input(root, REVIEWS) as stream:
         reviews = json.load(stream, object_pairs_hook=_unique_keys)
@@ -53,6 +65,10 @@ def review_drift(root, sources=None, *, capture=None):
         raise ValueError("invalid frozen sources")
     result = {"stale": {}, "at_freeze": {}, "changed": {}}
     live = {}
+    parsed = {}
+    pins = json.loads(PINS.read_bytes(),
+                      object_pairs_hook=_unique_keys)
+    scoped = {path for scopes in pins.values() for path in scopes}
     seen = set()
     for row in reviews:
         item = row.get("item") if isinstance(row, dict) else None
@@ -68,20 +84,49 @@ def review_drift(root, sources=None, *, capture=None):
             if path not in live:
                 try:
                     with _open_input(root, path) as stream:
-                        digest = hashlib.sha256()
-                        for chunk in iter(lambda: stream.read(64 * 1024), b""):
-                            digest.update(chunk)
-                    live[path] = digest.hexdigest()
+                        if path in scoped and path.startswith("packages/gateway-rust/") and path.endswith(".rs"):
+                            source = stream.read()
+                            live[path] = hashlib.sha256(source).hexdigest()
+                            parsed[path] = source
+                        else:
+                            live[path] = hashlib.file_digest(stream, "sha256").hexdigest()
                 except FileNotFoundError:
                     live[path] = None
-            if expected != live[path]:
+            current = expected == live[path]
+            scope = pins.get(item, {}).get(path)
+            if (not current and path in parsed and scope and scope["original"] == expected
+                    and ("/tests/" not in path or all(fn in (row.get("test"), row.get("exclusionTest"))
+                                                     for fn in scope["functions"]))):
+                if isinstance(parsed[path], bytes):
+                    parsed[path] = review_scope.parse(parsed[path])
+                current = review_scope.matches(parsed[path], scope, expected)
+            if not current:
                 result["stale"].setdefault(item, []).append(path)
             if sources is not None:
                 frozen = sources.get(path)
-                if expected != frozen:
+                if not (current if frozen == live[path] else expected == frozen):
                     result["at_freeze"].setdefault(item, []).append(path)
                 if frozen != live[path]:
                     result["changed"].setdefault(item, []).append(path)
+    if affected is not None:
+        for row in reviews:
+            if row["item"] not in result["stale"]:
+                continue
+            for name in filter(None, [row["test"], row.get("exclusionTest")]):
+                suites = []
+                for path in row["files"]:
+                    relative = path.removeprefix("packages/gateway-rust/tests/")
+                    if relative not in MODULES and not re.fullmatch(r"[a-z0-9_]+[.]rs", relative):
+                        continue
+                    with _open_input(root, path) as stream:
+                        if re.search(r"(?m)^\s*(?:async\s+)?fn\s+" + re.escape(name) + r"\s*\(",
+                                     stream.read().decode()):
+                            stem = Path(path).stem
+                            suites.append((MODULES[relative], f"{stem}::{name}")
+                                          if relative in MODULES else (stem, name))
+                if len(suites) != 1:
+                    raise ValueError(f"Missing or ambiguous reviewed test: {name}")
+                affected.add(suites[0])
     if capture is not None:
         capture.update(live)
     return result

@@ -1,0 +1,3 @@
+- [x] Share scoped checks and preserve freeze checks
+- [x] Select affected offline tests
+- [x] Verify drift and rendering

@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript detail responses.
+- [x] Protect run detail reads and test GET and HEAD for stored runs, missing runs and anonymous callers through the binary.
+- [x] Check native preflight and contract coverage separately, review frozen evidence and regenerate and verify the matrix.

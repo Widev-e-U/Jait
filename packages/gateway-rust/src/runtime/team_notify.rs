@@ -458,7 +458,12 @@ console.log(JSON.stringify({labels,replies,published,description:tool.descriptio
         let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
         let card = definition();
         assert_eq!(card["description"], expected["description"]);
-        for key in ["title", "message", "completion"] {
+        // Rust intentionally gives shorter lock-screen guidance than the retired tool.
+        assert_eq!(
+            card["parameters"]["properties"]["message"]["description"],
+            "Write one short, lock-screen-safe sentence about the result or blocker. Add a second only if the user needs to act. Skip greetings and apologies. Keep IDs, paths and logs in the thread."
+        );
+        for key in ["title", "completion"] {
             assert_eq!(
                 card["parameters"]["properties"][key]["description"],
                 expected["parameters"][key]["description"]

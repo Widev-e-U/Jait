@@ -1,0 +1,3 @@
+- [x] Compare all eight isolated TypeScript responses.
+- [ ] Apply the read policy and verify populated, empty, missing-project, and anonymous responses through the binary.
+- [ ] Check native preflight and contract coverage separately, verify the reviewed inputs, and regenerate and check the matrix.

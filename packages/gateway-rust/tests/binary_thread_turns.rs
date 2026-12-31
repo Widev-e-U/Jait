@@ -4,12 +4,13 @@
 //! queue starts once the turn ends or the owner writes it while the session is idle.
 use futures_util::StreamExt;
 use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
+#[path = "support/gateway.rs"]
+mod gateway_process;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    process::Child,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -33,11 +34,7 @@ impl Gateway {
     }
 
     fn start_seeded(extra: &[(&str, String)], seed: impl FnOnce(&std::path::Path)) -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable")
-            .join(format!("binary-thread-turn-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("thread-turn-test");
         // The approved write in the consent test replaces this note.
         std::fs::write(directory.join("thread-note.txt"), "original\n").unwrap();
         seed(&directory);
@@ -56,51 +53,16 @@ impl Gateway {
     }
 
     fn spawn(directory: &std::path::Path, extra: &[(&str, String)]) -> (Child, String) {
-        // The contract build uses an isolated server slot on a managed Linux host.
-        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
-            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
-            .expect("gateway binary built for the thread fixture");
-        let mut child = Command::new(binary)
-            .env_clear()
-            .env("HOME", directory)
+        gateway_process::launch(directory, "isolated-thread-turns-secret", |command| {
             // Keep private provider workspaces outside the simulated project.
-            .env(
-                "TMPDIR",
-                directory.parent().expect("fixture disposable root"),
-            )
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-thread-turns-secret")
-            .envs(extra.iter().map(|(key, value)| (*key, value.as_str())))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    // Keep draining stdout so the gateway can report graceful shutdown.
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
+            command
+                .env(
+                    "TMPDIR",
+                    directory.parent().expect("fixture disposable root"),
+                )
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .envs(extra.iter().map(|(key, value)| (*key, value.as_str())));
+        })
     }
 }
 
@@ -5133,6 +5095,99 @@ async fn web_shaped_response_style_reaches_the_provider_system_message() {
     model_task.abort();
 }
 
+#[tokio::test]
+async fn native_display_guidance_is_scoped_to_the_current_request() {
+    let model = Model::default();
+    let (model_base, task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let detail = jait_gateway::prompts::shared("OPENUI_INSTRUCTIONS").unwrap();
+    for (index, content) in [
+        "Fix the parser and add a test",
+        "Show a chart and a GIF",
+        "Explain the parser change",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut request = json!({
+            "content":content,"sessionId":session,
+            "clientMessageId":format!("user-display-{index}"),
+            "provider":"jait","mode":"agent","runtimeMode":"supervised"
+        });
+        if index == 0 {
+            use base64::Engine as _;
+            request["attachments"] = json!([{
+                "name":"chart.txt", "mimeType":"text/plain",
+                "data":base64::engine::general_purpose::STANDARD.encode("Show a chart and a GIF")
+            }]);
+        }
+        let response = client
+            .post(format!("{base}/api/chat"))
+            .bearer_auth(&owner)
+            .json(&request)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let events = stream_events(&response.text().await.unwrap());
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+        let requests = model.requests.lock().unwrap();
+        let system = requests.last().unwrap()["messages"][0]["content"]
+            .as_str()
+            .unwrap();
+        if index == 0 {
+            let messages = requests.last().unwrap()["messages"].as_array().unwrap();
+            assert!(
+                messages.last().unwrap()["content"]
+                    .to_string()
+                    .contains("Show a chart and a GIF")
+            );
+        }
+        assert_eq!(system.contains(detail), index == 1);
+        assert_eq!(
+            system.contains("Before showing visual evidence"),
+            index == 1 && cfg!(target_os = "linux")
+        );
+        assert!(
+            system.contains("preserve existing work") && system.contains("Wait for a clear yes")
+        );
+        assert!(system.contains("terminal.run") && !system.contains("jait.terminal"));
+    }
+    let (status, review) = send_json(
+        client
+            .get(format!("{base}/api/sessions/{session}/review"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let diagnostics = review["requests"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3);
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(diagnostics.len(), requests.len());
+    for (index, (diagnostic, request)) in diagnostics.iter().zip(requests.iter()).enumerate() {
+        let composition = &diagnostic["composition"];
+        assert_eq!(
+            composition["toolCount"],
+            request["tools"].as_array().unwrap().len()
+        );
+        assert!(!composition.to_string().contains("Show a chart"));
+        let guidance = &composition["presentationGuidance"];
+        if index == 1 {
+            assert_eq!(guidance["selectionReason"], "requested-presentation");
+            assert!(guidance["estimatedTokens"].as_u64().unwrap() > 0);
+        } else {
+            assert!(guidance.is_null());
+        }
+    }
+    task.abort();
+}
+
 /// A web-shaped ACP turn that picks a response style leads its prompt with the style block, so the
 /// agent sees the style on the turn. No option is chosen, so the agent is asked for none.
 #[tokio::test]
@@ -5186,6 +5241,132 @@ async fn web_shaped_response_style_leads_the_acp_prompt() {
         text.matches("Use a short GIF").count(),
         usize::from(cfg!(target_os = "linux"))
     );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn named_source_restrictions_filter_native_and_acp_instruction_prompts() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start_with(&[
+        ("JAIT_ACP_PROVIDERS", fake_acp_providers("none").to_string()),
+        ("JAIT_SOUL_PATH", "~/owner-link.md".into()),
+    ]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let root = &gateway.directory;
+    let source = root.join("owner.md");
+    let alias = root.join("owner-link.md");
+    std::fs::write(&source, "owner instruction fixture").unwrap();
+    symlink("owner.md", &alias).unwrap();
+    let (status, project) = send_json(
+        client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(&owner)
+            .json(&json!({"title":"Instructions","rootPath":root,"nodeId":"gateway"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{project}");
+    let project = project["id"].as_str().unwrap();
+    client
+        .patch(format!("{base}/api/projects/{project}"))
+        .bearer_auth(&owner)
+        .json(&json!({"instructions":"authorized project guidance"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    for phase in ["allowed", "restricted", "renamed"] {
+        if phase == "restricted" {
+            let metadata = std::fs::metadata(&source).unwrap();
+            let db = rusqlite::Connection::open(root.join("gateway.sqlite")).unwrap();
+            db.busy_timeout(WAIT).unwrap();
+            assert_eq!(
+                db.execute(
+                    "INSERT INTO project_source_restrictions
+                     (user_id, project_id, source_path, is_directory, device, inode)
+                     SELECT user_id,id,?2,0,?3,?4 FROM projects WHERE id=?1",
+                    rusqlite::params![
+                        project,
+                        source.canonicalize().unwrap().to_str().unwrap(),
+                        metadata.dev() as i64,
+                        metadata.ino() as i64,
+                    ],
+                )
+                .unwrap(),
+                1
+            );
+        }
+        if phase == "renamed" {
+            std::fs::rename(&source, root.join("moved-owner.md")).unwrap();
+            std::fs::remove_file(&alias).unwrap();
+            symlink("moved-owner.md", &alias).unwrap();
+        }
+
+        for provider in ["jait", "fake-acp"] {
+            let (status, session) = send_json(
+                client
+                    .post(format!("{base}/api/sessions"))
+                    .bearer_auth(&owner)
+                    .json(&json!({"projectId":project,"projectPath":root})),
+            )
+            .await;
+            assert_eq!(status, 201, "{session}");
+            let session = session["id"].as_str().unwrap();
+            let prompt = if provider == "jait" {
+                let (status, events) = chat_send(&client, base, &owner, session, "hello").await;
+                assert_eq!(status, 200);
+                assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+                let requests = model.requests.lock().unwrap();
+                requests.last().unwrap()["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|message| message["role"] == "system")
+                    .unwrap()["content"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            } else {
+                let (status, events) = acp_turn(
+                    &client,
+                    base,
+                    &owner,
+                    session,
+                    "hello",
+                    &format!("user-source-{phase}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, 200);
+                assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+                acp_requests(root)
+                    .into_iter()
+                    .rev()
+                    .find(|request| request["method"] == "session/prompt")
+                    .unwrap()["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            assert!(
+                prompt.contains("authorized project guidance"),
+                "{provider} {phase}"
+            );
+            assert_eq!(
+                prompt.contains("owner instruction fixture"),
+                phase == "allowed",
+                "{provider} {phase}",
+            );
+        }
+    }
+    model_task.abort();
 }
 
 #[tokio::test]
@@ -5257,7 +5438,11 @@ async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_
             base,
             &owner,
             session,
-            "hello agent",
+            match index {
+                1 => "Show a GIF and a chart",
+                4 => "Show a GIF",
+                _ => "hello agent",
+            },
             &format!("user-context-{index}"),
             json!({}),
         )
@@ -5285,6 +5470,15 @@ async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_
             < texts[0].find("original folder guidance").unwrap()
     );
     assert!(!texts[1].contains("folder guidance") && !texts[1].contains("owner guidance"));
+    assert!(!texts[0].contains("Before showing visual evidence"));
+    assert_eq!(
+        texts[1].contains("Before showing visual evidence"),
+        cfg!(target_os = "linux")
+    );
+    let chart = jait_gateway::prompts::shared("OPENUI_INSTRUCTIONS").unwrap();
+    assert!(texts[1].contains(chart));
+    assert!(!texts[0].contains(chart) && !texts[2].contains(chart));
+    assert!(!texts[4].contains("Before showing visual evidence"));
     assert!(
         texts[2].contains("updated folder guidance")
             && !texts[2].contains("original folder guidance")
@@ -5292,6 +5486,8 @@ async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_
     assert!(texts[3].contains("revised user guidance") && !texts[3].contains("owner guidance"));
     let history = session_messages(&client, base, &owner, session).await;
     assert!(!history.contains("folder guidance") && !history.contains("owner guidance"));
+    assert!(!history.contains("Before showing visual evidence"));
+    assert!(!history.contains("BarChart("));
 }
 
 #[tokio::test]
@@ -5402,12 +5598,25 @@ async fn accepted_chat_edit_retires_only_its_warm_acp_session_through_the_binary
     assert_eq!(methods_seen(&unrelated_root, "session/new"), 1);
 }
 
+fn seed_manual_inspection(directory: &std::path::Path) {
+    let skill = directory.join(".jait/skills/fixture-inspection");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: Fixture inspection\ndescription: Inspect a sample fixture\ndisable-model-invocation: true\n---\nPrivate ACP fixture guidance",
+    )
+    .unwrap();
+}
+
 #[tokio::test]
 async fn question_fork_accepts_explicit_ask_with_selected_provider() {
-    let gateway = Gateway::start_with(&[(
-        "JAIT_ACP_PROVIDERS",
-        fake_acp_providers("history-edit").to_string(),
-    )]);
+    let gateway = Gateway::start_seeded(
+        &[(
+            "JAIT_ACP_PROVIDERS",
+            fake_acp_providers("history-edit").to_string(),
+        )],
+        seed_manual_inspection,
+    );
     let client = client();
     let owner = register(&client, &gateway.base).await;
     let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
@@ -5425,7 +5634,7 @@ async fn question_fork_accepts_explicit_ask_with_selected_provider() {
         &gateway.base,
         &owner,
         branch["id"].as_str().unwrap(),
-        "Explain the above",
+        "/fixture-inspection Explain the above",
         "explicit-side-ask",
         json!({"mode":"ask", "runtimeMode":"full-access", "model":"agent-model",
             "reasoningEffort":"high", "responseStyle":"simple"}),
@@ -5437,6 +5646,10 @@ async fn question_fork_accepts_explicit_ask_with_selected_provider() {
         json!(events)
             .to_string()
             .contains("Follow-up provider answer.")
+    );
+    assert!(
+        events.iter().all(|event| event["tool"] != "skill"),
+        "{events:?}"
     );
     assert!(!gateway.directory.join("acp-requests.log").exists());
 }
@@ -6588,15 +6801,7 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
             "JAIT_ACP_PROVIDERS",
             fake_acp_providers("approval").to_string(),
         )],
-        |directory| {
-            let skill = directory.join(".jait/skills/fixture-inspection");
-            std::fs::create_dir_all(&skill).unwrap();
-            std::fs::write(
-                skill.join("SKILL.md"),
-                "---\nname: Fixture inspection\ndescription: Inspect a sample fixture\n---\nPrivate ACP fixture guidance",
-            )
-            .unwrap();
-        },
+        seed_manual_inspection,
     );
     let client = client();
     let base = &gateway.base;

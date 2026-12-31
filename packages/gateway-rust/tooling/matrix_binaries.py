@@ -64,6 +64,16 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+LOOPBACK_CASES = {
+    "application_mounts": "team_rooms_are_stored_per_user_and_authenticated",
+    "browser_screenshot_mounts": "screenshot_is_auth_gated_project_scoped_and_image_only",
+    "mobile_consent_decisions": "mobile_decisions_resolve_pending_consent_for_the_session_owner_only",
+    "preview_file_mounts": "dev_file_and_preview_file_are_scoped_to_owned_projects",
+    "secret_input_requests": "secret_prompts_are_answered_and_cancelled_by_their_owner_only",
+    "session_unread_count": "unread_count_is_owner_scoped_and_clears_when_viewed",
+}
+
+
 def case_list(groups, extra):
     """Preserve first occurrence and scheduling order when batches overlap."""
     rows = []
@@ -72,7 +82,11 @@ def case_list(groups, extra):
     rows.extend(extra)
     unique = {}
     for suite, name in rows:
-        if not re.fullmatch(r"binary_[a-z0-9_]+", suite) or not re.fullmatch(r"\w+(?:::\w+)*", name):
+        if (not re.fullmatch(r"binary_[a-z0-9_]+", suite)
+                and LOOPBACK_CASES.get(suite) != name
+                and suite not in {"question_registry_snapshot",
+                                  "session_search_order", "user_question_requests"}
+                or not re.fullmatch(r"\w+(?:::\w+)*", name)):
             raise ValueError(f"Invalid case: {suite} {name}")
         unique[suite, name] = None
     if not unique:
@@ -146,6 +160,7 @@ def build(root, work, suites):
 
 # Match the existing private fixture directories without adding writable mounts.
 SUITE_DIRECTORIES = {
+    "application_mounts": "mounts",
     "binary_assistant_profiles": "binary-assistant-profile-tests",
     "binary_network_security_routes": "binary-net-store-tests",
     "binary_project_repository_assignment": "binary-project-repository-tests",
@@ -251,7 +266,71 @@ def verify_voice(work, voice):
         raise ValueError("Missing or changed transcription fixture")
 
 
-def isolated_command(root, work, hashes, *, git_digest=None, voice=None):
+PREVIEW_CASE = ("binary_session_routes", "managed_preview_live_view_works_through_the_binary")
+PREVIEW_HELPER = GATEWAY / "tests/fixtures/fake-managed-preview-docker.py"
+
+
+def preview_runtime(root, work, hashes):
+    base = work / "preview"
+    base.mkdir()
+    files = {}
+
+    def stage(source, relative, executable=False):
+        target = base / relative
+        checksum = digest(source)
+        if source != root / PREVIEW_HELPER:
+            st = source.stat()
+            if not source.is_relative_to("/usr") or st.st_uid or st.st_mode & 0o022:
+                raise ValueError(f"Untrusted preview dependency: {source}")
+        elif checksum != hashes[str(PREVIEW_HELPER)]:
+            raise ValueError("Preview helper changed")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        target.chmod(0o555 if executable else 0o444)
+        if digest(target) != checksum:
+            raise ValueError(f"Preview copy changed: {target}")
+        files[str(relative)] = [str(source), checksum]
+        return target
+
+    stage(root / PREVIEW_HELPER, "helper", True)
+    exe = Path("/usr/bin/python3").resolve(strict=True)
+    python = stage(exe, "python3", True)
+    imports = 'import base64,hashlib,json,pathlib,select,socket,sys,time,random,struct,zlib,urllib.parse,encodings.ascii,encodings.latin_1; print(sys.base_prefix,sys.version_info.minor); print(*sorted(set(x.__file__ for x in sys.modules.copy().values() if getattr(x,"__file__",""))),sep="\\n")'
+    header, *modules = sp.check_output([exe, "-ISB", "-c", imports], text=True, timeout=5).splitlines()
+    prefix, minor = header.split()
+    if prefix != "/usr" or not minor.isdecimal():
+        raise ValueError("Unexpected system Python prefix")
+    lib = Path("/usr/lib") / ("python3." + minor)
+    binaries = [python]
+    for source in map(Path, modules):
+        copy = stage(source, Path("stdlib") / source.relative_to(lib))
+        if source.suffix == ".so":
+            binaries.append(copy)
+    listing = sp.check_output(["ldd", *binaries], text=True, timeout=15)
+    if "not found" in listing:
+        raise ValueError("Missing Python dependency")
+    libraries = sorted(set(re.findall(r"^\s+(?:\S+ => )?(/(?:usr/)?lib\S*) \(0x", listing, re.M)))
+    mounts = {"helper": str(root / PREVIEW_HELPER), "python3": "/usr/bin/python3", "stdlib": str(lib)}
+    for index, library in enumerate(libraries):
+        key = f"lib-{index}"
+        stage(Path(library).resolve(strict=True), key, True)
+        mounts[key] = library
+    return {"files": files, "mounts": mounts}
+
+
+def verify_preview(work, preview):
+    base = work / "preview"
+    actual = {str(p.relative_to(base)) for p in base.rglob("*") if p.is_symlink() or not p.is_dir()}
+    if actual != set(preview["files"]):
+        raise ValueError("Preview runtime file set changed")
+    for relative, (source, checksum) in preview["files"].items():
+        mode = 0o444 if relative.startswith("stdlib/") else 0o555
+        if ((base / relative).stat().st_mode & 0o7777 != mode
+                or digest(Path(source)) != checksum or digest(base / relative) != checksum):
+            raise ValueError(f"Preview dependency changed: {relative}")
+
+
+def isolated_command(root, work, hashes, *, git_digest=None, voice=None, preview=None):
     manifest = root / GATEWAY
     artifacts = root / ".jait/artifacts"
     target = artifacts / "gateway-rust-target/debug"
@@ -274,10 +353,12 @@ def isolated_command(root, work, hashes, *, git_digest=None, voice=None):
         executables.append(work / "git")
     listing = sp.check_output(["ldd", *executables], text=True, timeout=30)
     libraries = set(re.findall(r"^\s+(?:\S+ => )?(/(?:usr/)?lib\S*) \(0x", listing, re.M))
+    library_slots = {}
     for index, library in enumerate(sorted(libraries)):
         copy = work / f"lib-{index}"
         shutil.copy(library, copy)
         bind(copy, library)
+        library_slots[library] = len(args) - 1
     bind(work / "bin", target)
     if any(name.startswith("binary_floorplan") for name in os.listdir(work / "bin")):
         skill = work / "skill"
@@ -360,6 +441,21 @@ def isolated_command(root, work, hashes, *, git_digest=None, voice=None):
 
     def command(suite, name):
         cmd = args.copy()
+        if (suite, name) == PREVIEW_CASE:
+            if preview is None:
+                raise ValueError("Missing managed preview runtime")
+            verify_preview(work, preview)
+            for relative, destination in preview["mounts"].items():
+                mount = f"type=bind,source={work / 'preview' / relative},destination={destination},readonly"
+                # Replace a shared library only in this case's private argument list.
+                if destination in library_slots:
+                    cmd[library_slots[destination]] = mount
+                else:
+                    cmd += ["--mount", mount]
+            short = ART / "disposable"
+            if short != artifacts / "disposable":
+                cmd += ["--tmpfs", f"{short}:uid={uid},gid={gid},mode=0700,noexec,nosuid,nodev,size=128m"]
+            cmd += ["--env", f"JAIT_PREVIEW_TEST_ARTIFACTS={short}"]
         if (suite, name) in VOICE_CASES:
             verify_voice(work, voice)
             bundle = work / "voice-reference.mjs"
@@ -475,7 +571,8 @@ def run(root, work, cases, requested):
     verify_copies(work, copied)
     git_digest = copy_git(work) if GIT_REQUIRED.intersection(cases) else None
     voice = voice_reference(root, work, hashes) if VOICE_CASES.intersection(cases) else None
-    image, command = isolated_command(root, work, hashes, git_digest=git_digest, voice=voice)
+    preview = preview_runtime(root, work, hashes) if PREVIEW_CASE in cases else None
+    image, command = isolated_command(root, work, hashes, git_digest=git_digest, voice=voice, preview=preview)
     available = int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())[1]) // 1024
     workers = min(requested, len(cases), max(1, (available - 1800) // 2048))
     print(f"Running {len(cases)} cases with {workers} workers", flush=True)
@@ -488,6 +585,9 @@ def run(root, work, cases, requested):
         report["git"] = git_digest
     if voice is not None:
         report["voice"] = voice
+    if preview is not None:
+        report["preview"] = preview
+        verify_preview(work, preview)
     summary = evidence / "report.json"
     summary.write_text(json.dumps(report, indent=2) + "\n")
     verify_copies(work, copied)
@@ -518,6 +618,8 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--group", action="append", choices=["smoke", "floorplan"])
     parser.add_argument("--case", action="append", nargs=2, default=[], metavar=("SUITE", "TEST"))
+    parser.add_argument("--affected", action="store_true", help="run tests for stale comparisons")
+    parser.add_argument("--list", action="store_true", help="show selected tests without building")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--refresh", nargs="?", metavar="LANE",
                         const=os.environ.get("JAIT_RUST_VALIDATION_RUN") or "matrix-local",
@@ -528,7 +630,21 @@ def main():
     if work.parent != ART / "disposable" or work.resolve() != work or OUTPUT.resolve() != OUTPUT:
         raise ValueError("Expected project-local artifacts")
     OUTPUT.mkdir(exist_ok=True)
+    # Default smoke runs include affected comparisons. Explicit selections stay focused.
+    if args.affected or not (args.group or args.case):
+        affected = set()
+        review_drift(ROOT, affected=affected)
+        if not args.affected:
+            args.group = ["smoke"]
+        args.case.extend(sorted(affected))
+        if not args.group and not args.case:
+            print("No stale comparisons.")
+            return
     cases = case_list(args.group, args.case)
+    if args.list:
+        for suite, name in cases:
+            print(suite, name)
+        return
     label = args.refresh if args.refresh is not None else args.frozen
     if label is None:
         run(ROOT, work, cases, args.workers)

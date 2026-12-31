@@ -16,6 +16,7 @@ pub enum GithubOperation {
     PublicBaseUrl,
     WebhookSecret(String, String),
     Test(String, String),
+    Project(String, String, Value),
     ResolveEnv(String, String),
     BeginSetup {
         user: String,
@@ -116,6 +117,7 @@ impl GithubOperation {
         match self {
             Self::Get(u, a)
             | Self::WebhookSecret(u, a)
+            | Self::Project(u, a, _)
             | Self::Test(u, a)
             | Self::ResolveEnv(u, a)
             | Self::Verify(u, a)
@@ -279,6 +281,10 @@ impl NativeGithubPort {
                 .as_str()
                 .map(|v| s.read_state(v))
                 .unwrap_or(Value::Null)),
+            GithubOperation::Project(u, a, input) => s
+                .project_items(&worker, effect, &u, &a, &input)
+                .await
+                .map_err(service_error),
             GithubOperation::Test(u, a) => {
                 s.test(&worker, effect, &u, &a).await.map_err(service_error)
             }

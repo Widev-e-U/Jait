@@ -362,7 +362,23 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
         "semantic_vad"
     );
     assert_eq!(session["tools"][0]["name"], "stop_voice");
+    let tools = session["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "get_workspace_context")
+    );
+    for name in [
+        "list_sessions",
+        "list_projects",
+        "list_threads",
+        "search_memory",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
     let instructions = session["instructions"].as_str().unwrap();
+    assert!(instructions.contains("Only report an empty result after a successful search"));
+    assert!(!instructions.contains("You have one function call"));
     assert!(
         instructions.contains("The user's name is owner."),
         "{instructions}"

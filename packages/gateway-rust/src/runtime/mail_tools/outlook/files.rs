@@ -3,7 +3,9 @@
 use super::{EmailAccount, MailTools, ToolExecutionContext, ToolResult, denied, invalid};
 use crate::{
     runtime::{blocking::BlockingLane, chat_tools::relative},
-    security::scoped_file::ScopedFileRoot,
+    security::{
+        project_source_restrictions::ProjectSourceRestrictions, scoped_file::ScopedFileRoot,
+    },
     services::{
         email::outlook::attachments::MAX_BYTES, plan_runs::workflow_path, projects::ProjectService,
         users::UserService,
@@ -13,6 +15,7 @@ use crate::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    fs::File,
     io::{self, Read},
     num::NonZeroU16,
     path::{Path, PathBuf},
@@ -53,11 +56,12 @@ async fn project(
     tool: &str,
     service: &MailTools,
     ctx: &ToolExecutionContext,
-) -> Result<Project, ToolResult> {
+) -> Result<(Project, ProjectSourceRestrictions), ToolResult> {
     service.authorize(tool, ctx).await?;
     let owner = ctx.user_id.clone();
     let session = ctx.session_id.clone();
     let root = ctx.project_root.clone();
+    let reads_source = tool == ADD;
     let file_tool = match tool {
         ADD => "file.read",
         SAVE => "file.write",
@@ -96,11 +100,19 @@ async fn project(
             else {
                 return Ok(None);
             };
-            Ok(Some(Project {
-                id,
-                root,
-                state: state.to_owned(),
-            }))
+            let sources = if reads_source {
+                ProjectSourceRestrictions::load(db, &owner)?
+            } else {
+                ProjectSourceRestrictions::default()
+            };
+            Ok(Some((
+                Project {
+                    id,
+                    root,
+                    state: state.to_owned(),
+                },
+                sources,
+            )))
         })
         .await
         .map_err(|_| denied())?
@@ -118,20 +130,29 @@ pub(super) struct Review {
     digest: Option<[u8; 32]>,
 }
 
-fn read(root: &ScopedFileRoot, path: &Path) -> Result<(Vec<u8>, [u8; 32]), ToolResult> {
+fn read(
+    root: &ScopedFileRoot,
+    base: &Path,
+    path: &Path,
+    sources: &ProjectSourceRestrictions,
+) -> Result<(Vec<u8>, [u8; 32], File), ToolResult> {
+    let source = base.join(path);
+    sources.check_path(&source).map_err(invalid)?;
     let file = root.open_regular(path).map_err(|_| refused())?;
+    sources.check_open_source(&source, &file).map_err(invalid)?;
     if file.metadata().map_err(|_| refused())?.len() > MAX_BYTES as u64 {
         return Err(refused());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1)
+    (&file)
+        .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| refused())?;
     if bytes.len() > MAX_BYTES {
         return Err(refused());
     }
     let digest = Sha256::digest(&bytes).into();
-    Ok((bytes, digest))
+    Ok((bytes, digest, file))
 }
 
 fn same(root: &Path, approved: &ScopedFileRoot) -> io::Result<()> {
@@ -152,7 +173,7 @@ impl Review {
         if !matches!(tool, SAVE | ADD) {
             return Ok(None);
         }
-        let project = project(tool, service, ctx).await?;
+        let (project, sources) = project(tool, service, ctx).await?;
         let path = preview
             .get("path")
             .and_then(Value::as_str)
@@ -160,7 +181,7 @@ impl Review {
             .to_owned();
         let upload = tool == ADD;
         let (review, info) = FILES
-            .run(move || Self::inspect(project, path, upload))
+            .run(move || Self::inspect(project, path, upload, &sources))
             .await
             .map_err(|_| refused())??;
         if ctx.cancellation.is_cancelled() {
@@ -177,6 +198,7 @@ impl Review {
         project: Project,
         requested: String,
         upload: bool,
+        sources: &ProjectSourceRestrictions,
     ) -> Result<(Self, Option<Value>), ToolResult> {
         let base = &project.root;
         let path = relative(base, &requested).map_err(|_| refused())?;
@@ -193,7 +215,7 @@ impl Review {
         let root = Arc::new(ScopedFileRoot::open_canonical(base).map_err(|_| refused())?);
         let mut info = None;
         let digest = if upload {
-            let (bytes, hash) = read(&root, &path)?;
+            let (bytes, hash, _) = read(&root, base, &path, sources)?;
             info = Some(json!({"size":bytes.len(),"sha256":hex::encode(hash)}));
             Some(hash)
         } else {
@@ -218,11 +240,12 @@ impl Review {
         tool: &str,
         service: &MailTools,
         ctx: &ToolExecutionContext,
-    ) -> Result<(), ToolResult> {
-        if self.project != project(tool, service, ctx).await? {
+    ) -> Result<ProjectSourceRestrictions, ToolResult> {
+        let (project, sources) = project(tool, service, ctx).await?;
+        if self.project != project {
             return Err(changed());
         }
-        Ok(())
+        Ok(sources)
     }
 
     pub(super) async fn execute(
@@ -252,18 +275,27 @@ impl Review {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(refused)?;
-            let bytes = FILES
+            let sources = self.recheck(tool, service, ctx).await?;
+            let (bytes, file) = FILES
                 .run(move || {
                     same(&base, &root).map_err(|_| changed())?;
-                    let (bytes, actual) = read(&root, &path)?;
+                    let (bytes, actual, file) = read(&root, &base, &path, &sources)?;
                     if actual != expected {
                         return Err(changed());
                     }
-                    Ok(bytes)
+                    Ok((bytes, file))
                 })
                 .await
                 .map_err(|_| refused())??;
-            self.recheck(tool, service, ctx).await?;
+            let sources = self.recheck(tool, service, ctx).await?;
+            if !sources.is_empty() {
+                let source = self.project.root.join(&self.path);
+                FILES
+                    .run(move || sources.check_open_source(&source, &file))
+                    .await
+                    .map_err(|_| refused())?
+                    .map_err(invalid)?;
+            }
             target
                 .add_attachment(id, name, bytes)
                 .await

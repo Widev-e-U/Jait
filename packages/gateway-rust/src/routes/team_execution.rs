@@ -13,6 +13,7 @@ use crate::{
         sessions::{CreateSession, SessionService},
         team_chat::{PersonaAgentProfile, TeamRoom, TeamRoomMessage},
         team_handoff_authority::{self, ThreadHandoff},
+        thread_recovery::{self, LocalDelivery},
         users::UserService,
     },
 };
@@ -48,18 +49,8 @@ fn halted(db: &Connection, owner: &str) -> Result<bool> {
 }
 
 fn absolute_path_for_node(path: &str, node: &str) -> bool {
-    if Path::new(path).is_absolute() {
-        return true;
-    }
-    if node == "gateway" {
-        return false;
-    }
-    let bytes = path.as_bytes();
-    path.starts_with("\\\\")
-        || (bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'/' || bytes[2] == b'\\'))
+    Path::new(path).is_absolute()
+        || (node != "gateway" && crate::providers::paired_mcp::has_windows_root(path))
 }
 
 fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
@@ -67,41 +58,36 @@ fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
 }
 
 fn scoped_assignment(db: &Connection, id: &str, allow_general: bool) -> Result<Option<Assignment>> {
-    assignment_at_status(db, id, allow_general, None)
+    bound_assignment(db, id, Stage::Admission { allow_general }, "running")
 }
 
-fn assignment_at_status(
-    db: &Connection,
-    id: &str,
-    allow_general: bool,
-    status: Option<&str>,
-) -> Result<Option<Assignment>> {
-    bound_assignment(db, id, allow_general, status, "running")
+enum Stage<'a> {
+    Admission { allow_general: bool },
+    Existing(&'a str),
+    Recovery,
 }
 
-// Terminal reviews must verify the same owner, room, profile, grant, and
-// workspace bindings as a running delivery before treating it as evidence.
+// Claims, live turns, recovery and terminal reviews share the same owner,
+// room, grant and project checks. Only the required thread state varies.
 fn bound_assignment(
     db: &Connection,
     id: &str,
-    allow_general: bool,
-    status: Option<&str>,
+    stage: Stage<'_>,
     delivery_status: &str,
 ) -> Result<Option<Assignment>> {
     let row = db.query_row(
         "SELECT r.user_id, d.session_id, d.room_id, d.agent_id, d.message_id, m.data, p.data,
-                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway'), m.client_key
+                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway'), m.client_key, t.status
          FROM team_room_deliveries d
          JOIN team_room_messages m ON m.id = d.message_id AND m.room_id = d.room_id
          JOIN team_rooms r ON r.id = d.room_id
          JOIN agent_threads t ON t.id = d.session_id AND t.user_id = r.user_id AND t.persona_agent_id = d.agent_id
          JOIN persona_agents p ON p.id = d.agent_id AND p.user_id = r.user_id
-         WHERE d.id = ?1 AND d.status = ?3 AND t.kind = 'delivery'
-           AND (t.status=?2 OR (?2 IS NULL AND t.status IN ('idle','completed')))",
-        params![id,status,delivery_status], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+         WHERE d.id = ?1 AND d.status = ?2 AND t.kind = 'delivery'",
+        params![id,delivery_status], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
             r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
-            r.get::<_,String>(10)?,r.get::<_,String>(11)?)),
+            r.get::<_,String>(10)?,r.get::<_,String>(11)?,r.get::<_,String>(12)?)),
     ).optional()?;
     let Some((
         owner,
@@ -116,11 +102,20 @@ fn bound_assignment(
         mode,
         node,
         client_key,
+        status,
     )) = row
     else {
         return Ok(None);
     };
-    if halted(db, &owner)? {
+    let eligible = match stage {
+        Stage::Admission { .. } => matches!(status.as_str(), "idle" | "completed"),
+        Stage::Existing(expected) => status == expected,
+        Stage::Recovery => matches!(
+            status.as_str(),
+            "blocked" | "interrupted" | "running" | "completed" | "error"
+        ),
+    };
+    if !eligible || halted(db, &owner)? {
         return Ok(None);
     }
     let Some((room, agent, members)) = with_service(db, |service| {
@@ -140,8 +135,7 @@ fn bound_assignment(
     };
     // Claim and initial admission use the queued prompt. Terminal history and
     // steering refer to work that had already started under its own checks.
-    let queued = status
-        .is_none()
+    let queued = matches!(stage, Stage::Admission { .. })
         .then_some((members.as_slice(), client_key.as_str()));
     if agent.paused
         || agent.provider_id.trim().is_empty()
@@ -175,7 +169,7 @@ fn bound_assignment(
         )
         .optional()?;
     if let Some(scope) = general {
-        if !allow_general || scope != "team" || provider != "jait"
+        if !matches!(stage, Stage::Admission { allow_general: true }) || scope != "team" || provider != "jait"
             || node != "gateway" || room.project_path.is_some() || room.project_id.is_some()
             || message.attachments.as_ref().is_some_and(|files| !files.as_array().is_some_and(Vec::is_empty))
             || !db.prepare("SELECT 1 FROM agent_threads WHERE id=? AND working_directory IS NULL AND session_id IS NULL AND provider_session_id IS NULL")?.exists([&thread])?
@@ -242,6 +236,55 @@ fn bound_assignment(
         node,
         base: repo.map(|repo| repo.default_branch),
     }))
+}
+
+pub(crate) fn matches_recovery(
+    db: &Connection,
+    saved: &LocalDelivery,
+    thread: &str,
+) -> Result<bool> {
+    let Some(work) = bound_assignment(db, &saved.id, Stage::Recovery, "running")? else {
+        return Ok(false);
+    };
+    Ok(work.owner == saved.owner
+        && work.thread == thread
+        && work.node == "gateway"
+        && work.room.id == saved.room_id
+        && work.room.project_id == saved.project_id
+        && work.room.project_path == saved.project_root
+        && work.agent.id == saved.agent_id
+        && work.agent.provider_id == saved.provider
+        && work.agent.model == saved.model
+        && work.message.id == saved.message_id
+        && work.profile["allowedTools"] == saved.allowed_tools
+        && work.mode == saved.runtime_mode
+        && team_handoff_authority::for_thread(db, &saved.owner, thread)
+            .is_ok_and(|scope| scope == saved.handoff))
+}
+
+/// Startup transfers running deliveries to thread recovery. Only the interrupted
+/// turn can veto its own retry, never a previous delivery on a reused thread.
+pub(crate) fn withdraw_obsolete_follow_ups(tx: &Transaction<'_>) -> Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT d.id, t.id FROM team_room_deliveries d
+         JOIN team_rooms r ON r.id=d.room_id
+         JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id
+         JOIN thread_recovery q ON q.thread_id=t.id AND q.pending=1
+         JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=d.room_id
+         WHERE d.status='running' AND t.status='interrupted' AND t.kind='delivery'
+           AND CASE WHEN json_valid(m.data) THEN json_extract(m.data,'$.coordinationEvent.kind') END='goal-follow-up'",
+    )?;
+    let candidates = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    for (delivery, thread) in candidates {
+        if bound_assignment(tx, &delivery, Stage::Recovery, "running")?.is_none() {
+            thread_recovery::clear_recovery(tx, &thread)?;
+        }
+    }
+    Ok(())
 }
 
 struct Claim {
@@ -345,7 +388,8 @@ impl Admission {
         {
             return Ok(false);
         }
-        let Some(mut work) = assignment_at_status(db, &self.id, false, Some(status))? else {
+        let Some(mut work) = bound_assignment(db, &self.id, Stage::Existing(status), "running")?
+        else {
             return Ok(false);
         };
         // Initial admission applies the handoff's runtime mode in the same commit.
@@ -375,7 +419,7 @@ impl Admission {
             || session != Some(self.session.as_str())
             || self.work.node != node
             || team_handoff_authority::for_thread(db, owner, thread)? != self.handoff
-            || assignment_at_status(db, &self.id, false, Some("running"))?.as_ref()
+            || bound_assignment(db, &self.id, Stage::Existing("running"), "running")?.as_ref()
                 != Some(&self.work)
         {
             return Ok(false);
@@ -747,69 +791,14 @@ pub(super) fn settle(
     error: Option<&str>,
     answer: Option<&str>,
 ) -> Result<()> {
-    let Some((room,agent,parent,profile))=db.query_row(
-        "SELECT d.room_id,d.agent_id,d.message_id,p.data FROM team_room_deliveries d
-         JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?2
-         JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
-         LEFT JOIN persona_agents p ON p.id=d.agent_id AND p.user_id=r.user_id
-         WHERE d.id=?1 AND d.session_id=?3 AND d.status='running'",
-        params![id,owner,thread],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)),
-    ).optional()? else{return Ok(())};
-    let reply = answer.map(str::trim).filter(|s| !s.is_empty());
-    let posted=db.query_row("SELECT EXISTS(SELECT 1 FROM team_room_messages m
-        WHERE m.room_id=?1 AND m.rowid > (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
-        AND json_valid(m.data) AND json_extract(m.data,'$.sender.sourceSessionId')=?3
-        AND json_extract(m.data,'$.kind') IN ('blocked','result','verification'))",params![room,parent,thread],|row|row.get::<_,bool>(0))?;
-    let (state, detail) = match status {
-        "completed" if posted || reply.is_some() => ("completed", None),
-        "completed" => (
-            "failed",
-            Some("The provider ended the turn without an answer."),
-        ),
-        "interrupted" => ("cancelled", error),
-        _ => ("failed", error),
-    };
-    db.execute(
-        "UPDATE team_room_deliveries SET status=?2,error=?3 WHERE id=?1 AND status='running'",
-        params![id, state, detail],
-    )?;
-    if state != "completed" || posted {
-        return coordination::review(db, owner, id);
-    }
-    let Some(reply) = reply else { return Ok(()) };
-    let Some(profile) = profile.and_then(|data| serde_json::from_str::<Value>(&data).ok()) else {
-        return Ok(());
-    };
-    let Some(name) = profile["name"].as_str() else {
-        return Ok(());
-    };
-    if !with_service(db, |service| {
-        service
-            .room_members(owner, &room)
-            .is_ok_and(|members| members.iter().any(|a| a.id == agent && !a.paused))
-    })? {
-        return Ok(());
-    }
-    let content = if reply.encode_utf16().count() > 600
-        || reply.split('\n').count() > 4
-        || reply.lines().any(|line| {
-            let count = line.bytes().take_while(|b| *b == b'#').count();
-            (1..=6).contains(&count) && line[count..].starts_with(char::is_whitespace)
-        }) {
-        "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
+    // Only a saved local checkpoint can report a guard block to the room.
+    // Ordinary provider failures, including a paired block, still use review.
+    let status = if status == "blocked" {
+        "failed"
     } else {
-        reply
+        status
     };
-    let message = crate::db::identifiers::uuidv7().to_string();
-    let data = json!({"id":message,"roomId":room,"sender":{"kind":"agent","id":agent,"name":name,"avatar":profile["avatar"],"sourceSessionId":thread},
-        "content":content,"kind":"result","recipientIds":[],"parentMessageId":parent,"depth":0,
-        "createdAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)});
-    db.execute(
-        "INSERT INTO team_room_messages(id,room_id,client_key,data) VALUES (?1,?2,?3,?4)
-                ON CONFLICT(room_id,client_key) DO NOTHING",
-        params![message, room, format!("{id}:result"), data.to_string()],
-    )?;
-    coordination::review(db, owner, id)
+    thread_recovery::settle(db, id, owner, thread, status, error, answer).map(|_| ())
 }
 
 #[cfg(test)]
@@ -922,6 +911,74 @@ mod tests {
         )
         .unwrap()
         .expect("approved thread")
+    }
+
+    #[test]
+    fn recovery_rechecks_the_saved_assignment_and_retains_blocked_reply_rules() {
+        let db = fixture();
+        let admission = ready(&db).admission;
+        let work = admission.work;
+        let saved = LocalDelivery {
+            id: admission.id,
+            room_id: work.room.id,
+            agent_id: work.agent.id,
+            message_id: work.message.id,
+            session_id: admission.session,
+            owner: work.owner,
+            provider: work.agent.provider_id,
+            model: work.agent.model,
+            project_id: work.room.project_id,
+            project_root: work.room.project_path,
+            workspace: admission.path,
+            runtime_mode: work.mode,
+            allowed_tools: work.profile["allowedTools"].clone(),
+            handoff: admission.handoff,
+        };
+        let can_retry = || saved.may_recover(&db, "owner", "thread").unwrap();
+        assert!(!can_retry(), "an idle thread has no interrupted turn");
+        db.execute_batch("UPDATE agent_threads SET status='interrupted'")
+            .unwrap();
+        assert!(can_retry());
+        assert!(!saved.may_recover(&db, "other", "thread").unwrap());
+        assert!(!saved.may_recover(&db, "owner", "another").unwrap());
+        db.execute_batch(
+            "SAVEPOINT changed;
+             UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json_array('file.write'))"
+        ).unwrap();
+        assert!(!can_retry());
+        db.execute_batch("ROLLBACK TO changed; RELEASE changed")
+            .unwrap();
+        assert!(can_retry());
+
+        let block = || {
+            thread_recovery::settle(
+                &db,
+                "first",
+                "owner",
+                "thread",
+                "blocked",
+                Some("private guard detail"),
+                None,
+            )
+            .unwrap()
+        };
+        assert!(!block(), "only a verified guard block can post a notice");
+        db.execute_batch("UPDATE agent_threads SET status='blocked'")
+            .unwrap();
+        assert!(block());
+        assert!(!block());
+        let reply: String = db
+            .query_row(
+                "SELECT data FROM team_room_messages WHERE client_key='first:blocked'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!reply.contains("private guard detail"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap()["workThreadId"],
+            "thread"
+        );
     }
 
     #[test]

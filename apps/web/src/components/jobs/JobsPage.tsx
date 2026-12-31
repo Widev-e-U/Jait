@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
@@ -247,13 +248,13 @@ export function JobsPage() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TooltipHint content="Refresh">
-          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="Refresh">
+          <Button variant="outline" {...guideTarget('jobs', 'refresh')} onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="Refresh">
             <RefreshCw className={`size-icon-md ${isLoading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
           </TooltipHint>
           <TooltipHint content="New Job">
-          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="New Job">
+          <Button {...guideTarget('jobs', 'new-job', { ref: newJobButton })} onClick={() => setIsCreateOpen(true)} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="New Job">
             <Plus className="size-icon-md" />
             <span className="hidden sm:inline">New Job</span>
           </Button>
@@ -358,7 +359,7 @@ export function JobsPage() {
               variant="outline"
               size="sm"
               disabled={page <= 1 || isLoading}
-              onClick={() => void loadJobs(page - 1, pageSize)}
+              {...guideButton('jobs', 'previous', () => void loadJobs(page - 1, pageSize))}
               className="w-full sm:w-auto"
             >
               <ChevronLeft className="size-icon-md mr-1" />
@@ -371,7 +372,7 @@ export function JobsPage() {
               variant="outline"
               size="sm"
               disabled={page >= totalPages || isLoading}
-              onClick={() => void loadJobs(page + 1, pageSize)}
+              {...guideButton('jobs', 'next', () => void loadJobs(page + 1, pageSize))}
               className="w-full sm:w-auto"
             >
               Next

@@ -3,7 +3,8 @@
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
 mod terminal;
 use super::{
-    DeliveryScope, FilesystemRequestError, PairedNodeSocket, ProviderDispatchCheck, WsHub, envelope,
+    DeliveryScope, FilesystemRequestError, HubInner, PairedNodeSocket, ProviderDispatchCheck,
+    WsHub, envelope,
 };
 use crate::services::node_permissions::NodeCapability;
 use serde_json::{Value, json};
@@ -880,33 +881,7 @@ impl WsHub {
                 .or_insert_with(|| json!(node_id));
         }
         let frame = envelope(event_type, session_id, payload);
-        let targets: Vec<(String, u64)> = inner
-            .clients
-            .iter()
-            .filter(|(_, client)| {
-                client.node.is_none()
-                    && Self::credential_current(client)
-                    && client.user_id.as_deref() == Some(owner_id.as_str())
-                    && match session_id.filter(|s| !s.is_empty()) {
-                        Some(sid) => {
-                            client.session_id.is_none() || client.session_id.as_deref() == Some(sid)
-                        }
-                        None => true,
-                    }
-            })
-            .map(|(id, client)| (id.clone(), client.generation))
-            .collect();
-        for (target_id, generation) in targets {
-            Self::enqueue_client(
-                &mut inner,
-                &target_id,
-                frame.clone(),
-                DeliveryScope::Unscoped {
-                    generation,
-                    requires_auth: true,
-                },
-            );
-        }
+        Self::enqueue_browser_event(&mut inner, &owner_id, session_id, frame);
     }
 
     pub(super) async fn receive_tool_op_output(&self, client_id: &str, payload: &Value) {
@@ -1079,25 +1054,34 @@ impl WsHub {
     pub(crate) fn send_ui_command(&self, user_id: &str, session_id: Option<&str>, command: Value) {
         let mut inner = self.inner.lock().expect("hub state");
         let frame = envelope("ui.command", session_id.or(Some("")), command);
-        let targets: Vec<(String, u64)> = inner
+        Self::enqueue_browser_event(&mut inner, user_id, session_id, frame);
+    }
+
+    // Keep source lookup and queuing under one lock. Browsers without a
+    // selected chat may receive events for any chat belonging to this user.
+    fn enqueue_browser_event(
+        inner: &mut HubInner,
+        user_id: &str,
+        session_id: Option<&str>,
+        frame: Value,
+    ) {
+        let session = session_id.filter(|id| !id.is_empty());
+        let targets: Vec<_> = inner
             .clients
             .iter()
             .filter(|(_, client)| {
                 client.node.is_none()
                     && Self::credential_current(client)
                     && client.user_id.as_deref() == Some(user_id)
-                    && match session_id.filter(|s| !s.is_empty()) {
-                        Some(sid) => {
-                            client.session_id.is_none() || client.session_id.as_deref() == Some(sid)
-                        }
-                        None => true,
-                    }
+                    && (session.is_none()
+                        || client.session_id.is_none()
+                        || client.session_id.as_deref() == session)
             })
             .map(|(id, client)| (id.clone(), client.generation))
             .collect();
         for (target_id, generation) in targets {
             Self::enqueue_client(
-                &mut inner,
+                inner,
                 &target_id,
                 frame.clone(),
                 DeliveryScope::Unscoped {

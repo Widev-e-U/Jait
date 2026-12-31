@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript requests.
+- [x] Protect event reads and check owner, invalid range, other user and anonymous responses.
+- [x] Verify native preflight and coverage separately, review the evidence, log and check the matrix.

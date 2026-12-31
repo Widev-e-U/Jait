@@ -553,7 +553,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     );
 
     const run = await f.run([
-      ["Press ctrl+o to show full startup help", "/providers\r"],
+      ["ctrl+p providers", "/providers\r"],
       ["Codex (codex)", "codex\r"],
       ["GPT-5.4", "\r"],
       ["3. Reasoning mode", "\x1b[B\x1b[B\r"], // Default -> Low -> High

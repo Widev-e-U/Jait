@@ -26,12 +26,14 @@ import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
 import { NotificationBell } from '@/components/ui/notification-center'
 import { AndroidInstallNotice } from '@/components/app-shell/android-install-notice'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
-import { FolderGit2, ListChecks, MessagesSquare, ScrollText } from 'lucide-react'
+import { FolderGit2, ListChecks, MessagesSquare, PictureInPicture2, ScrollText } from 'lucide-react'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import { useUiGuide } from '@/components/app-shell/ui-guide'
+import { GuidedPage, GuideLinks } from '@/components/app-shell/guide-targets'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
 import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
 import { ChatToolbar } from '@/components/app-shell/chat-toolbar'
@@ -210,6 +212,7 @@ import {
   useUserQuestionPrompt
 } from '@/components/prompts/input-prompts'
 
+const ThreadList = lazyContent(() => import('@/components/manager/threads-page').then(({ ThreadList }) => ({ default: ThreadList })))
 const ThreadsPage = lazyContent(() => import('@/components/manager/threads-page').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
 const ParallelChatPanel = lazyContent(() => import('@/components/app-shell/parallel-chat-panel').then(({ ParallelChatPanel }) => ({ default: ParallelChatPanel })))
 const AgentsPage = lazyContent(() => import('@/components/manager/agents-page').then(({ AgentsPage }) => ({ default: AgentsPage })))
@@ -1004,6 +1007,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     reorderQueueItem,
     toggleHoldQueueItem,
     setMessageQueueState,
+    restoredQueueRef,
     acceptFile,
     rejectFile,
     acceptAllFiles,
@@ -1962,7 +1966,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (activeSessionId && token) {
       primeStateValue('sessions', activeSessionId, token, key, value ?? null)
     }
-    suppressNextUiSync(key)
+    if (key !== 'queued_messages') suppressNextUiSync(key)
     switch (key) {
       case 'project.panel':
         // Legacy session-scoped panel sync is intentionally ignored. Project
@@ -2063,7 +2067,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         break
       }
       case 'queued_messages': {
-        suppressNextUiSync('queued_messages')
         if (Array.isArray(value)) {
           setMessageQueueState(value as SavedQueuedMessage[])
         } else if (value === null) {
@@ -2169,7 +2172,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       delete sessionState['chat.cliModels']
     }
     if (activeSessionId && token) primeStateCache('sessions', activeSessionId, token, sessionState)
-    for (const key of Object.keys(sessionState)) suppressNextUiSync(key)
+    for (const key of Object.keys(sessionState)) {
+      if (key !== 'queued_messages') suppressNextUiSync(key)
+    }
 
     // ── Session-scoped state ──────────────────────────────────────
 
@@ -2448,6 +2453,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setSavedChatResponseStyle,
     setSavedChatView,
     setSavedQueuedMessages,
+    restoredQueueRef,
     setSavedQueuedThreadMessages,
     setSavedTodoList,
     showMobileToolbar,
@@ -5415,29 +5421,43 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     automation.setFolderPickerOpen(true)
   }, [automation.setFolderPickerOpen])
 
+  const primaryChatPanelCollapsed = chatCollapsed || primaryChatPanelHidden
+  const guideSession = isAuthenticated && currentView === 'chat' && viewMode === 'developer'
+    && !authLoading && nodePermissionSetupReady && !deviceNameSetup && !showFirstProjectSetup
+    && !detachedProjectTabId && !detachedTerminalId && !showTeamChatDirectory && !activeTeamRoomId
+    && !primaryChatPanelCollapsed && !showMobileProjectFullscreen && !showMobileTerminalFullscreen && gatewayReachable
+    ? activeSessionId : null
+  const guide = useUiGuide(guideSession)
+  const keepChatItem: ModeSidebarItem | undefined = guideSession && !guide.active && appPlatform === 'web' ? {
+    id: 'keep-chat', label: 'Keep chat open', icon: PictureInPicture2,
+    onSelect: () => { setShowMobileToolbar(false); guide.start() },
+  } : undefined
+  const navigateFromChat = guide.active ? guide.navigate : setCurrentView
+
   // ── Central keyboard shortcuts (defaults + user bindings live in lib/hotkeys) ──
   useHotkeyActions({
-    'app.settings': () => setCurrentView('settings'),
+    'app.settings': () => navigateFromChat('settings'),
     'app.toggleTheme': () => {
       void handleThemeModeChange(appliedThemeMode === 'dark' ? 'light' : 'dark')
     },
     'app.toggleDebugPanel': () => setShowDebugPanel((shown) => !shown),
-    'view.chat': () => setCurrentView('chat'),
-    'view.pulls': () => setCurrentView('pulls'),
-    'view.todo': () => setCurrentView('todo'),
-    'view.email': () => setCurrentView('email'),
-    'view.calendar': () => setCurrentView('calendar'),
-    'view.memory': () => setCurrentView('memory'),
-    'view.jobs': () => setCurrentView('jobs'),
-    'view.network': () => setCurrentView('network'),
+    'view.chat': () => navigateFromChat('chat'),
+    'view.pulls': () => navigateFromChat('pulls'),
+    'view.todo': () => navigateFromChat('todo'),
+    'view.email': () => navigateFromChat('email'),
+    'view.calendar': () => navigateFromChat('calendar'),
+    'view.memory': () => navigateFromChat('memory'),
+    'view.jobs': () => navigateFromChat('jobs'),
+    'view.network': () => navigateFromChat('network'),
     'chat.new': () => {
+      if (!guide.canLeave()) return
       setCurrentView('chat')
       handleStartNewChat()
     },
-    'chat.newTab': handleStartNewChatInTab,
+    'chat.newTab': () => { if (guide.canLeave()) handleStartNewChatInTab() },
     'chat.focusComposer': () => {
-      setCurrentView('chat')
-      promptInputRef.current?.focus()
+      if (!guide.active) setCurrentView('chat')
+      guide.focusChat(() => promptInputRef.current?.focus())
     },
     'chat.stop': isLoading ? handleCancelRequest : null,
     'chat.toggleSidebar': () => setShowSidebar((shown) => !shown),
@@ -5461,7 +5481,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       } else void handleVoiceInput()
     },
   })
-  const primaryChatPanelCollapsed = chatCollapsed || primaryChatPanelHidden
   const showAgentSidePanel = Boolean(
     activeChatAgent
     && openAgentPanelId === activeChatAgent.id
@@ -5743,6 +5762,105 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     />
   )
 
+  const agentsPage = (
+    <LazyContent key="agents" name="Agents">
+      <AgentsPage
+        token={token}
+        repositories={automation.repositories}
+        availableSkills={availableSkills}
+        onRefreshSkills={refreshSkills}
+        threads={managerThreads}
+        onOpenThread={openThread}
+        onRefreshThreads={() => { void automation.refresh() }}
+      />
+    </LazyContent>
+  )
+
+  const renderPage = (view: AppView) => view === 'agents' ? agentsPage : view === 'threads' ? (
+    <div className="min-w-0 flex-1 overflow-y-auto">
+      <LazyContent name="Threads">
+        <ThreadList
+          automation={automation}
+          managerThreads={managerThreads}
+          onRefreshThreads={() => { void automation.refresh() }}
+          onSelectThread={openThread}
+          onSetProjectVisible={setShowProject}
+          onSetProjectEditorVisible={setShowProjectEditor}
+          onStopThread={automation.handleStop}
+          onDeleteThread={automation.handleDelete}
+        />
+      </LazyContent>
+    </div>
+  ) : (
+    <AppPageOutlet
+      activeSessionId={activeSessionId}
+      activityEvents={activityEvents}
+      apiKeys={settings.api_keys}
+      appPlatform={appPlatform}
+      chatProvider={chatProvider}
+      cliModel={cliModel}
+      currentView={view}
+      isMobile={isMobile}
+      nodeSettingsTargetId={nodeSettingsTargetId}
+      repositories={automation.repositories}
+      jaitBackend={settings.jait_backend ?? 'openai'}
+      defaultChatRuntimeMode={defaultChatRuntimeMode}
+      defaultAgentSandbox={defaultAgentSandbox}
+      chatStreamingAction={settings.chat_streaming_action ?? 'steer'}
+      sttProvider={settings.stt_provider}
+      wakeWordEnabled={wakeWordEnabled}
+      wakeWordPreset={wakeWordPreset}
+      onWakeWordPresetChange={changeWakeWordPreset}
+      wakeWordSupported={wakeWord.isSupported}
+      wakeWordError={wakeWord.error}
+      onToggleWakeWord={toggleWakeWord}
+      token={token}
+      updateApplying={updateApplying}
+      desktopUpdateLabel={desktopUpdateLabel}
+      updateChecking={updateChecking}
+      updateInfo={updateInfo}
+      releases={releases}
+      releasesLoading={releasesLoading}
+      username={user?.username ?? ''}
+      onApplyUpdate={() => {
+        void handleApplyUpdate()
+      }}
+      onCheckUpdate={() => {
+        void handleCheckUpdate()
+      }}
+      onCheckChangelog={() => {
+        void handleCheckChangelog()
+      }}
+      onClearArchive={handleClearArchive}
+      onClearArchivedProjects={handleClearArchivedProjects}
+      onFetchArchivedProjects={fetchArchivedProjects}
+      onJaitBackendChange={async (next) => {
+        await updateSettings({ jait_backend: next })
+      }}
+      onRestoreProject={handleRestoreProject}
+      onSaveApiKeys={handleSaveApiKeys}
+      onSttProviderChange={async (next: SttProvider) => {
+        await updateSettings({ stt_provider: next })
+      }}
+      onDefaultChatRuntimeModeChange={async (next) => {
+        const saved = await updateSettings({ default_chat_runtime_mode: next })
+        if (saved.default_chat_runtime_mode !== next) throw new Error('The gateway did not save the default access mode')
+      }}
+      onDefaultAgentSandboxChange={async (next) => {
+        const saved = await updateSettings({ default_agent_sandbox: next })
+        if (saved.default_agent_sandbox !== next) throw new Error('The gateway did not save the Docker sandbox default')
+      }}
+      onChatStreamingActionChange={async (next: ChatStreamingAction) => {
+        await updateSettings({ chat_streaming_action: next })
+      }}
+      onVoiceInput={handleVoiceInput}
+      onVoiceStop={handleVoiceStop}
+      voiceLevels={voiceLevels}
+      voiceRecording={voiceRecording}
+      voiceTranscribing={voiceTranscribing}
+    />
+  )
+
   return (
     <MeetingRecordingContext.Provider value={meetingRecording}>
     <MeetingVoiceProfilesProvider userId={isAuthenticated ? user?.id : undefined}
@@ -5803,7 +5921,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               || (activeTeamRoomId && !showMobileProjectFullscreen && !showMobileTerminalFullscreen)) && (
               <div className="h-14 shrink-0" aria-hidden="true" />
             )}
-            {isMobile && <AppHeader
+            {isMobile && !guide.floating && <AppHeader
               agentControl={renderAgentControl(true, 'header')}
               activeManagerThreads={activeManagerThreads}
               appPlatform={appPlatform}
@@ -5925,17 +6043,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     />
                   </LazyContent>
                 ) : (
-                  <LazyContent key="agents" name="Agents">
-                    <AgentsPage
-                      token={token}
-                      repositories={automation.repositories}
-                      availableSkills={availableSkills}
-                      onRefreshSkills={refreshSkills}
-                      threads={managerThreads}
-                      onOpenThread={openThread}
-                      onRefreshThreads={() => { void automation.refresh() }}
-                    />
-                  </LazyContent>
+                  agentsPage
                 )}
               </ManagerMode>
             ) : currentView !== 'chat' ? (
@@ -5952,76 +6060,15 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     ] : []}
                   />
                 )}
-                <AppPageOutlet
-                  activeSessionId={activeSessionId}
-                  activityEvents={activityEvents}
-                  apiKeys={settings.api_keys}
-                  appPlatform={appPlatform}
-                  chatProvider={chatProvider}
-                  cliModel={cliModel}
-                  currentView={currentView}
-                  isMobile={isMobile}
-                  nodeSettingsTargetId={nodeSettingsTargetId}
-                  repositories={automation.repositories}
-                  jaitBackend={settings.jait_backend ?? 'openai'}
-                  defaultChatRuntimeMode={defaultChatRuntimeMode}
-                  defaultAgentSandbox={defaultAgentSandbox}
-                  chatStreamingAction={settings.chat_streaming_action ?? 'steer'}
-                  sttProvider={settings.stt_provider}
-                  wakeWordEnabled={wakeWordEnabled}
-                  wakeWordPreset={wakeWordPreset}
-                  onWakeWordPresetChange={changeWakeWordPreset}
-                  wakeWordSupported={wakeWord.isSupported}
-                  wakeWordError={wakeWord.error}
-                  onToggleWakeWord={toggleWakeWord}
-                  token={token}
-                  updateApplying={updateApplying}
-                  desktopUpdateLabel={desktopUpdateLabel}
-                  updateChecking={updateChecking}
-                  updateInfo={updateInfo}
-                  releases={releases}
-                  releasesLoading={releasesLoading}
-                  username={user?.username ?? ''}
-                  onApplyUpdate={() => {
-                    void handleApplyUpdate()
-                  }}
-                  onCheckUpdate={() => {
-                    void handleCheckUpdate()
-                  }}
-                  onCheckChangelog={() => {
-                    void handleCheckChangelog()
-                  }}
-                  onClearArchive={handleClearArchive}
-                  onClearArchivedProjects={handleClearArchivedProjects}
-                  onFetchArchivedProjects={fetchArchivedProjects}
-                  onJaitBackendChange={async (next) => {
-                    await updateSettings({ jait_backend: next })
-                  }}
-                  onRestoreProject={handleRestoreProject}
-                  onSaveApiKeys={handleSaveApiKeys}
-                  onSttProviderChange={async (next: SttProvider) => {
-                    await updateSettings({ stt_provider: next })
-                  }}
-                  onDefaultChatRuntimeModeChange={async (next) => {
-                    const saved = await updateSettings({ default_chat_runtime_mode: next })
-                    if (saved.default_chat_runtime_mode !== next) throw new Error('The gateway did not save the default access mode')
-                  }}
-                  onDefaultAgentSandboxChange={async (next) => {
-                    const saved = await updateSettings({ default_agent_sandbox: next })
-                    if (saved.default_agent_sandbox !== next) throw new Error('The gateway did not save the Docker sandbox default')
-                  }}
-                  onChatStreamingActionChange={async (next: ChatStreamingAction) => {
-                    await updateSettings({ chat_streaming_action: next })
-                  }}
-                  onVoiceInput={handleVoiceInput}
-                  onVoiceStop={handleVoiceStop}
-                  voiceLevels={voiceLevels}
-                  voiceRecording={voiceRecording}
-                  voiceTranscribing={voiceTranscribing}
-                />
+                {renderPage(currentView)}
               </div>
             ) : (
-              <>
+              <GuideLinks.Provider value={guide.links}>
+              {guide.floating && (
+                <div {...guide.surfaceProps}>
+                  <GuidedPage.Provider key={guide.links?.settingsTab} value>{renderPage(guide.page)}</GuidedPage.Provider>
+                </div>
+              )}
               {showTeamChatDirectory && (
                 <div data-desktop-panel-layout className="flex min-h-0 flex-1 overflow-hidden">
                   {!isMobile && <AppNavigationSidebar
@@ -6040,7 +6087,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 </div>
               )}
               <div data-browser-workspace data-desktop-panel-layout className={showTeamChatDirectory ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
-                <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
+                <div inert={guide.floating} className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars
                       renderAgentChats={renderAgentChats}
@@ -6053,7 +6100,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       account={sidebarAccount}
                       voiceControls={sidebarVoiceControls}
                       currentView={currentView}
-                      onNavigate={setCurrentView}
+                      onNavigate={navigateFromChat}
+                      keepChatItem={keepChatItem}
                       activeProject={activeProject}
                       activeProjectId={activeProjectId}
                       activeSessionId={activeSessionId}
@@ -6139,7 +6187,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onToggleTerminal={() => {
                         void handleToggleTerminal()
                       }}
-                      onOpenSettings={() => setCurrentView('settings')}
+                      onOpenSettings={() => navigateFromChat('settings')}
                     />
                   )}
 
@@ -6237,7 +6285,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                           />
                         </div>
                       )}
-                      <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
+                      <div className={activeTeamRoomId ? 'hidden' : 'contents'} {...guide.panelProps}>
+                      {guide.toolbar}
                       <DeveloperChatWorkspace
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         hideGatewaySwitch={showDesktopHeader}
@@ -6285,7 +6334,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         reasoningEffort={chatReasoningEffort}
                         contextUsage={contextUsage}
                         defaultStreamingAction={settings.chat_streaming_action ?? 'steer'}
-                        developerChatPanelStyle={developerChatPanelStyle}
+                        developerChatPanelStyle={guide.floating ? {} : developerChatPanelStyle}
                         developerChatProviderLoading={developerChatProviderLoading}
                         developerChatSubmitLoading={developerChatSubmitLoading || changingNewChatContext}
                         developerChatUiState={developerChatUiState}
@@ -6326,7 +6375,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         showDesktopProject={showDesktopProject}
                         showProject={showProject}
                         showScreenShare={showScreenShare}
-                        showPanelHideButton={showChatPanelHideButtons}
+                        showPanelHideButton={!guide.floating && showChatPanelHideButtons}
                         suggestions={suggestions}
                         threadTargetRepoRuntime={threadTargetRepoRuntime}
                         token={token}
@@ -6463,10 +6512,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     </>
                   )}
               </div>
-              </>
+              </GuideLinks.Provider>
             )}
 
-            {isMobile && currentView === 'chat' && !showTeamChatDirectory && (
+            {isMobile && currentView === 'chat' && !showTeamChatDirectory && !guide.floating && (
               <MobileBottomNav
                 activeProjectId={activeProjectId}
                 changedFilesCount={gitCounts.fileCount}
@@ -6489,12 +6538,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 onClose={() => setShowMobileToolbar(false)}
                 currentView={currentView}
                 onNavigate={(view) => {
-                  if (view === 'chat') {
-                    handleMobileChatClick()
-                  }
-                  setCurrentView(view)
+                  if (view === 'chat' && !guide.active) handleMobileChatClick()
+                  navigateFromChat(view)
                 }}
-                contextualItems={currentView === 'threads' ? threadSidebarItems : undefined}
+                contextualItems={currentView === 'threads' ? threadSidebarItems : keepChatItem ? [keepChatItem] : undefined}
                 contextualPanel={repositoriesPanel}
                 sessionSelector={
                   <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>

@@ -24,9 +24,9 @@ use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
+use super::adapter::{cancelled, fail, host_error_message, success, validated_first};
 use crate::tools::core_io::HostError;
 use crate::tools::core_jait::JaitPort;
-use crate::tools::validate::{ToolInput, validate_tool_input};
 
 pub const COMPUTER_TARGETS: &str = "computer.targets";
 pub const COMPUTER_SESSION: &str = "computer.session";
@@ -190,53 +190,12 @@ pub fn definition(name: &str) -> &'static Value {
         .unwrap_or_else(|| panic!("unknown computer tool: {name}"))
 }
 
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
-fn host_error_message(error: HostError) -> String {
-    match error {
-        HostError::Error(message) => message,
-        HostError::Thrown(value) => value
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| value.to_string()),
-    }
-}
-
-fn cancelled(context: &Value) -> bool {
-    context["aborted"].as_bool().unwrap_or(false)
-        || context["signal"]["aborted"].as_bool().unwrap_or(false)
-}
-
 fn cancelled_result() -> Value {
     fail("Computer control was cancelled.")
 }
 
 fn owner_of(context: &Value) -> String {
     context["sessionId"].as_str().unwrap_or_default().to_owned()
-}
-
-fn validated(name: &str, input: &Value) -> Result<Value, Value> {
-    let mut tool_input = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(name)["parameters"], &mut tool_input)
-        .expect("static computer tool schema");
-    if validation.valid {
-        Ok(tool_input.value())
-    } else {
-        Err(fail(
-            validation
-                .errors
-                .first()
-                .map(|e| String::from_utf16_lossy(&e.0))
-                .unwrap_or_else(|| format!("Invalid input for {name}.")),
-        ))
-    }
 }
 
 fn finite(value: Option<&Value>) -> Option<f64> {
@@ -504,9 +463,9 @@ impl<C: Send + Sync> ComputerTools<C> {
         if cancelled(context) {
             return cancelled_result();
         }
-        let input = match validated(COMPUTER_SESSION, input) {
+        let input = match validated_first(definition(COMPUTER_SESSION), input) {
             Ok(input) => input,
-            Err(result) => return result,
+            Err(message) => return fail(message),
         };
         match self.computer_session_inner(&input, context, host).await {
             Ok(value) => value,
@@ -646,9 +605,9 @@ impl<C: Send + Sync> ComputerTools<C> {
         if cancelled(context) {
             return cancelled_result();
         }
-        let input = match validated(COMPUTER_OBSERVE, input) {
+        let input = match validated_first(definition(COMPUTER_OBSERVE), input) {
             Ok(input) => input,
-            Err(result) => return result,
+            Err(message) => return fail(message),
         };
         match self.computer_observe_inner(&input, context, host).await {
             Ok(value) => value,
@@ -688,9 +647,9 @@ impl<C: Send + Sync> ComputerTools<C> {
         if cancelled(context) {
             return cancelled_result();
         }
-        let input = match validated(COMPUTER_ACT, input) {
+        let input = match validated_first(definition(COMPUTER_ACT), input) {
             Ok(input) => input,
-            Err(result) => return result,
+            Err(message) => return fail(message),
         };
         if let Err(message) = validate_act_input(&input) {
             return fail(message);

@@ -1,3 +1,4 @@
+import { guideButton, guideTarget } from '@/components/app-shell/guide-targets'
 import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
 import { LoadingState } from '@/components/ui/loading-state'
 import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
@@ -508,84 +509,107 @@ export function ThreadsPage({
               </div>
             </div>
           </div>
-          <section aria-labelledby="threads-list-heading" className="mx-auto w-full max-w-4xl">
-            <div className="ui-workspace-header sticky top-0 z-10 flex items-center justify-between gap-2 px-1.5">
-              <div className="flex items-center gap-3">
-                <h2 id="threads-list-heading" className="ui-workspace-heading">Threads</h2>
-                <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-2xs">
-                  {managerThreads.length}
-                </Badge>
-              </div>
-              <TooltipHint content="Refresh threads">
-                <Button
-                  variant="ghost"
-                  size="panel-icon"
-                  aria-label="Refresh threads"
-                  disabled={automation.loading}
-                  onClick={onRefreshThreads}
-                >
-                  <RefreshCw aria-hidden="true" className={`size-icon-md ${automation.loading ? 'animate-spin' : ''}`} />
-                </Button>
-              </TooltipHint>
-            </div>
-            {managerThreads.length === 0 ? (
-              automation.loading ? <LoadingState label="Loading threads…" /> : (
-                <div className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">No threads yet</div>
-              )
-            ) : (
-              <div className="flex flex-col gap-0.5 px-1.5">
-                {managerThreads.map((thread) => {
-                  const threadRepo = automation.getRepositoryForThread(thread)
-                  const repoName = threadRepo?.name ?? inferThreadRepositoryName(thread) ?? 'Unknown repo'
-                  const prState = getVisibleThreadPrState(
-                    thread,
-                    thread.id in automation.threadPrStates ? automation.threadPrStates[thread.id] : undefined,
-                  )
-                  return (
-                    <ManagerThreadListItem
-                      key={thread.id}
-                      thread={thread}
-                      repo={threadRepo}
-                      repoName={repoName}
-                      prState={prState}
-                      ghAvailable={automation.ghAvailable}
-                      onOpen={() => {
-                        onSelectThread(thread.id)
-                        onSetProjectVisible(false)
-                        onSetProjectEditorVisible(false)
-                      }}
-                      onStop={() => onStopThread(thread.id)}
-                      onDelete={async () => { onDeleteThread(thread.id) }}
-                    />
-                  )
-                })}
-                {automation.hasMoreThreads && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground [@media(pointer:coarse)]:h-11"
-                    disabled={automation.loading}
-                    onClick={automation.showMoreThreads}
-                  >
-                    {automation.loading && <SpinnerIcon aria-hidden="true" className="animate-spin" />}
-                    Show more threads
-                  </Button>
-                )}
-                {managerThreads.length > automation.threadListLimit && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground [@media(pointer:coarse)]:h-11"
-                    onClick={automation.showFewerThreads}
-                  >
-                    Show fewer threads
-                  </Button>
-                )}
-              </div>
-            )}
-          </section>
+          <ThreadList
+            automation={automation}
+            managerThreads={managerThreads}
+            onRefreshThreads={onRefreshThreads}
+            onSelectThread={onSelectThread}
+            onSetProjectVisible={onSetProjectVisible}
+            onSetProjectEditorVisible={onSetProjectEditorVisible}
+            onStopThread={onStopThread}
+            onDeleteThread={onDeleteThread}
+          />
         </div>
       )}
     </div>
+  )
+}
+
+// The guide shares the live list. Only the full Threads workspace owns a thread composer.
+type ThreadListProps = Pick<ThreadsPageProps, 'automation' | 'managerThreads' | 'onRefreshThreads'
+  | 'onSelectThread' | 'onSetProjectVisible' | 'onSetProjectEditorVisible' | 'onStopThread' | 'onDeleteThread'>
+
+export function ThreadList({
+  automation, managerThreads, onRefreshThreads, onSelectThread, onSetProjectVisible,
+  onSetProjectEditorVisible, onStopThread, onDeleteThread,
+}: ThreadListProps) {
+  return (
+    <section aria-labelledby="threads-list-heading" className="mx-auto w-full max-w-4xl">
+      <div className="ui-workspace-header sticky top-0 z-10 flex items-center justify-between gap-2 px-1.5">
+        <div className="flex items-center gap-3">
+          <h2 {...guideTarget('threads', 'list')} id="threads-list-heading" className="ui-workspace-heading">Threads</h2>
+          <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-2xs">
+            {managerThreads.length}
+          </Badge>
+        </div>
+        <TooltipHint content="Refresh threads">
+          <Button
+            variant="ghost"
+            size="panel-icon"
+            {...guideTarget('threads', 'refresh')}
+            aria-label="Refresh threads"
+            disabled={automation.loading}
+            onClick={onRefreshThreads}
+          >
+            <RefreshCw aria-hidden="true" className={`size-icon-md ${automation.loading ? 'animate-spin' : ''}`} />
+          </Button>
+        </TooltipHint>
+      </div>
+      {managerThreads.length === 0 ? (
+        automation.loading ? <LoadingState label="Loading threads…" /> : (
+          <div className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">No threads yet</div>
+        )
+      ) : (
+        <div className="flex flex-col gap-0.5 px-1.5">
+          {managerThreads.map((thread) => {
+            const threadRepo = automation.getRepositoryForThread(thread)
+            const repoName = threadRepo?.name ?? inferThreadRepositoryName(thread) ?? 'Unknown repo'
+            const prState = getVisibleThreadPrState(
+              thread,
+              thread.id in automation.threadPrStates ? automation.threadPrStates[thread.id] : undefined,
+            )
+            return (
+              <ManagerThreadListItem
+                key={thread.id}
+                thread={thread}
+                repo={threadRepo}
+                repoName={repoName}
+                prState={prState}
+                ghAvailable={automation.ghAvailable}
+                onOpen={() => {
+                  onSelectThread(thread.id)
+                  onSetProjectVisible(false)
+                  onSetProjectEditorVisible(false)
+                }}
+                onStop={() => onStopThread(thread.id)}
+                onDelete={async () => { onDeleteThread(thread.id) }}
+              />
+            )
+          })}
+          {automation.hasMoreThreads && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground [@media(pointer:coarse)]:h-11"
+              disabled={automation.loading}
+              {...guideButton('threads', 'more', automation.showMoreThreads)}
+            >
+              {automation.loading && <SpinnerIcon aria-hidden="true" className="animate-spin" />}
+              Show more threads
+            </Button>
+          )}
+          {managerThreads.length > automation.threadListLimit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground [@media(pointer:coarse)]:h-11"
+              {...guideButton('threads', 'fewer', automation.showFewerThreads)}
+            >
+              Show fewer threads
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

@@ -1,0 +1,4 @@
+- [x] Reproduce same-owner ID reuse with the isolated TypeScript reference.
+- [x] Defer identity validation and add deterministic Rust regressions.
+- [ ] Verify focused warm tests and offline binary provider cases.
+- [ ] Check native preflight and contract coverage separately, update the log and regenerate and check the matrix.

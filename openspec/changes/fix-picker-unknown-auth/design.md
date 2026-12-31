@@ -1,0 +1,1 @@
+Keep the loading guard and require an explicit false authentication result. A missing or null result carries no sign-out evidence. Users can still initiate login from Settings when a provider cannot report its status.

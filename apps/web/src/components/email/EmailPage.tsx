@@ -1,3 +1,4 @@
+import { guideTarget } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
@@ -319,7 +320,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             Connect your mailboxes to read, send and organize email here and in chat.
           </p>
         </div>
-        <Button size="lg" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}>Open email settings</MessageLink></Button>
+        <Button size="lg" asChild><MessageLink {...guideTarget('email', 'setup')} className="no-underline" href={EMAIL_SETTINGS_HREF}>Open email settings</MessageLink></Button>
       </div>
     )
   }
@@ -342,13 +343,13 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
           className="flex flex-col"
         >
           <div className="px-2 py-2">
-            <Button className="w-full justify-start gap-2" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
+            <Button {...guideTarget('email', 'compose')} className="w-full justify-start gap-2" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
               <Pencil className="size-icon-md" /> Compose
             </Button>
           </div>
           <div className="px-2 pb-2">
             <Select value={activeAccount?.id} onValueChange={changeAccount}>
-              <SelectTrigger aria-label="Email account" className="h-8 text-xs"><SelectValue /></SelectTrigger>
+              <SelectTrigger {...guideTarget('email', 'account')} aria-label="Email account" className="h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (
                   <SelectItem key={a.id} value={a.id} className="text-xs">{a.email}</SelectItem>
@@ -356,7 +357,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               </SelectContent>
             </Select>
           </div>
-          <nav aria-label="Email folders" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
+          <nav {...guideTarget('email', 'folders')} aria-label="Email folders" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
             {mailboxFolders.map((f) => {
               const selected = activeFolder === f.id
               return (
@@ -370,7 +371,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               )
             })}
           </nav>
-          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="size-icon-md" />Email settings</MessageLink></Button></div>
+          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink {...guideTarget('email', 'settings')} className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="size-icon-md" />Email settings</MessageLink></Button></div>
         </ResizableSidePanel>
       ))}
 
@@ -378,26 +379,26 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
       <section data-desktop-side-panel aria-label="Messages" className={cn('min-h-0 min-w-0 flex-col border-r border-border/60 bg-background', isMobile ? 'flex-1' : 'w-80 shrink-0', isMobile && showDetailPane ? 'hidden' : 'flex')}>
         {isMobile && <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] items-center gap-2 border-b p-2">
           <Select value={activeAccount?.id} onValueChange={changeAccount}>
-            <SelectTrigger aria-label="Email account" className="h-11 min-w-0"><SelectValue /></SelectTrigger>
+            <SelectTrigger {...guideTarget('email', 'account')} aria-label="Email account" className="h-11 min-w-0"><SelectValue /></SelectTrigger>
             <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
               {accounts.map(account => <SelectItem key={account.id} value={account.id} className="[overflow-wrap:anywhere]">{account.email}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={activeFolder} onValueChange={changeFolder}>
-            <SelectTrigger aria-label="Email folder" className="h-11 min-w-0"><SelectValue placeholder="Folder" /></SelectTrigger>
+            <SelectTrigger {...guideTarget('email', 'folders')} aria-label="Email folder" className="h-11 min-w-0"><SelectValue placeholder="Folder" /></SelectTrigger>
             <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
               {mailboxFolders.map(folder => <SelectItem key={folder.id} value={folder.id} className="[overflow-wrap:anywhere]">{folder.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button size="icon" variant="ghost" asChild><MessageLink aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 aria-hidden="true" /></MessageLink></Button>
+          <Button size="icon" variant="ghost" asChild><MessageLink {...guideTarget('email', 'settings')} aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 aria-hidden="true" /></MessageLink></Button>
         </div>}
         <form role="search" aria-label="Mail" onSubmit={(event) => { event.preventDefault(); if (!loadingList) submitSearch() }} className="ui-panel-toolbar">
-          <Input type="search" aria-label="Search mail" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mail" className="h-8 min-w-0 flex-1 text-compact-label [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base" />
+          <Input {...guideTarget('email', 'search')} type="search" aria-label="Search mail" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mail" className="h-8 min-w-0 flex-1 text-compact-label [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base" />
           <Button type="submit" variant="ghost" size="panel-icon" disabled={loadingList} aria-label={query !== appliedQuery ? 'Search mail' : 'Refresh messages'}>
             {query !== appliedQuery ? <Search /> : <RefreshCw className={cn(loadingList && 'animate-spin')} />}
           </Button>
           {isMobile && (
-            <Button type="button" variant="ghost" size="panel-icon" aria-label="Compose" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
+            <Button type="button" variant="ghost" size="panel-icon" {...guideTarget('email', 'compose')} aria-label="Compose" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
               <Pencil />
             </Button>
           )}

@@ -1578,6 +1578,67 @@ pub mod store_adapter {
     mod tests {
         use super::*;
         use crate::integrations::skills::install::SkillEffect;
+        use crate::routes::store::{StoreContext, StoreError, StorePort};
+        use crate::runtime::blocking::BlockingLane;
+        use crate::security::http_auth::AuthUser;
+        use std::{num::NonZeroU16, sync::Arc, time::Duration};
+
+        fn store_context(id: &str) -> StoreContext {
+            StoreContext {
+                user: AuthUser {
+                    id: id.into(),
+                    username: id.into(),
+                },
+                cancellation: ProcessCancellation::default(),
+            }
+        }
+
+        fn test_lane() -> BlockingLane {
+            BlockingLane::new(NonZeroU16::new(1).unwrap())
+        }
+
+        fn pending_store_port() -> (
+            StorePort,
+            tokio::sync::oneshot::Receiver<ProcessCancellation>,
+        ) {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
+            let inner: StorePort = Arc::new(move |context, _| {
+                let tx = tx.clone();
+                Box::pin(async move {
+                    assert!(
+                        tx.lock()
+                            .unwrap()
+                            .take()
+                            .unwrap()
+                            .send(context.cancellation)
+                            .is_ok()
+                    );
+                    std::future::pending::<Result<Value, StoreError>>().await
+                })
+            });
+            (inner, rx)
+        }
+
+        // The caller has stopped waiting, but the blocking work still owns the
+        // lane. Each test decides when shutdown may finish.
+        async fn abandon_worker(lane: &BlockingLane) -> std::sync::mpsc::Sender<()> {
+            let (entered, started) = tokio::sync::oneshot::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let worker_lane = lane.clone();
+            let worker = tokio::spawn(async move {
+                worker_lane
+                    .run(move || {
+                        entered.send(()).unwrap();
+                        wait.recv().unwrap();
+                    })
+                    .await
+            });
+            started.await.unwrap();
+            worker.abort();
+            let _ = worker.await;
+            release
+        }
 
         struct Deny;
         impl SkillAuthority for Deny {
@@ -1587,9 +1648,8 @@ pub mod store_adapter {
         }
 
         #[cfg(unix)]
-        #[tokio::test]
-        async fn dedicated_store_owner_closes_all_store_clones() {
-            use std::{num::NonZeroU16, os::unix::fs::PermissionsExt};
+        fn store_root() -> std::path::PathBuf {
+            use std::os::unix::fs::PermissionsExt;
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()
                 .unwrap()
@@ -1599,6 +1659,25 @@ pub mod store_adapter {
                 .join(uuid::Uuid::new_v4().to_string());
             std::fs::create_dir_all(&root).unwrap();
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            root
+        }
+
+        #[cfg(unix)]
+        fn installed_example() -> std::path::PathBuf {
+            use std::os::unix::fs::PermissionsExt;
+            let root = store_root();
+            std::fs::create_dir_all(root.join("example/.clawhub")).unwrap();
+            std::fs::set_permissions(root.join("example"), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            std::fs::write(root.join("example/.clawhub/origin.json"), br#"{"slug":"example","version":"1","registry":"https://clawhub.ai","installedAt":0}"#).unwrap();
+            std::fs::write(root.join("example/SKILL.md"), "existing content").unwrap();
+            root
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn dedicated_store_owner_closes_all_store_clones() {
+            let root = store_root();
             let (shared, owner) = SharedStore::with_owned_lane(
                 SkillRegistry::default(),
                 SkillStore::open(root.clone()).unwrap(),
@@ -1613,19 +1692,10 @@ pub mod store_adapter {
 
         #[tokio::test]
         async fn supervisor_success_preserves_shared_cancellation() {
-            use crate::routes::store::{StoreContext, StorePort};
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, sync::Arc};
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
+            let lane = test_lane();
             let inner: StorePort = Arc::new(|_, _| Box::pin(async { Ok(serde_json::json!(true)) }));
             let (port, supervisor) = supervised_store_port(inner, StoreLaneOwner { lane });
-            let context = StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
+            let context = store_context("alice");
             assert!(
                 port(context.clone(), StoreOperation::ListInstalled)
                     .await
@@ -1643,10 +1713,7 @@ pub mod store_adapter {
 
         #[tokio::test]
         async fn abandoned_operation_does_not_cancel_sibling() {
-            use crate::routes::store::{StoreContext, StoreError, StorePort};
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, sync::Arc};
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
+            let lane = test_lane();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let inner: StorePort = Arc::new(move |context, _| {
                 let tx = tx.clone();
@@ -1656,13 +1723,7 @@ pub mod store_adapter {
                 })
             });
             let (port, supervisor) = supervised_store_port(inner, StoreLaneOwner { lane });
-            let context = StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
+            let context = store_context("alice");
             let first = tokio::spawn(port(context.clone(), StoreOperation::ListInstalled));
             let first_token = rx.recv().await.unwrap();
             let second = tokio::spawn(port(context.clone(), StoreOperation::ListInstalled));
@@ -1680,34 +1741,10 @@ pub mod store_adapter {
 
         #[tokio::test]
         async fn dropping_supervisor_closes_admission_and_cancels_requests() {
-            use crate::routes::store::{StoreContext, StoreError, StorePort};
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, sync::Arc};
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
-            let inner: StorePort = Arc::new(move |context, _| {
-                let tx = tx.clone();
-                Box::pin(async move {
-                    assert!(
-                        tx.lock()
-                            .unwrap()
-                            .take()
-                            .unwrap()
-                            .send(context.cancellation)
-                            .is_ok()
-                    );
-                    std::future::pending::<Result<Value, StoreError>>().await
-                })
-            });
+            let lane = test_lane();
+            let (inner, rx) = pending_store_port();
             let (port, supervisor) = supervised_store_port(inner, StoreLaneOwner { lane });
-            let context = StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
+            let context = store_context("alice");
             let request = tokio::spawn(port(context.clone(), StoreOperation::ListInstalled));
             let cancellation = rx.await.unwrap();
             drop(supervisor);
@@ -1718,23 +1755,8 @@ pub mod store_adapter {
 
         #[tokio::test]
         async fn supervisor_shutdown_can_be_retried_after_cancellation() {
-            use crate::routes::store::StorePort;
-            use std::{num::NonZeroU16, sync::Arc, time::Duration};
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
-            let (entered, started) = tokio::sync::oneshot::channel();
-            let (release, wait) = std::sync::mpsc::channel();
-            let worker_lane = lane.clone();
-            let worker = tokio::spawn(async move {
-                worker_lane
-                    .run(move || {
-                        entered.send(()).unwrap();
-                        wait.recv().unwrap();
-                    })
-                    .await
-            });
-            started.await.unwrap();
-            worker.abort();
-            let _ = worker.await;
+            let lane = test_lane();
+            let release = abandon_worker(&lane).await;
             let inner: StorePort = Arc::new(|_, _| Box::pin(async { Ok(serde_json::json!(true)) }));
             let (_, supervisor) =
                 supervised_store_port(inner, StoreLaneOwner { lane: lane.clone() });
@@ -1755,50 +1777,12 @@ pub mod store_adapter {
 
         #[tokio::test]
         async fn supervisor_cancels_pending_and_drains_abandoned_work() {
-            use crate::routes::store::{StoreContext, StoreError, StorePort};
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, sync::Arc, time::Duration};
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
+            let lane = test_lane();
             let owner = StoreLaneOwner { lane: lane.clone() };
-            let (entered, started) = tokio::sync::oneshot::channel();
-            let (release, wait) = std::sync::mpsc::channel();
-            let worker_lane = lane.clone();
-            let worker = tokio::spawn(async move {
-                worker_lane
-                    .run(move || {
-                        entered.send(()).unwrap();
-                        wait.recv().unwrap();
-                    })
-                    .await
-            });
-            started.await.unwrap();
-            worker.abort();
-            let _ = worker.await;
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
-            let inner: StorePort = Arc::new(move |context, _| {
-                let tx = tx.clone();
-                Box::pin(async move {
-                    assert!(
-                        tx.lock()
-                            .unwrap()
-                            .take()
-                            .unwrap()
-                            .send(context.cancellation)
-                            .is_ok()
-                    );
-                    std::future::pending::<Result<Value, StoreError>>().await
-                })
-            });
+            let release = abandon_worker(&lane).await;
+            let (inner, rx) = pending_store_port();
             let (port, supervisor) = supervised_store_port(inner, owner);
-            let context = || StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
-            let token = context();
+            let token = store_context("alice");
             let cancel = token.cancellation.clone();
             let request_port = port.clone();
             let request =
@@ -1809,7 +1793,7 @@ pub mod store_adapter {
             supervisor.close();
             assert!(operation_cancel.is_cancelled());
             assert!(
-                port(context(), StoreOperation::ListInstalled)
+                port(store_context("alice"), StoreOperation::ListInstalled)
                     .await
                     .is_err()
             );
@@ -1824,7 +1808,7 @@ pub mod store_adapter {
             assert!(operation_cancel.is_cancelled());
             assert!(!cancel.is_cancelled());
             assert!(
-                port(context(), StoreOperation::ListInstalled)
+                port(store_context("alice"), StoreOperation::ListInstalled)
                     .await
                     .is_err()
             );
@@ -1840,18 +1824,7 @@ pub mod store_adapter {
         #[cfg(unix)]
         #[tokio::test]
         async fn owned_supervised_port_enforces_authority_and_closes_shared_store() {
-            use crate::routes::store::StoreContext;
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, os::unix::fs::PermissionsExt, sync::Arc};
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(".jait/artifacts/gateway-rust/clawhub-store-tests")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let root = store_root();
             let authority: RequestAuthority = Arc::new(|context, operation| {
                 Box::pin(async move {
                     if context.user.id != "alice"
@@ -1870,16 +1843,9 @@ pub mod store_adapter {
                 authority,
                 Arc::new(|| 0),
             );
-            let context = |id: &str| StoreContext {
-                user: AuthUser {
-                    id: id.into(),
-                    username: id.into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
             assert!(
                 supervisor
-                    .discovery_snapshot(context("alice"), |ctx| Box::pin(async move {
+                    .discovery_snapshot(store_context("alice"), |ctx| Box::pin(async move {
                         if ctx.user.id == "alice" {
                             Ok(())
                         } else {
@@ -1893,13 +1859,13 @@ pub mod store_adapter {
             );
             assert!(
                 supervisor
-                    .discovery_snapshot(context("bob"), |_| Box::pin(async {
+                    .discovery_snapshot(store_context("bob"), |_| Box::pin(async {
                         Err("denied".into())
                     }))
                     .await
                     .is_err()
             );
-            let cancelled_discovery = context("alice");
+            let cancelled_discovery = store_context("alice");
             cancelled_discovery.cancellation.cancel();
             assert!(
                 supervisor
@@ -1910,24 +1876,24 @@ pub mod store_adapter {
                     .is_err()
             );
             assert_eq!(
-                port(context("alice"), StoreOperation::ListInstalled)
+                port(store_context("alice"), StoreOperation::ListInstalled)
                     .await
                     .unwrap(),
                 serde_json::json!([])
             );
             assert!(
-                port(context("bob"), StoreOperation::ListInstalled)
+                port(store_context("bob"), StoreOperation::ListInstalled)
                     .await
                     .is_err()
             );
-            let cancelled = context("alice");
+            let cancelled = store_context("alice");
             cancelled.cancellation.cancel();
             assert!(
                 port(cancelled, StoreOperation::Uninstall("example".into()))
                     .await
                     .is_err()
             );
-            let abandoned_parent = context("alice");
+            let abandoned_parent = store_context("alice");
             let abandoned_parent_cancel = abandoned_parent.cancellation.clone();
             let (entered, started) = tokio::sync::oneshot::channel();
             let abandoned_token = {
@@ -1945,7 +1911,7 @@ pub mod store_adapter {
             };
             assert!(abandoned_token.is_cancelled());
             assert!(!abandoned_parent_cancel.is_cancelled());
-            let parent = context("alice");
+            let parent = store_context("alice");
             let parent_cancel = parent.cancellation.clone();
             let (entered, started) = tokio::sync::oneshot::channel();
             let discovery = supervisor.discovery_snapshot(parent, |ctx| {
@@ -1965,14 +1931,14 @@ pub mod store_adapter {
             assert!(!parent_cancel.is_cancelled());
             assert!(
                 supervisor
-                    .discovery_snapshot(context("alice"), |_| Box::pin(async {
+                    .discovery_snapshot(store_context("alice"), |_| Box::pin(async {
                         panic!("closed discovery must not authorize")
                     }))
                     .await
                     .is_err()
             );
             assert!(
-                port(context("alice"), StoreOperation::ListInstalled)
+                port(store_context("alice"), StoreOperation::ListInstalled)
                     .await
                     .is_err()
             );
@@ -1980,21 +1946,15 @@ pub mod store_adapter {
         }
 
         #[cfg(unix)]
-        #[tokio::test]
-        async fn abandoned_port_cancels_request_during_authority() {
-            use crate::routes::store::StoreContext;
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, os::unix::fs::PermissionsExt, sync::Arc};
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(".jait/artifacts/gateway-rust/clawhub-store-tests")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
+        async fn pending_store_request(
+            operation: StoreOperation,
+        ) -> (
+            std::path::PathBuf,
+            ProcessCancellation,
+            tokio::task::JoinHandle<Result<Value, StoreError>>,
+        ) {
+            let root = store_root();
+            let lane = test_lane();
             let shared = SharedStore::new(
                 SkillRegistry::default(),
                 SkillStore::open(root.clone()).unwrap(),
@@ -2015,19 +1975,21 @@ pub mod store_adapter {
                 authority,
                 Arc::new(|| 0),
             );
-            let cancel = ProcessCancellation::default();
-            let context = StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: cancel.clone(),
-            };
-            let task = tokio::spawn(port(context, StoreOperation::Uninstall("example".into())));
-            tokio::time::timeout(std::time::Duration::from_secs(5), ready)
+            let context = store_context("alice");
+            let cancellation = context.cancellation.clone();
+            let task = tokio::spawn(port(context, operation));
+            tokio::time::timeout(Duration::from_secs(5), ready)
                 .await
                 .unwrap()
                 .unwrap();
+            (root, cancellation, task)
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn abandoned_port_cancels_request_during_authority() {
+            let (root, cancel, task) =
+                pending_store_request(StoreOperation::Uninstall("example".into())).await;
             task.abort();
             let _ = task.await;
             assert!(cancel.is_cancelled());
@@ -2037,54 +1999,10 @@ pub mod store_adapter {
         #[cfg(unix)]
         #[tokio::test]
         async fn cancelling_port_interrupts_pending_authority() {
-            use crate::routes::store::{StoreContext, StoreError};
-            use crate::security::http_auth::AuthUser;
-            use std::{num::NonZeroU16, os::unix::fs::PermissionsExt, sync::Arc};
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(".jait/artifacts/gateway-rust/clawhub-store-tests")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
-            let shared = SharedStore::new(
-                SkillRegistry::default(),
-                SkillStore::open(root.clone()).unwrap(),
-                lane,
-            );
-            let (entered, ready) = tokio::sync::oneshot::channel();
-            let entered = Arc::new(std::sync::Mutex::new(Some(entered)));
-            let authority: RequestAuthority = Arc::new(move |_, _| {
-                let entered = entered.clone();
-                Box::pin(async move {
-                    entered.lock().unwrap().take().unwrap().send(()).unwrap();
-                    std::future::pending().await
-                })
-            });
-            let port = store_port(
-                ClawHubClient::new(None).unwrap(),
-                shared,
-                authority,
-                Arc::new(|| 0),
-            );
-            let cancellation = ProcessCancellation::default();
-            let context = StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: cancellation.clone(),
-            };
-            let task = tokio::spawn(port(context, StoreOperation::ListInstalled));
-            tokio::time::timeout(std::time::Duration::from_secs(5), ready)
-                .await
-                .unwrap()
-                .unwrap();
+            let (root, cancellation, task) =
+                pending_store_request(StoreOperation::ListInstalled).await;
             cancellation.cancel();
-            let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            let result = tokio::time::timeout(Duration::from_secs(5), task)
                 .await
                 .unwrap()
                 .unwrap();
@@ -2098,26 +2016,13 @@ pub mod store_adapter {
         #[tokio::test]
         async fn committed_uninstall_updates_later_discovery_snapshot() {
             use crate::integrations::skills::{Skill, SkillSource};
-            use std::{num::NonZeroU16, os::unix::fs::PermissionsExt, sync::Arc};
             struct Allow;
             impl SkillAuthority for Allow {
                 fn authorize(&self, _: SkillEffect<'_>) -> SkillResult<()> {
                     Ok(())
                 }
             }
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(".jait/artifacts/gateway-rust/clawhub-store-tests")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(root.join("example/.clawhub")).unwrap();
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-            std::fs::set_permissions(root.join("example"), std::fs::Permissions::from_mode(0o700))
-                .unwrap();
-            std::fs::write(root.join("example/.clawhub/origin.json"), br#"{"slug":"example","version":"1","registry":"https://clawhub.ai","installedAt":0}"#).unwrap();
-            std::fs::write(root.join("example/SKILL.md"), "existing content").unwrap();
+            let root = installed_example();
             let mut registry = SkillRegistry::default();
             registry
                 .add(Skill {
@@ -2135,7 +2040,7 @@ pub mod store_adapter {
             let shared = SharedStore::new(
                 registry,
                 SkillStore::open(root.clone()).unwrap(),
-                crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap()),
+                test_lane(),
             );
             let before = shared.discovery_snapshot().await.unwrap();
             assert_eq!(before.list().len(), 1);
@@ -2157,16 +2062,7 @@ pub mod store_adapter {
         #[cfg(unix)]
         #[tokio::test]
         async fn uninstall_denial_and_abandonment_preserve_installed_files() {
-            use crate::routes::store::StoreContext;
-            use crate::security::http_auth::AuthUser;
-            use std::{
-                num::NonZeroU16,
-                os::unix::fs::PermissionsExt,
-                sync::{
-                    Arc,
-                    atomic::{AtomicUsize, Ordering},
-                },
-            };
+            use std::sync::atomic::{AtomicUsize, Ordering};
             struct PauseSecond {
                 count: AtomicUsize,
                 entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -2185,46 +2081,30 @@ pub mod store_adapter {
                         self.release
                             .lock()
                             .unwrap()
-                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .recv_timeout(Duration::from_secs(5))
                             .unwrap();
                     }
                     Ok(())
                 }
             }
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join(".jait/artifacts/gateway-rust/clawhub-store-tests")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(root.join("example/.clawhub")).unwrap();
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-            std::fs::set_permissions(root.join("example"), std::fs::Permissions::from_mode(0o700))
-                .unwrap();
-            std::fs::write(root.join("example/.clawhub/origin.json"), br#"{"slug":"example","version":"1","registry":"https://clawhub.ai","installedAt":0}"#).unwrap();
-            std::fs::write(root.join("example/SKILL.md"), "existing content").unwrap();
-            let lane = crate::runtime::blocking::BlockingLane::new(NonZeroU16::new(1).unwrap());
+            let root = installed_example();
+            let lane = test_lane();
             let shared = SharedStore::new(
                 SkillRegistry::default(),
                 SkillStore::open(root.clone()).unwrap(),
                 lane,
             );
-            let context = || StoreContext {
-                user: AuthUser {
-                    id: "alice".into(),
-                    username: "alice".into(),
-                },
-                cancellation: ProcessCancellation::default(),
-            };
             let denied: RequestAuthority =
                 Arc::new(|_, _| Box::pin(async { Ok(Arc::new(Deny) as Arc<dyn SkillAuthority>) }));
             let client = ClawHubClient::new(None).unwrap();
             let port = store_port(client.clone(), shared.clone(), denied, Arc::new(|| 0));
             assert!(
-                port(context(), StoreOperation::Uninstall("example".into()))
-                    .await
-                    .is_err()
+                port(
+                    store_context("alice"),
+                    StoreOperation::Uninstall("example".into())
+                )
+                .await
+                .is_err()
             );
             assert_eq!(
                 std::fs::read_to_string(root.join("example/SKILL.md")).unwrap(),
@@ -2242,19 +2122,19 @@ pub mod store_adapter {
                 Box::pin(async move { Ok(grant as Arc<dyn SkillAuthority>) })
             });
             let port = store_port(client, shared.clone(), authority, Arc::new(|| 0));
-            let request = context();
+            let request = store_context("alice");
             let token = request.cancellation.clone();
             let mut task = tokio::spawn(port(request, StoreOperation::Uninstall("example".into())));
             tokio::select! {
                 result = ready => result.expect("authorization signal"),
                 result = &mut task => panic!("uninstall finished before second authorization: {result:?}"),
-                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("authorization timed out"),
+                _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("authorization timed out"),
             }
             task.abort();
             let _ = task.await;
             assert!(token.is_cancelled());
             release.send(()).unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(5), async {
                 while shared.installed().await.is_err() {
                     tokio::task::yield_now().await;
                 }

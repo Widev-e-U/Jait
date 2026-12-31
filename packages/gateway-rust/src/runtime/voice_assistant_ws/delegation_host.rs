@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::execution::process_runner::ProcessCancellation;
 use crate::routes::auth::AuthState;
+use crate::runtime::chat_acp::AcpProjectSources;
 use crate::runtime::chat_tools::{ProjectToolOptions, project_tools, project_tools_with_terminals};
 use crate::runtime::chat_turn::TurnProvider;
 use crate::security::consent_executor::{
@@ -403,6 +404,12 @@ impl DelegationHost for LiveVoiceHost {
                         "Provider '{provider_id}' cannot run a supervised session on this gateway."
                     ));
                 };
+                let project_sources =
+                    AcpProjectSources::for_owner(self.auth.worker(), &self.user_id);
+                project_sources
+                    .check()
+                    .await
+                    .map_err(|error| error.to_string())?;
                 if let Err(reason) = source.adapter.check_availability().await {
                     return Err(format!("Provider '{provider_id}' is unavailable: {reason}"));
                 }
@@ -421,7 +428,7 @@ impl DelegationHost for LiveVoiceHost {
                     env: launch.env,
                     account: launch.account,
                     pool: None,
-                    owner_id: None,
+                    project_sources,
                     cwd: std::path::PathBuf::from(&working_directory),
                     consent: self.consent.clone(),
                     session_id: helper_session_id.clone(),
@@ -642,10 +649,12 @@ impl BuiltinHost for LiveVoiceHost {
                     let llm_ok = self.llm.is_ok();
                     Ok(json!({"ok": llm_ok, "providers": self.registered}))
                 }
-                Lookup::Sessions { .. } => Ok(json!([])),
-                Lookup::Projects => Ok(json!([])),
-                Lookup::Threads { .. } => Ok(json!([])),
-                Lookup::Memory { .. } => Ok(json!([])),
+                Lookup::Sessions { .. }
+                | Lookup::Projects
+                | Lookup::Threads { .. }
+                | Lookup::Memory { .. } => {
+                    Err("This lookup is unavailable in voice. No records were searched.".into())
+                }
                 Lookup::Location => Ok(json!({})),
                 Lookup::Weather { .. } => Err("Weather lookup is not configured".into()),
                 Lookup::Project { id } => Ok(json!({"id": id})),

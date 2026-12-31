@@ -1,0 +1,3 @@
+- [x] Replay twelve isolated TypeScript search requests.
+- [x] Protect search responses and verify query handling and visibility through the binary.
+- [x] Check the independent gates, inventory, reviews, log and regenerated matrix.

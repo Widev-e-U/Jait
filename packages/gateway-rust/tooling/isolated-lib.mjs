@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants, copyFileSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { spawnRustCommand } from './rust-build-queue.mjs';
@@ -24,6 +24,16 @@ async function wait(child) {
   }
 }
 
+// Cargo may place the executable in deps or in a per-package build directory.
+// In the latter layout the package and build hash must also match its name.
+export function isGatewayTestPath(target, executable) {
+  const name = basename(executable);
+  const hash = /^jait_gateway-([0-9a-f]{16})$/.exec(name)?.[1];
+  if (!hash) return false;
+  return executable === join(target, 'debug', 'deps', name) ||
+    executable === join(target, 'debug', 'build', 'jait-gateway', hash, 'out', name);
+}
+
 async function build(binary) {
   writeFileSync(binary + '.start', String(Date.now()), { flag: 'wx' });
   const child = spawn(cargo, ['test', '--locked', '--manifest-path', manifest,
@@ -40,10 +50,9 @@ async function build(binary) {
   const exit = await wait(child);
   if (exit) return exit;
   const [artifact] = artifacts;
-  const deps = join(process.env.CARGO_TARGET_DIR, 'debug/deps');
   if (invalid || artifacts.length !== 1 || artifact.manifest_path !== manifest ||
       artifact.target.name !== 'jait_gateway' || !artifact.target.kind.includes('lib') ||
-      !artifact.profile.test || dirname(artifact.executable) !== deps ||
+      !artifact.profile.test || !isGatewayTestPath(process.env.CARGO_TARGET_DIR, artifact.executable) ||
       realpathSync(artifact.executable) !== artifact.executable || !lstatSync(artifact.executable).isFile()) {
     throw new Error('Expected one native gateway library test executable');
   }
@@ -72,4 +81,6 @@ async function run() {
   }
 }
 
-process.exitCode = filters[0] === '--build' ? await build(filters[1]) : await run();
+if (process.argv[1] && resolve(process.argv[1]) === script) {
+  process.exitCode = filters[0] === '--build' ? await build(filters[1]) : await run();
+}

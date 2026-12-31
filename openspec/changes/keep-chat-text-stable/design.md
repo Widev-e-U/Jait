@@ -1,0 +1,1 @@
+Keep the existing panel geometry, rounded clip and opacity timing. Anchor both snapshots at the top left with object-fit none so the browser never stretches text to fill the moving frame. Preserve the reduced-motion fade.

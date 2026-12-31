@@ -4,12 +4,14 @@ pub(crate) mod filesystem;
 pub mod install;
 
 use crate::execution::process_runner::ProcessCancellation;
+use crate::security::project_source_restrictions::ProjectSourceRestrictions;
 use crate::tools::skill_discovery::{InstalledSkill, SkillLookup};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub type SkillResult<T> = Result<T, String>;
@@ -236,22 +238,47 @@ pub fn scan_skill_dir(
     source: SkillSource,
     cancel: &ProcessCancellation,
 ) -> SkillResult<Vec<Skill>> {
+    scan_skill_dir_with_sources(root, source, cancel, &ProjectSourceRestrictions::default())
+}
+
+fn scan_skill_dir_with_sources(
+    root: &Path,
+    source: SkillSource,
+    cancel: &ProcessCancellation,
+    restrictions: &ProjectSourceRestrictions,
+) -> SkillResult<Vec<Skill>> {
     cancelled(cancel)?;
+    if restrictions.check_path(root).is_err() {
+        return Ok(vec![]);
+    }
     let directory = match filesystem::Directory::open(root) {
         Ok(d) => d,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e.to_string()),
     };
+    if directory.check_source(root, restrictions).is_err() {
+        return Ok(vec![]);
+    }
     let mut skills = Vec::new();
     for name in directory.names(MAX_SKILLS).map_err(|e| e.to_string())? {
         cancelled(cancel)?;
         if name.starts_with('.') {
             continue;
         }
+        let base = root.join(&name);
+        let file_path = base.join("SKILL.md");
+        if restrictions.check_path(&file_path).is_err() {
+            continue;
+        }
         let Ok(child) = directory.child(&name, false) else {
             continue;
         };
-        let Ok(content) = child.read("SKILL.md", MAX_SKILL_BYTES) else {
+        if child.check_source(&base, restrictions).is_err() {
+            continue;
+        }
+        let Ok(content) = child.read_verified("SKILL.md", MAX_SKILL_BYTES, |file| {
+            restrictions.check_open_source(&file_path, file)
+        }) else {
             continue;
         };
         let Ok(content) = std::str::from_utf8(&content) else {
@@ -270,7 +297,7 @@ pub fn scan_skill_dir(
             id: name.clone(),
             name: name_value,
             description,
-            file_path: root.join(&name).join("SKILL.md"),
+            file_path,
             source,
             enabled: true,
             disable_model_invocation: fm.disable_model_invocation,
@@ -300,10 +327,19 @@ impl SkillRegistry {
         dirs: &[(PathBuf, SkillSource)],
         cancel: &ProcessCancellation,
     ) -> SkillResult<()> {
+        self.discover_with_sources(dirs, cancel, &ProjectSourceRestrictions::default())
+    }
+
+    pub(crate) fn discover_with_sources(
+        &mut self,
+        dirs: &[(PathBuf, SkillSource)],
+        cancel: &ProcessCancellation,
+        restrictions: &ProjectSourceRestrictions,
+    ) -> SkillResult<()> {
         // Publish only a complete scan, so cancellation cannot partially refresh a registry.
         let mut updated = self.clone();
         for (path, source) in dirs {
-            for skill in scan_skill_dir(path, *source, cancel)? {
+            for skill in scan_skill_dir_with_sources(path, *source, cancel, restrictions)? {
                 updated.add(skill)?;
             }
         }
@@ -447,20 +483,32 @@ impl SkillLookup for SkillRegistry {
 /// same authorized discovery inputs, not from markdown or a model-supplied path.
 /// The existing tool continues to resolve an enabled registry ID first.
 pub struct ScopedSkillFileReader {
-    roots: Vec<PathBuf>,
+    roots: Arc<[PathBuf]>,
+    sources: ProjectSourceRestrictions,
 }
 impl ScopedSkillFileReader {
     pub fn new(roots: Vec<PathBuf>) -> SkillResult<Self> {
         if roots.len() > 64 || roots.iter().any(|r| !r.is_absolute()) {
             return Err("Invalid skill reader root budget or relative root".into());
         }
-        Ok(Self { roots })
+        Ok(Self {
+            roots: roots.into(),
+            sources: ProjectSourceRestrictions::default(),
+        })
+    }
+
+    pub(crate) fn with_sources(&self, sources: ProjectSourceRestrictions) -> Self {
+        Self {
+            roots: self.roots.clone(),
+            sources,
+        }
     }
 }
 impl crate::tools::skill_discovery::SkillFileReader for ScopedSkillFileReader {
     fn read_utf8(&self, path: &Path) -> std::io::Result<String> {
         use std::path::Component;
-        for root in &self.roots {
+        self.sources.check_path(path)?;
+        for root in self.roots.iter() {
             let Ok(relative) = path.strip_prefix(root) else {
                 continue;
             };
@@ -471,9 +519,14 @@ impl crate::tools::skill_discovery::SkillFileReader for ScopedSkillFileReader {
                 let id = id
                     .to_str()
                     .ok_or_else(|| std::io::Error::other("Non-UTF8 skill ID"))?;
-                let directory = filesystem::Directory::open(root)?.child(id, false)?;
-                return String::from_utf8(directory.read("SKILL.md", MAX_SKILL_BYTES)?)
-                    .map_err(std::io::Error::other);
+                let directory = filesystem::Directory::open(root)?;
+                directory.check_source(root, &self.sources)?;
+                let directory = directory.child(id, false)?;
+                directory.check_source(&root.join(id), &self.sources)?;
+                let content = directory.read_verified("SKILL.md", MAX_SKILL_BYTES, |file| {
+                    self.sources.check_open_source(path, file)
+                })?;
+                return String::from_utf8(content).map_err(std::io::Error::other);
             }
         }
         Err(std::io::Error::new(

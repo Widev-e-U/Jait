@@ -1,85 +1,15 @@
 //! Assistant profile requests through the real gateway executable and isolated storage.
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
+#[path = "support/fixture.rs"]
+mod gateway_fixture;
+use gateway_fixture::Gateway;
+use std::time::Duration;
 
-struct Gateway {
-    child: Child,
-    directory: PathBuf,
-    base: String,
-}
+const SECRET: &str = "isolated-binary-profile-test-secret";
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-assistant-profile-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
-        let (child, base) = Self::launch(&directory);
-        Self {
-            child,
-            directory,
-            base,
-        }
-    }
-
-    fn launch(directory: &std::path::Path) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-binary-profile-test-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
-    }
-
-    fn restart(&mut self) {
-        self.child.kill().unwrap();
-        self.child.wait().unwrap();
-        let (child, base) = Self::launch(&self.directory);
-        self.child = child;
-        self.base = base;
-    }
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        Self::launch("assistant-profiles", SECRET, |_, _| {})
     }
 }
 
@@ -256,7 +186,7 @@ async fn assistant_profiles_are_persistent_and_owner_scoped() {
         .await
         .unwrap();
     assert_eq!(first["profile"]["isDefault"], true);
-    gateway.restart();
+    gateway.restart(SECRET);
     let collection = url(&gateway.base, "/api/assistants/profiles");
     let item = format!("{collection}/{id}");
     let fetched = client.get(&item).bearer_auth(owner).send().await.unwrap();

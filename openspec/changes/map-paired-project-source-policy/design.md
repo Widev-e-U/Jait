@@ -1,0 +1,1 @@
+Map the typed policy error to SOURCE_RESTRICTED in the paired project adapter. Discard its details and reuse the fixed 403 response. Preserve the existing permission and remote error branches, request checks and folder grants.

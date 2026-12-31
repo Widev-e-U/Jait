@@ -105,4 +105,29 @@ describe('shouldAcceptTerminalOutput', () => {
       }),
     ).toBe(false)
   })
+
+  it('accepts flow-control credit resync frames at the current stream sequence', () => {
+    const lastSeqByStream = new Map<string, number>()
+
+    expect(
+      shouldAcceptTerminalOutput(lastSeqByStream, 'term-1', {
+        type: 'terminal.output',
+        terminalId: 'term-1',
+        streamId: 'terminal:term-1',
+        seq: 4,
+        data: 'before pause',
+      }),
+    ).toBe(true)
+
+    expect(
+      shouldAcceptTerminalOutput(lastSeqByStream, 'term-1', {
+        type: 'terminal.output',
+        terminalId: 'term-1',
+        streamId: 'terminal:term-1',
+        seq: 4,
+        resynced: true,
+        data: 'fresh tail',
+      }),
+    ).toBe(true)
+  })
 })

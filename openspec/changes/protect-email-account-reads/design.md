@@ -1,0 +1,1 @@
+Wrap the account list handler with a private cache policy after dispatch. Match GET and HEAD explicitly before the mailbox creation branch. Use the existing owner and second user with an imported mailbox. A HEAD body containing invalid setup data must still yield the list status. Use no external mailbox.

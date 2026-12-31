@@ -1,0 +1,3 @@
+- [ ] 1. Receive standard keys with existing identity
+- [ ] 2. Retry cached messages on sync
+- [ ] 3. Test interoperability and rejection paths

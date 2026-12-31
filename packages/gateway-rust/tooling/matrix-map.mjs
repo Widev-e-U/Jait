@@ -1,5 +1,36 @@
 import { createHash } from 'node:crypto';
 
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+function scopedChecks(reviews, read) {
+  const pins = JSON.parse(readFileSync(new URL('./review-scopes.json', import.meta.url), 'utf8'));
+  const sources = Object.create(null);
+  const checks = [];
+  const indexes = new Map();
+  for (const { item, files, test, exclusionTest } of reviews) {
+    const scopes = pins[item] ?? {};
+    for (const [path, scope] of Object.entries(scopes)) {
+      if (files[path] !== scope.original) continue;
+      if (path.includes('/tests/') && !scope.functions.every(fn => fn === test || fn === exclusionTest)) continue;
+      if (!/^packages\/gateway-rust\/.*\.rs$/.test(path)
+          || path.includes('..') || path.includes('\\')) throw Error('Invalid review scope: ' + path);
+      const source = read(path);
+      if (createHash('sha256').update(source).digest('hex') === files[path]) continue;
+      sources[path] ??= source;
+      indexes.set(item + '\0' + path, checks.length);
+      checks.push([path, scope, files[path]]);
+    }
+  }
+  if (!checks.length) return () => undefined;
+  const script = fileURLToPath(new URL('./review_scope.py', import.meta.url));
+  const results = JSON.parse(execFileSync('python3', ['-B', script], {
+    input: JSON.stringify({ sources, checks }), encoding: 'utf8',
+  }));
+  return (item, path) => results[indexes.get(item + '\0' + path)];
+}
+
 export function translationMap({ sources, items, read, escape }) {
   const reviews = JSON.parse(read('packages/gateway-rust/docs/matrix-reviews.json'));
   const labels = { red: 'Not translated', blue: 'In progress', green: 'Finished and better than TypeScript' };
@@ -20,6 +51,7 @@ export function translationMap({ sources, items, read, escape }) {
       status === 'Incomplete' && file === '—' ? 'red' : 'blue',
       [status, file, tests].filter(v => v !== '—').join(' · ')]),
   ];
+  const scoped = scopedChecks(reviews, read);
   const seen = new Set();
   for (const { item, advantage, test, execution, files, exclusionTest } of reviews) {
     const matches = cells.filter(([area, name]) => area + ' · ' + name === item);
@@ -36,7 +68,7 @@ export function translationMap({ sources, items, read, escape }) {
         || paths.some(p => !/^packages\/gateway(-rust)?\//.test(p) || p.includes('..'))) {
       throw Error('Incomplete comparison: ' + item);
     }
-    const current = paths.every(path => createHash('sha256').update(read(path)).digest('hex') === files[path]);
+    const current = paths.every(path => scoped(item, path) ?? createHash('sha256').update(read(path)).digest('hex') === files[path]);
     const privateEvent = route?.[2] === 'Private event';
     const mappedTest = expected => route[4].split('\n').some(entry => {
       const [file, name, extra] = entry.split(' · ');

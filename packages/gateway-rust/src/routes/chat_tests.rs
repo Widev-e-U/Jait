@@ -466,16 +466,15 @@ impl Fixture {
             .get(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
     }
-    fn patch(&self, path: &str) -> reqwest::RequestBuilder {
-        self.client
-            .patch(format!("{}{path}", self.url))
-            .bearer_auth(&self.token)
+    async fn get_response(&self, path: &str) -> reqwest::Response {
+        self.get(path).send().await.unwrap()
+    }
+    async fn post_json(&self, path: &str, body: &Value) -> reqwest::Response {
+        self.post(path).json(body).send().await.unwrap()
     }
     async fn unread_count(&self) -> Value {
-        self.get("/api/sessions/unread-count")
-            .send()
+        self.get_response("/api/sessions/unread-count")
             .await
-            .unwrap()
             .error_for_status()
             .unwrap()
             .json()
@@ -513,11 +512,11 @@ fn frames(body: &str) -> Vec<Value> {
 async fn temporary_chat_end_revokes_an_open_send_and_live_reconnect() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let chat: Value = fixture
-        .post("/api/sessions")
-        .json(&json!({"contextMode":"temporary","temporaryContext":"provided"}))
-        .send()
+        .post_json(
+            "/api/sessions",
+            &json!({"contextMode":"temporary","temporaryContext":"provided"}),
+        )
         .await
-        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -526,11 +525,11 @@ async fn temporary_chat_end_revokes_an_open_send_and_live_reconnect() {
     let id = chat["id"].as_str().unwrap();
     let session = format!("/api/sessions/{id}");
     let mut sending = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":id,"content":"temporary-stream-content"}))
-        .send()
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":id,"content":"temporary-stream-content"}),
+        )
         .await
-        .unwrap()
         .error_for_status()
         .unwrap();
     let mut output = Vec::new();
@@ -539,17 +538,15 @@ async fn temporary_chat_end_revokes_an_open_send_and_live_reconnect() {
     }
 
     let busy = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":id,"content":"another turn"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":id,"content":"another turn"}),
+        )
+        .await;
     assert_eq!(busy.status(), 409);
     let mut reconnect = fixture
-        .get(&format!("{session}/stream"))
-        .send()
+        .get_response(&format!("{session}/stream"))
         .await
-        .unwrap()
         .error_for_status()
         .unwrap();
     let observed = reconnect.chunk().await.unwrap().expect("live snapshot");
@@ -569,7 +566,7 @@ async fn temporary_chat_end_revokes_an_open_send_and_live_reconnect() {
         format!("{session}/messages"),
         format!("{session}/events"),
     ] {
-        assert_eq!(fixture.get(&path).send().await.unwrap().status(), 404);
+        assert_eq!(fixture.get_response(&path).await.status(), 404);
     }
     fixture.finish().await;
 }
@@ -624,11 +621,8 @@ async fn authentication_origin_and_active_ownership_gate_factory_and_execution()
     for session in ["foreign", "archived", "unknown"] {
         assert_eq!(
             fixture
-                .post("/api/chat")
-                .json(&json!({"sessionId":session,"content":"hi"}))
-                .send()
+                .post_json("/api/chat", &json!({"sessionId":session,"content":"hi"}))
                 .await
-                .unwrap()
                 .status(),
             404
         );
@@ -653,11 +647,8 @@ async fn submitted_chat_stays_read_while_streaming() {
         .unwrap();
 
     let stream = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
         .await
-        .unwrap()
         .error_for_status()
         .unwrap();
     // The provider emits frames and stays paused until shutdown.
@@ -684,11 +675,11 @@ async fn chat_round_limit_offers_continue_without_a_completion_notification() {
     let provider = &fixture.factory.provider;
     provider.request_tools.store(true, Ordering::SeqCst);
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"exhaust the tool rounds"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"exhaust the tool rounds"}),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     let terminal = frames(&response.text().await.unwrap()).pop().unwrap();
     assert_eq!(terminal["type"], "done", "{terminal:?}");
@@ -717,11 +708,11 @@ async fn chat_round_limit_offers_continue_without_a_completion_notification() {
     );
     provider.request_tools.store(false, Ordering::SeqCst);
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"follow up please"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"follow up please"}),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     let followup = frames(&response.text().await.unwrap()).pop().unwrap();
     assert_eq!(followup["type"], "done");
@@ -740,11 +731,8 @@ async fn chat_round_limit_offers_continue_without_a_completion_notification() {
 async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
     let fixture = Fixture::new(false, 2, ChatLimits::default()).await;
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],
@@ -762,10 +750,8 @@ async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
         matches!(&events[1],TurnEvent::Assistant{content,thinking,..}if content=="response fragment response fragment "&&thinking=="reason")
     );
     let projection = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
-        .await
-        .unwrap();
+        .get_response("/api/sessions/session/messages?limit=5")
+        .await;
     assert_eq!(projection.status(), 200);
     let projection: Value = projection.json().await.unwrap();
     let activity = frames.last().unwrap()["last_active_at"].as_str().unwrap();
@@ -776,11 +762,11 @@ async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
     // Opening the transcript acknowledges the activity returned by the snapshot.
     assert_eq!(fixture.unread_count().await, json!({"count":1}));
     let viewed: Value = fixture
-        .post("/api/sessions/session/viewed")
-        .json(&json!({"lastActiveAt":projection["lastActiveAt"]}))
-        .send()
+        .post_json(
+            "/api/sessions/session/viewed",
+            &json!({"lastActiveAt":projection["lastActiveAt"]}),
+        )
         .await
-        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -803,12 +789,7 @@ async fn web_chat_payload_and_legacy_aliases_preserve_content() {
             "legacy message",
         ),
     ] {
-        let response = fixture
-            .post("/api/chat")
-            .json(&payload)
-            .send()
-            .await
-            .unwrap();
+        let response = fixture.post_json("/api/chat", &payload).await;
         assert_eq!(response.status(), 200);
         assert_eq!(
             frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -833,12 +814,7 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
     ] {
         let mut payload = json!({"sessionId":"session","content":"hi"});
         payload[option] = value;
-        let response = fixture
-            .post("/api/chat")
-            .json(&payload)
-            .send()
-            .await
-            .unwrap();
+        let response = fixture.post_json("/api/chat", &payload).await;
         assert_eq!(response.status(), 400, "{option}");
         let body: Value = response.json().await.unwrap();
         assert_eq!(
@@ -848,11 +824,11 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
     }
 
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi","unexpected":true}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"hi","unexpected":true}),
+        )
+        .await;
     assert_eq!(response.status(), 400);
     assert_eq!(
         response.json::<Value>().await.unwrap()["error"],
@@ -868,27 +844,27 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
 async fn system_notification_appends_a_hidden_user_message_after_the_real_turn() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let real = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"Real question"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"Real question"}),
+        )
+        .await;
     assert_eq!(real.status(), 200);
     assert_eq!(
         frames(&real.text().await.unwrap()).last().unwrap()["type"],
         "done"
     );
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"Ignored content",
-            "provider":"jait",
-            "_systemNotification":"  Loop instructions  ",
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"Ignored content",
+                "provider":"jait",
+                "_systemNotification":"  Loop instructions  ",
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -910,10 +886,8 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
     assert_eq!(user_turns[0]["content"], "Real question");
     assert_eq!(user_turns[1]["content"], "  Loop instructions  ");
     let projection: Value = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=5")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -941,14 +915,14 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
 async fn system_notification_alone_is_accepted_without_user_content() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "_systemNotification":"Loop instructions",
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "_systemNotification":"Loop instructions",
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -966,12 +940,7 @@ async fn blank_system_notification_still_requires_content() {
         if let Some(notification) = notification {
             payload["_systemNotification"] = notification;
         }
-        let response = fixture
-            .post("/api/chat")
-            .json(&payload)
-            .send()
-            .await
-            .unwrap();
+        let response = fixture.post_json("/api/chat", &payload).await;
         assert_eq!(response.status(), 400, "{payload}");
         assert_eq!(
             response.json::<Value>().await.unwrap(),
@@ -988,16 +957,16 @@ async fn blank_system_notification_still_requires_content() {
 async fn system_notice_is_persisted_for_display_but_never_sent_to_the_provider() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"Real question",
-            "_systemNotification":"Loop instructions",
-            "_systemNotice":"  Resumed the loop.  ",
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"Real question",
+                "_systemNotification":"Loop instructions",
+                "_systemNotice":"  Resumed the loop.  ",
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     let stream = frames(&response.text().await.unwrap());
     assert_eq!(stream.last().unwrap()["type"], "done");
@@ -1019,10 +988,8 @@ async fn system_notice_is_persisted_for_display_but_never_sent_to_the_provider()
             .contains("Resumed the loop")
     }));
     let projection = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
-        .await
-        .unwrap();
+        .get_response("/api/sessions/session/messages?limit=5")
+        .await;
     assert_eq!(projection.status(), 200);
     let projection: Value = projection.json().await.unwrap();
     assert!(
@@ -1073,16 +1040,16 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
     assert_eq!(status, "running");
     // A stale revision is dropped before admission: no provider call.
     let stale = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"",
-            "_systemNotification":"Next message to yourself",
-            "_loopRevision": revision + 1.0,
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"",
+                "_systemNotification":"Next message to yourself",
+                "_loopRevision": revision + 1.0,
+            }),
+        )
+        .await;
     assert_eq!(stale.status(), 202);
     assert_eq!(
         stale.json::<Value>().await.unwrap(),
@@ -1091,15 +1058,15 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     // A revision without a hidden notification is not a loop continuation either.
     let plain = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"A direct message",
-            "_loopRevision": revision,
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"A direct message",
+                "_loopRevision": revision,
+            }),
+        )
+        .await;
     assert_eq!(plain.status(), 202);
     assert_eq!(
         plain.json::<Value>().await.unwrap(),
@@ -1108,16 +1075,16 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     // The matching revision runs the continuation turn.
     let current = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"",
-            "_systemNotification":"Next message to yourself",
-            "_loopRevision": revision,
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"",
+                "_systemNotification":"Next message to yourself",
+                "_loopRevision": revision,
+            }),
+        )
+        .await;
     assert_eq!(current.status(), 200);
     assert_eq!(
         frames(&current.text().await.unwrap()).last().unwrap()["type"],
@@ -1125,10 +1092,8 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
     let loop_record: Value = fixture
-        .get("/api/sessions/session/loop")
-        .send()
+        .get_response("/api/sessions/session/loop")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -1269,11 +1234,8 @@ async fn loop_resume_http_control_wakes_owner_session() {
         .await
         .unwrap();
     let paused = fixture
-        .post("/api/sessions/session/loop")
-        .json(&json!({"action":"pause"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/loop", &json!({"action":"pause"}))
+        .await;
     assert_eq!(paused.status(), 200);
     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
     fixture.routes.loop_wake = Some(wake_tx);
@@ -1354,12 +1316,7 @@ async fn web_options_are_validated_before_preparation() {
     ] {
         let mut payload = json!({"sessionId":"session","content":"hi"});
         payload[option] = value;
-        let response = fixture
-            .post("/api/chat")
-            .json(&payload)
-            .send()
-            .await
-            .unwrap();
+        let response = fixture.post_json("/api/chat", &payload).await;
         assert_eq!(response.status(), 400, "{option}");
         assert_eq!(
             response.json::<Value>().await.unwrap(),
@@ -1384,12 +1341,7 @@ async fn web_options_are_validated_before_preparation() {
     ] {
         let mut payload = json!({"sessionId":"session","content":"hi"});
         payload[option] = value;
-        let response = fixture
-            .post("/api/chat")
-            .json(&payload)
-            .send()
-            .await
-            .unwrap();
+        let response = fixture.post_json("/api/chat", &payload).await;
         assert_eq!(response.status(), 400, "{option}");
         assert_eq!(
             response.json::<Value>().await.unwrap(),
@@ -1401,20 +1353,20 @@ async fn web_options_are_validated_before_preparation() {
     assert!(fixture.events().await.is_empty());
     // The web client's shape for a supervised turn is accepted and runs.
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId": "session",
-            "content": "hi",
-            "clientMessageId": "user-abcdefgh",
-            "mode": "agent",
-            "runtimeMode": "supervised",
-            "reasoningEffort": null,
-            "model": "configured-model",
-            "displaySegments": [{"type": "text", "text": "hi"}]
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId": "session",
+                "content": "hi",
+                "clientMessageId": "user-abcdefgh",
+                "mode": "agent",
+                "runtimeMode": "supervised",
+                "reasoningEffort": null,
+                "model": "configured-model",
+                "displaySegments": [{"type": "text", "text": "hi"}]
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -1452,7 +1404,7 @@ async fn chat_runtime_mode_uses_owner_default_until_session_override() {
         body.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        let response = fixture.post("/api/chat").json(&body).send().await.unwrap();
+        let response = fixture.post_json("/api/chat", &body).await;
         assert_eq!(response.status(), 200);
         assert_eq!(
             frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -1468,16 +1420,16 @@ async fn chat_runtime_mode_uses_owner_default_until_session_override() {
 async fn full_access_chat_turn_is_accepted_and_inherited_from_saved_preference() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId": "session",
-            "content": "hi",
-            "runtimeMode": "full-access",
-            "model": "configured-model"
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId": "session",
+                "content": "hi",
+                "runtimeMode": "full-access",
+                "model": "configured-model"
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -1485,15 +1437,15 @@ async fn full_access_chat_turn_is_accepted_and_inherited_from_saved_preference()
     );
     // A turn that does not repeat the choice inherits the saved full-access preference.
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId": "session",
-            "content": "hi again",
-            "model": "configured-model"
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId": "session",
+                "content": "hi again",
+                "model": "configured-model"
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
@@ -1525,16 +1477,7 @@ async fn request_limits_and_execution_configuration_fields_are_rejected() {
     for field in ["runtimeMode", "projectRoot", "openaiBaseUrl", "userId"] {
         let mut input = json!({"sessionId":"session","content":"hi"});
         input[field] = json!("untrusted");
-        assert_eq!(
-            fixture
-                .post("/api/chat")
-                .json(&input)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            400
-        );
+        assert_eq!(fixture.post_json("/api/chat", &input).await.status(), 400);
     }
     assert_eq!(
         fixture
@@ -1560,19 +1503,15 @@ async fn request_limits_and_execution_configuration_fields_are_rejected() {
     );
     assert_eq!(
         fixture
-            .get("/api/sessions/session/messages?before=invalid")
-            .send()
+            .get_response("/api/sessions/session/messages?before=invalid")
             .await
-            .unwrap()
             .status(),
         400
     );
     assert_eq!(
         fixture
-            .get("/api/sessions/session/messages?limit=1&limit=2")
-            .send()
+            .get_response("/api/sessions/session/messages?limit=1&limit=2")
             .await
-            .unwrap()
             .status(),
         400
     );
@@ -1583,18 +1522,15 @@ async fn request_limits_and_execution_configuration_fields_are_rejected() {
 async fn same_session_send_queues_and_owner_cancel_persists_partial_then_runs_the_queue() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut first = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     first.chunk().await.unwrap().unwrap();
     let synthetic = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","_systemNotification":"Check progress"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","_systemNotification":"Check progress"}),
+        )
+        .await;
     assert_eq!(synthetic.status(), 202);
     assert_eq!(
         synthetic.json::<Value>().await.unwrap(),
@@ -1602,38 +1538,30 @@ async fn same_session_send_queues_and_owner_cancel_persists_partial_then_runs_th
     );
     // A send during the running turn joins the session's queue instead of starting a second turn.
     let queued = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"again"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"again"}),
+        )
+        .await;
     assert_eq!(queued.status(), 202);
     assert!(queued.text().await.unwrap().contains("\"type\":\"queued\""));
     assert_eq!(
         fixture
-            .post("/api/chat/cancel")
-            .json(&json!({"sessionId":"foreign"}))
-            .send()
+            .post_json("/api/chat/cancel", &json!({"sessionId":"foreign"}))
             .await
-            .unwrap()
             .status(),
         404
     );
     let projection: Value = fixture
-        .get("/api/sessions/session/messages")
-        .send()
+        .get_response("/api/sessions/session/messages")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
     assert_eq!(projection["streaming"], true);
     let cancelled: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -1651,11 +1579,8 @@ async fn same_session_send_queues_and_owner_cancel_persists_partial_then_runs_th
     // stays paused, so the session is busy until the explicit cancel below.
     wait_for_running_turn(&fixture, "again").await;
     let rerun: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -1872,11 +1797,8 @@ async fn malformed_queued_upload_remains_intact_and_blocks_later_messages() {
 async fn a_send_never_joins_a_queued_entry_that_already_ran() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut first = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     first.chunk().await.unwrap().unwrap();
     // A stale client snapshot can bring back an entry whose id already ran. That entry must not
     // absorb a new send with the same text, or the send would never run.
@@ -1894,11 +1816,11 @@ async fn a_send_never_joins_a_queued_entry_that_already_ran() {
         .await
         .unwrap();
     let queued = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"again"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"again"}),
+        )
+        .await;
     assert_eq!(queued.status(), 202);
     let body = queued.text().await.unwrap();
     let event = frames(&body)
@@ -1907,22 +1829,16 @@ async fn a_send_never_joins_a_queued_entry_that_already_ran() {
         .unwrap();
     assert_ne!(event["message"]["id"], "q-ran");
     let cancelled: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
     assert_eq!(cancelled["cancelled"], true);
     wait_for_running_turn(&fixture, "again").await;
     let rerun: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -1934,11 +1850,11 @@ async fn queued_message_ids_are_validated_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     for id in [json!(5), json!("x".repeat(129)), json!("bad\nid")] {
         let response = fixture
-            .post("/api/chat")
-            .json(&json!({"sessionId":"session","content":"hi","queuedMessageId":id}))
-            .send()
-            .await
-            .unwrap();
+            .post_json(
+                "/api/chat",
+                &json!({"sessionId":"session","content":"hi","queuedMessageId":id}),
+            )
+            .await;
         assert_eq!(response.status(), 400);
         assert_eq!(
             response.json::<Value>().await.unwrap()["error"],
@@ -1967,26 +1883,23 @@ fn a_queued_entry_replays_a_known_style_and_keeps_an_unknown_one_queued() {
 async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut first = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     first.chunk().await.unwrap().unwrap();
     let queued = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId":"session",
-            "content":"again",
-            "queuedMessageId":"q-web-1",
-            "model":"configured-model",
-            "reasoningEffort":"medium",
-            "responseStyle":"caveman",
-            "displaySegments":[{"type":"text","text":"again"}]
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId":"session",
+                "content":"again",
+                "queuedMessageId":"q-web-1",
+                "model":"configured-model",
+                "reasoningEffort":"medium",
+                "responseStyle":"caveman",
+                "displaySegments":[{"type":"text","text":"again"}]
+            }),
+        )
+        .await;
     assert_eq!(queued.status(), 202);
     let event = frames(&queued.text().await.unwrap())
         .into_iter()
@@ -2005,11 +1918,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
     );
     // Ending the paused turn drains the queue. The drained turn runs with the choices the entry kept.
     let cancelled: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -2041,11 +1951,11 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
     );
     // A retry of the delivered send is answered as consumed. No second turn starts.
     let retry = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"again","queuedMessageId":"q-web-1"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"again","queuedMessageId":"q-web-1"}),
+        )
+        .await;
     assert_eq!(retry.status(), 202);
     assert_eq!(
         retry.json::<Value>().await.unwrap(),
@@ -2053,11 +1963,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 2);
     let rerun: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -2080,11 +1987,11 @@ async fn a_direct_send_claims_its_queue_entry_and_a_stale_snapshot_cannot_resend
         .await
         .unwrap();
     let sent = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"later","queuedMessageId":"q-held"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"later","queuedMessageId":"q-held"}),
+        )
+        .await;
     assert_eq!(sent.status(), 200);
     assert!(
         frames(&sent.text().await.unwrap())
@@ -2295,30 +2202,30 @@ fn undelivered_steering_excludes_tickets_already_handled_or_withdrawn() {
 async fn undelivered_steering_replays_for_the_owner_without_starting_another_turn() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut stream = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"start the paused turn"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"start the paused turn"}),
+        )
+        .await;
     assert_eq!(stream.status(), 200);
     stream.chunk().await.unwrap().unwrap();
 
     let stale = fixture
-        .post("/api/sessions/session/steer")
-        .json(&json!({"message":"stale", "queuedMessageId":"stale", "expectedTurnId":"old-turn"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/steer",
+            &json!({"message":"stale", "queuedMessageId":"stale", "expectedTurnId":"old-turn"}),
+        )
+        .await;
     assert_eq!(stale.status(), 409);
 
     let mut admission = None;
     for _ in 0..2 {
         let accepted = fixture
-            .post("/api/sessions/session/steer")
-            .json(&json!({"message":"keep this pending", "queuedMessageId":"missed"}))
-            .send()
-            .await
-            .unwrap();
+            .post_json(
+                "/api/sessions/session/steer",
+                &json!({"message":"keep this pending", "queuedMessageId":"missed"}),
+            )
+            .await;
         assert_eq!(accepted.status(), 200);
         let receipt: Value = accepted.json().await.unwrap();
         assert_eq!(receipt["deferred"], true);
@@ -2350,11 +2257,8 @@ async fn undelivered_steering_replays_for_the_owner_without_starting_another_tur
         .unwrap();
 
     let cancel = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/cancel", &json!({}))
+        .await;
     assert_eq!(cancel.status(), 200);
     assert_eq!(cancel.json::<Value>().await.unwrap()["cancelled"], true);
 
@@ -2424,22 +2328,22 @@ async fn oversized_steering_receipt_degrades_instead_of_refusing_the_steer() {
     }
     let data = "a".repeat(600_000);
     let rejected = fixture
-        .post("/api/sessions/session/steer")
-        .json(&json!({"message": "a".repeat(65_536)}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/steer",
+            &json!({"message": "a".repeat(65_536)}),
+        )
+        .await;
     assert_eq!(rejected.status(), 413);
     let sent = fixture
-        .post("/api/sessions/session/steer")
-        .json(&json!({
-            "message": "see screenshot",
-            "queuedMessageId": "big-steer",
-            "attachments": [{"name": "shot.png", "mimeType": "image/png", "data": data}],
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/steer",
+            &json!({
+                "message": "see screenshot",
+                "queuedMessageId": "big-steer",
+                "attachments": [{"name": "shot.png", "mimeType": "image/png", "data": data}],
+            }),
+        )
+        .await;
     assert_eq!(sent.status(), 200);
     let accepted: Value = sent.json().await.unwrap();
     assert_eq!(accepted["queuedMessageId"], "big-steer");
@@ -2648,11 +2552,11 @@ async fn queue_authority_failed_promotion_preserves_the_pending_ticket_and_queue
 async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut first = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"active"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"active"}),
+        )
+        .await;
     first.chunk().await.unwrap().unwrap();
     let siblings = vec![
         json!({"id":"a","content":"one","held":true}),
@@ -2670,11 +2574,11 @@ async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order()
         .await
         .unwrap();
     let sent = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({"queuedMessageId":"chosen"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/cancel",
+            &json!({"queuedMessageId":"chosen"}),
+        )
+        .await;
     assert_eq!(sent.status(), 200);
     wait_for_running_turn(&fixture, "selected [attached: note.txt]").await;
     let (left, used) = fixture
@@ -2685,10 +2589,8 @@ async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order()
     assert_eq!(left, siblings);
     assert_eq!(used, ["chosen"]);
     let messages: Value = fixture
-        .get("/api/sessions/session/messages?limit=10")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=10")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -2706,11 +2608,11 @@ async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order()
             .any(|segment| segment["name"] == "note.txt" && segment["data"] == "bm90ZQ==")
     );
     let retry = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"selected","queuedMessageId":"chosen"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"selected","queuedMessageId":"chosen"}),
+        )
+        .await;
     assert_eq!(retry.status(), 202);
     assert_eq!(
         retry.json::<Value>().await.unwrap()["skipped"],
@@ -2718,11 +2620,8 @@ async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order()
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 2);
     fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/cancel", &json!({}))
+        .await;
     fixture.finish().await;
 }
 
@@ -2731,18 +2630,15 @@ async fn stop_and_send_moves_the_selected_entry_to_the_front_and_runs_it_next() 
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     // Nothing is running yet, so there is no turn to stop for a send.
     let idle = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({"queuedMessageId":"q-b"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/cancel",
+            &json!({"queuedMessageId":"q-b"}),
+        )
+        .await;
     assert_eq!(idle.status(), 409);
     let mut first = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     first.chunk().await.unwrap().unwrap();
     fixture
         .auth
@@ -2760,25 +2656,25 @@ async fn stop_and_send_moves_the_selected_entry_to_the_front_and_runs_it_next() 
         .await
         .unwrap();
     let missing = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({"queuedMessageId":"q-gone"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/cancel",
+            &json!({"queuedMessageId":"q-gone"}),
+        )
+        .await;
     assert_eq!(missing.status(), 404);
     let malformed = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({"queuedMessageId":5}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/sessions/session/cancel",
+            &json!({"queuedMessageId":5}),
+        )
+        .await;
     assert_eq!(malformed.status(), 400);
     let sent: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({"queuedMessageId":"q-b"}))
-        .send()
+        .post_json(
+            "/api/sessions/session/cancel",
+            &json!({"queuedMessageId":"q-b"}),
+        )
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -2796,11 +2692,8 @@ async fn stop_and_send_moves_the_selected_entry_to_the_front_and_runs_it_next() 
         .unwrap();
     assert_eq!(queue, vec![json!({"id":"q-a","content":"first in line"})]);
     let stopped: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -2906,11 +2799,8 @@ async fn chat_restart_reconciles_owned_terminal_settlements_before_dispatch() {
             .unwrap();
         if case == "stopped" {
             fixture
-                .post("/api/sessions/session/cancel")
-                .json(&json!({}))
-                .send()
+                .post_json("/api/sessions/session/cancel", &json!({}))
                 .await
-                .unwrap()
                 .error_for_status()
                 .unwrap();
         }
@@ -3037,11 +2927,8 @@ async fn chat_stop_withdraws_queued_and_claimed_restart_recovery() {
             .unwrap();
 
         let accepted: Value = fixture
-            .post(path)
-            .json(&json!({}))
-            .send()
+            .post_json(path, &json!({}))
             .await
-            .unwrap()
             .error_for_status()
             .unwrap()
             .json()
@@ -3111,30 +2998,20 @@ fn a_path_cancel_reads_only_the_queued_message_id_as_node_does() {
 async fn terminal_write_failure_is_visible_without_a_durable_id() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut post = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     post.chunk().await.unwrap().unwrap();
     fixture.auth.with_database(|db| {
         db.execute_batch("CREATE TRIGGER fail_terminal BEFORE INSERT ON session_events WHEN NEW.type = 'rust.chat.stream' AND (json_extract(NEW.payload, '$.type') = 'done' OR json_extract(NEW.payload, '$.type') = 'error') BEGIN SELECT RAISE(FAIL, 'injected failure'); END;")?;
         Ok(())
     }).await.unwrap();
     let cancelled = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/cancel", &json!({}))
+        .await;
     assert_eq!(cancelled.status(), 200);
     let body = post.text().await.unwrap();
     assert!(body.contains("Chat stream could not be persisted"));
-    let mut subscription = fixture
-        .get("/api/sessions/session/events")
-        .send()
-        .await
-        .unwrap();
+    let mut subscription = fixture.get_response("/api/sessions/session/events").await;
     let frame = tokio::time::timeout(Duration::from_secs(3), subscription.chunk())
         .await
         .unwrap()
@@ -3156,11 +3033,8 @@ async fn terminal_write_failure_is_visible_without_a_durable_id() {
 async fn disconnected_http_consumer_keeps_turn_until_explicit_cancel() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     response.chunk().await.unwrap().unwrap();
     let mut done = fixture
         .routes
@@ -3184,11 +3058,8 @@ async fn disconnected_http_consumer_keeps_turn_until_explicit_cancel() {
             .contains_key("session")
     );
     let cancelled = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/cancel", &json!({}))
+        .await;
     assert_eq!(cancelled.status(), 200);
     assert_eq!(cancelled.json::<Value>().await.unwrap()["cancelled"], true);
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -3213,11 +3084,8 @@ async fn http_stream_total_bytes_are_bounded_and_terminal_event_fits_reserve() {
     };
     let fixture = Fixture::new(false, 500, limits).await;
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     let text = response.text().await.unwrap();
     assert!(text.len() <= 4096);
     let events = frames(&text);
@@ -3234,7 +3102,7 @@ async fn full_consumer_channel_detaches_without_cancelling_turn() {
     let delivery_failed = Arc::new(AtomicBool::new(false));
     let store =
         SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
-    let sink = event_sink(
+    let (sink, _) = event_sinks(
         sender,
         cancellation.clone(),
         ChatLimits::default(),
@@ -3307,27 +3175,15 @@ async fn acp_stalled_database_drains_once_before_completion() {
     };
     let cancel = ProcessCancellation::default();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let sink = event_sink(
-        sender.clone(),
+    let (sink, scoped) = event_sinks(
+        sender,
         cancel.clone(),
         ChatLimits::default(),
-        store.clone(),
-        serial.clone(),
+        store,
+        serial,
         flags.clone(),
         None,
     );
-    let scoped = ScopedBatchSink {
-        sink_ptr: Arc::as_ptr(&sink) as *const () as usize,
-        batch: event_batch_sink(
-            sender,
-            cancel.clone(),
-            ChatLimits::default(),
-            store,
-            serial,
-            flags.clone(),
-            None,
-        ),
-    };
     // Stop the real database worker inside its first transaction, not the
     // provider. The release guard is dropped even if the test times out.
     let (started, entered) = oneshot::channel();
@@ -3434,6 +3290,78 @@ fi
 }
 
 #[tokio::test]
+async fn stream_callbacks_share_filtering_limits_and_commit_order() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let store =
+        SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
+    let (sender, mut live) = mpsc::channel(4);
+    let (tx, mut mirrors) = mpsc::unbounded_channel();
+    let mirror: SessionEventSink = Arc::new(move |owner, session, kind, payload| {
+        assert_eq!((owner, session), ("owner", "session"));
+        tx.send((kind.to_owned(), payload)).unwrap();
+    });
+    let flags = StreamFlags {
+        persists_steering_in_turn: true,
+        ..StreamFlags::default()
+    };
+    let cancel = ProcessCancellation::default();
+    let (single, scoped) = event_sinks(
+        sender,
+        cancel.clone(),
+        ChatLimits {
+            event_bytes: 256,
+            ..ChatLimits::default()
+        },
+        store,
+        Arc::default(),
+        flags.clone(),
+        Some((mirror, "owner".into(), "session".into())),
+    );
+    let batch = scoped.batch;
+    let internal = json!({"type":"tool.approval-response"});
+    single(internal.clone()).await.unwrap();
+    batch(vec![]).await.unwrap();
+    assert!(live.try_recv().is_err());
+    assert_eq!(flags.bytes.load(Ordering::Acquire), 0);
+    let token = json!({"type":"token","content":"timed out"});
+    single(token.clone()).await.unwrap();
+    assert!(!flags.has_timed_out_tools.load(Ordering::Acquire));
+    let steer = json!({"type":"steering","content":"more"});
+    let tool = json!({"type":"tool_result","ok":false,"message":"tool timed out"});
+    batch(vec![internal, steer.clone(), token.clone(), tool.clone()])
+        .await
+        .unwrap();
+    assert!(flags.has_timed_out_tools.load(Ordering::Acquire));
+    let first = live.try_recv().unwrap().data;
+    let next = live.try_recv().unwrap().data;
+    assert_eq!(frames(&first), [token.clone()]);
+    assert_eq!(frames(&next), [steer, token.clone(), tool]);
+    assert_eq!(
+        flags.bytes.load(Ordering::Acquire),
+        first.len() + next.len()
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            mirrors.try_recv().unwrap(),
+            ("message.delta".into(), json!({"content":"timed out"}))
+        );
+    }
+    let oversize = json!({"type":"token","content":"x".repeat(256)});
+    assert_eq!(
+        batch(vec![token, oversize]).await.unwrap_err(),
+        "Chat stream limit reached"
+    );
+    assert!(cancel.is_cancelled() && flags.stream_failed.load(Ordering::Acquire));
+    assert!(live.try_recv().is_err() && mirrors.try_recv().is_err());
+    fixture.auth.with_database(|db| {
+        let count:i64 = db.query_row("SELECT COUNT(*) FROM session_events WHERE session_id='session' AND type='rust.chat.stream'",[],|r|r.get(0))?;
+        assert_eq!(count,3);
+        Ok(())
+    }).await.unwrap();
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn lagging_acp_live_stream_replays_while_batch_persistence_continues() {
     assert_acp_live_replay(1, ACP_LIVE_QUEUE_BYTES).await;
     assert_acp_live_replay(8, 100).await;
@@ -3448,7 +3376,7 @@ async fn assert_acp_live_replay(frame_limit: usize, byte_limit: usize) {
     let cancellation = ProcessCancellation::default();
     let store =
         SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
-    let batch = event_batch_sink(
+    let (_, scoped) = event_sinks(
         sender,
         cancellation.clone(),
         ChatLimits::default(),
@@ -3463,6 +3391,7 @@ async fn assert_acp_live_replay(frame_limit: usize, byte_limit: usize) {
         },
         None,
     );
+    let batch = scoped.batch;
     let tokens = |content: &[&str]| {
         content
             .iter()
@@ -3543,7 +3472,7 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
     let (sender, _receiver) = mpsc::channel(1);
     let store =
         SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
-    let sink = event_sink(
+    let (sink, _) = event_sinks(
         sender,
         ProcessCancellation::default(),
         ChatLimits::default(),
@@ -3582,11 +3511,8 @@ async fn shutdown_closes_new_turn_admission() {
     fixture.routes.shutdown().await.unwrap();
     assert_eq!(
         fixture
-            .post("/api/chat")
-            .json(&json!({"sessionId":"session","content":"hi"}))
-            .send()
+            .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
             .await
-            .unwrap()
             .status(),
         503
     );
@@ -3603,11 +3529,8 @@ async fn completed_turn_delivers_terminal_even_if_adapter_retains_sink_clone() {
         .retain
         .store(true, Ordering::SeqCst);
     let response = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     let text = tokio::time::timeout(Duration::from_secs(2), response.text())
         .await
         .unwrap()
@@ -3684,11 +3607,8 @@ fn frame_payloads(body: &str) -> Vec<Value> {
 async fn stream_replays_durable_events_with_ascending_ids() {
     let fixture = Fixture::new(false, 2, ChatLimits::default()).await;
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     turn.bytes().await.unwrap();
     let durable: Vec<i64> = fixture.auth.with_database(|db| {
@@ -3731,11 +3651,8 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
         .retain
         .store(true, Ordering::SeqCst);
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     let sink = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -3756,10 +3673,8 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
         sink(event).await.unwrap();
     }
     let projection: Value = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=5")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -3793,10 +3708,8 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
     assert_eq!(payloads[0]["call_id"], "real-4");
     assert_eq!(payloads[0]["provisional"], false);
     let projection: Value = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=5")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -3814,10 +3727,8 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
     sink(json!({"type":"tool_call_delta","call_id":"pending-1","index":7,"provisional":true,"name_delta":"other_"})).await.unwrap();
     sink(json!({"type":"tool_call_delta","call_id":"pending-3","index":7,"provisional":false,"name_delta":"tool"})).await.unwrap();
     let projection: Value = fixture
-        .get("/api/sessions/session/messages?limit=5")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=5")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -3838,11 +3749,8 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
 async fn ui_events_route_resumes_after_last_event_id() {
     let fixture = Fixture::new(false, 2, ChatLimits::default()).await;
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     turn.bytes().await.unwrap();
     let durable = fixture.events().await;
@@ -3876,10 +3784,8 @@ async fn stream_gates_authentication_and_session_ownership() {
     for session in ["foreign", "archived", "missing"] {
         assert_eq!(
             fixture
-                .get(&format!("/api/sessions/{session}/stream"))
-                .send()
+                .get_response(&format!("/api/sessions/{session}/stream"))
                 .await
-                .unwrap()
                 .status(),
             404,
             "{session} must not expose a stream"
@@ -3897,10 +3803,8 @@ async fn stream_gates_authentication_and_session_ownership() {
     );
     assert_eq!(
         fixture
-            .get("/api/sessions/foreign/events")
-            .send()
+            .get_response("/api/sessions/foreign/events")
             .await
-            .unwrap()
             .status(),
         404
     );
@@ -3912,19 +3816,12 @@ async fn stream_delivers_live_events_published_after_subscribe() {
     // The paused provider holds the turn open, so anything observed here was
     // pushed by the bus rather than read back from SQLite.
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
-    let stream = fixture
-        .get("/api/sessions/session/events")
-        .send()
-        .await
-        .unwrap();
+    let stream = fixture.get_response("/api/sessions/session/events").await;
     assert_eq!(stream.status(), 200);
     // Keep the POST response alive while observing the independent subscription.
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     // The turn log records the user request before the provider runs, so this
     // waits for the provider's own frame instead of counting frames.
@@ -3963,11 +3860,8 @@ async fn joining_mid_stream_snapshot_carries_partial_turn() {
         .retain
         .store(true, Ordering::SeqCst);
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     let sink = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -4035,11 +3929,8 @@ async fn joining_mid_stream_snapshot_carries_partial_turn() {
         .await
         .unwrap();
     let cancelled: Value = fixture
-        .post("/api/sessions/session/cancel")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/cancel", &json!({}))
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -4065,10 +3956,8 @@ async fn joining_mid_stream_snapshot_carries_partial_turn() {
 async fn shared_stream_delivers_filtered_live_frames_and_revokes() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let mut response = fixture
-        .get("/api/sessions/session/shared-stream")
-        .send()
-        .await
-        .unwrap();
+        .get_response("/api/sessions/session/shared-stream")
+        .await;
     assert_eq!(response.status(), 200);
     let mut text = String::new();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -4160,17 +4049,12 @@ async fn shared_stream_delivers_filtered_live_frames_and_revokes() {
 async fn shared_stream_receives_real_turn_events() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let stream = fixture
-        .get("/api/sessions/session/shared-stream")
-        .send()
-        .await
-        .unwrap();
+        .get_response("/api/sessions/session/shared-stream")
+        .await;
     assert_eq!(stream.status(), 200);
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({"session_id":"session","message":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"session_id":"session","message":"hi"}))
+        .await;
     assert_eq!(turn.status(), 200);
     let body = read_until_type(stream, &["token"]).await;
     let values = frame_payloads(&body);
@@ -4189,39 +4073,56 @@ async fn shared_stream_receives_real_turn_events() {
     fixture.finish().await;
 }
 
+// Pause the first projection while the test changes a session lease.
+async fn snapshot_during(
+    fixture: &Fixture,
+    sequence: fn(usize) -> usize,
+    change: impl FnOnce(),
+) -> (Value, usize) {
+    let started = Arc::new(tokio::sync::Barrier::new(2));
+    let resume = Arc::new(tokio::sync::Barrier::new(2));
+    let active = fixture.routes.active.clone();
+    let task = {
+        let (started, resume) = (started.clone(), resume.clone());
+        tokio::spawn(async move {
+            let attempts = AtomicUsize::new(0);
+            let value = consistent_snapshot(&active, "owner", "session", || async {
+                let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+                if attempt == 0 {
+                    started.wait().await;
+                    resume.wait().await;
+                }
+                Ok::<_, ()>(json!({"seq": sequence(attempt)}))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            (value, attempts.into_inner())
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        started.wait().await;
+        change();
+        resume.wait().await;
+        task.await.unwrap()
+    })
+    .await
+    .expect("snapshot projection did not finish")
+}
+
 #[tokio::test]
 async fn snapshot_retries_when_session_lease_completes_during_projection() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     let lease = fixture.routes.admit("owner", "session", false).unwrap();
-    let started = Arc::new(tokio::sync::Barrier::new(2));
-    let resume = Arc::new(tokio::sync::Barrier::new(2));
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let active = fixture.routes.active.clone();
-    let task = {
-        let (started, resume, attempts) = (started.clone(), resume.clone(), attempts.clone());
-        tokio::spawn(async move {
-            consistent_snapshot(&active, "owner", "session", || {
-                let (started, resume, attempts) =
-                    (started.clone(), resume.clone(), attempts.clone());
-                async move {
-                    let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-                    if attempt == 0 {
-                        started.wait().await;
-                        resume.wait().await;
-                    }
-                    Ok::<_, ()>(json!({"seq": attempt}))
-                }
-            })
-            .await
-            .unwrap()
-            .unwrap()
-        })
-    };
-    started.wait().await;
-    drop(lease);
-    resume.wait().await;
-    let value = task.await.unwrap();
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let (value, attempts) = snapshot_during(
+        &fixture,
+        |attempt| attempt,
+        || {
+            drop(lease);
+        },
+    )
+    .await;
+    assert_eq!(attempts, 2);
     assert_eq!(value["seq"], 1);
     assert_eq!(value["streaming"], false);
     assert!(fixture.routes.active.snapshots.lock().unwrap().is_empty());
@@ -4231,41 +4132,22 @@ async fn snapshot_retries_when_session_lease_completes_during_projection() {
 #[tokio::test]
 async fn independent_session_activity_does_not_retry_snapshot() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let started = Arc::new(tokio::sync::Barrier::new(2));
-    let resume = Arc::new(tokio::sync::Barrier::new(2));
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let active = fixture.routes.active.clone();
-    let task = {
-        let (started, resume, attempts) = (started.clone(), resume.clone(), attempts.clone());
-        tokio::spawn(async move {
-            consistent_snapshot(&active, "owner", "session", || {
-                let (started, resume, attempts) =
-                    (started.clone(), resume.clone(), attempts.clone());
-                async move {
-                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
-                        started.wait().await;
-                        resume.wait().await;
-                    }
-                    Ok::<_, ()>(json!({"seq": 7}))
-                }
-            })
-            .await
-            .unwrap()
-            .unwrap()
-        })
-    };
-    started.wait().await;
-    for _ in 0..4 {
-        drop(
-            fixture
-                .routes
-                .admit("owner", "other-session", false)
-                .unwrap(),
-        );
-    }
-    resume.wait().await;
-    let value = task.await.unwrap();
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    let (value, attempts) = snapshot_during(
+        &fixture,
+        |_| 7,
+        || {
+            for _ in 0..4 {
+                drop(
+                    fixture
+                        .routes
+                        .admit("owner", "other-session", false)
+                        .unwrap(),
+                );
+            }
+        },
+    )
+    .await;
+    assert_eq!(attempts, 1);
     assert_eq!(value["seq"], 7);
     assert_eq!(value["streaming"], false);
     assert!(fixture.routes.active.snapshots.lock().unwrap().is_empty());
@@ -4275,35 +4157,15 @@ async fn independent_session_activity_does_not_retry_snapshot() {
 #[tokio::test]
 async fn snapshot_detects_a_complete_lease_between_projection_boundaries() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let started = Arc::new(tokio::sync::Barrier::new(2));
-    let resume = Arc::new(tokio::sync::Barrier::new(2));
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let active = fixture.routes.active.clone();
-    let task = {
-        let (started, resume, attempts) = (started.clone(), resume.clone(), attempts.clone());
-        tokio::spawn(async move {
-            consistent_snapshot(&active, "owner", "session", || {
-                let (started, resume, attempts) =
-                    (started.clone(), resume.clone(), attempts.clone());
-                async move {
-                    let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-                    if attempt == 0 {
-                        started.wait().await;
-                        resume.wait().await;
-                    }
-                    Ok::<_, ()>(json!({"seq": attempt}))
-                }
-            })
-            .await
-            .unwrap()
-            .unwrap()
-        })
-    };
-    started.wait().await;
-    drop(fixture.routes.admit("owner", "session", false).unwrap());
-    resume.wait().await;
-    let value = task.await.unwrap();
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let (value, attempts) = snapshot_during(
+        &fixture,
+        |attempt| attempt,
+        || {
+            drop(fixture.routes.admit("owner", "session", false).unwrap());
+        },
+    )
+    .await;
+    assert_eq!(attempts, 2);
     assert_eq!(value["seq"], 1);
     assert_eq!(value["streaming"], false);
     fixture.finish().await;
@@ -4348,11 +4210,8 @@ async fn device_change_and_turn_admission_are_exclusive_per_session() {
     let change = fixture.routes.reserve_idle_session("session").unwrap();
     assert!(fixture.routes.reserve_idle_session("session").is_none());
     let blocked = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"hi"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/chat", &json!({"sessionId":"session","content":"hi"}))
+        .await;
     assert_eq!(blocked.status(), 409);
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     let other = fixture
@@ -4399,11 +4258,8 @@ async fn chat_edit_keeps_its_admission_reservation_after_request_drops() {
             json!({"messageId":"session-0","expectedContent":"original prompt"}).to_string(),
         ))
         .unwrap();
-    let edit = tokio::spawn(session_restart_from(
-        State(fixture.routes.clone()),
-        Path("session".into()),
-        request,
-    ));
+    use tower::ServiceExt;
+    let edit = tokio::spawn(fixture.routes.router().oneshot(request));
     let session = tokio::time::timeout(Duration::from_secs(3), retired)
         .await
         .unwrap()
@@ -4413,11 +4269,11 @@ async fn chat_edit_keeps_its_admission_reservation_after_request_drops() {
     assert!(edit.await.unwrap_err().is_cancelled());
 
     let blocked = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"corrected prompt"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"corrected prompt"}),
+        )
+        .await;
     assert_eq!(blocked.status(), 409);
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     drop(fixture.routes.admit("owner", "unrelated", false).unwrap());
@@ -4677,20 +4533,20 @@ async fn scheduled_check_child_uses_its_recorded_tool_scope() {
         .unwrap();
 
     let legacy = fixture
-        .post("/api/threads/legacy/start")
-        .json(&json!({"message":"Read a file."}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/legacy/start",
+            &json!({"message":"Read a file."}),
+        )
+        .await;
     assert_eq!(legacy.status(), 403);
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
 
     let child = fixture
-        .post("/api/threads/child/start")
-        .json(&json!({"message":"Read a file."}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/child/start",
+            &json!({"message":"Read a file."}),
+        )
+        .await;
     assert_eq!(child.status(), 200, "{}", child.text().await.unwrap());
     let selections = fixture.factory.selections.lock().unwrap();
     let admitted = selections.last().unwrap();
@@ -4757,11 +4613,8 @@ async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     }).await.unwrap();
     assert_eq!(
         fixture
-            .post("/api/threads/thread/start")
-            .json(&json!({"message":"start"}))
-            .send()
+            .post_json("/api/threads/thread/start", &json!({"message":"start"}))
             .await
-            .unwrap()
             .status(),
         200
     );
@@ -4774,11 +4627,8 @@ async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     .expect("provider did not start");
     assert_eq!(
         fixture
-            .post("/api/agent-control/halt")
-            .json(&json!({"reason":"test"}))
-            .send()
+            .post_json("/api/agent-control/halt", &json!({"reason":"test"}))
             .await
-            .unwrap()
             .status(),
         200
     );
@@ -4812,21 +4662,15 @@ async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     .expect("interrupted turn did not release its lease");
     assert_eq!(
         fixture
-            .post("/api/threads/thread/resume")
-            .json(&json!({}))
-            .send()
+            .post_json("/api/threads/thread/resume", &json!({}))
             .await
-            .unwrap()
             .status(),
         409
     );
     assert_eq!(
         fixture
-            .post("/api/agent-control/resume")
-            .json(&json!({}))
-            .send()
+            .post_json("/api/agent-control/resume", &json!({}))
             .await
-            .unwrap()
             .status(),
         200
     );
@@ -4837,11 +4681,8 @@ async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
         .store(false, Ordering::SeqCst);
     assert_eq!(
         fixture
-            .post("/api/threads/thread/resume")
-            .json(&json!({}))
-            .send()
+            .post_json("/api/threads/thread/resume", &json!({}))
             .await
-            .unwrap()
             .status(),
         200
     );
@@ -4902,21 +4743,15 @@ async fn resume_during_halt_teardown_does_not_cancel_new_thread() {
     drop(old);
     assert_eq!(
         fixture
-            .post("/api/agent-control/resume")
-            .json(&json!({}))
-            .send()
+            .post_json("/api/agent-control/resume", &json!({}))
             .await
-            .unwrap()
             .status(),
         200
     );
     assert_eq!(
         fixture
-            .post("/api/threads/thread/start")
-            .json(&json!({"message":"new"}))
-            .send()
+            .post_json("/api/threads/thread/start", &json!({"message":"new"}))
             .await
-            .unwrap()
             .status(),
         200
     );
@@ -5193,16 +5028,16 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     seed_selected_thread(&fixture, "error").await;
     let response = fixture
-        .post("/api/threads/thread/send")
-        .json(&json!({
-            "message": "Continue please",
-            "providerId": "other-configured-provider",
-            "model": "other-configured-model",
-            "reasoningEffort": null
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/thread/send",
+            &json!({
+                "message": "Continue please",
+                "providerId": "other-configured-provider",
+                "model": "other-configured-model",
+                "reasoningEffort": null
+            }),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["ok"], true);
@@ -5254,15 +5089,15 @@ async fn thread_send_with_unconfigured_provider_keeps_the_previous_selection() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     seed_selected_thread(&fixture, "error").await;
     let response = fixture
-        .post("/api/threads/thread/send")
-        .json(&json!({
-            "message": "Continue please",
-            "providerId": "untrusted",
-            "model": "other-configured-model"
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/thread/send",
+            &json!({
+                "message": "Continue please",
+                "providerId": "untrusted",
+                "model": "other-configured-model"
+            }),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         response.json::<Value>().await.unwrap()["error"],
@@ -5289,15 +5124,15 @@ async fn thread_resume_with_new_provider_and_message_continues_the_same_thread()
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     seed_selected_thread(&fixture, "error").await;
     let response = fixture
-        .post("/api/threads/thread/resume")
-        .json(&json!({
-            "message": "Continue please",
-            "providerId": "other-configured-provider",
-            "model": null
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/thread/resume",
+            &json!({
+                "message": "Continue please",
+                "providerId": "other-configured-provider",
+                "model": null
+            }),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::OK, "{response:?}");
     wait_for_thread_completed(&fixture).await;
     // Explicit null model is the new provider's default; the old provider's
@@ -5336,14 +5171,14 @@ async fn thread_send_switch_while_running_refuses_without_mutating() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     seed_selected_thread(&fixture, "running").await;
     let response = fixture
-        .post("/api/threads/thread/send")
-        .json(&json!({
-            "message": "Continue please",
-            "providerId": "other-configured-provider"
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/thread/send",
+            &json!({
+                "message": "Continue please",
+                "providerId": "other-configured-provider"
+            }),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
@@ -5381,11 +5216,11 @@ async fn thread_resume_without_provider_pick_uses_persona_profile_provider() {
         .await
         .unwrap();
     let response = fixture
-        .post("/api/threads/thread/resume")
-        .json(&json!({"message": "Continue please"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/threads/thread/resume",
+            &json!({"message": "Continue please"}),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     wait_for_thread_completed(&fixture).await;
     assert_eq!(
@@ -5533,6 +5368,12 @@ fn select_remote_node_matches_type_script_rules() {
             .as_deref(),
         Some("mac-a")
     );
+    for (provider, device) in [("claude-code:other", "mac-a"), ("claude-code", "gateway")] {
+        assert_eq!(
+            select_remote_node_for_provider(&nodes, "/remote/project", provider, Some(device)),
+            None
+        );
+    }
     assert_eq!(
         select_remote_node_for_provider(
             &nodes,
@@ -5546,10 +5387,16 @@ fn select_remote_node_matches_type_script_rules() {
         select_remote_node_for_provider(&nodes, "/remote/project", "codex", Some("mac-a")),
         None
     );
-    assert_eq!(
-        select_remote_node_for_provider(&nodes, r"C:\work\project", "codex", Some("linux-a")),
-        None
-    );
+    for path in [r"C:\work\project", "D:/project", r"\\server\share\project"] {
+        assert_eq!(
+            select_remote_node_for_provider(&nodes, path, "codex", None).as_deref(),
+            Some("win-a")
+        );
+        assert_eq!(
+            select_remote_node_for_provider(&nodes, path, "codex", Some("linux-a")),
+            None
+        );
+    }
     assert_eq!(
         select_remote_node_for_provider(&nodes, "C:/work/project", "auto", Some("linux-a")),
         None
@@ -5616,6 +5463,22 @@ fn thread_repository_device_matches_only_owned_paired_repository_subdirectories(
         Some("node-parent".to_owned())
     );
     assert_eq!(
+        thread_repository_device(&db, "other", "/remote/project/other/src")
+            .unwrap()
+            .as_deref(),
+        Some("node-other")
+    );
+    db.execute(
+        "INSERT INTO automation_repositories(id,user_id,device_id,name,default_branch,local_path,created_at,updated_at)
+         VALUES('overlap','owner','node-owned','Owned','main','/remote/project/other','old','old')", [],
+    ).unwrap();
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/other/src")
+            .unwrap()
+            .as_deref(),
+        Some("node-owned")
+    );
+    assert_eq!(
         thread_repository_device(&db, "owner", r"c:\WORK\repo\subdir")
             .unwrap()
             .as_deref(),
@@ -5636,7 +5499,7 @@ async fn oversized_tool_frames_are_bounded_and_persist_without_failing_turn() {
     let flags = StreamFlags::default();
     let store =
         SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
-    let sink = event_sink(
+    let (sink, _) = event_sinks(
         sender,
         cancellation.clone(),
         ChatLimits::default(),
@@ -5712,7 +5575,7 @@ async fn default_chat_limits_sustain_multi_megabyte_tool_turns() {
     let flags = StreamFlags::default();
     let store =
         SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
-    let sink = event_sink(
+    let (sink, _) = event_sinks(
         sender,
         cancellation.clone(),
         ChatLimits::default(),
@@ -5743,20 +5606,17 @@ async fn default_chat_limits_sustain_multi_megabyte_tool_turns() {
 async fn supervision_stopping_a_side_question_keeps_the_parent_streaming() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let mut parent = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"start work"}))
-        .send()
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"start work"}),
+        )
         .await
-        .unwrap()
         .error_for_status()
         .unwrap();
     parent.chunk().await.unwrap().unwrap();
     let branch: Value = fixture
-        .post("/api/sessions/session/fork?kind=side")
-        .json(&json!({}))
-        .send()
+        .post_json("/api/sessions/session/fork?kind=side", &json!({}))
         .await
-        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -5764,21 +5624,18 @@ async fn supervision_stopping_a_side_question_keeps_the_parent_streaming() {
         .unwrap();
     let id = branch["id"].as_str().unwrap();
     let mut side = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":id,"content":"what changed?"}))
-        .send()
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":id,"content":"what changed?"}),
+        )
         .await
-        .unwrap()
         .error_for_status()
         .unwrap();
     side.chunk().await.unwrap().unwrap();
     for (session, stream) in [(id, side), ("session", parent)] {
         let cancelled: Value = fixture
-            .post(&format!("/api/sessions/{session}/cancel"))
-            .json(&json!({}))
-            .send()
+            .post_json(&format!("/api/sessions/{session}/cancel"), &json!({}))
             .await
-            .unwrap()
             .json()
             .await
             .unwrap();
@@ -5791,10 +5648,8 @@ async fn supervision_stopping_a_side_question_keeps_the_parent_streaming() {
         );
         if session == id {
             let source: Value = fixture
-                .get("/api/sessions/session/messages")
-                .send()
+                .get_response("/api/sessions/session/messages")
                 .await
-                .unwrap()
                 .json()
                 .await
                 .unwrap();
@@ -5881,10 +5736,8 @@ async fn supervision_review_rechecks_retained_sources_at_each_request() {
 
     let read = || async {
         fixture
-            .get("/api/sessions/session/review")
-            .send()
+            .get_response("/api/sessions/session/review")
             .await
-            .unwrap()
             .error_for_status()
             .unwrap()
             .json::<Value>()
@@ -5928,11 +5781,7 @@ async fn supervision_review_rechecks_retained_sources_at_each_request() {
         assert!(source.get("trace").is_none());
     }
     assert!(!before.to_string().contains("private output"));
-    let denied = fixture
-        .get("/api/sessions/foreign/review")
-        .send()
-        .await
-        .unwrap();
+    let denied = fixture.get_response("/api/sessions/foreign/review").await;
     assert_eq!(denied.status(), 404);
     assert_eq!(
         denied.json::<Value>().await.unwrap(),
@@ -5992,10 +5841,8 @@ async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
     }).await.unwrap();
     assert_eq!(
         fixture
-            .get("/api/sessions/foreign/review")
-            .send()
+            .get_response("/api/sessions/foreign/review")
             .await
-            .unwrap()
             .status(),
         404
     );
@@ -6010,10 +5857,8 @@ async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
     );
     assert_eq!(
         fixture
-            .get("/api/threads/other-worker/review")
-            .send()
+            .get_response("/api/threads/other-worker/review")
             .await
-            .unwrap()
             .status(),
         404
     );
@@ -6024,10 +5869,8 @@ async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
         Ok(())
     }).await.unwrap();
     let checkpoint: Value = fixture
-        .get("/api/threads/worker/review")
-        .send()
+        .get_response("/api/threads/worker/review")
         .await
-        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -6056,11 +5899,8 @@ async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
     }).await.unwrap();
     for question in ["How far?", "What next?"] {
         let response = fixture
-            .post("/api/chat")
-            .json(&json!({"sessionId":id,"content":question}))
-            .send()
+            .post_json("/api/chat", &json!({"sessionId":id,"content":question}))
             .await
-            .unwrap()
             .error_for_status()
             .unwrap();
         let body = response.text().await.unwrap();
@@ -6073,10 +5913,8 @@ async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
             && !sent.contains("later progress")
     );
     let review: Value = fixture
-        .get(&format!("/api/sessions/{id}/review"))
-        .send()
+        .get_response(&format!("/api/sessions/{id}/review"))
         .await
-        .unwrap()
         .error_for_status()
         .unwrap()
         .json()
@@ -6174,18 +6012,12 @@ async fn repro_chat_reliability_steer_idempotency_display_segments_and_queue_cle
         "displaySegments": [{"type": "text", "text": "pivot"}]
     });
     let first = fixture
-        .post("/api/sessions/session/steer")
-        .json(&payload)
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/steer", &payload)
+        .await;
     assert_eq!(first.status(), 200);
     let second = fixture
-        .post("/api/sessions/session/steer")
-        .json(&payload)
-        .send()
-        .await
-        .unwrap();
+        .post_json("/api/sessions/session/steer", &payload)
+        .await;
     assert_eq!(second.status(), 200);
     let delivered = acp_rx.try_recv().expect("first steer should enqueue");
     assert!(
@@ -6291,25 +6123,19 @@ async fn repro_chat_reliability_turn_end_releases_lease_before_done_and_drains_w
     })
     .await;
     // Part A: when `done` arrives on /events, the lease must already be released so an immediate follow-up starts with 200.
-    let events = fixture
-        .get("/api/sessions/session/events")
-        .send()
-        .await
-        .unwrap();
+    let events = fixture.get_response("/api/sessions/session/events").await;
     assert_eq!(events.status(), 200);
     let turn1 = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"turn 1"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"turn 1"}),
+        )
+        .await;
     assert_eq!(turn1.status(), 200);
     let _ = read_until_type(events, &["done"]).await;
     let snapshot: Value = fixture
-        .get("/api/sessions/session/messages?limit=10")
-        .send()
+        .get_response("/api/sessions/session/messages?limit=10")
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -6319,11 +6145,11 @@ async fn repro_chat_reliability_turn_end_releases_lease_before_done_and_drains_w
         "after done arrives on /events, snapshot must not report streaming:true"
     );
     let turn2 = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"turn 2 immediate"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"turn 2 immediate"}),
+        )
+        .await;
     assert_eq!(
         turn2.status(),
         200,
@@ -6351,11 +6177,11 @@ async fn repro_chat_reliability_turn_end_releases_lease_before_done_and_drains_w
         .await
         .unwrap();
     let turn3_trigger = fixture
-        .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"turn 3 trigger"}))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({"sessionId":"session","content":"turn 3 trigger"}),
+        )
+        .await;
     assert_eq!(turn3_trigger.status(), 200);
     let _ = turn3_trigger.text().await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -6383,24 +6209,20 @@ async fn repro_chat_reliability_request_sse_frame_carries_turn_metadata() {
         routes.upload_slots = Some(Arc::new(tokio::sync::Semaphore::new(2)));
     })
     .await;
-    let events = fixture
-        .get("/api/sessions/session/events")
-        .send()
-        .await
-        .unwrap();
+    let events = fixture.get_response("/api/sessions/session/events").await;
     assert_eq!(events.status(), 200);
     let turn = fixture
-        .post("/api/chat")
-        .json(&json!({
-            "sessionId": "session",
-            "content": "check metadata",
-            "queuedMessageId": "q-meta-1",
-            "displaySegments": [{"type": "text", "text": "check metadata"}],
-            "attachments": [{"name": "note.txt", "mimeType": "text/plain", "data": "aGk="}]
-        }))
-        .send()
-        .await
-        .unwrap();
+        .post_json(
+            "/api/chat",
+            &json!({
+                "sessionId": "session",
+                "content": "check metadata",
+                "queuedMessageId": "q-meta-1",
+                "displaySegments": [{"type": "text", "text": "check metadata"}],
+                "attachments": [{"name": "note.txt", "mimeType": "text/plain", "data": "aGk="}]
+            }),
+        )
+        .await;
     assert_eq!(turn.status(), 200);
     let body = read_until_type(events, &["done"]).await;
     let payloads = frame_payloads(&body);

@@ -298,6 +298,13 @@ impl SessionTurnManager {
         if let Some(sys) = system_context {
             history_messages.push(sys);
         }
+        // Provider messages flatten notifications into the user role, and
+        // uploaded parts can contain arbitrary document text. Use only the
+        // original input before either transformation.
+        let presentation = super::chat_instructions::Presentation::for_request(
+            &request.user_content,
+            request.synthetic.is_some(),
+        );
         let user = match request.synthetic {
             Some(SyntheticUser { notice }) => TurnEvent::SyntheticUser {
                 content: request.user_content,
@@ -331,6 +338,7 @@ impl SessionTurnManager {
                 request.context,
                 request.sink,
                 super::chat_turn::TurnInputs {
+                    presentation,
                     initial_deadline: deadline,
                     skill_card,
                     steering,

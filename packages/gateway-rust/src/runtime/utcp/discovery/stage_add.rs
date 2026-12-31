@@ -256,8 +256,15 @@ fn snapshot(scope: &ScopedFileRoot, id: &str, owner: &str) -> Option<Value> {
             if !target.is_null() || row["ownerId"] != owner {
                 return None;
             }
-            // Replacement consent cannot authorize reactivating a saved manual.
-            if row.get("enabled").is_some_and(|flag| flag != true) {
+            // A plain replacement must not reactivate a manual or discard saved
+            // discovery data, vault bindings or custom request settings.
+            // The plain proposal uses the ID as its display name.
+            if row["name"] != id
+                || !valid_loader(row)
+                || !plain_get(row)
+                || row.get("applyApiKeyToTools").is_some_and(|v| v != false)
+                || row.get("allowPrivateNetwork").is_some_and(|v| v != false)
+            {
                 return None;
             }
             target = row.clone();
@@ -878,7 +885,108 @@ mod owner_consent {
         let (caller, other) = owner_chat(&db, &dir);
         let manager = ConsentManager::default();
         let original = proposed_row(&caller.user_id, "target", URL).unwrap();
-        let unrelated = proposed_row(&other, "other_manual", URL).unwrap();
+        let mut unrelated = proposed_row(&other, "other_manual", URL).unwrap();
+        unrelated["vaultVariables"] = json!({"TOKEN": "other-key"});
+        let headers = json!({"X-Mode": "saved"});
+        unrelated["callTemplate"]["headers"] = headers.clone();
+        let mut custom = original.clone();
+        custom["callTemplate"]["headers"] = headers;
+        let mut post = original.clone();
+        post["callTemplate"]["http_method"] = json!("POST");
+        let mut malformed = original.clone();
+        malformed["callTemplate"] = Value::Null;
+        unrelated["callTemplate"]["name"] = json!("different");
+        let mut invalid_rows = Vec::new();
+        unrelated["name"] = json!("Another manual");
+        for name in [
+            json!("Target"),
+            json!("target "),
+            json!(""),
+            Value::Null,
+            json!(7),
+        ] {
+            let mut row = original.clone();
+            row["name"] = name;
+            invalid_rows.push(row);
+        }
+        let mut missing_name = original.clone();
+        missing_name.as_object_mut().unwrap().remove("name");
+        invalid_rows.push(missing_name);
+        unrelated["applyApiKeyToTools"] = json!(true);
+        unrelated["allowPrivateNetwork"] = json!(true);
+        let mut public_only = original.clone();
+        public_only["allowPrivateNetwork"] = json!(false);
+        for flag in [
+            json!(true),
+            Value::Null,
+            json!("false"),
+            json!(0),
+            json!([]),
+            json!({}),
+        ] {
+            let mut row = original.clone();
+            row["allowPrivateNetwork"] = flag;
+            invalid_rows.push(row);
+        }
+        let mut no_key = original.clone();
+        no_key["applyApiKeyToTools"] = json!(false);
+        for flag in [json!(true), Value::Null, json!("false"), json!(0)] {
+            let mut row = original.clone();
+            row["applyApiKeyToTools"] = flag;
+            invalid_rows.push(row);
+        }
+        for name in [json!("other"), json!(""), Value::Null, json!(7)] {
+            let mut row = original.clone();
+            row["callTemplate"]["name"] = name;
+            invalid_rows.push(row);
+        }
+        let mut unnamed = original.clone();
+        unnamed["callTemplate"]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        invalid_rows.push(unnamed);
+        for (field, value) in [
+            ("tools", json!([{"name":"sample"}])),
+            ("manual", json!({"name":"sample"})),
+            ("pendingToolDigest", json!("a".repeat(64))),
+            ("digest", json!("b".repeat(64))),
+        ] {
+            unrelated[field] = value.clone();
+            for saved in [value, Value::Null] {
+                let mut row = original.clone();
+                row[field] = saved;
+                invalid_rows.push(row);
+            }
+        }
+        for blocked in [&custom, &post, &malformed]
+            .into_iter()
+            .chain(&invalid_rows)
+        {
+            let saved = save_fixture(&dir, vec![blocked.clone(), unrelated.clone()]);
+            assert!(begin_add(&db, &manager, &dir, &caller, "target", URL).is_none());
+            assert_eq!(manager.pending_count(), 0);
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
+        let mut bound = original.clone();
+        bound["vaultVariables"] = json!({"TOKEN": "service-key"});
+        for mapping in [
+            None,
+            Some(Value::Null),
+            Some(json!([])),
+            Some(bound["vaultVariables"].clone()),
+        ] {
+            let mut blocked = original.clone();
+            if let Some(value) = mapping {
+                blocked["vaultVariables"] = value;
+            } else {
+                blocked.as_object_mut().unwrap().remove("vaultVariables");
+            }
+            let saved = save_fixture(&dir, vec![blocked, unrelated.clone()]);
+            assert!(begin_add(&db, &manager, &dir, &caller, "target", URL).is_none());
+            assert_eq!(manager.pending_count(), 0);
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
         let mut edited = original.clone();
         edited["name"] = json!("Edited while waiting");
         let transferred = proposed_row(&other, "target", URL).unwrap();
@@ -922,13 +1030,29 @@ mod owner_consent {
             (Some(&original), vec![&transferred], true, false),
             (Some(&enabled), vec![&disabled], true, false),
             (Some(&enabled), vec![&enabled], true, true),
+            (Some(&no_key), vec![&no_key], true, true),
+            (Some(&original), vec![&no_key], true, false),
+            (Some(&no_key), vec![&original], true, false),
+            (Some(&public_only), vec![&public_only], true, true),
+            (Some(&original), vec![&public_only], true, false),
+            (Some(&public_only), vec![&original], true, false),
+            (Some(&original), vec![&custom], true, false),
+            (Some(&original), vec![&post], true, false),
+            (Some(&original), vec![&malformed], true, false),
+            (Some(&original), vec![&bound], true, false),
             (Some(&original), vec![&edited], true, false),
             (None, vec![&transferred], true, false),
             (Some(&original), vec![&original, &transferred], true, false),
             (Some(&original), vec![&transferred, &original], true, false),
             (Some(&original), vec![&original], false, false),
             (Some(&original), vec![&original], true, true),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            invalid_rows
+                .iter()
+                .map(|row| (Some(&original), vec![row], true, false)),
+        ) {
             save_fixture(&dir, initial.into_iter().cloned().collect());
             let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
             assert!(decide(
@@ -984,6 +1108,55 @@ mod owner_consent {
             )
             .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_repeated_owner_key_after_lock_wait() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let original = save_fixture(&dir, vec![row]);
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+
+        let document = pending.document.clone();
+        let held = document.lock.clone().lock_owned().await;
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+            _ = std::future::ready(()) => {}
+        }
+
+        // A last-key-wins decoder would see exactly the approved target.
+        let original = String::from_utf8(original).unwrap();
+        let conflict = format!(r#""ownerId":{},"owner\u0049d":"#, json!(other));
+        let saved = original.replacen(r#""ownerId":"#, &conflict, 1);
+        assert_ne!(saved, original);
+        assert_eq!(
+            serde_json::from_str::<Value>(&saved).unwrap(),
+            serde_json::from_str::<Value>(&original).unwrap()
+        );
+        let path = dir.join("utcp-manuals.json");
+        std::fs::write(&path, saved.as_bytes()).unwrap();
+        drop(held);
+
+        let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(locked.validate(&db).is_none());
+        assert!(document.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(path).unwrap(), saved.as_bytes());
     }
 
     #[tokio::test]

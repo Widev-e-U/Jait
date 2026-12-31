@@ -276,6 +276,19 @@ describe('normalizeSystemNotification', () => {
     expect(toastSuccess).toHaveBeenCalledWith('Agent finished', expect.objectContaining({ description: 'All checks passed' }))
   })
 
+  it.each([
+    ['Proposal drafted.', 'Proposal drafted. Approval pending.'],
+    ['Proposal drafted', 'Proposal drafted.\nApproval pending.'],
+  ])('separates the browser headline %s from pending work', async (title, expandedBody) => {
+    NotificationMock.permission = 'granted'
+    await triggerSystemNotification({
+      id: 'preview:' + title, kind: 'completion', title, body: '', expandedBody,
+    })
+    expect(NotificationMock.instances).toEqual([
+      { title, options: expect.objectContaining({ body: 'Approval pending.' }) },
+    ])
+  })
+
   it('shows only the reply text in the browser pop-up for a chat completion', async () => {
     NotificationMock.permission = 'granted'
     await triggerSystemNotification({

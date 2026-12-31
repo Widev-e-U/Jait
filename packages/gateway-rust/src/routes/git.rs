@@ -30,8 +30,8 @@ pub use execution::{
     NetworkGate, NetworkRequest,
 };
 
-use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::extract::{FromRequestParts, State};
+use axum::http::{StatusCode, request::Parts};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -176,8 +176,8 @@ fn error_response(status: u16, message: &str) -> Response {
     json_response(code, json!({ "error": message }))
 }
 
-async fn json_body(request: Request) -> HandlerResult<Map<String, Value>> {
-    let bytes = axum::body::to_bytes(request.into_body(), 1_048_576)
+async fn json_body(body: axum::body::Body) -> HandlerResult<Map<String, Value>> {
+    let bytes = axum::body::to_bytes(body, 1_048_576)
         .await
         .map_err(|_| Box::new(error_response(400, "Invalid JSON body")))?;
     if bytes.is_empty() {
@@ -189,11 +189,31 @@ async fn json_body(request: Request) -> HandlerResult<Map<String, Value>> {
     }
 }
 
-/// `if (!cwd) return reply.status(400).send({ error: "Missing cwd" })`
-fn require_cwd(body: &Map<String, Value>) -> HandlerResult<String> {
-    match body.get("cwd").and_then(Value::as_str) {
-        Some(cwd) if !cwd.is_empty() => Ok(cwd.to_string()),
-        _ => Err(Box::new(error_response(400, "Missing cwd"))),
+/// Installed by execution::authorize only after it has verified the grant and root.
+/// Consume the approved fields once, without re-encoding a potentially sensitive body.
+#[derive(Clone)]
+struct AuthorizedGit {
+    owner: String,
+    cwd: String,
+    body: Map<String, Value>,
+}
+
+impl FromRequestParts<GitRoutes> for AuthorizedGit {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &GitRoutes) -> Result<Self, Response> {
+        let call = parts
+            .extensions
+            .remove::<Self>()
+            .ok_or_else(|| error_response(403, "Git request was not authorized"))?;
+        // Approval can take time. Recheck the session before dispatch, including inventory.
+        let user = auth::require_user(&state.auth, &parts.headers)
+            .await
+            .map_err(|response| *response)?;
+        if user.id != call.owner {
+            return Err(error_response(403, "Git request owner changed"));
+        }
+        Ok(call)
     }
 }
 
@@ -232,6 +252,14 @@ where
         Ok(Ok(value)) => Ok(value),
         Ok(Err(message)) => Err(Box::new(error_response(500, &message))),
         Err(_) => Err(Box::new(error_response(500, "Internal Server Error"))),
+    }
+}
+
+/// Run a scoped Git operation whose success value is already the response body.
+async fn git_json(operation: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Response {
+    match git_task(operation).await {
+        Ok(body) => ok_json(body),
+        Err(response) => *response,
     }
 }
 
@@ -388,28 +416,8 @@ fn github_account_repository() -> crate::services::git_forge::ForgeRepository {
         .expect("static github.com repository is valid")
 }
 
-struct ForgeCall {
-    owner: String,
-    cwd: String,
-    body: Map<String, Value>,
-}
-
-async fn forge_call(state: &GitRoutes, request: Request) -> Result<ForgeCall, Response> {
-    let headers = request.headers().clone();
-    let user = auth::require_user(&state.auth, &headers)
-        .await
-        .map_err(|response| *response)?;
-    let body = json_body(request).await.map_err(|response| *response)?;
-    let cwd = require_cwd(&body).map_err(|response| *response)?;
-    Ok(ForgeCall {
-        owner: user.id,
-        cwd,
-        body,
-    })
-}
-
 /// The remote the request names, else `origin` of the project.
-async fn forge_remote_url(call: &ForgeCall) -> Option<String> {
+async fn forge_remote_url(call: &AuthorizedGit) -> Option<String> {
     if let Some(url) = string_field(&call.body, "remoteUrl") {
         return Some(url);
     }
@@ -762,11 +770,7 @@ async fn github_status(state: &GitRoutes, owner: &str) -> HandlerResult<GithubSt
 }
 
 /// `POST /api/git/gh-status` (git.ts:916)
-async fn gh_status(State(state): State<GitRoutes>, request: Request) -> Response {
-    let call = match forge_call(&state, request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
+async fn gh_status(State(state): State<GitRoutes>, call: AuthorizedGit) -> Response {
     match github_status(&state, &call.owner).await {
         Ok(status) => ok_json(json!({
             "installed": status.installed,
@@ -778,11 +782,7 @@ async fn gh_status(State(state): State<GitRoutes>, request: Request) -> Response
 }
 
 /// `POST /api/git/forge-status` (git.ts:1012)
-async fn forge_status(State(state): State<GitRoutes>, request: Request) -> Response {
-    let call = match forge_call(&state, request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
+async fn forge_status(State(state): State<GitRoutes>, call: AuthorizedGit) -> Response {
     let remote = forge_remote_url(&call).await;
     let provider = remote
         .as_deref()
@@ -832,11 +832,7 @@ async fn authenticate_github(
 }
 
 /// `POST /api/git/gh-auth` (git.ts:974)
-async fn gh_auth(State(state): State<GitRoutes>, request: Request) -> Response {
-    let call = match forge_call(&state, request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
+async fn gh_auth(State(state): State<GitRoutes>, call: AuthorizedGit) -> Response {
     let Some(token) = string_field(&call.body, "token") else {
         return error_response(400, "Missing token");
     };
@@ -856,11 +852,7 @@ async fn gh_auth(State(state): State<GitRoutes>, request: Request) -> Response {
 }
 
 /// `POST /api/git/forge-auth` (git.ts:1062)
-async fn forge_auth(State(state): State<GitRoutes>, request: Request) -> Response {
-    let call = match forge_call(&state, request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
+async fn forge_auth(State(state): State<GitRoutes>, call: AuthorizedGit) -> Response {
     let Some(token) = string_field(&call.body, "token") else {
         return error_response(400, "Missing token");
     };
@@ -881,13 +873,9 @@ async fn forge_auth(State(state): State<GitRoutes>, request: Request) -> Respons
 }
 
 /// `POST /api/git/pr-checks` and `/api/git/forge-pr-checks` (git.ts:948, 1101)
-async fn pr_checks(State(state): State<GitRoutes>, request: Request) -> Response {
+async fn pr_checks(State(state): State<GitRoutes>, call: AuthorizedGit) -> Response {
     use crate::execution::process_runner::ProcessCancellation;
     use crate::services::git_forge::{ForgeError, GitHubForge};
-    let call = match forge_call(&state, request).await {
-        Ok(call) => call,
-        Err(response) => return response,
-    };
     let Some(branch) = string_field(&call.body, "branch") else {
         return error_response(400, "Missing branch parameter");
     };
@@ -989,60 +977,36 @@ fn git_token_env(cwd: &str, remote: &str, token: &str) -> Vec<(String, String)> 
     env
 }
 
-/// Port of `GitService.generatePrBody` (services/git.ts): collect the commit log
-/// and diff stat between base and head, clamp each section to 12,000 characters,
-/// and format the markdown body handed to `gh pr create --body-file -`.
+/// Format the body for the forge. Unavailable ranges still get the summary and footer.
 fn generate_pr_body(cwd: &str, base_branch: &str, head_branch: &str, pr_title: &str) -> String {
-    const MAX_COMMITS: usize = 12_000;
-    const MAX_STAT: usize = 12_000;
-    // TypeScript's `gitExec` strips one trailing newline from stdout.
-    let trim_newline = |mut raw: String| -> String {
-        if raw.ends_with('\n') {
-            raw.pop();
-            if raw.ends_with('\r') {
-                raw.pop();
-            }
-        }
-        raw
-    };
-    let clamp = |raw: String, max: usize| -> String {
-        if raw.len() > max {
-            let mut cut = max;
-            while !raw.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            format!("{}\n... (truncated)", &raw[..cut])
-        } else {
-            raw
-        }
-    };
+    const SECTION_LIMIT: usize = 12_000;
     let range = format!("{base_branch}..{head_branch}");
-    let commits = git_exec(cwd, &["log", "--oneline", range.as_str()])
-        .map(|raw| clamp(trim_newline(raw), MAX_COMMITS))
-        .unwrap_or_default();
-    let diff_stat = git_exec(cwd, &["diff", "--stat", range.as_str()])
-        .map(|raw| clamp(trim_newline(raw), MAX_STAT))
-        .unwrap_or_default();
-
-    let mut sections: Vec<String> = Vec::new();
-    sections.push("## Summary\n".to_owned());
-    sections.push(format!("{pr_title}\n"));
-    if !commits.is_empty() {
-        sections.push("## Commits\n".to_owned());
-        sections.push("```".to_owned());
-        sections.push(commits);
-        sections.push("```\n".to_owned());
+    let mut body = format!("## Summary\n\n{pr_title}\n\n");
+    // rev-list is already permitted by the gateway's local Git authority.
+    for (heading, command, option) in [
+        ("Commits", "rev-list", "--oneline"),
+        ("Changes", "diff", "--stat"),
+    ] {
+        let Ok(raw) = git_exec(cwd, &[command, option, "--end-of-options", &range, "--"]) else {
+            continue;
+        };
+        let text = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(&raw);
+        if text.is_empty() {
+            continue;
+        }
+        body.push_str(&format!("## {heading}\n\n```\n"));
+        let end = text.floor_char_boundary(SECTION_LIMIT);
+        body.push_str(&text[..end]);
+        if end < text.len() {
+            body.push_str("\n... (truncated)");
+        }
+        body.push_str("\n```\n\n");
     }
-    if !diff_stat.is_empty() {
-        sections.push("## Changes\n".to_owned());
-        sections.push("```".to_owned());
-        sections.push(diff_stat);
-        sections.push("```\n".to_owned());
-    }
-    sections.push(
-        "---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*".to_owned(),
-    );
-    sections.join("\n")
+    body.push_str("---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*");
+    body
 }
 
 fn command_available(program: &str, args: &[&str]) -> bool {
@@ -1587,19 +1551,7 @@ fn changed_paths(cwd: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 /// `POST /api/git/status` (git.ts:171)
-async fn status(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn status(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let branch = string_field(&body, "branch");
 
     match git_task(move || compute_status(&cwd, branch.as_deref())).await {
@@ -1623,20 +1575,7 @@ async fn status(State(state): State<GitRoutes>, request: Request) -> Response {
 }
 
 /// `POST /api/git/branches` (git.ts:287)
-async fn branches(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
+async fn branches(AuthorizedGit { cwd, .. }: AuthorizedGit) -> Response {
     match git_task(move || Ok(list_branches(&cwd))).await {
         Ok(list) => ok_json(json!({ "branches": list, "isRepo": true })),
         Err(response) => *response,
@@ -1644,19 +1583,8 @@ async fn branches(State(state): State<GitRoutes>, request: Request) -> Response 
 }
 
 /// Return the local branch, remote ref and linked worktree metadata for an authorized repository.
-async fn inventory(request: Request) -> Response {
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-    match git_task(move || read_inventory(&cwd)).await {
-        Ok(inventory) => ok_json(inventory),
-        Err(response) => *response,
-    }
+async fn inventory(AuthorizedGit { cwd, .. }: AuthorizedGit) -> Response {
+    git_json(move || read_inventory(&cwd)).await
 }
 
 pub(crate) const INVENTORY_ROOT_ARGS: &[&str] = &["rev-parse", "--show-toplevel"];
@@ -1788,19 +1716,10 @@ pub(crate) fn parse_legacy_inventory(
 }
 
 /// `POST /api/git/fetch` (git.ts:321)
-async fn fetch(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn fetch(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { cwd, body, .. }: AuthorizedGit,
+) -> Response {
     let all_remotes = bool_field(&body, "allRemotes");
 
     // Remotes are named explicitly so the destination that was consented to is the one
@@ -1831,36 +1750,21 @@ async fn fetch(State(state): State<GitRoutes>, request: Request) -> Response {
         return response;
     }
 
-    let result = git_task(move || {
+    git_json(move || {
         let mut output = String::new();
         for remote in &targets {
             output.push_str(&git_exec(&cwd, &["fetch", "--prune", remote])?);
         }
         Ok(json!({ "ok": true, "output": output.trim() }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/pull` (git.ts:352)
-async fn pull(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
+async fn pull(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { cwd, .. }: AuthorizedGit,
+) -> Response {
     let plan = {
         let cwd = cwd.clone();
         git_task(move || {
@@ -1889,33 +1793,18 @@ async fn pull(State(state): State<GitRoutes>, request: Request) -> Response {
         return response;
     }
 
-    let result = git_task(move || {
+    git_json(move || {
         git_exec(&cwd, &["pull", "--ff-only", &remote])?;
         Ok(json!({ "status": "pulled", "commits": behind }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/sync` (git.ts:371)
-async fn sync(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
+async fn sync(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { cwd, .. }: AuthorizedGit,
+) -> Response {
     // Each network step asks for consent to its own destination and operation first.
     let plan = {
         let cwd = cwd.clone();
@@ -1989,17 +1878,12 @@ async fn sync(State(state): State<GitRoutes>, request: Request) -> Response {
         }
     };
 
-    let result: HandlerResult<Value> = Ok(json!({
+    ok_json(json!({
         "branch": branch.map(Value::String).unwrap_or(Value::Null),
         "upstreamBranch": upstream.map(Value::String).unwrap_or(Value::Null),
         "pull": pull_result,
         "push": push_result,
-    }));
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    }))
 }
 
 /// `COMMITTABLE_PATHSPEC` from services/git.ts: never commit local release checkouts.
@@ -2597,20 +2481,10 @@ impl GitRoutes {
 }
 
 /// `POST /api/git/run-stacked-action` (git.ts:429)
-async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn run_stacked_action_route(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { owner, cwd, body }: AuthorizedGit,
+) -> Response {
     let action = body
         .get("action")
         .and_then(Value::as_str)
@@ -2666,7 +2540,7 @@ async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Reque
     if action == "commit_push_pr" {
         match finish_stacked_pr(
             &state,
-            &user.id,
+            &owner,
             &cwd,
             payload,
             message.as_deref(),
@@ -2684,20 +2558,10 @@ async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Reque
 }
 
 /// `POST /api/git/run-commit-flow` (git.ts:474)
-async fn run_commit_flow_route(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
+async fn run_commit_flow_route(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { cwd, .. }: AuthorizedGit,
+) -> Response {
     let cwd_probe = cwd.clone();
     let pre = match git_task(move || {
         let branch = current_branch(&cwd_probe);
@@ -2740,7 +2604,7 @@ async fn run_commit_flow_route(State(state): State<GitRoutes>, request: Request)
         }
     }
 
-    let result = git_task(move || {
+    git_json(move || {
         let branch = pre["branch"].as_str().map(str::to_owned);
         let upstream = pre["upstream"].as_str().map(str::to_owned);
         let behind = pre["behind"].as_u64().unwrap_or(0);
@@ -2809,34 +2673,17 @@ async fn run_commit_flow_route(State(state): State<GitRoutes>, request: Request)
             "git": git,
         }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/identity` (git.ts:507)
-async fn identity(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn identity(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let (name, email) = match identity_fields(&body) {
         Ok(fields) => fields,
         Err(response) => return *response,
     };
 
-    let result = git_task(move || {
+    git_json(move || {
         let repo = is_repo(&cwd);
         match (name, email) {
             (Some(name), Some(email)) => {
@@ -2860,12 +2707,7 @@ async fn identity(State(state): State<GitRoutes>, request: Request) -> Response 
             }
         }
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 fn identity_fields(body: &Map<String, Value>) -> HandlerResult<(Option<String>, Option<String>)> {
@@ -2910,19 +2752,7 @@ pub(crate) fn valid_local_branch_name(branch: &str) -> bool {
 }
 
 /// `POST /api/git/checkout` (git.ts:554)
-async fn checkout(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn checkout(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let branch = match string_field(&body, "branch") {
         Some(branch) => branch,
         None => return error_response(400, "Missing cwd or branch"),
@@ -2932,7 +2762,7 @@ async fn checkout(State(state): State<GitRoutes>, request: Request) -> Response 
         return error_response(400, "Invalid local branch name");
     }
 
-    let result = git_task(move || {
+    git_json(move || {
         if local_branch {
             git_exec(&cwd, &["switch", "--no-guess", "--", branch.as_str()])?;
             return Ok(json!({ "ok": true }));
@@ -2940,35 +2770,18 @@ async fn checkout(State(state): State<GitRoutes>, request: Request) -> Response 
         git_exec(&cwd, &["checkout", branch.as_str()])?;
         Ok(json!({ "ok": true, "branch": branch }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/create-branch` (git.ts:575)
-async fn create_branch(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn create_branch(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let branch = match string_field(&body, "branch") {
         Some(branch) => branch,
         None => return error_response(400, "Missing cwd or branch"),
     };
     let base = string_field(&body, "baseBranch");
 
-    let result = git_task(move || {
+    git_json(move || {
         match base {
             Some(base) => {
                 git_exec(&cwd, &["checkout", "-b", branch.as_str(), base.as_str()])?;
@@ -2979,30 +2792,12 @@ async fn create_branch(State(state): State<GitRoutes>, request: Request) -> Resp
         }
         Ok(json!({ "ok": true, "branch": branch }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/diff` (git.ts:606)
-async fn diff(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
-    let result = git_task(move || {
+async fn diff(AuthorizedGit { cwd, .. }: AuthorizedGit) -> Response {
+    git_json(move || {
         // `git_environment` sets `diff.external` to an empty value, which git would run as a
         // program, so patch output opts out of external diff drivers explicitly.
         let patch = if has_head(&cwd) {
@@ -3018,16 +2813,14 @@ async fn diff(State(state): State<GitRoutes>, request: Request) -> Response {
             "hasChanges": has_changes,
         }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// Generate a message using the authenticated user's configured model and the scoped diff.
-async fn generate_commit_message(State(state): State<GitRoutes>, request: Request) -> Response {
+async fn generate_commit_message(
+    State(state): State<GitRoutes>,
+    AuthorizedGit { owner, cwd, body }: AuthorizedGit,
+) -> Response {
     use crate::providers::openai_stream::{EventSink, OpenAiHttp};
     use crate::services::jait_llm::{
         JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config,
@@ -3036,18 +2829,6 @@ async fn generate_commit_message(State(state): State<GitRoutes>, request: Reques
     use crate::services::users::UserService;
     use std::{collections::HashMap, sync::Arc};
 
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
     if body
         .get("provider")
         .and_then(Value::as_str)
@@ -3083,7 +2864,7 @@ async fn generate_commit_message(State(state): State<GitRoutes>, request: Reques
     if patch.chars().count() > 8000 {
         diff.push_str("\n... (truncated)");
     }
-    let id = user.id;
+    let id = owner;
     let settings = match state
         .auth
         .worker()
@@ -3114,6 +2895,9 @@ async fn generate_commit_message(State(state): State<GitRoutes>, request: Reques
         Ok(http) => http,
         Err(_) => return error_response(400, "Model configuration is unavailable"),
     };
+    if let Err(error) = execution::recheck_request_source_policy().await {
+        return error_response(403, &error.to_string());
+    }
     let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
     let result = http.stream(json!({
         "model": resolved.openai_model,
@@ -3188,23 +2972,11 @@ fn branch_diff_base(cwd: &str, base: &str, branch: &str) -> String {
 }
 
 /// `POST /api/git/diff-stats` (git.ts:633)
-async fn diff_stats(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn diff_stats(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let base_branch = string_field(&body, "baseBranch");
     let branch = string_field(&body, "branch");
 
-    let result = git_task(move || {
+    git_json(move || {
         let include_untracked = branch.is_none();
         let rows = match (base_branch, branch) {
             (Some(base), Some(branch)) => {
@@ -3265,33 +3037,16 @@ async fn diff_stats(State(state): State<GitRoutes>, request: Request) -> Respons
             "hasChanges": !paths.is_empty(),
         }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/file-diffs` (git.ts:732)
-async fn file_diffs(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn file_diffs(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let requested = paths_field(&body);
     let base_branch = string_field(&body, "baseBranch");
     let branch = string_field(&body, "branch");
 
-    let result = git_task(move || {
+    git_json(move || {
         let filter: Vec<String> = requested.iter().map(|path| {
             path.trim_start_matches('/').replace('\\', "/").trim_end_matches('/').to_owned()
         }).filter(|path| !path.is_empty()).collect();
@@ -3358,31 +3113,14 @@ async fn file_diffs(State(state): State<GitRoutes>, request: Request) -> Respons
         }
         Ok(json!({ "files": files }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/discard` (git.ts:758)
-async fn discard(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn discard(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let paths = paths_field(&body);
 
-    let result = git_task(move || {
+    git_json(move || {
         let entries = porcelain(&cwd).unwrap_or_default();
         let mut tracked: Vec<String> = Vec::new();
         let mut untracked: Vec<String> = Vec::new();
@@ -3407,31 +3145,14 @@ async fn discard(State(state): State<GitRoutes>, request: Request) -> Response {
         }
         Ok(json!({ "ok": true, "discardedCount": paths.len() }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/stage` (git.ts:799)
-async fn stage(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn stage(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let paths = paths_field(&body);
 
-    let result = git_task(move || {
+    git_json(move || {
         if paths.is_empty() {
             git_exec(&cwd, &["add", "-A"])?;
         } else {
@@ -3441,31 +3162,14 @@ async fn stage(State(state): State<GitRoutes>, request: Request) -> Response {
         }
         Ok(json!({ "ok": true }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/unstage` (git.ts:829)
-async fn unstage(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn unstage(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let paths = paths_field(&body);
 
-    let result = git_task(move || {
+    git_json(move || {
         if paths.is_empty() {
             git_exec(&cwd, &["reset", "--quiet", "HEAD"])?;
         } else {
@@ -3475,55 +3179,20 @@ async fn unstage(State(state): State<GitRoutes>, request: Request) -> Response {
         }
         Ok(json!({ "ok": true }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/init` (git.ts:859)
-async fn init(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
-
-    let result = git_task(move || {
+async fn init(AuthorizedGit { cwd, .. }: AuthorizedGit) -> Response {
+    git_json(move || {
         git_exec(&cwd, &["init"])?;
         Ok(json!({ "ok": true }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/create-worktree` (git.ts:874)
-async fn create_worktree(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn create_worktree(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let base_branch = string_field(&body, "baseBranch");
     let new_branch = string_field(&body, "newBranch");
     let (base_branch, new_branch) = match (base_branch, new_branch) {
@@ -3531,7 +3200,7 @@ async fn create_worktree(State(state): State<GitRoutes>, request: Request) -> Re
         _ => return error_response(400, "Missing cwd, baseBranch, or newBranch"),
     };
 
-    let result = git_task(move || {
+    git_json(move || {
         let repo = std::path::Path::new(&cwd);
         let parent = repo.parent().unwrap_or(repo);
         let name = repo
@@ -3554,44 +3223,22 @@ async fn create_worktree(State(state): State<GitRoutes>, request: Request) -> Re
         )?;
         Ok(json!({ "ok": true, "path": target_str, "branch": new_branch }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 /// `POST /api/git/remove-worktree` (git.ts:900)
-async fn remove_worktree(State(state): State<GitRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
-    let body = match json_body(request).await {
-        Ok(body) => body,
-        Err(response) => return *response,
-    };
-    let cwd = match require_cwd(&body) {
-        Ok(cwd) => cwd,
-        Err(response) => return *response,
-    };
+async fn remove_worktree(AuthorizedGit { cwd, body, .. }: AuthorizedGit) -> Response {
     let path = match string_field(&body, "path") {
         Some(path) => path,
         None => return error_response(400, "Missing cwd or path"),
     };
 
-    let result = git_task(move || {
+    git_json(move || {
         git_exec(&cwd, &["worktree", "remove", "--force", path.as_str()])?;
         let _ = git_exec(&cwd, &["worktree", "prune"]);
         Ok(json!({ "ok": true }))
     })
-    .await;
-
-    match result {
-        Ok(payload) => ok_json(payload),
-        Err(response) => *response,
-    }
+    .await
 }
 
 #[cfg(test)]
@@ -3749,6 +3396,11 @@ mod pr_body_tests {
         let output = Command::new("git")
             .current_dir(cwd)
             .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .expect("git should run");
@@ -3761,9 +3413,11 @@ mod pr_body_tests {
 
     #[tokio::test]
     async fn builds_summary_commits_and_changes_sections_with_automation_footer() {
-        let dir = std::env::temp_dir().join(format!("jait-pr-body-{}", uuid::Uuid::new_v4()));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/gateway-rust/git-execution-tests")
+            .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        let cwd = dir.to_string_lossy().to_string();
+        let cwd = dir.canonicalize().unwrap().to_string_lossy().into_owned();
         run_git(&dir, &["init", "-q", "-b", "main"]);
         run_git(&dir, &["config", "user.email", "test@example.com"]);
         run_git(&dir, &["config", "user.name", "Test"]);
@@ -3795,55 +3449,32 @@ mod pr_body_tests {
             ],
         );
 
-        // Production Git reads require a request grant, even in a disposable repository.
-        let auth = AuthState::new(
-            rusqlite::Connection::open_in_memory().unwrap(),
-            "private-git-test-fixture-secret".into(),
-        )
-        .unwrap();
-        let root = dir.canonicalize().unwrap();
-        let routes = GitRoutes::new(auth.clone()).with_authority(Arc::new(move |request, _| {
-            let root = root.clone();
-            Box::pin(async move {
-                Ok(GitGrant {
-                    owner: request.owner,
-                    root,
-                    allow_worktree_reads: false,
-                    command_authority: Arc::new(|request, _| {
-                        Box::pin(async move {
-                            assert_eq!(request.program, "git");
-                            assert!(matches!(request.arguments[0].as_str(), "log" | "diff"));
-                            let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                                .map(|dir| dir.join(format!("git{}", std::env::consts::EXE_SUFFIX)))
-                                .find(|path| path.is_absolute() && path.is_file())
-                                .unwrap();
-                            Ok(ProcessRequest {
-                                argv: [vec![git.to_string_lossy().into_owned()], request.arguments]
-                                    .concat(),
-                                cwd: request.cwd,
-                                environment: request.environment,
-                                input: request.input,
-                                timeout: Duration::from_secs(3),
-                                output_limit: 512 * 1024,
-                            })
-                        })
-                    }),
+        let (auth, _) = super::auth::route_auth("pr-author");
+        let project = cwd.clone();
+        let owner = auth.with_database(move |db| {
+            let owner: String = db.query_row("SELECT id FROM users WHERE username='pr-author'", [], |row| row.get(0))?;
+            db.execute(
+                "INSERT INTO projects(id,user_id,title,root_path,created_at,last_active_at,status)
+                 VALUES ('project',?1,'Test',?2,'1','1','active')", rusqlite::params![owner,project],
+            )?;
+            Ok(owner)
+        }).await.unwrap();
+        let routes = super::GitRoutes::new(auth.clone())
+            .with_authority(crate::runtime::git_mount::git_authority(&auth, None));
+        let root = cwd.clone();
+        let (body, fallback) =
+            super::execution::cwd_scope(&routes, &owner, &cwd, "thread-create-pr", async move {
+                super::execution::blocking(move || {
+                    (
+                        generate_pr_body(&root, "main", "feature", "Add feature"),
+                        generate_pr_body(&root, "missing-base", "missing-head", "Fallback"),
+                    )
                 })
-            })
-        }));
-        let path = cwd.clone();
-        let (body, fallback) = execution::cwd_scope(&routes, "owner", &cwd, "pr-body", async {
-            Ok(execution::blocking(move || {
-                (
-                    generate_pr_body(&path, "main", "feature", "Add feature"),
-                    generate_pr_body(&path, "missing-base", "missing-head", "Fallback"),
-                )
+                .await
+                .map_err(|e| (500, e.to_string()))
             })
             .await
-            .unwrap())
-        })
-        .await
-        .unwrap();
+            .unwrap();
         auth.shutdown().await.unwrap();
         assert!(body.starts_with("## Summary\n\nAdd feature\n"), "{body}");
         assert!(body.contains("## Commits\n\n```\n"), "{body}");

@@ -13,9 +13,8 @@
 //! Cancellation mirrors `context.signal.aborted`: the flag is read from
 //! `context["aborted"]` or `context["signal"]["aborted"]`.
 
-use super::core_io::HostError;
+use super::adapter::{cancelled, error_text, fail, success, validated};
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
@@ -29,66 +28,7 @@ pub fn metadata() -> &'static Value {
 }
 
 pub fn definition(name: &str) -> &'static Value {
-    METADATA
-        .as_array()
-        .and_then(|tools| {
-            tools
-                .iter()
-                .find(|tool| tool["name"].as_str() == Some(name))
-        })
-        .unwrap_or_else(|| panic!("missing tool definition: {name}"))
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-/// `err.message` from the TS module: the host error's message text.
-fn error_text(error: &HostError) -> String {
-    match error {
-        HostError::Error(message) => message.clone(),
-        HostError::Thrown(value) => match value {
-            Value::String(text) => text.clone(),
-            Value::Null => "Host error".into(),
-            other => other.to_string(),
-        },
-    }
-}
-
-fn cancelled(context: &Value) -> bool {
-    context
-        .get("aborted")
-        .and_then(Value::as_bool)
-        .or_else(|| {
-            context
-                .get("signal")
-                .and_then(|signal| signal.get("aborted"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false)
-}
-
-fn validation_failure(name: &str, input: &Value) -> Result<Value, Value> {
-    let mut validated = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(name)["parameters"], &mut validated)
-        .expect("static redeploy tool schema");
-    if validation.valid {
-        Ok(validated.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|s| String::from_utf16_lossy(&s.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
-    }
+    super::adapter::definition(metadata(), name)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -103,7 +43,7 @@ impl<C: Send + Sync> RedeployTools<C> {
     /// `gateway.redeploy`: refuse desktop/externally managed installs, then hand
     /// the version request to the host, which performs the actual update.
     pub async fn redeploy(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validation_failure("gateway.redeploy", input) {
+        let input = match validated(definition("gateway.redeploy"), input) {
             Ok(input) => input,
             Err(error) => return error,
         };
@@ -113,7 +53,7 @@ impl<C: Send + Sync> RedeployTools<C> {
 
         let info = match (self.host)("gateway.updateInfo", vec![], host).await {
             Ok(value) => value.unwrap_or(Value::Null),
-            Err(error) => return fail(error_text(&error)),
+            Err(error) => return fail(error_text(error)),
         };
         if !info.is_null() && info.get("managed").and_then(Value::as_bool) == Some(true) {
             return fail(
@@ -149,7 +89,7 @@ impl<C: Send + Sync> RedeployTools<C> {
                 success(message, result)
             }
             Ok(Some(_)) | Ok(None) => fail("Redeploy host returned no result"),
-            Err(error) => fail(error_text(&error)),
+            Err(error) => fail(error_text(error)),
         }
     }
 }

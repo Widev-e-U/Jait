@@ -19,7 +19,18 @@ if (!holdsRustBuildQueue(root)) {
 } else {
   const work = process.env.JAIT_DISPOSABLE_DIR;
   const suites = process.argv.slice(2);
-  if (!suites.length || suites.some(name => !/^binary_\w+$/.test(name))) throw Error('Invalid matrix suites');
+  const integrationSuites = new Set([
+    'question_registry_snapshot', 'session_search_order', 'user_question_requests',
+    'application_mounts',
+    'browser_screenshot_mounts',
+    'mobile_consent_decisions',
+    'preview_file_mounts',
+    'secret_input_requests',
+    'session_unread_count',
+  ]);
+  if (!suites.length || suites.some(name => !/^binary_[a-z0-9_]+$/.test(name) && !integrationSuites.has(name))) {
+    throw Error('Invalid matrix suites');
+  }
   const target = resolve('.jait/artifacts/gateway-rust-target/debug');
   const check = () => {
     const list = readFileSync(join(work, 'inputs.sha256'));

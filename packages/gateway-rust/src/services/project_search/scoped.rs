@@ -9,6 +9,7 @@ use super::{
 use crate::{
     db::worker::DatabaseWorker,
     runtime::blocking::BlockingLane,
+    security::project_source_restrictions::ProjectSourceRestrictions,
     services::{projects::ProjectService, sessions::SessionService},
     surfaces::{
         filesystem::FileSystemSurface,
@@ -267,6 +268,7 @@ impl ScopedProjectSearch {
     /// Open on the shared blocking lane and retain the same concrete surface
     /// instance and path policy at every traversal/read, including ignore files.
     pub async fn open_local(&self, binding: &SearchBinding) -> Result<ProjectRoot> {
+        let sources = ProjectSourceRestrictions::for_owner(&self.db, &binding.owner).await?;
         self.revalidate(binding).await?;
         if !binding.is_local() {
             return Err(Error::Unsupported);
@@ -275,7 +277,8 @@ impl ScopedProjectSearch {
         let registry = self.surfaces.clone();
         self.lane
             .run(move || {
-                let mut root = ProjectRoot::open(Path::new(&binding.root))?;
+                let mut root = ProjectRoot::open(Path::new(&binding.root))?
+                    .with_source_restrictions(sources)?;
                 if let Some(surface) = binding.surface {
                     let SearchTarget::Surface(id) = binding.target else {
                         return Err(Error::Excluded);

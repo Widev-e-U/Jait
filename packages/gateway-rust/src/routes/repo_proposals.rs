@@ -126,12 +126,20 @@ async fn with_proposal<T: Send + 'static>(
     .ok_or_else(|| error(404, "Todo not found"))
 }
 async fn handle(State(s): State<RepoProposalRoutes>, req: Request) -> Response {
-    match dispatch(s, req).await {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let mut result = match dispatch(s, req, read).await {
         Ok(r) => r,
         Err(r) => *r,
+    };
+    if read {
+        result.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
     }
+    result
 }
-async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
+async fn dispatch(s: RepoProposalRoutes, req: Request, read: bool) -> ApiResult<Response> {
     let h = req.headers().clone();
     let method = req.method().clone();
     let parts = segments(req.uri().path());
@@ -206,7 +214,7 @@ async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
         } else {
             "proposal"
         };
-        if method == Method::GET {
+        if read {
             let rows = database(&s.auth, move |db| {
                 RepoProposalService::new(db).list_by_repo(&repo.id)
             })

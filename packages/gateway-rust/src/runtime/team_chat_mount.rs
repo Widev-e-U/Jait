@@ -33,8 +33,9 @@ pub struct TeamChatRoutes {
 
 /// A pending thread restart owns its next turn. Settle the interrupted delivery
 /// before the worker can consume the pending flag, so it cannot be dispatched twice.
-pub(super) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
+pub(crate) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
+    crate::routes::chat::team_execution::withdraw_obsolete_follow_ups(&tx)?;
     tx.execute(
         "UPDATE team_room_deliveries AS d SET status = 'delivered', error = NULL
          WHERE d.status = 'running' AND EXISTS (

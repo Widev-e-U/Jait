@@ -25,7 +25,10 @@ use crate::{
         TerminalCommandClaim, TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome,
         exit_marker, finish_output, strip_ansi,
     },
-    security::consent_executor::{EffectAuthority, ToolExecutionContext, watch_project_authority},
+    security::{
+        consent_executor::{EffectAuthority, ToolExecutionContext, watch_project_authority},
+        project_source_restrictions::ProjectSourceRestrictions,
+    },
     services::{
         background_command_monitor::{BackgroundCommandMonitor, Completion, ExternalOptions},
         input_requests::{SecretInput, SecretInputService},
@@ -192,6 +195,13 @@ impl ChatTerminals {
         }
     }
 
+    pub(crate) fn ui_control(&self) -> Option<Arc<super::ui_control::UiControlHub>> {
+        self.hub
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|hub| Arc::clone(hub.ui_control())))
+    }
+
     fn tracked_handle(&self, ctx: &ToolExecutionContext, id: &str) -> bool {
         self.routes.owned_handle(&ctx.user_id, id).is_some()
             || self
@@ -275,6 +285,10 @@ impl ChatTerminals {
         initial_wait: Option<Duration>,
         background: bool,
     ) -> Result<Value, String> {
+        if context.cancellation.is_cancelled() {
+            return Err("Command was cancelled".into());
+        }
+        self.check_local_source_policy(context).await?;
         if context.cancellation.is_cancelled() {
             return Err("Command was cancelled".into());
         }
@@ -388,6 +402,21 @@ impl ChatTerminals {
         }))
     }
 
+    async fn check_local_source_policy(
+        &self,
+        context: &ToolExecutionContext,
+    ) -> Result<(), String> {
+        if self.device.is_none() {
+            ProjectSourceRestrictions::require_unrestricted_reads(
+                &self.auth.worker(),
+                &context.user_id,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     async fn run_claimed(
         &self,
         context: &ToolExecutionContext,
@@ -410,6 +439,11 @@ impl ChatTerminals {
             self.forget(&terminal_id);
             self.announce(context, &terminal_id, Value::Null);
             return Err("The approved device is unavailable.".to_owned());
+        }
+        // A claimed command can wait before its task writes to the shell.
+        if let Err(message) = self.check_local_source_policy(context).await {
+            self.announce(context, &terminal_id, Value::Null);
+            return Err(message);
         }
         let mut run = std::pin::pin!(handle.run(TerminalRun {
             command,

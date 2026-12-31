@@ -437,6 +437,44 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["sessionId"], id);
     assert_eq!(body["approveAllEnabled"], false);
+    let state_path = format!("/api/sessions/{id}/state");
+    let filtered = format!("{state_path}?keys=%20panel%20");
+    let (status, saved) = call(
+        M::PATCH,
+        state_path.clone(),
+        owner.clone(),
+        Some(json!({"panel":"open","draft":"private"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    for (path, token, expected) in [
+        (state_path.as_str(), Some(&owner), 200),
+        (filtered.as_str(), Some(&owner), 200),
+        (state_path.as_str(), Some(&other), 404),
+        (state_path.as_str(), None, 401),
+        ("/api/sessions/missing-session/state", Some(&owner), 404),
+    ] {
+        for method in [M::GET, M::HEAD] {
+            let mut request = client.request(method.clone(), url(path));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            } else if expected == 200 {
+                let body = response.json::<Value>().await.unwrap();
+                if path == filtered {
+                    assert_eq!(body, json!({"panel":"open"}));
+                } else {
+                    assert_eq!(body["panel"], "open");
+                    assert_eq!(body["draft"], "private");
+                }
+            }
+        }
+    }
     let (status, state) = call(
         M::GET,
         format!("/api/sessions/{id}/state"),
@@ -482,6 +520,89 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     .await;
     assert_eq!(status, 201, "{project}");
     let pid = project["id"].as_str().unwrap().to_owned();
+    let state_path = format!("/api/projects/{pid}/state");
+    let filtered = format!("{state_path}?keys=%20panel%20,unknown");
+    let (status, saved) = call(
+        M::PATCH,
+        state_path.clone(),
+        owner.clone(),
+        Some(json!({"panel":"open","draft":"private"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    for (path, token, expected) in [
+        (state_path.as_str(), Some(&owner), 200),
+        (filtered.as_str(), Some(&owner), 200),
+        (state_path.as_str(), Some(&other), 404),
+        (state_path.as_str(), None, 401),
+        ("/api/projects/missing-project/state", Some(&owner), 404),
+    ] {
+        for method in [M::GET, M::HEAD] {
+            let mut request = client.request(method.clone(), url(path));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            } else if expected == 200 {
+                let body = response.json::<Value>().await.unwrap();
+                if path == filtered {
+                    assert_eq!(body, json!({"panel":"open"}));
+                } else {
+                    assert_eq!(body["panel"], "open");
+                    assert_eq!(body["draft"], "private");
+                }
+            }
+        }
+    }
+    for (query, expected) in [
+        ("keys=unknown", json!({})),
+        ("keys=", json!({"panel":"open","draft":"private"})),
+        (
+            "keys=panel&keys=unknown",
+            json!({"panel":"open","draft":"private"}),
+        ),
+    ] {
+        let (status, body) =
+            call(M::GET, format!("{state_path}?{query}"), owner.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(body, expected);
+    }
+    let (status, _) = call(
+        M::PATCH,
+        state_path.clone(),
+        owner.clone(),
+        Some(json!({"project.panel":"legacy"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    for (keys, expected) in [
+        ("%EF%BB%BFpanel%20,unknown", json!({"panel":"open"})),
+        ("project.panel", json!({"project.panel":"legacy"})),
+    ] {
+        let (status, body) = call(
+            M::GET,
+            format!("{state_path}?keys={keys}"),
+            owner.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(body, expected);
+    }
+    let (status, migrated) = call(
+        M::GET,
+        format!("{state_path}?keys=project.ui"),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(migrated["project.ui"]["panel"], "legacy");
+    assert_eq!(migrated.as_object().unwrap().len(), 1);
     let (status, state) = call(
         M::GET,
         format!("/api/projects/{pid}/state"),
@@ -540,6 +661,30 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     )
     .await;
     assert!(listed.to_string().contains("inside"), "{listed}");
+
+    for (query, token, expected) in [
+        ("", Some(&owner), 200),
+        ("?status=archived&%73tatus=all", Some(&owner), 200),
+        ("", Some(&other), 404),
+        ("", None, 401),
+    ] {
+        for method in [M::GET, M::HEAD] {
+            let path = format!("/api/projects/{pid}/sessions{query}");
+            let mut request = client.request(method.clone(), url(&path));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            if method == M::HEAD {
+                assert!(response.bytes().await.unwrap().is_empty());
+            } else if expected == 200 {
+                let body = response.json::<Value>().await.unwrap();
+                assert!(body.to_string().contains("inside"), "{body}");
+            }
+        }
+    }
 
     // Repositories start empty and are not shared between users.
     let (status, repos) = call(M::GET, "/api/repos".into(), owner.clone(), None).await;
@@ -912,12 +1057,41 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
             "Automatic settings unavailable. Enter your provider's IMAP and SMTP settings.",
         ),
     ] {
-        let (status, body) = call(M::GET, path, &owner, None).await;
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let status = response.status().as_u16();
+        let body = response.json::<Value>().await.unwrap();
         assert_eq!(status, 400, "{path}");
         assert_eq!(body, json!({"error": message}), "{path}");
+        let head = client
+            .head(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(head.status().as_u16(), 400, "{path}");
+        assert_eq!(head.headers()["cache-control"], "private, no-store");
+        assert!(head.bytes().await.unwrap().is_empty());
+    }
+    for method in [M::GET, M::HEAD] {
+        let response = client
+            .request(method.clone(), format!("{base}{discover}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 401);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        if method == M::HEAD {
+            assert!(response.bytes().await.unwrap().is_empty());
+        }
     }
     let reset = json!({"providers":{"gmail":false,"outlook":false}});
-    for path in [config, connect, discover] {
+    for path in [config, connect] {
         assert_eq!(
             client
                 .get(format!("{base}{path}"))
@@ -973,6 +1147,29 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
         call(M::GET, config, &other, None).await,
         (200, reset.clone())
     );
+    for method in [M::GET, M::HEAD] {
+        for (token, status) in [(Some(&owner), 200), (Some(&other), 200), (None, 401)] {
+            let mut request = client.request(method.clone(), format!("{base}{config}"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            assert!(!body.contains("fixture-client") && !body.contains("test-secret"));
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if token.is_some() {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap(),
+                    json!({"providers":{"gmail":token == Some(&owner),"outlook":false}})
+                );
+            } else {
+                assert!(!body.contains("providers"));
+            }
+        }
+    }
     let (status, connection) = call(M::GET, connect, &owner, None).await;
     assert_eq!(status, 200, "{connection}");
     let auth_url = url::Url::parse(connection["authUrl"].as_str().unwrap()).unwrap();
@@ -988,6 +1185,36 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
     assert!(!query["state"].is_empty());
     assert!(!auth_url.as_str().contains("test-secret"));
     assert_eq!(call(M::GET, connect, &other, None).await.0, 400);
+    for method in [M::GET, M::HEAD] {
+        for (token, path, status) in [
+            (Some(&owner), connect, 200),
+            (Some(&other), connect, 400),
+            (None, connect, 401),
+            (Some(&owner), "/api/email/connect/unknown", 400),
+        ] {
+            let mut request = client.request(method.clone(), format!("{base}{path}"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            assert!(!body.contains("test-secret"));
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if status == 200 {
+                let payload: Value = serde_json::from_str(&body).unwrap();
+                let next = url::Url::parse(payload["authUrl"].as_str().unwrap()).unwrap();
+                assert_eq!(next.origin(), auth_url.origin());
+                let fresh: std::collections::HashMap<_, _> = next.query_pairs().collect();
+                assert!(!fresh["state"].is_empty());
+                assert_ne!(fresh["state"], query["state"]);
+            } else {
+                assert!(!body.contains("authUrl") && !body.contains("fixture-client"));
+            }
+        }
+    }
     assert_eq!(
         call(
             M::POST,
@@ -1008,6 +1235,47 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
         .await
         .unwrap();
     assert_eq!(blocked.status(), 403);
+    for (query, message, content_type, policy) in [
+        (
+            "",
+            "Missing authorization code.",
+            "text/html; charset=utf-8",
+            "private, no-store",
+        ),
+        (
+            "error=access_denied",
+            "access_denied",
+            "text/html; charset=utf-8",
+            "private, no-store",
+        ),
+        (
+            "state=teams-calendar.unknown&error=access_denied",
+            "Calendar access was not granted.",
+            "text/plain; charset=utf-8",
+            "no-store",
+        ),
+    ] {
+        let mut url = callback.clone();
+        url.set_query(Some(query));
+        for method in [M::GET, M::HEAD] {
+            let response = client
+                .request(method.clone(), url.clone())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["content-type"], content_type);
+            assert_eq!(response.headers()["cache-control"], policy);
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if content_type.starts_with("text/plain") {
+                assert_eq!(body, message);
+            } else {
+                assert!(body.contains(message));
+            }
+        }
+    }
     let rejected = client
         .get(
             url::Url::parse_with_params(
@@ -1023,6 +1291,7 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
         .await
         .unwrap();
     assert_eq!(rejected.status(), 200);
+    assert_eq!(rejected.headers()["cache-control"], "private, no-store");
     assert_eq!(
         rejected.headers()["content-type"],
         "text/html; charset=utf-8"
@@ -1047,6 +1316,7 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
         assert!(response.text().await.unwrap().contains(message));
     }
 
@@ -1067,6 +1337,82 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
         call(M::GET, accounts, &other, None).await,
         (200, json!({"accounts":[]}))
     );
+    for method in [M::GET, M::HEAD] {
+        for (token, status) in [(Some(&owner), 200), (Some(&other), 200), (None, 401)] {
+            let mut request = client.request(method.clone(), format!("{base}{accounts}"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if token == Some(&owner) {
+                assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), listed);
+            } else {
+                assert!(!body.contains("fixture-account"));
+                assert!(!body.contains("user@example.test"));
+                if token.is_some() {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&body).unwrap(),
+                        json!({"accounts":[]})
+                    );
+                }
+            }
+        }
+    }
+    // The same body must never select mailbox setup on HEAD.
+    let response = client
+        .head(format!("{base}{accounts}"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    assert!(response.bytes().await.unwrap().is_empty());
+    assert_eq!(
+        call(M::POST, accounts, &owner, Some(json!({}))).await.0,
+        400
+    );
+    assert_eq!(
+        call(M::GET, accounts, &owner, None).await,
+        (200, listed.clone())
+    );
+    let cached = "cached=true&accountId=fixture-account";
+    for method in [M::GET, M::HEAD] {
+        for (token, query, status) in [
+            (Some(&owner), cached, 200),
+            (Some(&other), cached, 400),
+            (None, cached, 401),
+            (Some(&owner), "accountId=missing", 400),
+        ] {
+            let mut request =
+                client.request(method.clone(), format!("{base}/api/email/messages?{query}"));
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = response.text().await.unwrap();
+            if method == M::HEAD {
+                assert!(body.is_empty());
+            } else if status == 200 {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap(),
+                    json!({"messages":null})
+                );
+            } else {
+                let error = serde_json::from_str::<Value>(&body).unwrap();
+                assert!(error.get("messages").is_none());
+                assert!(!body.contains("user@example.test"));
+            }
+        }
+    }
     let images = "/api/email/images";
     let image_request = json!({
         "accountId":"fixture-account",
@@ -1113,4 +1459,61 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
         call(M::GET, accounts, &owner, None).await,
         (200, json!({"accounts":[]}))
     );
+}
+
+#[tokio::test]
+async fn removed_account_cannot_read_saved_tool_approvals() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let account = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"retired", "password":"fixture-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = account["access_token"].as_str().unwrap();
+    let url = format!("{}/api/consent/tool-approvals", gateway.base);
+    let saved = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&json!({"toolName":"file.write"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    let read = || client.get(&url).bearer_auth(token);
+    let before = read().send().await.unwrap();
+    assert_eq!(before.status(), 200);
+    assert_eq!(before.headers()["cache-control"], "private, no-store");
+    let list = before.json::<Value>().await.unwrap();
+    assert_eq!(list["approvals"].as_array().unwrap().len(), 1);
+    assert_eq!(list["approvals"][0]["toolName"], "file.write");
+
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        assert_eq!(
+            db.execute("DELETE FROM users WHERE username='retired'", [])
+                .unwrap(),
+            1
+        );
+    }
+    for request in [read(), client.get(&url)] {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"detail":"login_required"})
+        );
+    }
 }

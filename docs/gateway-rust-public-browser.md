@@ -4,7 +4,13 @@ Use `browser.open` or `browser.navigate` with a public HTTP or HTTPS URL in a no
 
 ## Configuration
 
-Use the existing settings-backed gateway on a Unix host with a prepared local Docker engine. Set both `JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE` and `JAIT_RUST_PREVIEW_DOCKER_SOCKET` to trusted absolute paths. Leave space under the database parent for a private Unix socket. See the [managed browser configuration](gateway-rust-replacement-board.md).
+On Linux x86_64 and aarch64, the verified Rust deployment bundles the Obscura 0.3.0 rendering engine, its worker, the viewer adapter and their notices next to the gateway. The host needs bubblewrap 0.9 or newer with unprivileged user and network namespaces enabled, system CPython 3.11–3.14, system CA certificates and fonts. The deployment selects the adapter packages for that Python version. A standard public chat browser launches from the bundle with no Docker configuration.
+
+The native launch uses Linux mount, PID and network namespaces. The browser sees its read-only runtime, fresh temporary storage and the private viewer endpoint. Traffic reaches the public network only through the gateway's SOCKS5 relay. A failed native launch reports a browser startup failure. The gateway also supports the configured managed browser below for local project previews, private Chromium profiles and explicit legacy engine overrides.
+
+### Optional Docker setup
+
+For the legacy managed browser, use a Unix host with a prepared local Docker engine. Set both `JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE` and `JAIT_RUST_PREVIEW_DOCKER_SOCKET` to trusted absolute paths. Leave space under the database parent for a private Unix socket. See the [managed browser configuration](gateway-rust-replacement-board.md).
 
 Build the adapter on that Docker engine from the repository root. The [Dockerfile](../packages/gateway-rust/src/security/obscura/Dockerfile) pins the official rendering build of Obscura 0.3.0 by digest. Rebuild the adapter after changing its Python files or click guard.
 
@@ -21,7 +27,7 @@ Managed local project previews always use Chromium, even when public browsing us
 docker build -t jait/sandbox-browser:recovery-v3 - < packages/gateway-rust/src/security/sandbox_browser.dockerfile
 ```
 
-If either the configured launcher or the prepared image is unavailable, the tool cannot open a public page. No browser is started on the host. A local project preview keeps its own authorized origin. To work with both at once, use separate chats.
+If the selected browser cannot start in its sandbox, the tool reports a startup failure. Use separate chats for public browsing and a local project preview so each can keep its own approved origin.
 
 ## Sessions and privacy
 
@@ -46,11 +52,11 @@ A saved workflow still needs a decision for each URL. An approved scheduled job 
 
 ## Engine contract
 
-[Browser routing](../packages/gateway-rust/src/runtime/preview_mount.rs) reuses the existing owner and generation checks. The browser has no project mount, host networking, published debug port or persistent profile. Its [SOCKS5 relay](../packages/gateway-rust/src/runtime/public_browser_relay.rs) accepts TCP connections on ports 80 and 443 only, checks all resolved addresses and connects to a validated numeric peer. The browser verifies TLS. Closing the browser drops the relay and stops its container.
+[Browser routing](../packages/gateway-rust/src/runtime/preview_mount.rs) reuses the existing owner and generation checks. The browser has no project mount, host networking, published debug port or persistent profile. Its [SOCKS5 relay](../packages/gateway-rust/src/runtime/public_browser_relay.rs) accepts TCP connections on ports 80 and 443 only, checks all resolved addresses and connects to a validated numeric peer. The browser verifies TLS. Closing the browser drops the relay and stops the sandboxed process.
 
 The [engine selection](../packages/gateway-rust/src/security/sandbox_manager_preview_isolated.rs) binds a fixed image and startup script to the private control pipe and viewer socket. Only the authenticated gateway can access them. A new engine needs a reviewed image and adapter, a configuration entry and tests for the same isolation, session, action and viewer behavior. A page or tool argument cannot name a browser executable.
 
-The [Obscura launcher](../packages/gateway-rust/src/security/obscura/start.sh) runs one non-root browser process in a container with a read-only filesystem. The [adapter](../packages/gateway-rust/src/security/obscura/bridge.py) opens one authenticated, container-local Chrome DevTools Protocol connection for the gateway and the [interactive viewer](../packages/gateway-rust/src/security/obscura/viewer.py). The viewer sends changes to the 1280 × 720 display on demand and translates keyboard and pointer input. Clipboard sharing is disabled.
+The optional Docker [Obscura launcher](../packages/gateway-rust/src/security/obscura/start.sh) runs one non-root browser process in a container with a read-only filesystem. The [adapter](../packages/gateway-rust/src/security/obscura/bridge.py) opens one authenticated, container-local Chrome DevTools Protocol connection for the gateway and the [interactive viewer](../packages/gateway-rust/src/security/obscura/viewer.py). The viewer sends changes to the 1280 × 720 display on demand and translates keyboard and pointer input. Clipboard sharing is disabled.
 
 Obscura executes scripts in its own process and [recommends operating system isolation](https://github.com/h4ckf0r0day/obscura/blob/v0.3.0/SECURITY.md#security-model-and-operator-responsibilities). Its [main-frame JavaScript contexts](https://github.com/h4ckf0r0day/obscura/blob/v0.3.0/crates/obscura-cdp/src/domains/runtime.rs#L915-L932) can share globals. The [click guard](../packages/gateway-rust/src/runtime/preview_mount/obscura_click_guard.js) loads before site scripts, captures DOM operations and keeps single-use approvals in a private closure. An absent guard blocks clicks. Treat page-derived text as untrusted. The optional [Chromium launcher](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) runs with `--no-sandbox` and also relies on the container and relay for isolation.
 
@@ -74,6 +80,13 @@ bun run test:gateway:batch --lib public_browser --lib preview_origin_relay --lib
   --lib routes::browser_screenshot::tests --lib services::browser_profiles::tests --lib routes::preview_proxy::tests \
   --lib runtime::preview_chat::tests --lib browser_workflows --lib browser_handoff \
   --lib runtime::browser_cursor::tests --lib runtime::browser_sessions::tests --lib code_mode_nested_calls_keep_owner_and_turn_limits --lib runtime::consent_ws::tests
+```
+
+The native runtime test takes the absolute path to the `obscura` directory staged by the Linux deployment. It starts the real engine with an offline fixture and verifies navigation, screenshot capture, the viewer connection and browser shutdown.
+
+```bash
+JAIT_TEST_OBSCURA_BUNDLE=/absolute/path/to/obscura \
+  node packages/gateway-rust/run.mjs test --lib bundled_obscura_renders_without_docker -- --ignored
 ```
 
 The [viewer test](../packages/gateway-rust/tooling/obscura-novnc.test.mjs) decodes synthetic frames with the web client's noVNC code. It checks full frames and partial updates with and without compression. The React tests check how chat selects the panel and renders activity, chained tool calls, errors, handoff prompts and private results. The [chat browser UI fixture](../tests/e2e/chat-browser.spec.ts) also checks the public viewer grant, desktop and phone controls, and takeover during delayed project restarts with mocked gateway responses. To verify the live view, use a shared non-secret test preview with the updated gateway and a prepared image. Check that the page responds to input, stays connected during takeover and disappears on close.

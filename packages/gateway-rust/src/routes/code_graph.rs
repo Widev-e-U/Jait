@@ -252,19 +252,9 @@ async fn handle(State(state): State<CodeGraphRoutes>, mut request: Request) -> R
         .unwrap_or_default();
     let mut cancellation = CancelOnDrop(Some(signal.clone()));
     request.extensions_mut().insert(signal);
-    let mut out = dispatch(state, request).await;
+    let out = dispatch(state, request).await;
     cancellation.0 = None;
-    if out
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|v| v == "application/json")
-    {
-        out.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-    }
-    out
+    auth::with_json_charset(out)
 }
 
 async fn dispatch(state: CodeGraphRoutes, request: Request) -> Response {

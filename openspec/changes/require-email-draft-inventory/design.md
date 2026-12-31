@@ -1,0 +1,1 @@
+Keep exact sorted method and path equality to catch missing or duplicate operations. Require the web caller, native status and named binary ownership test independently. A path reference alone cannot satisfy the check.

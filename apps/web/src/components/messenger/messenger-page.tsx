@@ -1,3 +1,4 @@
+import { guideTarget, useGuidedPage } from '@/components/app-shell/guide-targets'
 import { LoadingState } from '@/components/ui/loading-state'
 import type { MessengerMentionMember } from '@jait/shared'
 import { mentionChoices } from '@/lib/messenger/mentions'
@@ -141,7 +142,7 @@ const LIST_MIN = 240
 const LIST_MAX = 520
 
 // Keep resize updates on the sidebar wrapper so its rows and the timeline can reuse their render.
-function MessengerConversationList({ children, className, onHide }: { children: ReactNode; className: string; onHide: () => void }) {
+function MessengerConversationList({ children, className, onHide }: { children: ReactNode; className: string; onHide?: () => void }) {
   return (
     <ResizableSidePanel
       label="Conversations"
@@ -180,7 +181,7 @@ function ConnectionForm() {
       <p className="text-sm text-muted-foreground">Connect a Matrix account to read and reply to your conversations here. Your server’s bridges bring in your other messaging accounts.</p>
     </div>
     <form className="space-y-4" onSubmit={event => void submit(event)}>
-      <label className="block space-y-1.5 text-sm">Homeserver URL<Input type="url" placeholder="https://matrix.example.com" value={homeserver} onChange={event => setHomeserver(event.target.value)} required autoComplete="url" disabled={busy} /></label>
+      <label className="block space-y-1.5 text-sm">Homeserver URL<Input {...guideTarget('messenger', 'homeserver')} type="url" placeholder="https://matrix.example.com" value={homeserver} onChange={event => setHomeserver(event.target.value)} required autoComplete="url" disabled={busy} /></label>
       {useToken ? <label className="block space-y-1.5 text-sm">Device access token<Input type="password" value={token} onChange={event => setToken(event.target.value)} required autoComplete="off" disabled={busy} /></label> : <>
         <label className="block space-y-1.5 text-sm">Matrix username<Input value={username} onChange={event => setUsername(event.target.value)} placeholder="@you:example.com" required autoComplete="username" disabled={busy} /></label>
         <label className="block space-y-1.5 text-sm">Matrix password<Input type="password" value={password} onChange={event => setPassword(event.target.value)} required autoComplete="current-password" disabled={busy} /></label>
@@ -217,14 +218,17 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   // Messenger options are their own page (`/messenger/settings`), not a drawer over the conversation list.
   // The older `?pane=options` links still open it.
   const readOptionsOpen = () => window.location.pathname.replace(/\/+$/, '') === '/messenger/settings' || new URLSearchParams(window.location.search).get('pane') === 'options'
-  const [optionsOpen, setOptionsOpen] = useState(readOptionsOpen)
+  const guided = useGuidedPage()
+  const [optionsOpen, setOptionsOpen] = useState(() => !guided && readOptionsOpen())
   useEffect(() => {
+    if (guided) return
     const sync = () => setOptionsOpen(readOptionsOpen())
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [])
+  }, [guided])
   const setPane = (pane: '' | 'options') => {
+    if (guided) return setOptionsOpen(!!pane)
     const url = new URL(window.location.href)
     url.searchParams.delete('pane')
     if (pane) url.searchParams.delete('roomId')
@@ -232,10 +236,11 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     window.history.pushState(window.history.state, '', url.pathname + url.search + url.hash)
     setOptionsOpen(!!pane)
   }
-  const [listHidden, updateListHidden] = useMessengerListHidden()
+  const [savedListHidden, updateListHidden] = useMessengerListHidden()
+  const listHidden = !guided && savedListHidden
   // One search field drives conversations, loaded-message results, and the open conversation.
   // Older links that used `messageQ` still restore their query.
-  const [search, setSearch] = useUrlSearchState('messenger', 'q', () => new URLSearchParams(window.location.search).get('messageQ') ?? '')
+  const [search, setSearch] = useUrlSearchState('messenger', 'q', () => guided ? '' : new URLSearchParams(window.location.search).get('messageQ') ?? '')
   const [serviceValue, setService] = useUrlSearchState('messenger', 'service')
   const service = serviceValue || 'All'
   const [filterValue, setFilterValue] = useUrlSearchState('messenger', 'filter')
@@ -261,7 +266,9 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   const draftSegments = useRef<Record<string, UserMessageSegment[]>>({})
   const composerRef = useRef<MessengerComposerHandle>(null)
   const mobile = useIsMobile()
-  const roomId = snapshot.selectedRoomId
+  // Don't select or mark the last room read just because a guide opened Messenger.
+  const [guidedRoomId, setGuidedRoomId] = useState<string | null>(null)
+  const roomId = guided ? guidedRoomId : snapshot.selectedRoomId
   const room = snapshot.rooms.find(room => room.id === roomId)
   const statusRoom = !!room && (room.status || room.kind === 'status' || isStatusRoom(room))
   const mounted = useRef(true)
@@ -363,6 +370,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   )
 
   useEffect(() => {
+    if (guided) return
     store.setPageActive?.(true)
     const selectFromUrl = () => {
       const params = new URLSearchParams(window.location.search)
@@ -384,9 +392,10 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
       store.setPageActive?.(false)
       window.removeEventListener('popstate', selectFromUrl)
     }
-  }, [store])
+  }, [guided, store])
 
   useEffect(() => {
+    if (guided) return
     store.setVisibleRoom(roomId)
     let cancelled = false
     const markRead = () => {
@@ -403,7 +412,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
       window.removeEventListener('focus', markRead)
       document.removeEventListener('visibilitychange', markRead)
     }
-  }, [store, roomId, room?.id, snapshot.messages.at(-1)?.id, ready, statusRoom])
+  }, [guided, store, roomId, room?.id, snapshot.messages.at(-1)?.id, ready, statusRoom])
 
   useEffect(() => {
     if (!snapshot.session) { drafts.current = {}; draftSegments.current = {}; setReplies({}) }
@@ -418,6 +427,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     store.selectRoom(id)
     setHistoryFailedRoom(null)
     if (historyErrorToast.current !== undefined) toast.dismiss(historyErrorToast.current)
+    if (guided) return setGuidedRoomId(id)
     const url = new URL(window.location.href)
     const hadRoom = url.searchParams.has('roomId')
     if (id) url.searchParams.set('roomId', id)
@@ -533,7 +543,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
       <div className="flex min-h-0 flex-1">
         <MessengerConversationList
           className={listHidden ? (roomId ? 'hidden ' : 'flex md:hidden ') : roomId ? 'hidden md:flex ' : 'flex '}
-          onHide={() => updateListHidden(true)}
+          onHide={guided ? undefined : () => updateListHidden(true)}
         >
           <MessengerHeaderBar
           onOptions={() => setPane('options')}

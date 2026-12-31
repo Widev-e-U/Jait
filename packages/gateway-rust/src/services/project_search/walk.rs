@@ -105,6 +105,7 @@ pub struct ProjectIndex {
     pub entries: BTreeMap<String, IndexEntry>,
     pub coverage: IndexCoverage,
     pub(crate) include_ignored_files: bool,
+    pub(super) exclude: Vec<String>,
 }
 pub(crate) struct Operation {
     deadline: Instant,
@@ -333,5 +334,6 @@ pub(crate) fn scan(
         entries,
         coverage,
         include_ignored_files: options.include_ignored_files,
+        exclude: options.exclude.clone(),
     })
 }

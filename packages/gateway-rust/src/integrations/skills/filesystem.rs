@@ -1,6 +1,8 @@
 //! Descriptor-relative skill storage. PathGuard remains the outer policy.
 //! Native handles prevent following symlinks or reparse points during file operations.
 #[cfg(not(windows))]
+use crate::security::project_source_restrictions::ProjectSourceRestrictions;
+#[cfg(not(windows))]
 use std::{io, path::Path};
 #[cfg(unix)]
 mod native {
@@ -80,6 +82,14 @@ mod native {
             }
             Ok(dir)
         }
+        pub(crate) fn check_source(
+            &self,
+            path: &Path,
+            sources: &ProjectSourceRestrictions,
+        ) -> io::Result<()> {
+            sources.check_open_source(path, &self.0)
+        }
+
         pub fn identity(&self) -> io::Result<(u64, u64)> {
             use std::os::unix::fs::MetadataExt;
             let metadata = self.0.metadata()?;
@@ -239,18 +249,28 @@ mod native {
             Ok(names)
         }
         pub fn read(&self, child: &str, limit: usize) -> io::Result<Vec<u8>> {
-            self.read_checked(child, limit, false)
+            self.read_verified(child, limit, |_| Ok(()))
         }
         pub fn read_single_link(&self, child: &str, limit: usize) -> io::Result<Vec<u8>> {
-            self.read_checked(child, limit, true)
+            self.read_checked(child, limit, true, |_| Ok(()))
+        }
+        pub(crate) fn read_verified(
+            &self,
+            child: &str,
+            limit: usize,
+            verify: impl FnOnce(&File) -> io::Result<()>,
+        ) -> io::Result<Vec<u8>> {
+            self.read_checked(child, limit, false, verify)
         }
         fn read_checked(
             &self,
             child: &str,
             limit: usize,
             single_link: bool,
+            verify: impl FnOnce(&File) -> io::Result<()>,
         ) -> io::Result<Vec<u8>> {
             let file = self.open_regular(child, single_link)?;
+            verify(&file)?;
             let mut out = Vec::new();
             file.take(limit as u64 + 1).read_to_end(&mut out)?;
             if out.len() > limit {
@@ -535,6 +555,9 @@ impl Directory {
     pub fn open(_: &Path) -> io::Result<Self> {
         Self::unsupported()
     }
+    pub(crate) fn check_source(&self, _: &Path, _: &ProjectSourceRestrictions) -> io::Result<()> {
+        Self::unsupported()
+    }
     pub fn identity(&self) -> io::Result<(u64, u64)> {
         Self::unsupported()
     }
@@ -554,6 +577,14 @@ impl Directory {
         Self::unsupported()
     }
     pub fn read(&self, _: &str, _: usize) -> io::Result<Vec<u8>> {
+        Self::unsupported()
+    }
+    pub(crate) fn read_verified(
+        &self,
+        _: &str,
+        _: usize,
+        _: impl FnOnce(&std::fs::File) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
         Self::unsupported()
     }
     pub fn read_single_link(&self, _: &str, _: usize) -> io::Result<Vec<u8>> {

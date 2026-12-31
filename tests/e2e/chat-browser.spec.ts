@@ -144,7 +144,10 @@ test('one sticky browser follows the conversation and minimizes without reconnec
   await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(160)
   await expect.poll(async () => Math.round((await panel.boundingBox())!.height)).toBe(90)
   expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(before!.y + 35)
-  await expect(panel.getByRole('button')).toHaveCount(1)
+  await expect(panel.getByRole('button')).toHaveCount(3)
+  for (const name of ['Expand browser', 'Windowed browser', 'Fill workspace']) {
+    await expect(panel.getByRole('button', { name, exact: true })).toBeVisible()
+  }
   await expect(panel.locator('iframe')).toHaveCount(1)
   await expect(frame).toHaveAttribute('src', /view_only=1/)
   expect(shares).toEqual([])
@@ -224,6 +227,134 @@ test('the unified header navigates, refreshes and keeps the same browser through
   await openBrowserMenu(page)
   await openBrowserMenu(page)
   await expect(panel.getByRole('button', { name: /^(Share with agent|Take control)$/ })).toHaveAttribute('aria-label', 'Take control')
+})
+
+test.describe('live browser discovery in chat', () => {
+  const sessionId = 'chat-fixture'
+  const browserId = 'preview-839046221'
+  const address = 'https://example.test/guide'
+  const session = {
+    sessionId, browserId, status: 'ready', sharedWithAgent: true, publicBrowser: true,
+    url: '/noVNC/vnc_lite.html?path=api/live-view/839046221/websockify', metrics: { url: address },
+  }
+
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('an unavailable browser check stays in the transcript without covering it', async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.set(window, '__chatBrowserFixture', {
+        sessionId: 'chat-fixture', messageCount: 0,
+        call: {
+          callId: 'probe', tool: 'browser.check', args: { selector: 'form' }, status: 'success', startedAt: 1,
+          result: { ok: true, message: 'Completed', data: { available: false, message: 'A shared, non-secret preview is required for this session.' } },
+        },
+      })
+    })
+    await page.route('**/api/preview/session/*', route => route.fulfill({ json: { session: null } }))
+    await page.goto('/chat-browser-repro.html?mobile-header')
+    const group = page.getByRole('button', { name: /1 browser tool call/ })
+    await expect(group).toBeVisible()
+    await expect(page.locator('[data-browser-panel]')).toHaveCount(0)
+    await expect(group).toContainText('1 failed')
+    if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+    await expect(page.getByText(/Browser Check failed/i)).toBeVisible()
+  })
+
+  test('an empty lookup leaves the transcript clear until a live viewer is available', async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.set(window, '__chatBrowserFixture', {
+        sessionId: 'chat-fixture', messageCount: 0,
+        call: { callId: 'check', tool: 'browser.check', args: {}, status: 'success', startedAt: 1,
+          result: { ok: true, message: 'Checked', data: { matched: true } } },
+      })
+    })
+    await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session: null } }))
+    await page.route('**/api/preview/access', route => route.fulfill({ json: { url: route.request().postDataJSON().source } }))
+    await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+      contentType: 'text/html',
+      body: '<h1>Ready now</h1><script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script>',
+    }))
+    const initial = page.waitForResponse('**/api/preview/session/chat-fixture')
+    await page.goto('/chat-browser-repro.html?mobile-header')
+    await (await initial).finished()
+    await expect(page.locator('[data-browser-panel]')).toHaveCount(0)
+    await page.evaluate(async session => {
+      const source = new URL('/src/lib/gateway-events.ts', location.origin)
+      const { publishGatewayEvent }: typeof import('../../apps/web/src/lib/gateway-events') = await import(source.href)
+      publishGatewayEvent('preview.session', { session }, session.sessionId)
+    }, session)
+    const panel = page.getByLabel('Chat browser', { exact: true })
+    await expect(panel.getByTitle('Agent browser')).toBeVisible()
+    await expect(panel).toHaveAttribute('data-browser-minimized', 'false')
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(390)
+    await expect.poll(async () => (await panel.boundingBox())!.y).toBeGreaterThanOrEqual(56)
+  })
+
+  for (const first of ['running call', 'ready event'] as const) {
+    test(`one public viewer appears when the ${first} arrives first`, async ({ page }) => {
+      await page.addInitScript(({ first, sessionId, browserId, address }) => {
+        Reflect.set(window, '__chatBrowserFixture', {
+          sessionId, messageCount: 0, initiallyUnused: first === 'ready event', initiallyRunning: first === 'running call',
+          call: {
+            callId: 'open', tool: 'mcp__jait_core__browser_open', args: { url: address },
+            status: 'success', startedAt: 1, completedAt: 2,
+            result: { ok: true, message: 'Opened', data: {
+              browserId, documentUrl: address, title: 'Project guide',
+              browserSession: { sessionId, browserId, controller: 'agent', publicBrowser: true, status: 'ready' },
+            } },
+          },
+        })
+      }, { first, sessionId, browserId, address })
+
+      let ready = first === 'ready event'
+      let grants = 0
+      await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session: ready ? session : null } }))
+      await page.route('**/api/preview/access', route => {
+        grants++
+        const source = new URL(route.request().postDataJSON().source)
+        expect(source.searchParams.get('path')).toBe('api/live-view/839046221/websockify')
+        source.searchParams.set('path', 'preview/fixture/live/839046221/websockify')
+        return route.fulfill({ json: { url: source.href } })
+      })
+      await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+        contentType: 'text/html',
+        body: '<h1>Project guide</h1><input aria-label="Note"><script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script>',
+      }))
+      const panel = page.getByRole('region', { name: 'Chat browser', exact: true })
+      const frame = page.frameLocator('iframe[title="Agent browser"]')
+      if (first === 'running call') {
+        const initialRead = page.waitForResponse('**/api/preview/session/chat-fixture')
+        await page.goto('/chat-browser-repro.html')
+        await (await initialRead).finished()
+        ready = true
+        // No socket event. Only the result on the original tool call announces readiness.
+        await page.getByRole('button', { name: 'Finish browser action' }).click()
+      } else {
+        await page.goto('/chat-browser-repro.html')
+        await expect(page.getByRole('button', { name: 'Open browser' })).toBeVisible()
+        const publish = (id: string, owner = id) => page.evaluate(async ({ session, owner }) => {
+          const source = new URL('/src/lib/gateway-events.ts', location.origin)
+          const { publishGatewayEvent }: typeof import('../../apps/web/src/lib/gateway-events') = await import(source.href)
+          publishGatewayEvent('preview.session', { session }, owner)
+        }, { session: { ...session, sessionId: id }, owner })
+        await publish('different-chat')
+        await publish(sessionId, 'different-chat')
+        await publish('different-chat', sessionId)
+        await expect(panel).toHaveCount(0)
+        await publish(sessionId)
+      }
+      await expect(frame.getByRole('heading', { name: 'Project guide' })).toBeVisible()
+      await expect(panel).toHaveAttribute('data-browser-minimized', 'false')
+      await expect(panel.getByLabel('Browser URL')).toHaveValue(address)
+      const note = frame.getByRole('textbox', { name: 'Note' })
+      await note.fill('Keep this page')
+      await page.getByRole('button', { name: first === 'ready event' ? 'Open browser' : 'Another browser action' }).click()
+      await expect(page.getByLabel('Browser activity').first()).toBeVisible()
+      await expect(note).toHaveValue('Keep this page')
+      await expect(panel.locator('iframe')).toHaveCount(1)
+      expect(grants).toBe(1)
+    })
+  }
 })
 
 test('the Rust public browser uses the chat grant and never offers project recovery', async ({ page }) => {
@@ -516,14 +647,19 @@ test('browser moves over panels while leaving the left sidebar accessible', asyn
 })
 
 test('returning to a chat recovers its idle browser and control state', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 })
+  let grants = 0
   let stopped = true
   let restarts = 0
   const live = { sessionId: 'chat-fixture', browserId: 'browser-chat-fixture', status: 'ready', origin: 'agent', target: 'https://example.com/page', url: '/noVNC/vnc_lite.html?path=api/live-view/6080/websockify', sharedWithAgent: false }
   await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session: stopped ? { ...live, status: 'stopped', url: null } : live } }))
   await page.route('**/api/preview/restart', route => { restarts++; stopped = false; return route.fulfill({ json: { session: live } }) })
-  await page.route('**/api/preview/access', route => route.fulfill({ json: { url: route.request().postDataJSON().source } }))
+  await page.route('**/api/preview/access', route => {
+    grants++
+    return route.fulfill({ json: { url: route.request().postDataJSON().source } })
+  })
   await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({ contentType: 'text/html', body: '<script>parent.postMessage({type:"jait-vnc-status",status:"connected"}, location.origin)</script>' }))
-  await page.goto('/chat-browser-repro.html')
+  await page.goto('/chat-browser-repro.html?workspace')
   await expect(page.locator('[data-browser-panel]')).toHaveAttribute('data-browser-controller', 'user')
   await expect(page.locator('[data-browser-panel]')).toHaveAttribute('data-browser-minimized', 'true')
   await page.getByRole('button', { name: 'Expand browser', exact: true }).click()
@@ -531,12 +667,28 @@ test('returning to a chat recovers its idle browser and control state', async ({
   await openBrowserMenu(page)
   await expect(page.getByRole('button', { name: 'Share with agent' })).toBeVisible()
   expect(restarts).toBe(1)
-  await page.getByRole('button', { name: 'Send user message' }).click()
-  await page.getByRole('button', { name: 'Switch chat' }).click()
+  // The desktop viewer floats over the fixture shortcuts at the top of the chat.
+  await page.getByRole('button', { name: 'Send user message' }).press('Enter')
   await expect(page.getByTitle('Agent browser')).toHaveCount(0)
   await page.getByRole('button', { name: 'Switch chat' }).click()
+  await expect(page.getByTitle('Agent browser')).toHaveCount(0)
+  const beforeReturn = grants
+  expect(beforeReturn).toBe(1)
+  await page.getByRole('button', { name: 'Switch chat' }).click()
   await expect(page.getByTitle('Agent browser')).toBeVisible()
+  await expect(page.locator('[data-browser-panel]')).toHaveAttribute('data-browser-controller', 'user')
+  expect(grants).toBe(beforeReturn + 1)
   expect(restarts).toBe(1)
+
+  // History may reattach a live browser, but must never restart a stopped one.
+  await page.getByRole('button', { name: 'Switch chat' }).press('Enter')
+  stopped = true
+  const lookup = page.waitForResponse('**/api/preview/session/chat-fixture')
+  await page.getByRole('button', { name: 'Switch chat' }).click()
+  await (await lookup).finished()
+  await expect(page.locator('[data-browser-panel]')).toHaveCount(0)
+  expect(restarts).toBe(1)
+  expect(grants).toBe(beforeReturn + 1)
 })
 
 

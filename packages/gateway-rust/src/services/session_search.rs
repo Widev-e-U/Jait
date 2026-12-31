@@ -1,5 +1,6 @@
 //! Read-only FTS history search. Execute on the bounded database worker.
 use super::chat_traces::{limit, rows};
+use super::thread_router::personal_recall;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,6 +10,9 @@ use std::sync::LazyLock;
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionSearchOptions {
     pub query: String,
+    /// Explicit opt-in for reviewing the user's own dated statements.
+    /// Ordinary keyword search retains its existing ranking and sources.
+    pub user_evidence: bool,
     pub limit: Option<f64>,
     pub user_id: Option<String>,
     pub session_id: Option<String>,
@@ -34,19 +38,49 @@ pub struct SessionSearchResult {
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Personal review carries just the matching excerpt in `snippet`.
+    #[serde(skip_serializing_if = "empty_content")]
     pub content: Utf16Text,
     pub snippet: Utf16Text,
     pub created_at: String,
     pub score: f64,
 }
+fn empty_content(value: &Utf16Text) -> bool {
+    value.0.is_empty()
+}
+
 pub fn build_fts_query(query: &str) -> Option<String> {
     static TERMS: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new("[a-z0-9_]+").expect("static regex"));
+    quoted_terms(query, &TERMS, &[])
+}
+
+// Personal questions can contain names, places and preferences in the
+// user's language. A match for "to" alone is not evidence about the topic.
+fn evidence_query(query: &str) -> Option<String> {
+    static TERMS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[\p{L}\p{M}\p{N}_]+").expect("static evidence terms"));
+    const STOP: &[&str] = &[
+        "what", "how", "why", "where", "when", "am", "is", "are", "the", "my", "me", "you", "have",
+        "do", "did", "to", "of", "in", "on", "and", "about", "should", "would", "was", "wer",
+        "wie", "wo", "wann", "ich", "du", "bin", "habe", "mir", "mich", "mein", "meine", "meinen",
+        "meinem", "der", "die", "das", "den", "dem", "zu", "und", "im", "auf", "has", "know",
+        "remember", "tell", "told", "as", "dir", "über", "ueber", "weißt", "weisst", "erzählt",
+        "erzaehlt", "gesagt", "als",
+    ];
+    quoted_terms(
+        personal_recall::stated_topic(query).unwrap_or(query),
+        &TERMS,
+        STOP,
+    )
+}
+
+fn quoted_terms(query: &str, terms_regex: &regex::Regex, stop: &[&str]) -> Option<String> {
     let lower = query.to_lowercase();
     let mut terms = vec![];
-    for found in TERMS
+    for found in terms_regex
         .find_iter(&lower)
-        .filter(|m| m.as_str().len() >= 2)
+        .filter(|m| m.as_str().len() >= 2 && !stop.contains(&m.as_str()))
         .take(12)
     {
         if !terms.contains(&found.as_str()) {
@@ -88,6 +122,26 @@ fn content(text: &str) -> Utf16Text {
     }
     Utf16Text(units)
 }
+// SQLite limits snippets by word count, but a single word can contain
+// thousands of characters. Keep the match even after a long identifier.
+// The search index marks matches locally. Do not send those markers on.
+fn evidence_excerpt(raw: &str) -> Utf16Text {
+    const MATCH: char = '\u{1}';
+    const LIMIT: usize = 320;
+    let prefix = raw.split_once(MATCH).map_or("", |(before, _)| before);
+    let start = prefix.char_indices().rev().nth(95).map_or(0, |(i, _)| i);
+    let mut chars = raw[start..].chars().filter(|c| *c != MATCH);
+    let mut excerpt = String::new();
+    if start > 0 {
+        excerpt.push('…');
+    }
+    excerpt.extend(chars.by_ref().take(LIMIT - 1 - usize::from(start > 0)));
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    Utf16Text::from(normalize(&excerpt))
+}
+
 fn snippet(text: Option<&str>, fallback: &str) -> Utf16Text {
     if let Some(text) = text {
         let text = normalize(text);
@@ -138,10 +192,27 @@ impl<'a> SessionSearchService<'a> {
         project_id: Option<&str>,
         bound_session: Option<&str>,
     ) -> rusqlite::Result<Vec<SessionSearchResult>> {
-        let Some(query) = build_fts_query(&options.query) else {
+        let query = if options.user_evidence {
+            if options.user_id.as_deref().is_none_or(str::is_empty)
+                || options.thread_id.is_some()
+                || options.include_messages == Some(false)
+            {
+                return Ok(vec![]);
+            }
+            personal_recall::detect(&options.query)
+                .map(|question| question.evidence_terms())
+                .or_else(|| evidence_query(&options.query))
+        } else {
+            build_fts_query(&options.query)
+        };
+        let Some(query) = query else {
             return Ok(vec![]);
         };
-        let limit = limit(options.limit, 10, 50);
+        let limit = if options.user_evidence {
+            limit(options.limit, 5, 10)
+        } else {
+            limit(options.limit, 10, 50)
+        };
         let Some(project_id) = project_id else {
             return self.search_group(
                 options,
@@ -194,8 +265,11 @@ impl<'a> SessionSearchService<'a> {
         if options.include_messages != Some(false) {
             let messages = rows(
                 self.db,
-                "SELECT m.id,m.session_id AS sessionId,s.name AS sessionName,m.role,m.content,
-                        snippet(messages_fts,0,'[',']','...',24) AS snippet,m.created_at AS createdAt
+                "SELECT m.id,m.session_id AS sessionId,m.role,m.created_at AS createdAt,
+                        CASE WHEN ?8 THEN NULL ELSE s.name END AS sessionName,
+                        CASE WHEN ?8 THEN NULL ELSE m.content END AS content,
+                        CASE WHEN ?8 THEN snippet(messages_fts,0,char(1),'','...',24)
+                             ELSE snippet(messages_fts,0,'[',']','...',24) END AS snippet
                    FROM messages_fts JOIN messages m ON m.id=messages_fts.message_id
                    JOIN sessions s ON s.id=m.session_id AND s.id NOT GLOB 'thread-run-*'
                   WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR s.user_id=?2)
@@ -204,27 +278,47 @@ impl<'a> SessionSearchService<'a> {
                     AND (?3 IS NULL OR m.session_id=?3)
                     AND (?5 IS NULL OR (s.project_id IS ?5)=?6)
                     AND (s.isolated_context=0 OR s.id=?7)
-                  ORDER BY bm25(messages_fts),m.created_at DESC,m.id LIMIT ?4",
-                params![query, options.user_id, options.session_id, limit, project_id, in_project, bound_session],
+                    AND (?8=0 OR m.role='user')
+                  ORDER BY CASE WHEN ?8 THEN m.created_at END DESC,
+                           bm25(messages_fts),m.created_at DESC,m.id LIMIT ?4",
+                params![
+                    query,
+                    options.user_id,
+                    options.session_id,
+                    limit,
+                    project_id,
+                    in_project,
+                    bound_session,
+                    options.user_evidence
+                ],
             )?;
             for (index, row) in messages.into_iter().enumerate() {
+                let (body, excerpt) = if options.user_evidence {
+                    (
+                        Utf16Text(Vec::new()),
+                        evidence_excerpt(text(&row, "snippet")),
+                    )
+                } else {
+                    let body = text(&row, "content");
+                    (content(body), snippet(row["snippet"].as_str(), body))
+                };
                 results.push(SessionSearchResult {
                     source: "message",
                     id: text(&row, "id").into(),
                     session_id: row["sessionId"].clone(),
-                    session_name: Some(row["sessionName"].clone()),
+                    session_name: (!options.user_evidence).then(|| row["sessionName"].clone()),
                     thread_id: None,
                     thread_title: None,
                     role: Some(text(&row, "role").into()),
                     kind: None,
-                    content: content(text(&row, "content")),
-                    snippet: snippet(row["snippet"].as_str(), text(&row, "content")),
+                    content: body,
+                    snippet: excerpt,
                     created_at: text(&row, "createdAt").into(),
                     score: 1.0 / (61.0 + (rank_offset + index) as f64),
                 });
             }
         }
-        if options.include_thread_activities != Some(false) {
+        if !options.user_evidence && options.include_thread_activities != Some(false) {
             let activities = rows(
                 self.db,
                 "SELECT a.id,t.session_id AS sessionId,a.thread_id AS threadId,t.title AS threadTitle,

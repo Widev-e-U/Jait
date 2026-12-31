@@ -1,0 +1,3 @@
+- [x] Compare the isolated TypeScript handler for two users and anonymous access.
+- [x] Verify owner isolation, read-only HEAD, anonymous responses and POST validation in the binary.
+- [x] Run native preflight and coverage separately, review frozen evidence and check the matrix.

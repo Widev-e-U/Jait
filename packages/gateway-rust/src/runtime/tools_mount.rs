@@ -12,11 +12,14 @@ use crate::{
     runtime::chat_tools,
     security::{
         consent_executor::{
-            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+            ACCOUNT_TOOL_SETTINGS_UNAVAILABLE, ExecuteOptions, ExecutionOrigin, RuntimeMode,
+            ToolExecutionContext, ToolResult,
         },
         consent_manager::ConsentManager,
+        project_source_restrictions::{ProjectSourceRestrictions, RESTRICTED},
     },
     services::{sessions::SessionService, users::UserService},
+    ws::ProviderDispatchCheck,
 };
 use axum::{
     Router,
@@ -25,7 +28,13 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[derive(Clone)]
 struct ToolsState {
@@ -55,6 +64,7 @@ pub(crate) struct InteractiveTools {
     #[cfg(target_os = "linux")]
     pub secret_files: super::secret_files::SecretFiles,
     pub external_mcp: super::external_mcp::Hub,
+    pub plugins: super::plugins_host::PluginHub,
     pub messenger: Arc<MessengerBridge>,
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
@@ -226,7 +236,9 @@ pub(crate) fn scheduled_tool_executor(
                             }
                         }
                     };
-                    let disabled: Vec<String> = users.get_disabled_tools(&owner)?;
+                    let Ok(disabled) = users.get_disabled_tools(&owner) else {
+                        return Ok(Some(Err(ACCOUNT_TOOL_SETTINGS_UNAVAILABLE)));
+                    };
                     Ok(Some(Ok((session.id, session.project_path, disabled))))
                 })
                 .await
@@ -398,9 +410,14 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
     } else {
         Vec::new()
     };
+    let plugin_tools = if is_owner && state.services.plugins.has_tools() {
+        state.services.plugins.tools(&user.id).await
+    } else {
+        Vec::new()
+    };
     let active_utcp =
         super::utcp::active_for_owner(&state.services.personal_tools.utcp_review, &user.id);
-    if external.is_empty() && active_utcp.is_empty() {
+    if external.is_empty() && plugin_tools.is_empty() && active_utcp.is_empty() {
         return (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "application/json")],
@@ -411,6 +428,11 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
     let mut tools = cached.entries.clone();
     tools.extend(
         external
+            .iter()
+            .map(|tool| summarize_tool_definition(&tool.definition)),
+    );
+    tools.extend(
+        plugin_tools
             .iter()
             .map(|tool| summarize_tool_definition(&tool.definition)),
     );
@@ -778,6 +800,57 @@ pub(super) fn device_authority(
     })
 }
 
+#[derive(Clone)]
+pub(super) struct PairedSourceCheck {
+    pub(super) authorize: ProviderDispatchCheck,
+    denied: Arc<AtomicBool>,
+}
+
+impl PairedSourceCheck {
+    pub(super) fn new(
+        auth: &AuthState,
+        owner: &str,
+        tool: &str,
+        authorize: ProviderDispatchCheck,
+    ) -> Self {
+        let denied = Arc::new(AtomicBool::new(false));
+        // The paired OS snapshot only reports fixed system information.
+        if tool == "os.query" {
+            return Self { authorize, denied };
+        }
+        let database = auth.worker();
+        let owner = owner.to_owned();
+        let blocked = denied.clone();
+        let authorize: ProviderDispatchCheck = Arc::new(move || {
+            let (database, owner, authorize, blocked) = (
+                database.clone(),
+                owner.clone(),
+                authorize.clone(),
+                blocked.clone(),
+            );
+            Box::pin(async move {
+                if !authorize().await || blocked.load(Ordering::Relaxed) {
+                    return false;
+                }
+                // The device grant bounds the destination. Its protocol cannot
+                // prove that a file, search or command excludes the saved source.
+                if ProjectSourceRestrictions::require_unrestricted_reads(&database, &owner)
+                    .await
+                    .is_err()
+                {
+                    blocked.store(true, Ordering::Relaxed);
+                }
+                !blocked.load(Ordering::Relaxed)
+            })
+        });
+        Self { authorize, denied }
+    }
+
+    pub(super) fn denied(&self) -> bool {
+        self.denied.load(Ordering::Relaxed)
+    }
+}
+
 async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let user = match auth::require_user(&state.auth, &parts.headers).await {
@@ -880,6 +953,7 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
                 "data":{"dryRun":true,"toolName":tool,"input":args,"nodeId":node_id}}),
             );
         }
+        let source = PairedSourceCheck::new(&state.auth, &user.id, &tool, authority);
         return match hub
             .request_tool_op(
                 &user.id,
@@ -888,7 +962,7 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
                 args,
                 &session_id,
                 session.project_path.as_deref(),
-                authority,
+                source.authorize.clone(),
             )
             .await
         {
@@ -897,6 +971,10 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
             }
             // Older clients acknowledge a command with only its raw execution result.
             Ok(result) => auth::response(200, json!({"ok": true, "result": result})),
+            Err(_) if source.denied() => auth::response(
+                403,
+                json!({"error":"SOURCE_RESTRICTED","details":RESTRICTED}),
+            ),
             Err(crate::ws::FilesystemRequestError::Permission) => auth::response(
                 403,
                 json!({"error": "PERMISSION_DENIED", "details": format!("permission_denied: node {node_id}")}),
@@ -965,6 +1043,7 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
             chat_reviewer: state.services.team_tools.chat_reviewer(),
             personal_tools: Some(state.services.personal_tools.clone()),
             external: state.services.external_mcp.tools(&user.id).await,
+            plugin_tools: state.services.plugins.tools(&user.id).await,
             ..state
                 .services
                 .options(&state.auth, super::chat_memory::Binding::local(&session))

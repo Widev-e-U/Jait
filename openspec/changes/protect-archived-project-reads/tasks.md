@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript archive reads.
+- [x] Protect reads and test isolation, anonymous denials and empty HEAD responses through the binary.
+- [x] Verify independent gates, inventory, reviews, log and regenerated matrix.

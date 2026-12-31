@@ -2,6 +2,8 @@
 #[cfg(target_os = "linux")]
 #[path = "plans/file_gates.rs"]
 mod file_gates;
+#[path = "support/gateway.rs"]
+mod gateway_process;
 #[path = "plans/inert_workspaces.rs"]
 mod inert_workspaces;
 #[path = "plans/meeting_provider.rs"]
@@ -16,10 +18,8 @@ mod worker_review;
 mod worker_workspace;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    process::{Child, Command},
     time::Duration,
 };
 
@@ -34,11 +34,7 @@ impl Gateway {
         Self::start_with_acp(None)
     }
     fn start_with_acp(providers: Option<Value>) -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-plans-routes-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("plans-routes-test");
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
         let (child, base) = Self::spawn(&directory, providers);
         Self {
@@ -55,45 +51,14 @@ impl Gateway {
     }
 
     fn spawn(directory: &std::path::Path, providers: Option<Value>) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", directory)
-            .env("PATH", std::env::var_os("PATH").expect("fixture git PATH"))
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .env(
-                "JAIT_ACP_PROVIDERS",
-                providers.map(|p| p.to_string()).unwrap_or_default(),
-            )
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
-        (child, format!("http://{address}"))
+        gateway_process::launch(directory, "isolated-repos-secret", |command| {
+            command
+                .env("PATH", std::env::var_os("PATH").expect("fixture git PATH"))
+                .env(
+                    "JAIT_ACP_PROVIDERS",
+                    providers.map(|p| p.to_string()).unwrap_or_default(),
+                );
+        })
     }
 
     async fn register_users(&self, client: &reqwest::Client) -> (String, String) {

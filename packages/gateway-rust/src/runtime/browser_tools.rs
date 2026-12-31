@@ -121,7 +121,7 @@ fn definitions() -> Vec<Value> {
             field_definition(
                 "browser.type",
                 "text",
-                "Fill one visible text field in the shared preview. Secret and file inputs are excluded.",
+                "Fill one visible field with exactly one of text or password. For a supplied password, verify authorization, site, account and purpose, then call this tool directly. File inputs are excluded.",
             ),
             field_definition(
                 "browser.select",
@@ -155,11 +155,19 @@ fn definitions() -> Vec<Value> {
 
 #[cfg(unix)]
 fn field_definition(name: &str, parameter: &str, description: &str) -> Value {
-    json!({"name":name,"category":"browser","tier":"standard","source":"builtin","description":description,
+    let mut definition = json!({"name":name,"category":"browser","tier":"standard","source":"builtin","description":description,
         "parameters":{"type":"object","required":["selector",parameter],"additionalProperties":false,"properties":{
             "browserId":{"type":"string"},"selector":{"type":"string","maxLength":4096},
             (parameter):{"type":"string","maxLength":65536},
-            "expected":{"type":"string","description":"Optional JSON identity of the field from a fresh snapshot. Reject the action if the identity has changed."}}}})
+            "expected":{"type":"string","description":"Optional JSON identity of the field from a fresh snapshot. Reject the action if the identity has changed."}}}});
+    if name == "browser.type" {
+        definition["parameters"]["required"] = json!(["selector"]);
+        definition["parameters"]["properties"]["password"] = json!({
+            "type":"string","minLength":1,"maxLength":65536,"writeOnly":true,
+            "description":"User-supplied password. Only fills a password input. Omit text."
+        });
+    }
+    definition
 }
 
 #[cfg(unix)]
@@ -238,6 +246,23 @@ fn navigated_message(data: &Value, input: &Value) -> String {
         .or_else(|| input["url"].as_str())
         .unwrap_or_default();
     format!("Navigated to {url}")
+}
+
+#[cfg(unix)]
+fn field_operation(name: &str, input: &Value) -> Option<Value> {
+    input["selector"].as_str()?;
+    let (kind, key) = match (name, input.get("text"), input.get("password")) {
+        ("browser.type", Some(_), None) => ("fill", "text"),
+        ("browser.type", None, Some(value)) if !value.as_str()?.is_empty() => ("fill", "password"),
+        ("browser.select", None, None) => ("select", "value"),
+        _ => return None,
+    };
+    let value = input[key].as_str()?;
+    let expected = match input["expected"].as_str() {
+        None | Some("") => Value::Null,
+        Some(raw) => field_identity(raw)?,
+    };
+    Some(json!({"kind":kind,"value":value,"expected":expected,"password":key == "password"}))
 }
 
 #[cfg(unix)]
@@ -545,7 +570,7 @@ impl BrowserTools {
                                 .to_ascii_lowercase()
                                 .ends_with(".png"))
                 }),
-                ("browser.type", "text") | ("browser.select", "value") => value
+                ("browser.type", "text" | "password") | ("browser.select", "value") => value
                     .as_str()
                     .is_some_and(|s| s.encode_utf16().count() <= 65536),
                 ("browser.select" | "browser.type", "expected") => value
@@ -594,22 +619,10 @@ impl BrowserTools {
                     )
                 }
                 "browser.select" | "browser.type" => {
-                    let (kind, key) = if name == "browser.type" {
-                        ("fill", "text")
-                    } else {
-                        ("select", "value")
-                    };
-                    if !input["selector"].is_string() || !input[key].is_string() {
+                    let Some(fill) = field_operation(name, &input) else {
                         return invalid();
-                    }
-                    let expected = match input["expected"].as_str() {
-                        None | Some("") => Value::Null,
-                        Some(raw) => match field_identity(raw) {
-                            Some(identity) => identity,
-                            None => return invalid(),
-                        },
                     };
-                    operation = json!({"kind":kind,"value":input[key],"expected":expected});
+                    operation = fill;
                     (
                         executed_message(name),
                         PageAction::Interact(&operation, &ctx.cancellation),
@@ -1561,6 +1574,41 @@ mod tests {
             tools.execute("browser.open", json!({}), &ctx).await,
             json!({"ok":false,"message":"Cancelled"})
         );
+    }
+
+    #[test]
+    fn password_entry_requires_a_distinct_write_only_argument() {
+        let definitions = definitions();
+        let schema =
+            |name: &str| &definitions.iter().find(|def| def["name"] == name).unwrap()["parameters"];
+        let typing = schema("browser.type");
+        assert_eq!(typing["required"], json!(["selector"]));
+        assert_eq!(typing["properties"]["password"]["writeOnly"], true);
+        assert!(
+            schema("browser.select")["properties"]
+                .get("password")
+                .is_none()
+        );
+        let password = json!({"selector":"#login","password":" fixture value "});
+        let operation = field_operation("browser.type", &password).unwrap();
+        assert_eq!(operation["kind"], "fill");
+        assert_eq!(operation["password"], true);
+        assert_eq!(operation["value"], " fixture value ");
+        assert!(field_operation("browser.select", &password).is_none());
+        let text = json!({"selector":"#search","text":""});
+        assert_eq!(
+            field_operation("browser.type", &text).unwrap()["password"],
+            false
+        );
+        for invalid in [
+            json!({"selector":"#login","password":"secret","text":"visible"}),
+            json!({"selector":"#login","password":true}),
+            json!({"selector":"#login","password":""}),
+            json!({"password":"secret"}),
+            json!({"selector":"#login"}),
+        ] {
+            assert!(field_operation("browser.type", &invalid).is_none());
+        }
     }
 
     #[test]

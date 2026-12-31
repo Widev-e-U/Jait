@@ -478,6 +478,7 @@ mod skills_index {
             file_path: PathBuf::from("/skills/deploy/SKILL.md"),
             source: SkillSource::User,
             enabled: true,
+            disable_model_invocation: false,
             requires: None,
             install: None,
         };
@@ -571,6 +572,7 @@ mod skills_install {
             file_path: PathBuf::from("/skills/deploy/SKILL.md"),
             source: SkillSource::User,
             enabled: true,
+            disable_model_invocation: false,
             requires: None,
             install,
         }

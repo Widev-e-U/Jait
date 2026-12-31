@@ -14,9 +14,9 @@
 //! itself; the permission checks, cancellation and timeout semantics are the
 //! host's.
 
+use super::adapter::{fail, success, validated};
 use super::core_io::HostError;
 use super::core_jait::JaitPort;
-use super::validate::{ToolInput, validate_tool_input};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -40,14 +40,6 @@ pub fn definition(name: &str) -> &'static Value {
         .iter()
         .find(|entry| entry["name"] == name)
         .unwrap_or_else(|| panic!("unknown skill tool {name}"))
-}
-
-fn fail(message: impl Into<String>) -> Value {
-    json!({ "ok": false, "message": message.into() })
-}
-
-fn success(message: impl Into<String>, data: Value) -> Value {
-    json!({ "ok": true, "message": message.into(), "data": data })
 }
 
 /// `String(value)` for the template literals the TS tool interpolates.
@@ -97,26 +89,6 @@ fn ok_or_fail(result: Result<Value, HostError>, fallback: &str) -> Value {
     }
 }
 
-/// Validated copy of `input`, or the failure result to return.
-fn validated(tool: &str, input: &Value) -> Result<Value, Value> {
-    let mut tool_input = ToolInput::new(input);
-    let validation = validate_tool_input(&definition(tool)["parameters"], &mut tool_input)
-        .expect("static tool schema");
-    if validation.valid {
-        Ok(tool_input.value())
-    } else {
-        Err(fail(format!(
-            "Input validation failed: {}",
-            validation
-                .errors
-                .iter()
-                .map(|line| String::from_utf16_lossy(&line.0))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )))
-    }
-}
-
 /// Skills registry + extension registry + optional ClawHub marketplace.
 pub struct SkillTools<C> {
     /// `deps.skillRegistry`.
@@ -139,7 +111,7 @@ impl<C: Send + Sync> SkillTools<C> {
 
     /// `skills.manage`.
     pub async fn skills_manage(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validated("skills.manage", input) {
+        let input = match validated(definition("skills.manage"), input) {
             Ok(input) => input,
             Err(failure) => return failure,
         };
@@ -385,7 +357,7 @@ impl<C: Send + Sync> SkillTools<C> {
 
     /// `extensions.manage`.
     pub async fn extensions_manage(&self, input: &Value, context: &Value, host: &C) -> Value {
-        let input = match validated("extensions.manage", input) {
+        let input = match validated(definition("extensions.manage"), input) {
             Ok(input) => input,
             Err(failure) => return failure,
         };

@@ -798,9 +798,16 @@ impl<C: Clone> ToolRegistry<C> {
             return Ok(fail(format!("Unknown tool: {name}")));
         };
         // Snapshot before schema coercion. Only the audit path uses the copy.
-        let audit_input = (audit.is_some()
-            && (tool.definition["source"] == "utcp" || name.starts_with("utcp.")))
-        .then(|| redacted_input(input));
+        let audit_input = audit.and_then(|_| {
+            if tool.definition["source"] == "utcp" || name.starts_with("utcp.") {
+                Some(redacted_input(input))
+            } else if name == "browser.type" {
+                super::browser_tools::password_preview(name, &input.value())
+                    .map(|visible| ToolInput::new(&visible))
+            } else {
+                None
+            }
+        });
         let action = context
             .fields
             .get("actionId")
@@ -1024,6 +1031,48 @@ fn utcp_audit_redacts_nested_inputs_without_mutating_execution() {
         json!({"clientSecret":"[redacted]", "headers":[{"X-Secret-ID":"id", "X-Auth-Value":"[redacted]", "Authorization":"[redacted]"}],"args":[{"apiKey":"[redacted]", "jobId":1}]})
     );
     assert_eq!(input.value(), original);
+}
+
+#[tokio::test]
+async fn password_entry_redacts_the_audit_without_changing_execution() {
+    let mut registry = ToolRegistry::new(Rc::new(|| "fill".into()));
+    registry.register(
+        json!({"name":"browser.type","source":"builtin","parameters":{"type":"object","properties":{
+            "selector":{"type":"string"},"password":{"type":"string"}
+        }}}),
+        Rc::new(|_, input, _| {
+            assert_eq!(input.value()["password"], "fixture-secret");
+            Box::pin(async {
+                Ok(RegistryResult {
+                    ok: json!(true),
+                    message: "done".into(),
+                    data: None,
+                    change_fields: None,
+                })
+            })
+        }),
+    );
+    let context = RegistryContext {
+        fields: json!({}),
+        capabilities: (),
+    };
+    let mut input = ToolInput::new(&json!({"selector":"#login","password":"fixture-secret"}));
+    let seen = Rc::new(Cell::new(false));
+    let captured = seen.clone();
+    let audit: AuditPort = Rc::new(move |record| {
+        let event: Value = serde_json::from_str(record).unwrap();
+        assert!(!record.contains("fixture-secret"));
+        assert_eq!(event["inputs"]["password"], "[redacted]");
+        assert_eq!(event["inputs"]["selector"], "#login");
+        captured.set(true);
+        Ok(())
+    });
+    let result = registry
+        .execute("browser.type", &mut input, &context, Some(&audit))
+        .await
+        .unwrap();
+    assert_eq!(result.ok, true);
+    assert!(seen.get());
 }
 
 #[tokio::test]

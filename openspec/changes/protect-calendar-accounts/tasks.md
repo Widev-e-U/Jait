@@ -1,0 +1,3 @@
+- [x] Compare six isolated TypeScript requests.
+- [x] Protect the account list and verify all six requests through the binary.
+- [x] Check preflight and coverage separately, review evidence, log and check the matrix.

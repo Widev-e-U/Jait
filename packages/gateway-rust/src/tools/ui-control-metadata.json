@@ -1,0 +1,226 @@
+[
+  {
+    "name": "ui.inspect",
+    "displayName": "Inspect UI Client",
+    "description": "Inspect the connected Jait TUI or Web client owned by the user: current page, tabs, panes, named targets, safe actions, and whether the user has an active draft. Read-only.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["inspect tui", "inspect ui", "list panes", "ui state"]
+    },
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "surface": { "type": "string", "enum": ["tui", "web", "desktop"] },
+        "clientId": { "type": "string", "description": "Optional specific client ID when multiple clients are connected." }
+      }
+    }
+  },
+  {
+    "name": "ui.navigate",
+    "displayName": "Navigate UI",
+    "description": "Navigate the user's chosen Jait TUI or Web client to a named page or view without mutating settings. Honors noFocus and draftWaitMs so unfinished user input is never overwritten.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["open page", "switch view", "guide navigate"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["target"],
+      "properties": {
+        "target": { "type": "string", "description": "Named view or page (e.g. chat, settings, threads, approvals, terminals)." },
+        "surface": { "type": "string", "enum": ["tui", "web", "desktop"] },
+        "clientId": { "type": "string" },
+        "noFocus": { "type": "boolean", "description": "Open without stealing keyboard focus." },
+        "draftWaitMs": { "type": "integer", "minimum": 0, "maximum": 60000 }
+      }
+    }
+  },
+  {
+    "name": "ui.show",
+    "displayName": "Show UI Control",
+    "description": "Reveal and visually highlight a named control or row in the connected TUI or Web client with a short explanation, without activating or changing any setting.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["highlight control", "point to setting", "guide show"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["target"],
+      "properties": {
+        "target": { "type": "string", "description": "Named target control to highlight." },
+        "explanation": { "type": "string", "description": "Short plain-language explanation shown beside the cue." },
+        "surface": { "type": "string", "enum": ["tui", "web", "desktop"] },
+        "clientId": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "ui.activate",
+    "displayName": "Activate Safe UI Control",
+    "description": "Operate a listed non-destructive navigation control in the connected client. Strictly refuses approvals, confirmations, and secret fields.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["open picker", "activate control"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["target"],
+      "properties": {
+        "target": { "type": "string" },
+        "surface": { "type": "string", "enum": ["tui", "web", "desktop"] },
+        "clientId": { "type": "string" },
+        "draftWaitMs": { "type": "integer", "minimum": 0, "maximum": 60000 }
+      }
+    }
+  },
+  {
+    "name": "tui.pane",
+    "displayName": "Manage TUI Panes",
+    "description": "List, open, split (horizontal/vertical), focus, resize, close, or send safe text to panes in the connected native Jait TUI. Supports noFocus and draftWaitMs; never sends input to approval or secret prompts.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["split pane", "open terminal pane", "tui split", "focus pane"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["list", "open", "split", "focus", "close", "resize", "send"] },
+        "paneId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["horizontal", "vertical"] },
+        "view": { "type": "string", "enum": ["chat", "terminal", "approvals", "threads", "settings", "file-preview"] },
+        "title": { "type": "string" },
+        "ratio": { "type": "integer", "minimum": 15, "maximum": 85 },
+        "text": { "type": "string" },
+        "path": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "terminalId": { "type": "string" },
+        "noFocus": { "type": "boolean" },
+        "draftWaitMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "clientId": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "tui.tab",
+    "displayName": "Manage TUI Tabs",
+    "description": "List, create, switch, rename, or close workspace tabs in the connected Jait TUI.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["new tab", "switch tab", "rename tab"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["list", "create", "switch", "rename", "close"] },
+        "tabId": { "type": "string" },
+        "title": { "type": "string" },
+        "noFocus": { "type": "boolean" },
+        "clientId": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "tui.peek",
+    "displayName": "Toggle TUI Peek Overlay",
+    "description": "Open or close an observe-only Peek popup over a chat, thread, or terminal in the connected Jait TUI without rearranging panes or stealing draft input.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["peek agent", "peek terminal", "observe overlay"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["open", "close"] },
+        "kind": { "type": "string", "enum": ["chat", "thread", "terminal"] },
+        "targetId": { "type": "string" },
+        "title": { "type": "string" },
+        "clientId": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "tui.layout",
+    "displayName": "Manage TUI Layout & Keybindings",
+    "description": "Inspect, dry-run validate (check: true), apply, or reset declarative TUI layout and keybinding presets with automatic last-good rollback.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["tui layout", "keybindings", "reset layout"]
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["get", "apply", "reset"] },
+        "check": { "type": "boolean", "description": "Dry-run validate without applying." },
+        "layout": { "type": "object" },
+        "keybindings": { "type": "object" },
+        "clientId": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "tui.snapshot",
+    "displayName": "Snapshot Rendered TUI Frame",
+    "description": "Render and return a deterministic text snapshot of the connected Jait TUI frame (lines, active tab, focused pane, sidebar urgency items, active guide cues) so the agent can verify what actually appeared without OS screen-recording permissions.",
+    "tier": "deferred",
+    "category": "ui",
+    "page": "chat",
+    "source": "builtin",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "discovery": {
+      "aliases": ["tui screenshot", "tui shot", "verify tui render"]
+    },
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "width": { "type": "integer", "minimum": 40, "maximum": 300 },
+        "height": { "type": "integer", "minimum": 12, "maximum": 120 },
+        "clientId": { "type": "string" }
+      }
+    }
+  }
+]
