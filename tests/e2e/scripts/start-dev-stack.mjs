@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { rustFixture } from './rust-smoke-options.mjs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '../../..')
-const gatewayDir = resolve(repoRoot, 'packages/gateway')
 const webDir = resolve(repoRoot, 'apps/web')
 
 const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3100'
@@ -22,11 +22,7 @@ let shuttingDown = false
 let keepAlive = null
 let e2eStateDir = null
 
-function spawnServer(name, command, args, cwd, extraEnv = {}) {
-  const env = {
-    ...process.env,
-    ...extraEnv,
-  }
+function spawnServer(name, command, args, cwd, env) {
   delete env.__JAIT_CLI
 
   const child = spawn(command, args, {
@@ -35,6 +31,10 @@ function spawnServer(name, command, args, cwd, extraEnv = {}) {
     stdio: 'inherit',
   })
 
+  child.on('error', error => {
+    console.error(`[e2e] Cannot start ${name}: ${error.message}`)
+    void shutdown(1)
+  })
   child.on('exit', (code, signal) => {
     if (shuttingDown) return
     const suffix = signal ? ` signal ${signal}` : ` code ${code ?? 'unknown'}`
@@ -129,22 +129,15 @@ try {
   await mkdir(artifactsDir, { recursive: true })
   e2eStateDir = await mkdtemp(resolve(artifactsDir, 'jait-e2e-'))
 
-  spawnServer('gateway', 'bun', ['src/index.ts'], gatewayDir, {
-    PORT: gatewayPort,
-    CORS_ORIGIN: frontendUrl,
-    NODE_ENV: 'test',
-    JAIT_DB_PATH: resolve(e2eStateDir, 'jait.db'),
-    JAIT_STATE_DIR: e2eStateDir,
-    // A fresh test DB cannot identify worktrees owned by the normal gateway.
-    // Never start cleanup against the host's shared worktrees or temp storage.
-    JAIT_DISK_JANITOR_ENABLED: '0',
-    JAIT_WINDOWS_SANDBOX_STORAGE: resolve(e2eStateDir, 'sandbox'),
-    // The live viewer belongs to the gateway origin even while React uses Vite.
-    JAIT_WEB_DIR: resolve(webDir, 'public'),
-  })
+  // The gateway's working directory and HOME must not expose the operator's .env.
+  const gateway = rustFixture(repoRoot, e2eStateDir, gatewayPort, frontendUrl)
+  await mkdir(gateway.env.HOME)
+  await mkdir(gateway.env.JAIT_RUST_PROJECT_ROOT)
+  spawnServer('gateway', gateway.binary, [], e2eStateDir, gateway.env)
   await waitForUrl(gatewayHealthUrl, 'gateway health')
 
   spawnServer('web', process.execPath, [resolve(webDir, 'node_modules/vite/bin/vite.js'), '--config', 'vite.config.ts', '--host', webHost], webDir, {
+    ...process.env,
     JAIT_GATEWAY_URL: gatewayUrl,
     VITE_WS_URL: gatewayUrl.replace(/^http/, 'ws'),
     NODE_ENV: 'development',

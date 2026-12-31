@@ -30,7 +30,7 @@ jobs:
         run: bun run release:check
 
       - name: Release workflow regression tests
-        run: node --test .github/scripts/*.test.mjs
+        run: node --test .github/scripts/*.test.mjs tests/e2e/scripts/rust-smoke-options.test.mjs
 
       - name: Desktop IPC regression tests
         run: node --test apps/desktop/src-tauri/guest-js/shim.test.mjs
@@ -69,21 +69,29 @@ jobs:
           echo "::error::build was OOM-killed on all 3 attempts"
           exit 137
 
-      - name: Test
+      - name: Test clients and shared libraries
         run: bun run test
+
+      - uses: dtolnay/rust-toolchain@1.98.0
+
+      - name: Test Rust gateway
+        run: node packages/gateway-rust/run.mjs test --lib
 
       - name: Install browser tool test runtime
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/jait-tool-test-browsers
         run: node packages/gateway/node_modules/playwright/cli.js install chromium
 
-      - name: Test browser tools with real Chromium
+      - name: Test Rust browser controls with real Chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/jait-tool-test-browsers
         run: bun run test:tools:browser
 
       - name: Lint
         run: bun run lint
+
+      - name: Build Rust gateway for web smoke tests
+        run: node packages/gateway-rust/run.mjs build --bin jait-gateway
 
       - name: Install web smoke test runtime
         env:

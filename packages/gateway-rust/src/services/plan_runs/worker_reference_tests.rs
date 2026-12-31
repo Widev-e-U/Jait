@@ -91,6 +91,10 @@ fn task(worker: Value) -> TextTask {
     task
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn current_legacy_and_invalid_saved_profiles_match_owner_scoped_resolution() {
     let db = Connection::open_in_memory().unwrap();
@@ -139,6 +143,10 @@ fn current_legacy_and_invalid_saved_profiles_match_owner_scoped_resolution() {
     }
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn only_resolved_and_bound_runner_kinds_survive_queue_admission_and_restart() {
     let db = Connection::open_in_memory().unwrap();

@@ -2312,6 +2312,8 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
 
 #[cfg(test)]
 mod tests {
+    mod chromium;
+
     use super::*;
     use std::{os::unix::fs::PermissionsExt, task::Poll};
 

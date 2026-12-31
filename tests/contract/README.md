@@ -5,9 +5,19 @@ HTTP and SSE in the acceptance profile. A separate internal-reference profile
 uses a bounded test-only Bun driver to invoke real TypeScript exports; Rust still
 owns its inputs and expected results. The driver contains no gateway implementation.
 A small Node launcher locates Cargo and anchors build output to the repository.
-The default fixture starts the current TypeScript gateway through Bun; a different
+The historical fixture starts the retired TypeScript gateway through Bun. A different
 backend can be tested through its URL.
 
+
+## Continuous integration
+
+Pushes and pull requests check the native Rust implementation, interface drift, contract tooling and the committed coverage baseline. The Rust gateway contracts workflow uses `bun run test:gateway:rust --native-only` for automatic runs. Logs under `.jait/artifacts/gateway-rust/native-checks/` are separate from reference results. A native-only run cannot update the comparison report or grant parity credit. Rust cases that start the retired implementation use the `reference-tests` Cargo feature. Only the comparison plan enables it.
+
+Historical measurements require **Run workflow** in GitHub Actions.
+
+- In **Rust gateway contracts**, enable `compare_reference` to run the reference contracts, source review, translated cases and evidence audit.
+- In **Gateway migration contracts**, select the adapter with `backend`. Automatic runs test native migrations and chat sessions directly.
+- In **Rust component baseline**, enable `measure_reference` to measure the original suites. The saved baseline guard always runs.
 
 ## Backend-selectable migration scenarios
 
@@ -35,8 +45,7 @@ Each invocation saves logs and a source-fingerprinted report under
 `.jait/artifacts/migration-suite/<backend>-<uuid>/`. Dependencies and code are
 fingerprinted before and after execution; concurrent source changes prevent a
 passing verdict. All fixture state remains under project-local `.jait/artifacts/`.
-The default CI run checks Bun; workflow dispatch can measure the Rust candidate
-and retain its failing/blocked verdict. Verdict JSON and target logs are uploaded for failure diagnosis.
+The manual migration workflow retains the selected backend's verdict and uploads its logs, including failures and blocked cases.
 
 Latest supplemental checkpoint (2026-10-19): Bun **45 passed / 0 failed / 0
 blocked**; Rust **7 passed / 3 failed / 35 blocked**. Both runs have unchanged

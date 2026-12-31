@@ -61,6 +61,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Only explicit historical comparisons may invoke the TypeScript gateway.
+reference-tests = []
+
 [dependencies]
 jait-gateway-code-mode = { path = "crates/code-mode" }
 jait-gateway-core = { path = "crates/core" }

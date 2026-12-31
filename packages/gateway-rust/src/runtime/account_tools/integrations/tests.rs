@@ -70,6 +70,10 @@ fn public_result(mut value: Value) -> Value {
     value
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[tokio::test]
 async fn channel_patch_matches_the_live_schema_links_field_order_and_private_snapshot() {
     let expected = reference();
@@ -143,6 +147,10 @@ async fn channel_patch_matches_the_live_schema_links_field_order_and_private_sna
     ));
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[tokio::test]
 async fn owned_mail_updates_match_reference_order_and_normalization() {
     let expected = reference();

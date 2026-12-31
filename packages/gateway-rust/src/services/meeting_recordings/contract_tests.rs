@@ -45,6 +45,10 @@ fn update(
     Ok(checked.save(db, secrets, owner).unwrap())
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn current_settings_match_the_reference_and_keep_secrets_private() {
     let inputs = json!([
@@ -187,6 +191,10 @@ fn saved_settings_cannot_redirect_a_vault_token_or_silently_replace_a_local_mode
     assert!(reset.configured());
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[tokio::test]
 async fn chunks_prompts_and_meeting_history_match_typescript() {
     let transcript = format!("{}\n{}\nfinal", "🙂".repeat(4950), "x".repeat(250));

@@ -92,15 +92,20 @@ pub(super) fn initial() -> (Connection, Work) {
     register(&db, "sub", "webhook", "sub", fixture["rule"].clone(), NOW);
     assert_eq!(
         json!([emit(&db, "first", NOW), emit(&db, "first", NOW)]),
-        reference()["inserted"]
+        json!([true, false])
     );
     let first = claim(&mut db, NOW).unwrap().unwrap();
     (db, first)
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn prompts_outcomes_and_atomic_handoffs_match_the_live_service() {
     let expected = reference();
+    assert_eq!(expected["inserted"], json!([true, false]));
     let (_, mut w) = initial();
     assert_eq!(
         serde_json::from_str::<Value>(&prompt(&w, &Value::Null)).unwrap(),

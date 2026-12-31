@@ -1,16 +1,11 @@
 # Tool testing
 
-Run from the repository root:
+From the repository root, run the Rust tool tests or select a specific module.
 
 ```sh
 bun run test:tools
-```
-
-The verbose reporter names each tool separately. To run one tool's tests:
-
-```sh
-bun run test:tools -t 'browser.click'
-bun run test:tools -t 'agent.spawn'
+node packages/gateway-rust/run.mjs test --lib tools::code_mode::
+node packages/gateway-rust/run.mjs test --lib runtime::preview_docker::
 ```
 
 ## Code Mode
@@ -31,43 +26,24 @@ The Rust gateway accepts a Rune body. See [Rust Code Mode](../packages/gateway-r
 
 Each tool goes through the normal permission checks. The gateway allows 16 searches and calls combined, 16 MiB of script memory and three seconds of worker time. Time spent waiting for tools and approvals is excluded. Completed actions still take effect if a later call fails.
 
-Run `bun run test packages/gateway/src/tools/code-mode.test.ts` to check isolation, provider scope, cancellation and terminal tracking with simulated tools.
-
-## Coverage layers
-
-- `tool-contracts.test.ts` enables all optional registrations in `createToolRegistry`. Each registered built-in gets separate discovery, schema consistency, non-object argument rejection, and (where applicable) missing-required-argument checks. Invalid calls must not execute the handler or touch a service. New registrations are included automatically.
-- Behavior suites exercise real handlers with isolated filesystem, scanner, provider, scheduler, account, screen-share and team service fixtures. Existing suites cover files, terminal routing, security tools, preview, profiles, threads, memory, SSH, and other integrations.
-- Browser unit tests cover each of the nine page tools independently, including cancellation, user control, stopped previews, secret-safe capture suppression, failed actions, screenshot copying from an execution node and sandbox startup.
-- Agent execution tests run both `agent` and `agent.spawn` through the real agent loop and tool registry with a deterministic model stream. They check the nested tool transcript and inheritance of the parent's execution node, sandbox, project and user.
-- Real Chromium tests exercise navigation, snapshot, inspection, clicks, typing, scrolling, selecting, wait success/timeouts, screenshots, and standalone screenshot capture. Each case runs independently against a local HTTP fixture through the in-process, Node bridge, and packaged Node bridge drivers.
-
-Registry contracts validate discoverability and argument handling; they do not prove a successful operation for every tool. Service fixtures do not establish that real credentials, remote devices, providers, installed scanners or external MCP servers work. Browser automation checks run headless; they do not validate the noVNC live stream or the browser panel in the web UI. No email is sent, device is controlled, network is scanned or system package installed by the isolated behavior suites.
-
 ## Real browser checks
 
-Build the gateway first with `bun run --cwd packages/gateway build`; the packaged-runtime tests use its compiled output. Install the Chromium version required by the gateway's installed Playwright dependency, then run:
+`bun run test:tools:browser` runs the Rust browser integration test on Linux. It uses the Chromium version selected by the workspace's Playwright dependency. CI prepares that browser in runner temporary storage. The release script uses the installed browser and fails if the executable is missing or the named test does not run.
+
+If Chromium needs to be installed, obtain approval first. For a separate cache, set `PLAYWRIGHT_BROWSERS_PATH` to the same directory during setup and testing.
 
 ```sh
 node packages/gateway/node_modules/playwright/cli.js install chromium
 bun run test:tools:browser
 ```
 
-A separate browser cache can be used for both commands:
+The test drives Chromium over its private control pipe with a temporary profile and a fixed loopback page. It checks navigation, history, element lookup, form inputs, reviewed clicks, scrolling, viewport and full-page screenshots, and rejection of a capture for another origin. It leaves the live preview, user profiles and external sites alone. Streaming and browser panel behavior need separate UI checks.
 
-```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/jait-tool-test-browsers node packages/gateway/node_modules/playwright/cli.js install chromium
-PLAYWRIGHT_BROWSERS_PATH=/tmp/jait-tool-test-browsers bun run test:tools:browser
-```
+## Historical gateway checks
 
-These 30 integration checks are skipped by the regular unit command unless `JAIT_BROWSER_INTEGRATION=1` is set. When enabled, unavailable Chromium or a failed driver launch fails the suite. CI installs the matching Chromium into runner temporary storage and runs this command explicitly.
+The following observations describe the earlier TypeScript gateway. They are retained for comparison.
 
-To run all tool checks including Chromium and save machine-readable per-test results:
-
-```sh
-JAIT_BROWSER_INTEGRATION=1 PLAYWRIGHT_BROWSERS_PATH=/tmp/jait-tool-test-browsers bun run test:tools --reporter=json --outputFile=/tmp/jait-tool-results.json
-```
-
-## Reproduced failures and fixes
+### Reproduced failures and fixes
 
 | Regression | Before | After | Reproduction |
 | --- | --- | --- | --- |

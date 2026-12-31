@@ -424,6 +424,10 @@ mod tests {
         ctx.cancellation.cancel();
         assert_eq!(deliver(&db, &input, &ctx).unwrap().result["ok"], false);
     }
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn notification_text_results_and_private_delivery_match_the_live_tool() {
         let output=std::process::Command::new("node").current_dir(env!("CARGO_MANIFEST_DIR"))

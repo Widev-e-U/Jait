@@ -27,6 +27,10 @@ fn child(unified: &Path, letter: &str, session: &str, fields: (&str, &str), text
     dir
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn scoped_custom_home_and_linked_turns_match_typescript() {
     let f = Fixture::new();

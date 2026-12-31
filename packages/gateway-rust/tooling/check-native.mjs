@@ -11,11 +11,13 @@ import { gatewaySourcePaths, nativeMappingIssues, validationRuntimePaths } from 
 import { evidenceDirectory, recordChild, startRun, writeEvidence } from './run-evidence.mjs';
 
 const flags = process.argv.slice(2);
-if (flags.some(flag => !['--preflight', '--full-contracts'].includes(flag))) {
-  throw new Error('Expected --preflight or --full-contracts');
+if (flags.some(flag => !['--preflight', '--native-only', '--full-contracts'].includes(flag))
+  || (flags.includes('--native-only') && flags.includes('--full-contracts'))) {
+  throw new Error('Expected --preflight, --native-only or --full-contracts');
 }
 const preflightOnly = flags.includes('--preflight');
 const fullContracts = flags.includes('--full-contracts');
+const nativeOnly = flags.includes('--native-only');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const coveragePath = 'packages/gateway-rust/native-coverage.json';
 const inventoryPath = 'tests/contract/coverage.json';
@@ -90,7 +92,9 @@ const preflightSummary = { passed: issues.length === 0, inventory_total: invento
 console[preflightSummary.passed ? 'log' : 'error'](JSON.stringify({ preflight: preflightSummary }, null, issues.length ? 2 : 0));
 if (!preflightSummary.passed) process.exitCode = 1;
 if (!preflightOnly) {
-  const run = startRun(root, 'native-progress/runs', { full_contracts: fullContracts, preflight: preflightSummary });
+  const run = startRun(root, nativeOnly ? 'native-checks/runs' : 'native-progress/runs', {
+    native_only: nativeOnly, full_contracts: fullContracts, preflight: preflightSummary,
+  });
   appendFileSync(run.log, JSON.stringify({ preflight: preflightSummary }) + '\n');
   if (preflightSummary.passed) await validate(run);
   else run.update({ status: 'finished', exit: 1, duration_ms: preflightSummary.duration_ms, finished_at: new Date().toISOString() });
@@ -99,7 +103,8 @@ if (!preflightOnly) {
 async function validate(run) {
   const sourceDigest = sha256(JSON.stringify(sources));
   const targets = [...new Set([...credited.flatMap(component => component.targets), 'internal_driver_transport', 'local_deploy_pipeline', 'local_deploy_host'])];
-  const { commands, requiredCases } = validationPlan(root, targets, fullContracts, credited);
+  const plan = validationPlan(root, targets, fullContracts, credited);
+  const commands = nativeOnly ? plan.nativeCommands : plan.commands;
   const checks = [];
   writeEvidence(join(run.directory, 'sources.json'), sources);
   run.update({ source_sha256: sourceDigest, checks });
@@ -117,7 +122,7 @@ async function validate(run) {
       const stage = { args: args.map(arg => arg.startsWith(root) ? arg.slice(root.length) : arg), started_at: new Date().toISOString() };
       console.error(`[rust gate] starting ${stage.args.slice(0, 2).join(' ')}`);
       child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-      const pending = new Set(requiredCases(args));
+      const pending = new Set(plan.requiredCases(args));
       if (pending.size) {
         createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => recordPassingCase(pending, line));
       }
@@ -138,6 +143,14 @@ async function validate(run) {
   const testExit = !interrupted && checks.length === commands.length && checks.every(check => check.exit === 0 && !check.missing_cases) ? 0 : 1;
   const sourcesUnchanged = JSON.stringify(sources) === JSON.stringify(fingerprint(known, credited));
   const passed = testExit === 0 && sourcesUnchanged;
+  if (nativeOnly) {
+    // Native tests alone cannot establish reference parity or replace its last report.
+    run.update({ status: 'finished', exit: passed ? 0 : 1, sources_unchanged: sourcesUnchanged,
+      duration_ms: Math.round(performance.now() - started), finished_at: new Date().toISOString() });
+    console.log(JSON.stringify({ passed, native_only: true, checks: checks.length, log: run.log }));
+    if (!passed) process.exitCode = 1;
+    return;
+  }
   const report = {
     format: 1, generated_at: new Date().toISOString(), passed, test_exit: testExit,
     sources_unchanged: sourcesUnchanged, source_sha256: sourceDigest, inventory_total: inventoryTotal,

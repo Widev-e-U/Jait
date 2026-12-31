@@ -27,7 +27,12 @@ on:
   pull_request:
     branches: [main]
     paths: *inputs
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      measure_reference:
+        description: Measure historical TypeScript gateway and client coverage
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -58,19 +63,22 @@ jobs:
             node tests/contract/tooling/component-coverage-gate.mjs compare .jait/artifacts/rust-continuation/component-baseline/base-branch.json "$baseline"
           fi
       - name: Build gateway runtime workspace dependencies
+        if: github.event_name == 'workflow_dispatch' && inputs.measure_reference
         run: |
           bun run --filter @jait/shared build
           bun run --filter @jait/screen-share build
       - name: Typecheck the three baseline components
+        if: github.event_name == 'workflow_dispatch' && inputs.measure_reference
         run: bun run --filter @jait/gateway --filter @jait/shared --filter @jait/api-client typecheck
       - name: Run all original component tests with Istanbul coverage
         id: measure
+        if: github.event_name == 'workflow_dispatch' && inputs.measure_reference
         run: node tests/contract/tooling/component-coverage-run.mjs > .jait/artifacts/rust-continuation/component-baseline/ci-run.log 2>&1
       - name: Compare measured source and branch coverage
-        if: ${{ !cancelled() && steps.measure.outcome != 'skipped' }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.measure_reference && steps.measure.outcome != 'skipped' }}
         run: node tests/contract/tooling/component-coverage-gate.mjs check
       - name: Upload measured reports even when original tests fail
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.measure_reference
         uses: actions/upload-artifact@v4
         with:
           name: rust-component-baseline

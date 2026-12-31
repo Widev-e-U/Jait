@@ -176,7 +176,8 @@ Parameters
   --self-test       Verify version maths offline and exit
   -h, --help        This text
 
-What it does (per AGENTS.md "Release & Deployment")
+Required checks run before edits: Rust libraries, clients, workflows and Chromium.
+Release steps
   1. bumps packages/gateway/package.json, the release source of truth
   2. bumps any --also packages, never letting one outrun the gateway
   3. regenerates CHANGELOG.md from git log <previous tag>..HEAD

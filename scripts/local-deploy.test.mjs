@@ -170,7 +170,7 @@ test('deployment runs the entire contract suite once alongside native checks', a
     'rust-build-queue.test.mjs',
   ].map(path => fileURLToPath(new URL(path, tooling)))]);
   assert.deepEqual(commands.slice(1, 4).map(([, ...args]) => args), [
-    ['fmt'], ['clippy', '--all-targets', '--', '-D', 'warnings'], ['test', '--lib'],
+    ['fmt'], ['clippy', '--all-targets', '--', '-D', 'warnings'], ['test', '--lib', '--features', 'jait-gateway/reference-tests'],
   ]);
   assert.deepEqual(validationCommands(root, targets).at(-1), [
     contract, 'test', '--no-fail-fast', ...targets.flatMap(target => ['--test', target]),
@@ -381,15 +381,14 @@ test('fast local policy skips test suites but retains static gates and selected 
   }
 });
 
-test('release prerequisites include skipped tests and stop on failure', async () => {
+test('release checks the Rust gateway, clients, workflows and real browser before version edits', async () => {
   const { RELEASE_TEST_STEPS, runReleaseTests } = await import('./release-tests.mjs');
-  assert.deepEqual(RELEASE_TEST_STEPS.map(([id])=>id), ['unit-tests','workflow-tests','browser-tools']);
+  assert.deepEqual(RELEASE_TEST_STEPS.map(([id]) => id), ['rust-unit-tests', 'unit-tests', 'workflow-tests', 'browser-tools']);
+  assert.deepEqual(RELEASE_TEST_STEPS[0].slice(1), ['node', ['packages/gateway-rust/run.mjs', 'test', '--lib']]);
+  assert.deepEqual(RELEASE_TEST_STEPS.at(-1).slice(1), ['bun', ['run', 'test:tools:browser']]);
   const ran=[];
   runReleaseTests((command,args)=>ran.push([command,args]));
-  const expected = RELEASE_TEST_STEPS.flatMap(([id,command,args]) => [
-    ...(id === 'browser-tools' ? [['node',['packages/gateway/node_modules/playwright/cli.js','install','chromium']]] : []),
-    [command,args],
-  ]);
+  const expected = RELEASE_TEST_STEPS.map(([, command, args]) => [command, args]);
   assert.deepEqual(ran, expected);
   for(let failure=0;failure<ran.length;failure++) {
     let calls=0;
@@ -447,7 +446,10 @@ test('release evidence is reused only after success with matching inputs and exp
   assert.equal(calls.length, 4);
   calls.length = 0;
   runReleaseTests(run, options);
-  assert.equal(calls.length, 2); // Browser installation and real-browser test remain mandatory.
+  assert.deepEqual(calls, [
+    ['node', ['packages/gateway-rust/run.mjs', 'test', '--lib']],
+    ['bun', ['run', 'test:tools:browser']],
+  ]);
   state = 'two';
   calls.length = 0;
   assert.throws(() => runReleaseTests(() => { throw Error('failure'); }, options), /failure/);

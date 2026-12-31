@@ -66,6 +66,10 @@ console.log(JSON.stringify({list,detail,diff,details,requests,rows}));
     })
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn summaries_and_nested_details_match_typescript() {
     let data = reference();
@@ -82,6 +86,10 @@ fn summaries_and_nested_details_match_typescript() {
     assert_eq!(detail(&rows[0]), data["detail"]);
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[tokio::test]
 async fn read_and_write_arguments_match_typescript_before_authorization() {
     let calls = Arc::new(Mutex::new(Vec::new()));

@@ -185,6 +185,10 @@ fn tracker_detaches_on_pause_remote_scope_and_stop() {
     assert!(!tracker.watched.contains_key("chat"));
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn observed_values_and_sequence_match_the_live_typescript_observer() {
     let (db, root) = fixture();

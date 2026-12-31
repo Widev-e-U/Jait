@@ -32,17 +32,20 @@ export function validationPlan(root, targets, fullContracts = false, credited = 
     }
   }
   const selectors = names => [...names].flatMap(name => ['--test', name]);
-  const commands = [
+  const nativeCommands = [
     ['--test', path('packages/gateway-rust/tooling/parallel-contracts.test.mjs'), path('packages/gateway-rust/tooling/progress.test.mjs'), path('packages/gateway-rust/tooling/rust-build-queue.test.mjs')],
     [native, 'fmt'],
     [native, 'clippy', '--all-targets', '--', '-D', 'warnings'],
     [native, 'test', '--lib'],
   ];
-  if (suites.size) commands.push([native, 'test', '--no-fail-fast', ...selectors(suites)]);
+  if (suites.size) nativeCommands.push([native, 'test', '--no-fail-fast', ...selectors(suites)]);
+  // Comparison tests can invoke the retired implementation even inside a Rust suite.
+  const commands = nativeCommands.map(args => args[0] === native && args[1] === 'test'
+    ? [...args, '--features', 'jait-gateway/reference-tests'] : args);
   if (fullContracts || contracts.length) {
     commands.push([path('tests/contract/run.mjs'), 'test', ...(fullContracts ? [] : ['--no-fail-fast', ...selectors(contracts)])]);
   }
-  return { commands, requiredCases: args => args[0] !== native || args[1] !== 'test' ? []
+  return { commands, nativeCommands, requiredCases: args => args[0] !== native || args[1] !== 'test' ? []
     : args.includes('--lib') ? libraryCases : integrationCases };
 }
 

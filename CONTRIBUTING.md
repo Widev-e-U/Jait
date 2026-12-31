@@ -19,11 +19,12 @@ Keep secrets, local `.env` files, and private infrastructure details out of comm
 | `bun run build` | Build all workspaces. |
 | `bun run build:local` | Preferred production build in a Jait terminal on Linux with systemd. The transient scope has a 6 GiB soft and 8 GiB hard memory limit, a 6 GiB Node heap, and a 10-minute timeout. Terminal defaults resume on exit. |
 | `bun run typecheck` | Run strict TypeScript checks. |
-| `bun run test` | Run Vitest unit and integration tests. |
+| `bun run test` | Run client and shared library tests with Vitest. |
 | `bun run lint` | Run Oxlint and React Hooks checks. |
 | `bun run healthcheck` | Run the release and artifact guards, typecheck, build, tests, and lint in CI order. |
 | `bun run setup:e2e` | Prepare a fresh checkout for Playwright. On Debian or Ubuntu, missing Chromium libraries can be extracted into `.jait/artifacts/` without sudo. |
-| `bun run test:e2e` | Run the standard single-worker Playwright suite, including API-backed tests. |
+| `node packages/gateway-rust/run.mjs test --lib` | Run Rust gateway library tests. |
+| `bun run test:e2e` | Build the Rust gateway first with `bun run build:gateway:rust` on an isolated test host. Run the standard single-worker Playwright suite, including API-backed tests. |
 | `bun run test:e2e:ui` | Run the isolated frontend-only UI fixture suite with two workers. Use `--workers=1` to compare timings. |
 
 Use a temporary 6 GiB high / 8 GiB max terminal memory budget for two-worker UI checks and production builds, then restore the default. The default terminal throttles at 1.5 GiB and caps memory at 2 GiB. The UI suite has peaked at 3.3 GiB. Node heap settings and cgroup limits are separate controls.

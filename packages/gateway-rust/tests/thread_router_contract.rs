@@ -9,6 +9,10 @@ use std::{path::Path, process::Command};
 
 const ROUTED_AT: &str = "2026-01-02T03:04:05.000Z";
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn typescript_and_rust_thread_routing_contract() {
     let skills = vec![

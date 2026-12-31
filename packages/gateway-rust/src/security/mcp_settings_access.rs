@@ -68,6 +68,10 @@ mod tests {
     use super::*;
     use axum::http::HeaderMap;
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn both_trusted_turn_modes_match_the_typescript_settings_contract() {
         let reference = std::process::Command::new("bun").current_dir(env!("CARGO_MANIFEST_DIR"))

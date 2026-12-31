@@ -79,6 +79,10 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn all_transitions_and_state_subsets_match_typescript() {
         let output = std::process::Command::new("bun")

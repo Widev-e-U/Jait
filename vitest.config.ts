@@ -18,13 +18,13 @@ export default defineConfig({
     globals: true,
     clearMocks: false,
     setupFiles: [fileURLToPath(new URL("./tests/vitest-state.ts", import.meta.url))],
-    // Bound simultaneous gateway fixtures on memory-limited local/CI hosts.
-    // CPU-count defaults overwhelm setup and make lifecycle deadlines flaky.
+    // Bound simultaneous fixtures on memory-limited local and CI hosts.
     maxWorkers: 4,
     environment: "node",
     testTimeout: 30_000,
     include: [
-      "packages/*/src/**/*.test.ts",
+      // The gateway has a separate Rust test runner. Keep client and shared suites here.
+      "packages/!(gateway)/src/**/*.test.ts",
       "apps/*/src/**/*.test.ts",
       "apps/*/src/**/*.test.tsx",
     ],
@@ -40,7 +40,7 @@ export default defineConfig({
     },
     coverage: {
       provider: "v8",
-      include: ["packages/*/src/**/*.ts", "apps/*/src/**/*.tsx", "apps/*/src/**/*.ts"],
+      include: ["packages/!(gateway)/src/**/*.ts", "apps/*/src/**/*.tsx", "apps/*/src/**/*.ts"],
       exclude: ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/index.ts"],
     },
   },

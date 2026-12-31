@@ -347,9 +347,17 @@ test('native validation keeps library and gateway binary cases out of contract s
   const targets = ['runtime::case', 'tools::index::tests::', 'binary_auth', 'auth_case', 'local_deploy_host'];
   const rows = [{ targets: ['binary_auth', 'auth_case'], contracts: ['packages/gateway-rust/tests/binary_auth.rs'] }];
   for (const full of [true, false]) {
-    const { commands, requiredCases } = validationPlan(root, targets, full, rows);
+    const { commands, nativeCommands, requiredCases } = validationPlan(root, targets, full, rows);
+    assert.ok(nativeCommands.every(args => !args.includes('--features')));
+    assert.deepEqual(nativeCommands.at(-1).slice(1), ['test', '--no-fail-fast', '--test', 'binary_auth']);
+    assert.deepEqual(requiredCases(nativeCommands.at(-1)), ['auth_case']);
+    assert.deepEqual(requiredCases(nativeCommands.at(-2)), ['runtime::case', 'tools::index::tests::']);
+    assert.deepEqual(nativeCommands.slice(1).map(args => args[1]), ['fmt', 'clippy', 'test', 'test']);
+    assert.ok(nativeCommands.every(args => !args[0].endsWith('tests/contract/run.mjs')));
     assert.deepEqual(commands.at(-1).slice(1), full ? ['test'] : ['test', '--no-fail-fast', '--test', 'local_deploy_host']);
-    assert.deepEqual(commands.at(-2).slice(1), ['test', '--no-fail-fast', '--test', 'binary_auth']);
+    for (const command of commands.slice(-3, -1)) {
+      assert.deepEqual(command.slice(-2), ['--features', 'jait-gateway/reference-tests']);
+    }
     assert.deepEqual(requiredCases(commands.at(-2)), ['auth_case']);
     const pending = new Set(requiredCases(commands.at(-3)));
     recordPassingCase(pending, 'test runtime::case ... ignored');

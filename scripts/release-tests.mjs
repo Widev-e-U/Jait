@@ -8,7 +8,12 @@ import { releaseCheckFingerprint } from './release-check-cache.mjs';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CACHE = join(ROOT, '.jait/artifacts/release-check-cache');
 const MAX_AGE = 24 * 60 * 60 * 1000;
-export const RELEASE_TEST_STEPS = VERIFY_STEPS.filter(([id]) => TEST_STEP_IDS.includes(id) && id !== 'rust-migration');
+// The migration suite compares against the old gateway. A release verifies the
+// active implementation directly, using the same queued Rust runner as CI.
+export const RELEASE_TEST_STEPS = [
+  ['rust-unit-tests', 'node', ['packages/gateway-rust/run.mjs', 'test', '--lib']],
+  ...VERIFY_STEPS.filter(([id]) => TEST_STEP_IDS.includes(id) && id !== 'rust-migration'),
+];
 
 // Fail before the release commit/push; --skip-checks only controls the version guard.
 export function runReleaseTests(run = (command, args) => execFileSync(command, args, { cwd: ROOT, stdio: 'inherit' }), options = {}) {
@@ -19,9 +24,9 @@ export function runReleaseTests(run = (command, args) => execFileSync(command, a
   for (const [id, command, args] of RELEASE_TEST_STEPS) {
     const step = [id, command, args];
     let key;
-    // Browser binaries and host runtime are external to the workspace, so its
-    // integration gate always runs until they can be fully fingerprinted.
-    if (useCache && id !== 'browser-tools') {
+    // Native libraries and browser binaries depend on host inputs outside the
+    // workspace fingerprint. Always run these checks, even on a cache hit.
+    if (useCache && id !== 'browser-tools' && id !== 'rust-unit-tests') {
       try { key = fingerprint(id, step); }
       catch (error) { console.log(`[release] ${id}: cannot validate cached evidence (${error.message}); running check`); }
     }
@@ -35,7 +40,6 @@ export function runReleaseTests(run = (command, args) => execFileSync(command, a
         }
       } catch { /* Missing or invalid evidence means run the check. */ }
     }
-    if (id === 'browser-tools') run('node', ['packages/gateway/node_modules/playwright/cli.js', 'install', 'chromium']);
     console.log(`[release] ${id}: running`);
     const start = Date.now();
     run(command, args);

@@ -142,6 +142,10 @@ fn recovery_during_verification_requires_inspection_and_rejects_late_reports() {
     assert!(view["tasks"][0]["result"].is_null());
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn claims_match_typescript_with_concurrent_workers_and_held_resources() {
     let cases = reference_cases();
@@ -188,6 +192,10 @@ fn claims_match_typescript_with_concurrent_workers_and_held_resources() {
     }
 }
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn dependencies_match_typescript_for_all_state_pairs_in_a_chain() {
     let cases = reference_cases();

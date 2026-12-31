@@ -30,3 +30,25 @@ test('terminal permission requires exact opt-in and an operator adapter', () => 
   assert.equal(smokeOptions(flags, enabled).adapter.JAIT_ACP_TERMINAL, '1')
   assert.equal(smokeOptions(flags, { ...env, JAIT_ACP_TERMINAL: 'true' }).adapter.JAIT_ACP_TERMINAL, undefined)
 })
+
+test('the web smoke backend uses a private native fixture with no operator credentials', async () => {
+  const { rustFixture } = await import('./rust-smoke-options.mjs')
+  const { join } = await import('node:path')
+  const state = join(import.meta.dirname, 'isolated')
+  const origin = 'http://127.0.0.1:3100'
+  const launch = () => rustFixture(import.meta.dirname, state, '8100', origin)
+  const { binary, env } = launch()
+  assert.match(binary, /jait-gateway(\.exe)?$/)
+  assert.equal(env.JAIT_RUST_APPLICATION, '1')
+  assert.equal(env.JAIT_RUST_HOST, '127.0.0.1')
+  assert.equal(env.JAIT_RUST_PORT, '8100')
+  assert.equal(env.JAIT_RUST_DB, join(state, 'gateway.sqlite'))
+  assert.equal(env.JAIT_RUST_PROJECT_ROOT, join(state, 'project'))
+  assert.equal(env.HOME, join(state, 'home'))
+  assert.equal(env.JAIT_DISK_JANITOR_ENABLED, '0')
+  assert.equal(env.CORS_ORIGIN, origin)
+  assert.notEqual(env.JWT_SECRET, launch().env.JWT_SECRET)
+  for (const key of ['OPENAI_API_KEY', 'JAIT_ACP_COMMAND', 'JAIT_DB_PATH', 'JAIT_PRIMARY_GATEWAY']) {
+    assert.equal(Object.hasOwn(env, key), false)
+  }
+})

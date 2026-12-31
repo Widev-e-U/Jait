@@ -663,6 +663,10 @@ mod tests {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn private_source_projections_match_live_connectors() {
         let expected = super::super::contract_tests::reference();

@@ -180,6 +180,10 @@ mod tests {
         );
     }
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn teams_accounts_match_the_reference_for_missing_fields_and_tenant_limits() {
         let tenants = (0..205)

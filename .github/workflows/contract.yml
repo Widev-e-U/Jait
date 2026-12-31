@@ -31,6 +31,7 @@ on:
       - "tests/contract-audit/**"
       - "tests/e2e/scripts/run-isolated.mjs"
       - "tests/e2e/scripts/start-dev-stack.mjs"
+      - "tests/e2e/scripts/rust-smoke-options*.mjs"
       - "tests/fixtures/local-deploy-digest.json"
       - "tests/shims/**"
       - "tests/source-review/**"
@@ -40,14 +41,18 @@ on:
   pull_request:
     branches: [main]
     paths: *inputs
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      compare_reference:
+        description: Run historical TypeScript comparisons and audit the resulting evidence
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Jobs run in parallel on separate runners instead of one serial job. The
-# coverage audit runs last and reads only what the other jobs upload: each job's
-# */report.json files and the docker image id.
+# Native tests and interface drift checks run automatically. Only an explicit
+# comparison produces reference reports suitable for the coverage audit.
 #
 # Cargo caches: a Rust job saves only the target directories it compiles, after
 # trimming test and bin executables (they are relinked on every run). Incremental
@@ -79,7 +84,14 @@ jobs:
           node packages/gateway-rust/tooling/api-inventory.mjs --check
           bun run test:gateway:rust --preflight
           node packages/gateway-rust/run.mjs build --workspace
-          bun run test:gateway:rust
+      - name: Check native behavior without reference drivers
+        if: github.event_name != 'workflow_dispatch' || !inputs.compare_reference
+        env:
+          RUST_TEST_THREADS: "1"
+        run: bun run test:gateway:rust --native-only
+      - name: Check native behavior against the reference
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
+        run: bun run test:gateway:rust
       - name: Trim Cargo cache
         if: always()
         run: |
@@ -89,7 +101,7 @@ jobs:
           du -sh .jait/artifacts/gateway-rust-target .jait/artifacts/rust-contract-target 2>/dev/null || true
 
   contract-suite:
-    name: TypeScript gateway contract suite
+    name: Contract tooling and interface inventory
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -106,13 +118,30 @@ jobs:
         run: |
           bun run test:contract:fmt
           bun run test:contract:lint
+      - name: Audit external interface inventory
+        run: |
+          node tests/contract/tooling/capture-interfaces.mjs --check
+          node tests/contract/run.mjs interfaces
       - name: Test parity tooling and identity transport
-        run: node --test tests/contract/tooling/*.test.mjs
+        run: |
+          checks=()
+          for check in tests/contract/tooling/*.test.mjs; do
+            [[ "$check" == */source-review-node.test.mjs ]] || checks+=("$check")
+          done
+          node --test "${checks[@]}"
+      - name: Test the historical gateway source loader
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
+        run: node --test tests/contract/tooling/source-review-node.test.mjs
       - name: Test contract parser and runner failure handling
-        run: node tests/contract/run.mjs test --bins --test runner --test compaction --test notification_sync --test boundaries --test consent_invariants --test tenant_recovery --test backend_launch --test tail_stream_cleanup --test active_stream --test recovery_corpus --test gateway_updates
+        run: node tests/contract/run.mjs test --bins --test runner --test backend_launch --test tail_stream_cleanup --test gateway_updates
+      - name: Test reference behavior and active streams
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
+        run: node tests/contract/run.mjs test --test compaction --test notification_sync --test boundaries --test consent_invariants --test tenant_recovery --test active_stream --test recovery_corpus
       - name: Test the isolated TypeScript gateway from Rust
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
         run: bun run test:contract
       - name: Test TypeScript internals with Rust assertions
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
         run: bun run test:contract:internal
       - name: Upload contract reports
         if: always()
@@ -131,6 +160,7 @@ jobs:
           du -sh .jait/artifacts/gateway-rust-target .jait/artifacts/rust-contract-target 2>/dev/null || true
 
   source-review:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
     name: Reference source review
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -165,6 +195,7 @@ jobs:
           du -sh .jait/artifacts/rust-contract-target 2>/dev/null || true
 
   translated:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
     name: Translated and Docker/Chromium integrations
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -205,6 +236,7 @@ jobs:
           retention-days: 7
 
   contract-audit:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_reference
     name: Coverage audit
     needs: [native-lane, contract-suite, source-review, translated]
     runs-on: ubuntu-latest
@@ -223,10 +255,6 @@ jobs:
         with:
           path: .jait/artifacts/rust-contract-target/contract-audit-*
           key: rust-audit-${{ runner.os }}-1.98.0-${{ hashFiles('tests/contract-audit/Cargo.lock') }}
-      - name: Audit external interface inventory
-        run: |
-          node tests/contract/tooling/capture-interfaces.mjs --check
-          node tests/contract/run.mjs interfaces
       - name: Audit source inventory and current parity evidence
         run: bun run test:contract:coverage --evidence-dir .jait/artifacts/contracts
       - name: Upload contract reports

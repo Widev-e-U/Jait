@@ -358,12 +358,20 @@ mod tests {
         serde_json::from_slice(&output.stdout).expect("plan template reference data")
     });
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn embedded_template_catalog_matches_the_current_typescript_definitions() {
         let embedded: Value = serde_json::from_str(CATALOG_JSON).unwrap();
         assert_eq!(embedded["templates"], REFERENCE["templates"]);
     }
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn every_template_preserves_defaults_literals_and_proposed_tasks() {
         let mut ids = std::collections::BTreeSet::new();
@@ -388,6 +396,10 @@ mod tests {
         assert_eq!(ids.len(), CATALOG.templates.len());
     }
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn invalid_template_fields_preserve_reference_issues_and_order() {
         let mut rejected = 0;

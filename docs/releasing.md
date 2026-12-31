@@ -5,13 +5,16 @@ Use [scripts/release.mjs](../scripts/release.mjs) for every version bump, from t
 ```bash
 node scripts/release.mjs --bump patch --dry-run
 node scripts/release.mjs --bump patch
+node scripts/release.mjs --bump patch --also mobile
 node scripts/release.mjs --bump minor --also shared,web
 node scripts/release.mjs --set 0.1.960 --notes "Prose paragraph for the changelog."
 ```
 
 The script defaults to `origin` and `main`. It validates the branch and checks for an existing tag. Commit or stash edits to `packages/gateway/src`, `packages/shared/src`, `packages/gateway/bin`, and `packages/gateway/scripts` first. The interface manifest fingerprints those paths, and its clean-source check still applies with `--allow-dirty`.
 
-The script runs the required unit, workflow/deployment, and browser-tool checks before editing versions. For releases that include Rust gateway changes, also run the full [Rust migration and contract checks](gateway-rust-migration.md). An ordinary TypeScript release uses the script's standard test gates.
+Before version edits, the script tests the Rust gateway libraries, runs the client and shared Vitest suites, checks the release and deployment workflows, and exercises the Rust browser controls in a real Chromium instance. The Rust and browser checks run on every release. [Prepare Chromium](tool-testing.md#real-browser-checks) before releasing. The script stops if the browser is missing.
+
+CI checks Rust behavior and the interface inventory on relevant pushes and pull requests. The [historical comparisons](../tests/contract/README.md#continuous-integration) require an explicit workflow dispatch. A native test result cannot establish equivalence with the retired gateway.
 
 1. The script bumps the gateway version and the changed subpackages selected with `--also`. It generates the newest-first changelog entry from non-merge commits since the prior release tag, including subjects and short hashes.
 2. It refreshes [the interface manifest](../tests/contract/interfaces.json), runs `release:check`, and commits just the release files as `chore(release): v<version>` by default. A failure before the commit restores the release edits.

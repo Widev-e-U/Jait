@@ -24,6 +24,10 @@ const REFERENCE: &str = r#"
         console.log(JSON.stringify({cases,input,audit:redact(input)}));
     "#;
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn utcp_classifier_and_audit_copy_match_typescript_with_headers_and_depth_limits() {
     let output = Command::new("bun")

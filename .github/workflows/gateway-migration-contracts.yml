@@ -9,6 +9,7 @@ on:
       - "bun.lock"
       - "bunfig.toml"
       - "package.json"
+      - "packages/cli/src/lib/chat-gateway.ts"
       - "packages/gateway-rust/**"
       - "packages/gateway/**"
       - "packages/screen-share/**"
@@ -27,13 +28,13 @@ on:
         description: Gateway implementation to measure (Rust may still fail or be blocked)
         type: choice
         options: [bun, rust]
-        default: bun
+        default: rust
 permissions:
   contents: read
 jobs:
   contracts:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,12 +57,18 @@ jobs:
         run: |
           bun run test:gateway:migration:types
           node --test tests/contract/tooling/migration-cli.test.mjs tests/contract/tooling/flow-report.test.mjs
+      - name: Verify native migrations and chat sessions
+        run: |
+          node packages/gateway-rust/run.mjs test --test migration_76_77 --test migration_78_81 --test migration_82_85 --test binary_chat_session_routes -- --test-threads=1
+      - name: Verify paired terminal sessions through the Rust binary
+        run: node packages/gateway-rust/run.mjs test --test binary_node_credentials terminal_pairing_requires_browser_approval_and_revokes_both_credentials -- --exact
       - name: Run identical migration scenarios against selected backend
+        if: github.event_name == 'workflow_dispatch'
         env:
-          MIGRATION_BACKEND: ${{ inputs.backend || 'bun' }}
+          MIGRATION_BACKEND: ${{ inputs.backend }}
         run: bun run test:gateway:migration --backend "$MIGRATION_BACKEND"
       - name: Upload migration verdicts
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: gateway-migration-contracts

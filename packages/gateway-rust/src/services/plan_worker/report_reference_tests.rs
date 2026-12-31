@@ -1,6 +1,10 @@
 //! Validate the same raw replies on both sides, without running a model.
 use super::*;
 
+#[cfg_attr(
+    not(feature = "reference-tests"),
+    ignore = "manual TypeScript comparison"
+)]
 #[test]
 fn report_shapes_identity_bounds_and_masking_match_the_live_validator() {
     let output=std::process::Command::new("node")

@@ -401,6 +401,10 @@ mod tests {
         assert!(permitted());
     }
 
+    #[cfg_attr(
+        not(feature = "reference-tests"),
+        ignore = "manual TypeScript comparison"
+    )]
     #[test]
     fn internal_chat_servers_match_listener_headers_and_revoke_the_turn_token() {
         let cases = [
