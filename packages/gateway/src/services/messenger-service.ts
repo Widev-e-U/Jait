@@ -2067,6 +2067,8 @@ export class MessengerService {
             message: 'Gateway Matrix connection.',
             data: { status: snapshot.status, ...snapshot.session },
           };
+        if (cmd.action === 'recover')
+          return { ok: false, message: 'History recovery requires the Rust gateway.' };
         if (cmd.action === 'rooms')
           return {
             ok: true,

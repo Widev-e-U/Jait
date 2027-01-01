@@ -36530,7 +36530,7 @@
     },
     {
       "path": "packages/gateway/src/services/messenger-service.ts",
-      "fingerprint": "6112434160d37eed",
+      "fingerprint": "23d8387750c399b9",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -53004,26 +53004,26 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/prompt-registry.ts",
-      "fingerprint": "09f8039864c98109",
+      "fingerprint": "0a6fd6fcc503cb47",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3577",
-        "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3622",
+        "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3450",
+        "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3495",
         "packages/gateway/src/tools/prompts/prompt-registry.ts#dependency:573",
         "packages/gateway/src/tools/prompts/prompt-registry.ts#dependency:620",
         "packages/gateway/src/tools/prompts/prompt-registry.ts#dependency:650"
       ],
-      "claims_fingerprint": "a0bd3854bf81713b",
+      "claims_fingerprint": "ee11c5cd68a7d3ce",
       "claims": [
         {
-          "id": "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3577",
+          "id": "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3450",
           "kind": "config",
           "name": "JAIT_SOUL_PATH",
-          "start": 3577,
-          "end": 3606,
+          "start": 3450,
+          "end": 3479,
           "fingerprint": "642ec40a691ccb43",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -53033,11 +53033,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3622",
+          "id": "packages/gateway/src/tools/prompts/prompt-registry.ts#config:3495",
           "kind": "config",
           "name": "JAIT_GLOBAL_INSTRUCTIONS_PATH",
-          "start": 3622,
-          "end": 3666,
+          "start": 3495,
+          "end": 3539,
           "fingerprint": "bee1a72aeb3d5773",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -53120,7 +53120,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "ad2a25e3397413ce",
+      "fingerprint": "2cfc8921dc40f25a",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
@@ -58399,20 +58399,20 @@
     },
     {
       "path": "packages/shared/src/capability-catalog.ts",
-      "fingerprint": "1c74b943d26e4a8d",
+      "fingerprint": "733b99514df4770b",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
         "packages/shared/src/capability-catalog.ts#schema:1282",
-        "packages/shared/src/capability-catalog.ts#schema:16201",
-        "packages/shared/src/capability-catalog.ts#schema:16659",
+        "packages/shared/src/capability-catalog.ts#schema:16222",
+        "packages/shared/src/capability-catalog.ts#schema:16811",
         "packages/shared/src/capability-catalog.ts#schema:304",
         "packages/shared/src/capability-catalog.ts#schema:403",
         "packages/shared/src/capability-catalog.ts#schema:999"
       ],
-      "claims_fingerprint": "813a745c465822a4",
+      "claims_fingerprint": "5558252c342331b1",
       "claims": [
         {
           "id": "packages/shared/src/capability-catalog.ts#schema:1282",
@@ -58430,11 +58430,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:16201",
+          "id": "packages/shared/src/capability-catalog.ts#schema:16222",
           "kind": "schema",
           "name": "JaitPageId",
-          "start": 16201,
-          "end": 16250,
+          "start": 16222,
+          "end": 16271,
           "fingerprint": "0dbd66fc23438cf9",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -58445,11 +58445,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:16659",
+          "id": "packages/shared/src/capability-catalog.ts#schema:16811",
           "kind": "schema",
           "name": "JaitPageLink",
-          "start": 16659,
-          "end": 16740,
+          "start": 16811,
+          "end": 16892,
           "fingerprint": "b519e0b3ab9274be",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59688,31 +59688,31 @@
     },
     {
       "path": "packages/shared/src/messenger.ts",
-      "fingerprint": "2d611fab1b48820e",
+      "fingerprint": "6323d2cb1303d9d6",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
         "packages/shared/src/messenger.ts#dependency:0",
-        "packages/shared/src/messenger.ts#schema:1035",
-        "packages/shared/src/messenger.ts#schema:1106",
-        "packages/shared/src/messenger.ts#schema:1215",
+        "packages/shared/src/messenger.ts#schema:1090",
+        "packages/shared/src/messenger.ts#schema:1161",
+        "packages/shared/src/messenger.ts#schema:1270",
         "packages/shared/src/messenger.ts#schema:157",
-        "packages/shared/src/messenger.ts#schema:1999",
-        "packages/shared/src/messenger.ts#schema:2139",
-        "packages/shared/src/messenger.ts#schema:2503",
-        "packages/shared/src/messenger.ts#schema:2654",
-        "packages/shared/src/messenger.ts#schema:2963",
-        "packages/shared/src/messenger.ts#schema:3050",
-        "packages/shared/src/messenger.ts#schema:3217",
-        "packages/shared/src/messenger.ts#schema:3924",
-        "packages/shared/src/messenger.ts#schema:5476",
-        "packages/shared/src/messenger.ts#schema:6880",
-        "packages/shared/src/messenger.ts#schema:6952",
-        "packages/shared/src/messenger.ts#schema:8841"
+        "packages/shared/src/messenger.ts#schema:2054",
+        "packages/shared/src/messenger.ts#schema:2194",
+        "packages/shared/src/messenger.ts#schema:2558",
+        "packages/shared/src/messenger.ts#schema:2709",
+        "packages/shared/src/messenger.ts#schema:3018",
+        "packages/shared/src/messenger.ts#schema:3105",
+        "packages/shared/src/messenger.ts#schema:3272",
+        "packages/shared/src/messenger.ts#schema:3979",
+        "packages/shared/src/messenger.ts#schema:5531",
+        "packages/shared/src/messenger.ts#schema:6935",
+        "packages/shared/src/messenger.ts#schema:7007",
+        "packages/shared/src/messenger.ts#schema:8896"
       ],
-      "claims_fingerprint": "cdb3902a250c7fd5",
+      "claims_fingerprint": "8009e48652eba50f",
       "claims": [
         {
           "id": "packages/shared/src/messenger.ts#dependency:0",
@@ -59729,11 +59729,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:1035",
+          "id": "packages/shared/src/messenger.ts#schema:1090",
           "kind": "schema",
           "name": "MessengerCommand",
-          "start": 1035,
-          "end": 1105,
+          "start": 1090,
+          "end": 1160,
           "fingerprint": "5c10a0fe9aa3524f",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59744,11 +59744,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:1106",
+          "id": "packages/shared/src/messenger.ts#schema:1161",
           "kind": "schema",
           "name": "MessengerRequest",
-          "start": 1106,
-          "end": 1214,
+          "start": 1161,
+          "end": 1269,
           "fingerprint": "50ed7bb804340935",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59759,11 +59759,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:1215",
+          "id": "packages/shared/src/messenger.ts#schema:1270",
           "kind": "schema",
           "name": "MessengerToolResponse",
-          "start": 1215,
-          "end": 1309,
+          "start": 1270,
+          "end": 1364,
           "fingerprint": "9b7f69fef573a29a",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59778,22 +59778,22 @@
           "kind": "schema",
           "name": "messengerCommandSchema",
           "start": 157,
-          "end": 1033,
-          "fingerprint": "9cf45de0214e5c8a",
+          "end": 1088,
+          "fingerprint": "2c0469166e4b038c",
           "details": {
             "representation": "schema expression; references unresolved",
-            "definition": "z.discriminatedUnion(\"action\", [\n  z.object({ action: z.literal(\"status\") }).strict(),\n  z.object({ action: z.literal(\"rooms\"), query: z.string().max(200).default(\"\"), service: z.string().max(100).optional(), limit }).strict(),\n  z.object({ action: z.literal(\"messages\"), roomId, limit, earlier: z.boolean().default(false), attachmentsOnly: z.boolean().default(false) }).strict(),\n  z.object({ action: z.literal(\"attachment\"), roomId, eventId: z.string().min(1).max(512) }).strict(),\n  z.object({ action: z.literal(\"search\"), query: z.string().trim().min(1).max(200), roomId: roomId.optional(), limit }).strict(),\n  z.object({ action: z.literal(\"send\"), roomId, text: z.string().min(1).max(10_000).refine(text => !!text.trim()) }).strict(),\n  z.object({ action: z.literal(\"open\"), userId: z.string().max(512).regex(/^@[^:\\s]+:[^\\s]+$/) }).strict(),\n])"
+            "definition": "z.discriminatedUnion(\"action\", [\n  z.object({ action: z.literal(\"status\") }).strict(),\n  z.object({ action: z.literal(\"recover\") }).strict(),\n  z.object({ action: z.literal(\"rooms\"), query: z.string().max(200).default(\"\"), service: z.string().max(100).optional(), limit }).strict(),\n  z.object({ action: z.literal(\"messages\"), roomId, limit, earlier: z.boolean().default(false), attachmentsOnly: z.boolean().default(false) }).strict(),\n  z.object({ action: z.literal(\"attachment\"), roomId, eventId: z.string().min(1).max(512) }).strict(),\n  z.object({ action: z.literal(\"search\"), query: z.string().trim().min(1).max(200), roomId: roomId.optional(), limit }).strict(),\n  z.object({ action: z.literal(\"send\"), roomId, text: z.string().min(1).max(10_000).refine(text => !!text.trim()) }).strict(),\n  z.object({ action: z.literal(\"open\"), userId: z.string().max(512).regex(/^@[^:\\s]+:[^\\s]+$/) }).strict(),\n])"
           },
           "status": "pending",
           "required_test_ids": [],
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:1999",
+          "id": "packages/shared/src/messenger.ts#schema:2054",
           "kind": "schema",
           "name": "MessengerSession",
-          "start": 1999,
-          "end": 2137,
+          "start": 2054,
+          "end": 2192,
           "fingerprint": "0b1e4a91679fa31a",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59804,11 +59804,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:2139",
+          "id": "packages/shared/src/messenger.ts#schema:2194",
           "kind": "schema",
           "name": "MessengerReadReceipt",
-          "start": 2139,
-          "end": 2340,
+          "start": 2194,
+          "end": 2395,
           "fingerprint": "db7e3b78cf44df04",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59819,11 +59819,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:2503",
+          "id": "packages/shared/src/messenger.ts#schema:2558",
           "kind": "schema",
           "name": "MessengerPresence",
-          "start": 2503,
-          "end": 2583,
+          "start": 2558,
+          "end": 2638,
           "fingerprint": "72048013306dfcbe",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59834,11 +59834,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:2654",
+          "id": "packages/shared/src/messenger.ts#schema:2709",
           "kind": "schema",
           "name": "MessengerRoomPeer",
-          "start": 2654,
-          "end": 2961,
+          "start": 2709,
+          "end": 3016,
           "fingerprint": "7a93da9b2700584d",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59849,11 +59849,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:2963",
+          "id": "packages/shared/src/messenger.ts#schema:3018",
           "kind": "schema",
           "name": "MessengerMentionMember",
-          "start": 2963,
-          "end": 3035,
+          "start": 3018,
+          "end": 3090,
           "fingerprint": "1864f77c97a6a9c9",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59864,11 +59864,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:3050",
+          "id": "packages/shared/src/messenger.ts#schema:3105",
           "kind": "schema",
           "name": "messengerMentionPartsSchema",
-          "start": 3050,
-          "end": 3215,
+          "start": 3105,
+          "end": 3270,
           "fingerprint": "fbf0f37a8d5023a5",
           "details": {
             "representation": "schema expression; references unresolved",
@@ -59879,11 +59879,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:3217",
+          "id": "packages/shared/src/messenger.ts#schema:3272",
           "kind": "schema",
           "name": "MessengerMentionPart",
-          "start": 3217,
-          "end": 3303,
+          "start": 3272,
+          "end": 3358,
           "fingerprint": "9095ee9c67fa4654",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59894,11 +59894,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:3924",
+          "id": "packages/shared/src/messenger.ts#schema:3979",
           "kind": "schema",
           "name": "MessengerMessage",
-          "start": 3924,
-          "end": 5302,
+          "start": 3979,
+          "end": 5357,
           "fingerprint": "f8bea0dd0b2ff5a3",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59909,11 +59909,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:5476",
+          "id": "packages/shared/src/messenger.ts#schema:5531",
           "kind": "schema",
           "name": "DeliveryState",
-          "start": 5476,
-          "end": 5555,
+          "start": 5531,
+          "end": 5610,
           "fingerprint": "f2d38027b05b1749",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59924,11 +59924,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:6880",
+          "id": "packages/shared/src/messenger.ts#schema:6935",
           "kind": "schema",
           "name": "MessengerRoomKind",
-          "start": 6880,
-          "end": 6950,
+          "start": 6935,
+          "end": 7005,
           "fingerprint": "060e3d10954ae560",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59939,11 +59939,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:6952",
+          "id": "packages/shared/src/messenger.ts#schema:7007",
           "kind": "schema",
           "name": "MessengerRoom",
-          "start": 6952,
-          "end": 8839,
+          "start": 7007,
+          "end": 8894,
           "fingerprint": "a27bf2b93973f9e0",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59954,11 +59954,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/messenger.ts#schema:8841",
+          "id": "packages/shared/src/messenger.ts#schema:8896",
           "kind": "schema",
           "name": "MessengerSnapshot",
-          "start": 8841,
-          "end": 9524,
+          "start": 8896,
+          "end": 9579,
           "fingerprint": "9ec8f6e66462cd82",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",

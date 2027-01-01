@@ -10,16 +10,16 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-tested": 553,
   "nativeRouteReferencePct": 100,
   "nativeTested": 755,
-  "nativeTestedDenominator": 757,
-  "nativeTestedPct": 99.74,
-  "wsTotal": 163,
+  "nativeTestedDenominator": 759,
+  "nativeTestedPct": 99.47,
+  "wsTotal": 165,
   "wsUpgrades": 6,
   "wsInbound": 48,
-  "wsOutboundCandidates": 109,
+  "wsOutboundCandidates": 111,
   "wsWithoutDirectionalRustReference": 1,
   "clientPathCandidates": 302,
   "clientOnlyRoutes": 16,
-  "rustOnlyRoutes": 72,
+  "rustOnlyRoutes": 73,
   "clientRequestCalls": 467,
   "clientNonLiteralRequestCalls": 146,
   "clientReviewedRequestSites": 112,
@@ -32,7 +32,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 161,
-    "native-untested": 1,
+    "native-untested": 3,
     "missing": 1
   },
   "serviceRustStatus": {
@@ -1271,6 +1271,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `thread.status` — native-tested — `tests/binary_thread_turns.rs::thread_stop_cancels_pending_provider_work_through_the_binary`
 - server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`
 - server-to-client-candidate: `tool_call` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
+- server-to-client-candidate: `tool_result` — native-untested — no binary test — clientOnly
+- server-to-client-candidate: `tool_start` — native-untested — no binary test — clientOnly
 - server-to-client-candidate: `tool.call` — native-tested — `tests/binary_boot_services.rs::ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `tool.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_writes_without_approval_through_the_binary`
