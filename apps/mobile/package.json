@@ -1,6 +1,6 @@
 {
   "name": "@jait/mobile",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "private": true,
   "main": "index.ts",
   "type": "module",

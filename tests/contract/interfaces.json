@@ -3679,7 +3679,7 @@
     },
     {
       "path": "packages/gateway/package.json",
-      "fingerprint": "ccf16e7917f13529",
+      "fingerprint": "323a0cff081e5848",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -3730,7 +3730,7 @@
         "packages/gateway/package.json#dependency:yaml",
         "packages/gateway/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "64ee82c0d525f7c1",
+      "claims_fingerprint": "e0a76404ed15db2f",
       "claims": [
         {
           "id": "packages/gateway/package.json#dependency:@agentclientprotocol/claude-agent-acp",
@@ -3738,7 +3738,7 @@
           "name": "@agentclientprotocol/claude-agent-acp",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "0.119.2"
           },
@@ -3752,7 +3752,7 @@
           "name": "@agentclientprotocol/codex-acp",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "2.18.0"
           },
@@ -3766,7 +3766,7 @@
           "name": "@agentclientprotocol/sdk",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^2.16.1"
           },
@@ -3780,7 +3780,7 @@
           "name": "@browserbasehq/stagehand",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "4.4.0"
           },
@@ -3794,7 +3794,7 @@
           "name": "@fastify/cookie",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^11.1.5"
           },
@@ -3808,7 +3808,7 @@
           "name": "@fastify/cors",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^11.4.3"
           },
@@ -3822,7 +3822,7 @@
           "name": "@fastify/static",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^10.1.12"
           },
@@ -3836,7 +3836,7 @@
           "name": "@fastify/websocket",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^11.3.7"
           },
@@ -3850,7 +3850,7 @@
           "name": "@jait/screen-share",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "workspace:*"
           },
@@ -3864,7 +3864,7 @@
           "name": "@jait/shared",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "workspace:*"
           },
@@ -3878,7 +3878,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-nodejs",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "0.6.1"
           },
@@ -3892,7 +3892,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-wasm",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^18.9.2"
           },
@@ -3906,7 +3906,7 @@
           "name": "@modelcontextprotocol/sdk",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^1.32.2"
           },
@@ -3920,7 +3920,7 @@
           "name": "@utcp/http",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "1.1.14"
           },
@@ -3934,7 +3934,7 @@
           "name": "@utcp/sdk",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "1.2.0"
           },
@@ -3948,7 +3948,7 @@
           "name": "@openai/codex",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "0.180.0"
           },
@@ -3962,7 +3962,7 @@
           "name": "@parcel/watcher",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^2.6.0"
           },
@@ -3976,7 +3976,7 @@
           "name": "@simplewebauthn/server",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^13"
           },
@@ -3990,7 +3990,7 @@
           "name": "baileys",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^7.0.0-rc14"
           },
@@ -4004,7 +4004,7 @@
           "name": "bun-pty",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^0.4.11"
           },
@@ -4018,7 +4018,7 @@
           "name": "dotenv",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^16.6.1"
           },
@@ -4032,7 +4032,7 @@
           "name": "drizzle-orm",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^0.45.4"
           },
@@ -4046,7 +4046,7 @@
           "name": "fast-xml-parser",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^5.12.1"
           },
@@ -4060,7 +4060,7 @@
           "name": "fastify",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^5.12.8"
           },
@@ -4074,7 +4074,7 @@
           "name": "htmlparser2",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^12.0.0"
           },
@@ -4088,7 +4088,7 @@
           "name": "imapflow",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^2.12.2"
           },
@@ -4102,7 +4102,7 @@
           "name": "jose",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^6.2.18"
           },
@@ -4116,7 +4116,7 @@
           "name": "mailparser",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^3.15.0"
           },
@@ -4130,7 +4130,7 @@
           "name": "matrix-bot-sdk",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^0.8.0"
           },
@@ -4144,7 +4144,7 @@
           "name": "matrix-encrypt-attachment",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^1.0.3"
           },
@@ -4158,7 +4158,7 @@
           "name": "nanoid",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^5.1.16"
           },
@@ -4172,7 +4172,7 @@
           "name": "node-pty",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^1.1.0"
           },
@@ -4186,7 +4186,7 @@
           "name": "nodemailer",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^10.6.1"
           },
@@ -4200,7 +4200,7 @@
           "name": "openid-client",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^6"
           },
@@ -4214,7 +4214,7 @@
           "name": "pino",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^9.14.0"
           },
@@ -4228,7 +4228,7 @@
           "name": "playwright",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^1.65.1"
           },
@@ -4242,7 +4242,7 @@
           "name": "qrcode",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^1.5.4"
           },
@@ -4256,7 +4256,7 @@
           "name": "quickjs-wasi",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "3.0.0"
           },
@@ -4270,7 +4270,7 @@
           "name": "sharp",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "0.35.5"
           },
@@ -4284,7 +4284,7 @@
           "name": "ws",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^8.23.0"
           },
@@ -4298,7 +4298,7 @@
           "name": "yaml",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^2.9.1"
           },
@@ -4312,7 +4312,7 @@
           "name": "zod",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "version": "^4.6.7"
           },
@@ -4326,7 +4326,7 @@
           "name": "jait",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "entry": "./bin/jait.mjs"
           },
@@ -4340,7 +4340,7 @@
           "name": "jait-matrix",
           "start": 0,
           "end": 3063,
-          "fingerprint": "ccf16e7917f13529",
+          "fingerprint": "323a0cff081e5848",
           "details": {
             "entry": "./bin/matrix-stack.mjs"
           },
@@ -34451,7 +34451,7 @@
     },
     {
       "path": "packages/gateway/src/services/core-skill-routing.json",
-      "fingerprint": "f7ee954645eee912",
+      "fingerprint": "4eb24bdcbd7952bb",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -57924,7 +57924,7 @@
     },
     {
       "path": "packages/shared/package.json",
-      "fingerprint": "76f84e2f2a0799b5",
+      "fingerprint": "3de4e81c40b7ec57",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -57932,7 +57932,7 @@
       "interface_ids": [
         "packages/shared/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "1fc1a5abacb673b7",
+      "claims_fingerprint": "1e238f95f1a18ebe",
       "claims": [
         {
           "id": "packages/shared/package.json#dependency:zod",
@@ -57940,7 +57940,7 @@
           "name": "zod",
           "start": 0,
           "end": 1185,
-          "fingerprint": "76f84e2f2a0799b5",
+          "fingerprint": "3de4e81c40b7ec57",
           "details": {
             "version": "^4.6.7"
           },
@@ -58112,6 +58112,242 @@
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
             "definition": "export interface AgentControlState {\n  halted: boolean;\n  reason: string | null;\n  haltedAt: string | null;\n  updatedAt: string | null;\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        }
+      ]
+    },
+    {
+      "path": "packages/shared/src/agent-machines.ts",
+      "fingerprint": "9b379e891d44c292",
+      "migration_owner": "R01-runtime-and-shared",
+      "status": "pending",
+      "required_test_ids": [],
+      "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
+      "interface_ids": [
+        "packages/shared/src/agent-machines.ts#platform:1334",
+        "packages/shared/src/agent-machines.ts#schema:1002",
+        "packages/shared/src/agent-machines.ts#schema:1070",
+        "packages/shared/src/agent-machines.ts#schema:1289",
+        "packages/shared/src/agent-machines.ts#schema:1603",
+        "packages/shared/src/agent-machines.ts#schema:175",
+        "packages/shared/src/agent-machines.ts#schema:2233",
+        "packages/shared/src/agent-machines.ts#schema:2613",
+        "packages/shared/src/agent-machines.ts#schema:3098",
+        "packages/shared/src/agent-machines.ts#schema:3157",
+        "packages/shared/src/agent-machines.ts#schema:393",
+        "packages/shared/src/agent-machines.ts#schema:500",
+        "packages/shared/src/agent-machines.ts#schema:86",
+        "packages/shared/src/agent-machines.ts#schema:861"
+      ],
+      "claims_fingerprint": "019492a7a3d54909",
+      "claims": [
+        {
+          "id": "packages/shared/src/agent-machines.ts#platform:1334",
+          "kind": "platform",
+          "name": "linux",
+          "start": 1334,
+          "end": 1341,
+          "fingerprint": "bfd2291a272ac071",
+          "details": {
+            "resolution": "source branch candidate; support and CI evidence pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:1002",
+          "kind": "schema",
+          "name": "MachineVersion",
+          "start": 1002,
+          "end": 1068,
+          "fingerprint": "4727892de2c3a12a",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineVersion {\n  id: string\n  version: string\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:1070",
+          "kind": "schema",
+          "name": "MachineEnrollment",
+          "start": 1070,
+          "end": 1287,
+          "fingerprint": "186fb36164d0b18b",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineEnrollment extends Partial<MachineVersion> {\n  config: MachineConfig\n  connectionId?: string\n  loginPassword?: string\n  adminPassword?: string\n  useSavedLogin?: boolean\n  clearAdmin?: boolean\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:1289",
+          "kind": "schema",
+          "name": "MachineHealth",
+          "start": 1289,
+          "end": 1601,
+          "fingerprint": "1f6de81d2ca4fd47",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineHealth {\n  platform: 'linux' | 'macos' | 'windows'\n  cpu: number\n  loadMilli: number\n  memoryMib: number\n  diskMib: number\n  diskTotalMib?: number\n  freePercent: number\n  tools: string[]\n  revision: string | null\n  serviceState: string | null\n  strictLimits: boolean\n  reclaimed: number\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:1603",
+          "kind": "schema",
+          "name": "ManagedMachine",
+          "start": 1603,
+          "end": 2231,
+          "fingerprint": "8e34a6c8a66950fb",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface ManagedMachine extends MachineVersion {\n  name: string\n  kind: MachineEndpoint['kind']\n  enabled: boolean\n  config: MachineConfig\n  slots: number\n  reserved: { jobs: number; cpu: number; memoryMib: number; diskMib: number }\n  reason: string | null\n  tasks: string[]\n  taskIssues: Record<string, string>\n  allowCommands: boolean\n  hasLoginPassword: boolean\n  hasAdminPassword: boolean\n  usesAdminPassword: boolean\n  doctor: {\n    checkedAt: number\n    health: MachineHealth | null\n    issue: string | null\n    failures: number\n    restartAttempts: number\n    lastRestart: number\n    recovery: string | null\n  }\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:175",
+          "kind": "schema",
+          "name": "MachineEndpoint",
+          "start": 175,
+          "end": 391,
+          "fingerprint": "f9069997f22d2c29",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export type MachineEndpoint =\n  | { kind: 'gateway' }\n  | { kind: 'node'; nodeId: string }\n  | (MachineSshAccount & {\n      kind: 'ssh'\n      hostKey: string\n      passwordLogin: boolean\n      windows: boolean\n    })"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:2233",
+          "kind": "schema",
+          "name": "MachineJob",
+          "start": 2233,
+          "end": 2611,
+          "fingerprint": "1d088489aec7c048",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineJob {\n  id: string\n  machineId: string\n  task: string\n  state: 'running' | 'interrupted' | 'succeeded' | 'failed' | 'blocked' | 'timedOut' | 'cancelled' | 'diskLimit'\n  started: number\n  finished: number | null\n  exitCode: number | null\n  desktop: boolean\n  revision: string | null\n  cancelRequested: boolean\n  deadline: number\n  hasArtifacts?: boolean\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:2613",
+          "kind": "schema",
+          "name": "MachineOverview",
+          "start": 2613,
+          "end": 3096,
+          "fingerprint": "b0a21ba312a3cde0",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineOverview {\n  gatewayOwner: boolean\n  gatewayPlatform: string\n  sshSupported: boolean\n  projects: Array<{ id: string; title: string | null; root: string }>\n  nodes: Array<{\n    nodeId: string\n    name: string | null\n    platform: string | null\n    connectionId: string | null\n    terminalGranted: boolean\n    online: boolean\n    privateAdmin: boolean\n  }>\n  sshAccounts: MachineSshAccount[]\n  tools: string[]\n  machines: ManagedMachine[]\n  jobs: MachineJob[]\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:3098",
+          "kind": "schema",
+          "name": "MachineProfile",
+          "start": 3098,
+          "end": 3156,
+          "fingerprint": "fef42b9c0d47427b",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export type MachineProfile = 'basics' | 'rust' | 'desktop'"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:3157",
+          "kind": "schema",
+          "name": "MachineMaintenance",
+          "start": 3157,
+          "end": 3286,
+          "fingerprint": "dc0bf62b79816a6c",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export type MachineMaintenance =\n  | { operation: 'restart'; unit: string }\n  | { operation: 'prepare'; profile: MachineProfile }"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:393",
+          "kind": "schema",
+          "name": "MachineTask",
+          "start": 393,
+          "end": 498,
+          "fingerprint": "4ecb32d71d042977",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineTask {\n  name: string\n  command: string\n  requires: string[]\n  desktop: boolean\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:500",
+          "kind": "schema",
+          "name": "MachinePolicy",
+          "start": 500,
+          "end": 859,
+          "fingerprint": "47007fe017fa4d24",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachinePolicy {\n  enabled: boolean\n  slots: number\n  reserveCpu: number\n  reserveMemoryMib: number\n  reserveDiskMib: number\n  cpu: number\n  memoryMib: number\n  diskMib: number\n  timeoutSeconds: number\n  isolated: boolean\n  strictLimits: boolean\n  allowCommands: boolean\n  tasks: MachineTask[]\n  service: string | null\n  autoRecover: boolean\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:86",
+          "kind": "schema",
+          "name": "MachineSshAccount",
+          "start": 86,
+          "end": 173,
+          "fingerprint": "585e8254b5477632",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineSshAccount {\n  host: string\n  port: number\n  username: string\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/agent-machines.ts#schema:861",
+          "kind": "schema",
+          "name": "MachineConfig",
+          "start": 861,
+          "end": 1000,
+          "fingerprint": "ca28469b8dea7d3c",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface MachineConfig {\n  name: string\n  projectId: string\n  directory: string\n  target: MachineEndpoint\n  policy: MachinePolicy\n}"
           },
           "status": "pending",
           "required_test_ids": [],
@@ -58399,20 +58635,20 @@
     },
     {
       "path": "packages/shared/src/capability-catalog.ts",
-      "fingerprint": "733b99514df4770b",
+      "fingerprint": "c84bca362e2a3eca",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
         "packages/shared/src/capability-catalog.ts#schema:1282",
-        "packages/shared/src/capability-catalog.ts#schema:16222",
-        "packages/shared/src/capability-catalog.ts#schema:16811",
+        "packages/shared/src/capability-catalog.ts#schema:18181",
+        "packages/shared/src/capability-catalog.ts#schema:18770",
         "packages/shared/src/capability-catalog.ts#schema:304",
         "packages/shared/src/capability-catalog.ts#schema:403",
         "packages/shared/src/capability-catalog.ts#schema:999"
       ],
-      "claims_fingerprint": "5558252c342331b1",
+      "claims_fingerprint": "babd382f630f966d",
       "claims": [
         {
           "id": "packages/shared/src/capability-catalog.ts#schema:1282",
@@ -58430,11 +58666,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:16222",
+          "id": "packages/shared/src/capability-catalog.ts#schema:18181",
           "kind": "schema",
           "name": "JaitPageId",
-          "start": 16222,
-          "end": 16271,
+          "start": 18181,
+          "end": 18230,
           "fingerprint": "0dbd66fc23438cf9",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -58445,11 +58681,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:16811",
+          "id": "packages/shared/src/capability-catalog.ts#schema:18770",
           "kind": "schema",
           "name": "JaitPageLink",
-          "start": 16811,
-          "end": 16892,
+          "start": 18770,
+          "end": 18851,
           "fingerprint": "b519e0b3ab9274be",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -59247,7 +59483,7 @@
     },
     {
       "path": "packages/shared/src/index.ts",
-      "fingerprint": "7401d364ac9ab679",
+      "fingerprint": "9951e21716e3131a",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -60296,7 +60532,7 @@
     },
     {
       "path": "packages/shared/src/persona-agent.ts",
-      "fingerprint": "e01d0a134e228b79",
+      "fingerprint": "036a6ceef68039ee",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -60305,9 +60541,10 @@
         "packages/shared/src/persona-agent.ts#dependency:0",
         "packages/shared/src/persona-agent.ts#schema:158",
         "packages/shared/src/persona-agent.ts#schema:1836",
-        "packages/shared/src/persona-agent.ts#schema:1999"
+        "packages/shared/src/persona-agent.ts#schema:1992",
+        "packages/shared/src/persona-agent.ts#schema:2495"
       ],
-      "claims_fingerprint": "0680e320281a5913",
+      "claims_fingerprint": "718a1018051fb245",
       "claims": [
         {
           "id": "packages/shared/src/persona-agent.ts#dependency:0",
@@ -60354,11 +60591,26 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/persona-agent.ts#schema:1999",
+          "id": "packages/shared/src/persona-agent.ts#schema:1992",
+          "kind": "schema",
+          "name": "AgentReviewState",
+          "start": 1992,
+          "end": 2408,
+          "fingerprint": "8c4fccf091530a54",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface AgentReviewState {\n  state?: \"scheduled\" | \"checking\" | \"due\" | \"waiting\" | \"retrying\" | \"assigned\" | \"stopped\" | \"paused\" | \"observing\";\n  reason?: string;\n  nextReviewAt?: number;\n  responsibility?: string;\n  additional?: number;\n  delegated?: number;\n  blockedReports?: number;\n  manager?: string;\n  blockedReason?: string;\n  waitingFor?: string[];\n  lastVerified?: string;\n  syncGap?: boolean;\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/persona-agent.ts#schema:2495",
           "kind": "schema",
           "name": "ChatPersona",
-          "start": 1999,
-          "end": 2198,
+          "start": 2495,
+          "end": 2694,
           "fingerprint": "0c68dd66c7bfdd9f",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61052,25 +61304,25 @@
     },
     {
       "path": "packages/shared/src/team-chat.ts",
-      "fingerprint": "fa91e6a53114c54d",
+      "fingerprint": "6b6fa83461788818",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
         "packages/shared/src/team-chat.ts#schema:0",
-        "packages/shared/src/team-chat.ts#schema:1274",
         "packages/shared/src/team-chat.ts#schema:133",
-        "packages/shared/src/team-chat.ts#schema:1826",
-        "packages/shared/src/team-chat.ts#schema:2651",
-        "packages/shared/src/team-chat.ts#schema:2915",
+        "packages/shared/src/team-chat.ts#schema:1367",
+        "packages/shared/src/team-chat.ts#schema:1919",
+        "packages/shared/src/team-chat.ts#schema:2744",
+        "packages/shared/src/team-chat.ts#schema:3008",
         "packages/shared/src/team-chat.ts#schema:321",
-        "packages/shared/src/team-chat.ts#schema:3611",
-        "packages/shared/src/team-chat.ts#schema:4967",
-        "packages/shared/src/team-chat.ts#schema:5180",
+        "packages/shared/src/team-chat.ts#schema:3704",
+        "packages/shared/src/team-chat.ts#schema:5060",
+        "packages/shared/src/team-chat.ts#schema:5273",
         "packages/shared/src/team-chat.ts#schema:659"
       ],
-      "claims_fingerprint": "dac4650ba1870db2",
+      "claims_fingerprint": "71899cacc5a92d3b",
       "claims": [
         {
           "id": "packages/shared/src/team-chat.ts#schema:0",
@@ -61082,21 +61334,6 @@
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
             "definition": "export type TeamMessageKind = \"discussion\" | \"assignment\" | \"question\" | \"review\" | \"result\" | \"verification\" | \"blocked\" | \"relay\";"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/shared/src/team-chat.ts#schema:1274",
-          "kind": "schema",
-          "name": "TeamGoal",
-          "start": 1274,
-          "end": 1825,
-          "fingerprint": "41db5c94fad4238c",
-          "details": {
-            "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export interface TeamGoal {\n  description: string;\n  criteria: string[];\n  status: \"active\" | \"completed\" | \"blocked\";\n  evidence?: string[];\n  verificationAfterId?: string;\n  /**\n   * Definition revision. Replaced goals increment this; milestone progress\n   * updates do not, so a stale writer can be rejected without blocking\n   * concurrent evidence updates.\n   */\n  revision?: number;\n  /** Live per-criterion progress. Older stored goals are normalized on read. */\n  milestones?: TeamGoalMilestone[];\n  updatedAt?: string;\n  updatedBy?: string;\n}"
           },
           "status": "pending",
           "required_test_ids": [],
@@ -61118,11 +61355,26 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:1826",
+          "id": "packages/shared/src/team-chat.ts#schema:1367",
+          "kind": "schema",
+          "name": "TeamGoal",
+          "start": 1367,
+          "end": 1918,
+          "fingerprint": "41db5c94fad4238c",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export interface TeamGoal {\n  description: string;\n  criteria: string[];\n  status: \"active\" | \"completed\" | \"blocked\";\n  evidence?: string[];\n  verificationAfterId?: string;\n  /**\n   * Definition revision. Replaced goals increment this; milestone progress\n   * updates do not, so a stale writer can be rejected without blocking\n   * concurrent evidence updates.\n   */\n  revision?: number;\n  /** Live per-criterion progress. Older stored goals are normalized on read. */\n  milestones?: TeamGoalMilestone[];\n  updatedAt?: string;\n  updatedBy?: string;\n}"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/team-chat.ts#schema:1919",
           "kind": "schema",
           "name": "TeamRoom",
-          "start": 1826,
-          "end": 2650,
+          "start": 1919,
+          "end": 2743,
           "fingerprint": "a31fc62cd96851fb",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61133,11 +61385,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:2651",
+          "id": "packages/shared/src/team-chat.ts#schema:2744",
           "kind": "schema",
           "name": "TeamRoutingDecision",
-          "start": 2651,
-          "end": 2914,
+          "start": 2744,
+          "end": 3007,
           "fingerprint": "a4eed86f5521ce34",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61148,11 +61400,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:2915",
+          "id": "packages/shared/src/team-chat.ts#schema:3008",
           "kind": "schema",
           "name": "TeamRoomMessage",
-          "start": 2915,
-          "end": 3610,
+          "start": 3008,
+          "end": 3703,
           "fingerprint": "b2ee4e58fcc617b6",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61178,11 +61430,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:3611",
+          "id": "packages/shared/src/team-chat.ts#schema:3704",
           "kind": "schema",
           "name": "TeamDelivery",
-          "start": 3611,
-          "end": 3997,
+          "start": 3704,
+          "end": 4090,
           "fingerprint": "e63e53859a082c33",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61193,11 +61445,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:4967",
+          "id": "packages/shared/src/team-chat.ts#schema:5060",
           "kind": "schema",
           "name": "TeamWorkContext",
-          "start": 4967,
-          "end": 5083,
+          "start": 5060,
+          "end": 5176,
           "fingerprint": "268d58b9b5aef366",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61208,11 +61460,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/team-chat.ts#schema:5180",
+          "id": "packages/shared/src/team-chat.ts#schema:5273",
           "kind": "schema",
           "name": "PendingTeamQuestion",
-          "start": 5180,
-          "end": 5702,
+          "start": 5273,
+          "end": 5795,
           "fingerprint": "d806b3adf0baa4ac",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -61227,11 +61479,11 @@
           "kind": "schema",
           "name": "TeamGoalMilestone",
           "start": 659,
-          "end": 1272,
-          "fingerprint": "3fc2eaf8edf08484",
+          "end": 1365,
+          "fingerprint": "0b52f50b90bbbeb3",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export interface TeamGoalMilestone {\n  /** Stable per-goal identifier used for audit messages and deduplication. */\n  id: string;\n  /** Zero-based index of the acceptance criterion this milestone belongs to. */\n  criterion: number;\n  /** Human-readable title, normally the criterion text. */\n  title: string;\n  status: TeamGoalMilestoneStatus;\n  /** Agent accountable for this milestone. */\n  ownerId?: string;\n  /** Agent that assigned the owner, when it differs from the user or coordinator. */\n  assignedBy?: string;\n  evidence: string[];\n  blockedReason?: string;\n  updatedAt?: string;\n  updatedBy?: string;\n}"
+            "definition": "export interface TeamGoalMilestone {\n  /** Stable per-goal identifier used for audit messages and deduplication. */\n  id: string;\n  /** Zero-based index of the acceptance criterion this milestone belongs to. */\n  criterion: number;\n  /** Human-readable title, normally the criterion text. */\n  title: string;\n  status: TeamGoalMilestoneStatus;\n  /** Agent accountable for this milestone. */\n  ownerId?: string;\n  /** Agent that assigned the owner, when it differs from the user or coordinator. */\n  assignedBy?: string;\n  evidence: string[];\n  blockedReason?: string;\n  /** Zero-based prerequisite criteria within this goal revision. */\n  dependsOn?: number[];\n  updatedAt?: string;\n  updatedBy?: string;\n}"
           },
           "status": "pending",
           "required_test_ids": [],
@@ -63991,26 +64243,26 @@
     },
     {
       "path": "packages/shared/src/types/network.ts",
-      "fingerprint": "aa4d5ce43ff6d493",
+      "fingerprint": "179448ae83167bf9",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/shared/src/types/network.ts#schema:1138",
-        "packages/shared/src/types/network.ts#schema:1321",
-        "packages/shared/src/types/network.ts#schema:1522",
+        "packages/shared/src/types/network.ts#schema:1265",
+        "packages/shared/src/types/network.ts#schema:1448",
+        "packages/shared/src/types/network.ts#schema:1649",
         "packages/shared/src/types/network.ts#schema:72",
-        "packages/shared/src/types/network.ts#schema:880"
+        "packages/shared/src/types/network.ts#schema:974"
       ],
-      "claims_fingerprint": "241a3d8470c44feb",
+      "claims_fingerprint": "528ead83c280977e",
       "claims": [
         {
-          "id": "packages/shared/src/types/network.ts#schema:1138",
+          "id": "packages/shared/src/types/network.ts#schema:1265",
           "kind": "schema",
           "name": "SshTestResult",
-          "start": 1138,
-          "end": 1319,
+          "start": 1265,
+          "end": 1446,
           "fingerprint": "e153297edc1dd5b4",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -64021,11 +64273,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/network.ts#schema:1321",
+          "id": "packages/shared/src/types/network.ts#schema:1448",
           "kind": "schema",
           "name": "DeployStatus",
-          "start": 1321,
-          "end": 1520,
+          "start": 1448,
+          "end": 1647,
           "fingerprint": "202cdba45d089530",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -64036,11 +64288,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/network.ts#schema:1522",
+          "id": "packages/shared/src/types/network.ts#schema:1649",
           "kind": "schema",
           "name": "GatewayNode",
-          "start": 1522,
-          "end": 1731,
+          "start": 1649,
+          "end": 1858,
           "fingerprint": "5d7f4d18c2c6dcad",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -64055,26 +64307,26 @@
           "kind": "schema",
           "name": "NetworkHost",
           "start": 72,
-          "end": 878,
-          "fingerprint": "7bb7ac11bf5557e0",
+          "end": 972,
+          "fingerprint": "be1e6ca45af19f0a",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export interface NetworkHost {\n  ip: string\n  mac: string | null\n  hostname: string | null\n  vendor: string | null\n  /** True when this host is inferred to be the local network router/default gateway */\n  isRouter?: boolean\n  /** Whether the host responded to ping / ARP */\n  alive: boolean\n  /** Open ports discovered (e.g. 22, 80, 443) */\n  openPorts: number[]\n  /** Whether SSH (port 22) appears reachable */\n  sshReachable: boolean\n  /** Gateway agent status on this host */\n  agentStatus: 'not-installed' | 'installed' | 'running' | 'unreachable'\n  /** Detected OS version string (e.g. \"Windows 11 Pro 23H2\", \"Ubuntu 22.04\") */\n  osVersion: string | null\n  /** AI providers available on this host (if running jait-gateway) */\n  providers?: string[]\n  /** Timestamp of last scan */\n  lastSeen: string\n}"
+            "definition": "export interface NetworkHost {\n  ip: string\n  mac: string | null\n  hostname: string | null\n  vendor: string | null\n  /** True when this host is inferred to be the local network router/default gateway */\n  isRouter?: boolean\n  /** Response at the time of the observation. Saved addresses have no live status. */\n  alive: boolean | null\n  /** Open ports discovered (e.g. 22, 80, 443) */\n  openPorts: number[]\n  /** Port 22 was observed open. This cannot establish that an SSH login succeeded. */\n  sshReachable: boolean\n  /** Gateway agent status on this host */\n  agentStatus: 'not-installed' | 'installed' | 'running' | 'unreachable' | 'unknown'\n  /** Detected OS version string (e.g. \"Windows 11 Pro 23H2\", \"Ubuntu 22.04\") */\n  osVersion: string | null\n  /** AI providers available on this host (if running jait-gateway) */\n  providers?: string[]\n  /** Timestamp of last scan */\n  lastSeen: string\n}"
           },
           "status": "pending",
           "required_test_ids": [],
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/network.ts#schema:880",
+          "id": "packages/shared/src/types/network.ts#schema:974",
           "kind": "schema",
           "name": "NetworkScanResult",
-          "start": 880,
-          "end": 1136,
-          "fingerprint": "acfcc338b0edd7a6",
+          "start": 974,
+          "end": 1263,
+          "fingerprint": "5a72a50ad882fbb4",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export interface NetworkScanResult {\n  subnet: string\n  hosts: NetworkHost[]\n  /** Inferred default-gateway IP for the scanned network, if detected */\n  routerIp?: string | null\n  scannedAt: string\n  /** Duration of the scan in ms */\n  durationMs: number\n}"
+            "definition": "export interface NetworkScanResult {\n  subnet: string\n  hosts: NetworkHost[]\n  /** Inferred default-gateway IP for the scanned network, if detected */\n  routerIp?: string | null\n  scannedAt: string\n  /** Duration in milliseconds when the source reports it. */\n  durationMs: number | null\n}"
           },
           "status": "pending",
           "required_test_ids": [],

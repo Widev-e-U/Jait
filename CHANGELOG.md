@@ -4,6 +4,14 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.24](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.24) — 2027-01-02
+
+- test: exercise skill cards with project tools and verify blocked milestone review ownership — a81d27423
+- feat: add chat voice calls and agent machine management, improve Android recovery and update gateway and web clients — 00db9d04a
+- fix: guard Matrix recovery in the reference adapter and refresh CI inventories — 74ccda817
+- feat: improve floating chat and live settings, handle missing gateways, and recover Matrix history — 66f2249ed
+- Integrate gateway, Messenger and client updates with deployment queue improvements — e4700544d
+
 ## [v0.2.23](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.23) — 2026-12-31
 
 - fix(gateway): close Chromium cleanly and retry test fixture cleanup — db7369010
