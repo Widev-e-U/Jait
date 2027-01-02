@@ -1292,9 +1292,21 @@ mod tests {
             blocked["data"]["room"]["goal"]["milestones"][0]["status"],
             "blocked"
         );
-        assert_eq!(review_count(), 0);
+        // A blocker still has an owner. Here the owner and coordinator are
+        // the same person, so the transition must produce just one review.
+        assert_eq!(review_count(), 1);
+        assert!(
+            db.prepare(
+                "SELECT 1 FROM agent_project_reviews WHERE user_id='owner'
+            AND agent_id='worker' AND room_id='room' AND goal_revision=?1 AND reason='milestone'"
+            )
+            .unwrap()
+            .exists([i64::try_from(revision).unwrap()])
+            .unwrap()
+        );
         let completed = call(&complete);
         assert_eq!(completed["ok"], true, "{completed}");
+        assert_eq!(review_count(), 0);
         let persisted = serde_json::from_str::<Value>(&read_room()).unwrap();
         assert_eq!(persisted["goal"]["status"], "completed");
         assert_eq!(

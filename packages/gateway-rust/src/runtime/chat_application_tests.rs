@@ -60,9 +60,37 @@ async fn model(
     };
     ([("content-type", "text/event-stream")], body).into_response()
 }
+// The model-only factory has no project tools. Advertise a fixture tool
+// only in the skill test, keeping real execution disabled.
+struct SkillFixture(ChatConfiguration);
+
+impl crate::routes::chat::ChatFactory for SkillFixture {
+    fn prepare(
+        &self,
+        user: crate::security::http_auth::AuthUser,
+        session: crate::services::sessions::SessionRecord,
+        selection: crate::routes::chat::TurnSelection,
+    ) -> futures_util::future::BoxFuture<
+        '_,
+        Result<crate::routes::chat::PreparedChat, crate::routes::chat::PrepareError>,
+    > {
+        Box::pin(async move {
+            let mut chat = self.0.prepare(user, session, selection).await?;
+            chat.config.tools.push(super::chat_turn::TurnTool {
+                name: "file.read".into(),
+                description: "Read a fixture file".into(),
+                compatibility_only: false,
+                parameters: std::borrow::Cow::Owned(json!({"type":"object"})),
+            });
+            Ok(chat)
+        })
+    }
+}
+
 async fn start(
     path: &Path,
     model_url: Option<&str>,
+    project_tools: bool,
 ) -> (String, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let listener = GatewayConfig {
         address: "127.0.0.1:0".parse().unwrap(),
@@ -87,7 +115,12 @@ async fn start(
         })
         .unwrap()
         .unwrap();
-        Application::bind_with_chat(listener, config, Some(configuration.factory())).await
+        let factory = if project_tools {
+            Arc::new(SkillFixture(configuration)) as Arc<dyn crate::routes::chat::ChatFactory>
+        } else {
+            configuration.factory()
+        };
+        Application::bind_with_chat(listener, config, Some(factory)).await
     } else {
         Application::bind_with_settings_chat(listener, config).await
     }
@@ -156,7 +189,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let (base, stop, app) = start(&work, Some(&model_url)).await;
+    let (base, stop, app) = start(&work, Some(&model_url), true).await;
     let registration: Value = client
         .post(format!("{base}/api/auth/register"))
         .json(&json!({"username":"fixture-user","password":"fixture password"}))
@@ -468,7 +501,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .await
         .unwrap()
         .unwrap();
-    let (restarted, stop, app) = start(&work, Some(&model_url)).await;
+    let (restarted, stop, app) = start(&work, Some(&model_url), true).await;
     let reopened: Value = client
         .get(format!("{restarted}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -515,7 +548,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let (base, stop, app) = start(&work, Some(&model_url)).await;
+    let (base, stop, app) = start(&work, Some(&model_url), false).await;
     let registration: Value = client
         .post(format!("{base}/api/auth/register"))
         .json(&json!({"username":"fixture-user","password":"fixture password"}))
@@ -702,7 +735,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .await
         .unwrap()
         .unwrap();
-    let (base, stop, app) = start(&work, Some(&model_url)).await;
+    let (base, stop, app) = start(&work, Some(&model_url), false).await;
     let restored: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -802,7 +835,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .await
         .unwrap()
         .unwrap();
-    let (base, stop, app) = start(&work, Some(&model_url)).await;
+    let (base, stop, app) = start(&work, Some(&model_url), false).await;
     let restored: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -879,7 +912,7 @@ async fn native_usage_labels_estimates_and_protects_the_reported_summary() {
         .join("../../.jait/artifacts/gateway-rust/chat-native-usage")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&work).unwrap();
-    let (base, stop, app) = start(&work, None).await;
+    let (base, stop, app) = start(&work, None, false).await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
