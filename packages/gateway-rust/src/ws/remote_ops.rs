@@ -1,6 +1,8 @@
 //! Paired-node remote operation relay (`terminal.op-*`, `tool.op-*`, `provider.op-*`)
 //! and owner-scoped streaming/event forwarding (`terminal.output`, `terminal.exit`,
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
+#[cfg(test)]
+mod machines;
 mod terminal;
 use super::{
     DeliveryScope, FilesystemRequestError, HubInner, PairedNodeSocket, ProviderDispatchCheck,
@@ -188,6 +190,70 @@ impl WsHub {
                     })
             })
         }))
+    }
+
+    /// Identify the actual credential attached to the live socket. A new
+    /// pairing with an old node name cannot inherit machine permissions.
+    pub(crate) fn machine_pairing(
+        &self,
+        owner: &str,
+        node: &str,
+    ) -> Option<crate::services::machines::store::Pairing> {
+        use crate::services::node_state_manager::{NodePlatform, NodeRole};
+        let nodes = self.config.nodes.as_ref()?;
+        let inner = self.inner.lock().ok()?;
+        inner.clients.iter().find_map(|(id, client)| {
+            let (token, identity) = client.node.as_ref()?;
+            if identity.user_id != owner
+                || identity.node_id != node
+                || !self.paired_socket_current(
+                    &inner,
+                    &PairedNodeSocket {
+                        user_id: owner.into(),
+                        node_id: node.into(),
+                        client_id: id.clone(),
+                        generation: client.generation,
+                    },
+                )
+            {
+                return None;
+            }
+            let state = nodes.paired_node(node, id)?;
+            if !matches!(
+                state.platform,
+                NodePlatform::Linux | NodePlatform::Macos | NodePlatform::Windows
+            ) || !matches!(state.role, NodeRole::Remote | NodeRole::Desktop)
+                || !state.capabilities.tools.iter().any(|t| t == "execute")
+            {
+                return None;
+            }
+            // An owner form can be open across a reconnect, re-pairing or
+            // terminal grant change. Bind its selection to the observed socket
+            // without returning either the token or its stored digest.
+            let hash = crate::services::node_credentials::digest(token);
+            let epoch = client
+                .device_epochs
+                .get(&NodeCapability::Terminal)
+                .copied()
+                .unwrap_or_default();
+            let connection_id = crate::services::node_credentials::digest(&format!(
+                "machine-selection/{hash}/{id}/{}/{}/{epoch}",
+                client.generation, client.identity_generation
+            ));
+            Some(crate::services::machines::store::Pairing {
+                hash,
+                connection_id,
+                windows: state.platform == NodePlatform::Windows,
+                renew: state.role == NodeRole::Desktop,
+                private_admin: state.platform == NodePlatform::Linux
+                    && state.role == NodeRole::Remote
+                    && state
+                        .capabilities
+                        .tools
+                        .iter()
+                        .any(|t| t == "terminal.machine-service"),
+            })
+        })
     }
 
     /// Terminal dispatch uses a paired socket, independent of file or worker sharing.

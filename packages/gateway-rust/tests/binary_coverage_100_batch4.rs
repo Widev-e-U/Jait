@@ -224,6 +224,9 @@ async fn assert_notification_jpeg(
     image
 }
 
+#[path = "support/messenger_backup.rs"]
+mod messenger_backup;
+
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let reactions = Arc::new(AtomicUsize::new(0));
@@ -305,6 +308,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let release_send = Arc::new(tokio::sync::Notify::new());
     let send_started_fixture = send_started.clone();
     let release_send_fixture = release_send.clone();
+    let edit_redaction = Arc::new(AtomicUsize::new(0));
+    let edit_redaction_fixture = edit_redaction.clone();
     let logout_calls = Arc::new(AtomicUsize::new(0));
     let new_message = Arc::new(AtomicBool::new(false));
     let delay_sync = Arc::new(AtomicBool::new(false));
@@ -322,7 +327,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let hs_port = listener.local_addr().unwrap().port();
     let homeserver = format!("http://127.0.0.1:{hs_port}");
 
+    let (backup, backup_routes, recoverable) = messenger_backup::Backup::fixture();
     let app = Router::new()
+        .merge(backup_routes)
         .route(
             "/_matrix/client/v3/login",
             post(|| async {
@@ -337,8 +344,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/client/v3/sync",
             get(move || {
                 let c = sync_c.clone();
+                let recoverable = recoverable.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let edit_redaction = edit_redaction_fixture.load(Ordering::SeqCst);
                 let typing_fixture = typing_fixture.clone();
                 let release_restart_fixture = release_restart_fixture.clone();
                 let joined = sync_engineering_joined.load(Ordering::SeqCst);
@@ -558,6 +567,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 }
                             }] }
                         });
+                        // Only the initial sync carries this event. A later sync must not
+                        // be able to supply a decrypted copy in place of backup recovery.
+                        if n == 0 {
+                            response["rooms"]["join"]["!encrypted:local"]["timeline"]["events"]
+                                .as_array_mut().unwrap().push(recoverable);
+                        }
                         response["rooms"]["join"]["!unicode-reply:local"] = json!({
                             "timeline": { "events": [{
                                 "event_id": "$unicode-parent", "type": "m.room.message",
@@ -616,6 +631,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 "content": { "msgtype": "m.text", "body": "After redaction" }
                             }));
                         } else if phase == 6 {
+                            let events = timeline.as_array_mut().unwrap();
+                            events.push(json!({
+                                "event_id":"$edit-target", "type":"m.room.message",
+                                "sender":"@alice:local", "origin_server_ts":6100,
+                                "content":{"body":"Before edit","msgtype":"m.text"}
+                            }));
+                            if edit_redaction >= 1 {
+                                events.push(json!({"event_id":"$remove-edit",
+                                    "type":"m.room.redaction","redacts":"$pending-edit"}));
+                            }
+                            if edit_redaction >= 2 {
+                                events.push(json!({"event_id":"$remove-target",
+                                    "type":"m.room.redaction","redacts":"$edit-target"}));
+                            }
                             timeline.as_array_mut().unwrap().push(json!({
                                 "event_id": "$redact-send",
                                 "type": "m.room.redaction",
@@ -964,10 +993,6 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             }),
         )
         .route(
-            "/_matrix/client/v3/room_keys/version",
-            get(|| async { axum::Json(json!({ "version": "1", "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2" })) }),
-        )
-        .route(
             "/_matrix/media/v3/upload",
             post(move |uri: axum::http::Uri, headers: axum::http::HeaderMap, bytes: axum::body::Bytes| {
                 let upload = upload_fixture.fetch_add(1, Ordering::SeqCst);
@@ -1061,6 +1086,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         send_started.notify_one();
                         release_send.notified().await;
                         return axum::Json(json!({ "event_id": "$redacted-send" }));
+                    }
+                    if body["m.relates_to"]["event_id"] == "$edit-target" {
+                        assert_eq!(body["m.relates_to"]["rel_type"], "m.replace");
+                        let id = match body["m.new_content"]["body"].as_str() {
+                            Some("Removed edit") => "$pending-edit",
+                            Some("Removed original") => "$replacement",
+                            _ => panic!("unexpected held edit"),
+                        };
+                        send_started.notify_one();
+                        release_send.notified().await;
+                        return axum::Json(json!({"event_id":id}));
                     }
                     if body["body"] == "* corrected" {
                         assert_eq!(body["msgtype"], "m.text");
@@ -1266,6 +1302,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     let encrypted_messages = encrypted["snapshot"]["messages"].as_array().unwrap();
+    backup.assert_pending(encrypted_messages);
     assert_eq!(encrypted_messages[0]["id"], "$search-encrypted");
     assert_eq!(encrypted_messages[0]["unableToDecrypt"], true);
     assert_eq!(
@@ -1586,10 +1623,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_messenger_event(&mut owner_socket, event).await;
 
     // POST /api/messenger/keys
+    backup
+        .check_rejections(&client, &messenger_url, &owner, &other)
+        .await;
     let keys: Value = client
         .post(format!("{}/api/messenger/keys", gateway.base))
         .bearer_auth(&owner)
-        .json(&json!({ "recoveryKey": "EsTk-recovery-key-1234" }))
+        .json(&json!({ "recoveryKey": messenger_backup::KEY }))
         .send()
         .await
         .unwrap()
@@ -1600,6 +1640,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(keys["ok"], true);
     assert_messenger_event(&mut owner_socket, event).await;
+    backup
+        .assert_restored(&client, &messenger_url, &owner)
+        .await;
 
     // POST /api/messenger/media
     let media: Value = client
@@ -1775,10 +1818,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .expect("a joined sync response must be in flight before leave");
     assert_eq!(
-        membership(&owner, "leave", "!room1:local")
-            .await
-            .unwrap()
-            .status(),
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            membership(&owner, "leave", "!room1:local")
+        )
+        .await
+        .expect("leave must finish before the delayed sync is released")
+        .unwrap()
+        .status(),
         200
     );
     assert_messenger_event(&mut owner_socket, event).await;
@@ -2355,6 +2402,16 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     })
     .await
     .expect("the next sync must run after the old response arrives");
+    // Disconnect ended the first grant. A different owner cannot re-enable it.
+    assert_eq!(disc["snapshot"]["assistantAccess"], false);
+    let opt_in = |token: &str| {
+        client
+            .post(format!("{messenger_url}/command"))
+            .bearer_auth(token)
+            .json(&json!({ "action": "assistantAccess", "enabled": true }))
+            .send()
+    };
+    assert_eq!(opt_in(&other).await.unwrap().status(), 400);
     let snapshot: Value = client
         .get(&selected_room_url)
         .bearer_auth(&owner)
@@ -2394,6 +2451,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert!(logout_calls.load(Ordering::SeqCst) >= 1);
     assert!(sync_calls.load(Ordering::SeqCst) >= 2);
     assert!(presence_calls.load(Ordering::SeqCst) >= 2);
+
+    assert_eq!(snapshot["snapshot"]["assistantAccess"], false);
+    // The later restart must restore only this session's explicit grant.
+    let enabled: Value = opt_in(&owner)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(enabled["ok"], true);
+    assert_eq!(enabled["assistantAccess"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
 
     let teams_avatar = |token: &str| {
         client
@@ -2515,6 +2586,49 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .find(|message| message["id"] == "$bob-text")
         .unwrap();
     assert_eq!(original["body"], "Older replacement");
+
+    // The edit itself or its target can disappear before the acknowledgement.
+    for (phase, text, id) in [
+        (1, "Removed edit", "$pending-edit"),
+        (2, "Removed original", "$replacement"),
+    ] {
+        let edit = client.post(&command_url).bearer_auth(&owner).json(&json!({
+            "action":"edit", "roomId":"!room1:local", "eventId":"$edit-target", "text":text
+        }));
+        let pending = tokio::spawn(edit.send());
+        tokio::time::timeout(Duration::from_secs(5), send_started.notified())
+            .await
+            .expect("Matrix received the edit");
+        edit_redaction.store(phase, Ordering::SeqCst);
+        assert_messenger_event(&mut owner_socket, event).await;
+        release_send.notify_one();
+        let reply = pending.await.unwrap().unwrap().error_for_status().unwrap();
+        assert_eq!(
+            reply.json::<Value>().await.unwrap(),
+            json!({"ok":true, "eventId":id})
+        );
+        let snapshot: Value = client
+            .get(&selected_room_url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let messages = snapshot["snapshot"]["messages"].as_array().unwrap();
+        assert!(messages.iter().all(|message| message["id"] != id));
+        let target = messages
+            .iter()
+            .find(|message| message["id"] == "$edit-target");
+        if phase == 1 {
+            assert_eq!(target.unwrap()["body"], "Before edit");
+        } else {
+            assert!(target.is_none());
+        }
+    }
 
     let wait_for_room = |room_id: &'static str, name: &'static str| {
         let client = &client;
@@ -3136,6 +3250,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     };
     let other_peer_snapshot = read_peer(&other).await;
     assert_eq!(other_peer_snapshot["status"], "disconnected");
+    assert_eq!(other_peer_snapshot["assistantAccess"], false);
     assert_eq!(other_peer_snapshot["messages"], json!([]));
     let owner_peer_snapshot = read_peer(&owner).await;
     assert_eq!(
@@ -3199,6 +3314,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     );
     sync_phase.store(9, Ordering::SeqCst);
     let recovered = wait_for_sync_status(&messenger_url, "ready").await;
+    assert_eq!(recovered["snapshot"]["assistantAccess"], true);
     assert!(recovered["snapshot"]["error"].is_null());
 
     gateway.child.kill().unwrap();
@@ -3270,13 +3386,20 @@ async fn next_messenger_event(socket: &mut MessengerSocket, kind: &str) -> Value
     }
 }
 
-async fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) {
-    let event = tokio::time::timeout(Duration::from_secs(5), next_messenger_event(socket, kind))
-        .await
-        .expect("WebSocket did not receive messenger event");
-    assert_eq!(event["sessionId"], "");
-    assert_eq!(event["payload"], json!({}));
-    chrono::DateTime::parse_from_rfc3339(event["timestamp"].as_str().unwrap()).unwrap();
+#[track_caller]
+fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) -> impl Future<Output = ()> {
+    let caller = std::panic::Location::caller();
+    async move {
+        let event =
+            tokio::time::timeout(Duration::from_secs(5), next_messenger_event(socket, kind))
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("WebSocket did not receive {kind} expected at {caller}: {error}")
+                });
+        assert_eq!(event["sessionId"], "");
+        assert_eq!(event["payload"], json!({}));
+        chrono::DateTime::parse_from_rfc3339(event["timestamp"].as_str().unwrap()).unwrap();
+    }
 }
 
 #[tokio::test]

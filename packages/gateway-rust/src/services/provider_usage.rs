@@ -177,6 +177,16 @@ impl ProviderUsageService {
             })
             .await
             .map_err(|e| e.to_string())?;
+        self.update_claude_warning(account, window, util, near)
+    }
+
+    fn update_claude_warning(
+        &self,
+        account: String,
+        window: String,
+        util: Option<f64>,
+        near: bool,
+    ) -> Result<(), String> {
         let notify = {
             let mut warned = self
                 .warned
@@ -288,21 +298,80 @@ impl ProviderUsageService {
         plan: Option<String>,
         label: Option<String>,
     ) -> Result<(), String> {
-        self.db.run(move|db|{
- let quota=super::provider_quota_fetchers::is_ollama_quota_usage_response(&response);
- if !quota {if response.get("totals").is_some(){save(db,&id,"request_activity","ollama",Value::Null,Value::Null,Value::Null,false,json!({"planType":plan,"accountLabel":label,"requestCount":response["totals"]["request_count"],"usagePeriod":{"from":response["from"],"until":response["until"],"range":response["range"]}}))?;}return Ok(());}
- let tx=db.unchecked_transaction()?;
- tx.execute("DELETE FROM provider_usage WHERE account_id=?1 AND rate_limit_type='request_activity'",[&id])?;
- for (name,kind,minutes) in [("session","five_hour",300.),("weekly","seven_day",10080.),("monthly","monthly",43200.)] {
- let limit=&response["limits"][name]; if limit.is_null(){continue;}
- let utilization=limit["usage"].as_f64().unwrap_or(0.).clamp(0.,1.);
- let old=tx.query_row("SELECT utilization,resets_at,raw_json,updated_at FROM provider_usage WHERE account_id=?1 AND rate_limit_type=?2",params![id,kind],|r|Ok((r.get::<_,Option<f64>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
- let previous=old.map(|(utilization,resets_at,raw,updated)|{let raw:Value=serde_json::from_str(&raw).unwrap_or_default();ResetSnapshot{utilization,resets_at,source:parse_ollama_reset_source(&raw["resetSource"]),observed_at:Some(updated)}});
- let reset=derive_ollama_reset_window(ResetWindowInput{window_duration_mins:minutes,now_ms:Utc::now().timestamp_millis(),utilization:Some(utilization),previous:previous.as_ref(),anchor_iso:response["activity"]["period"]["starting_at"].as_str()})?;
- let settings=response["source"]=="settings";
- let models=limit["models"].as_array().map(|a|a.iter().map(|m|json!({"name":m["name"],"requestCount":m["request_count"]})).collect::<Vec<_>>()).unwrap_or_default();
- save(&tx,&id,kind,"ollama",json!(status(utilization,false)),json!(utilization),if settings{limit["resetsAt"].clone()}else{json!(reset.resets_at)},false,json!({"planType":plan,"windowDurationMins":minutes,"accountLabel":label,"windowStartAt":reset.window_start_at,"resetSource":if settings{if limit["resetsAt"].as_str().is_some_and(|s|!s.is_empty()){json!("provider-reported")}else{Value::Null}}else{json!(reset.source.as_str())},"models":models,"activityCost":response["activity"]["cost"]}))?;
- }tx.commit()?;Ok(())}).await.map_err(|e|e.to_string())
+        self.db.run(move |db| {
+            if !super::provider_quota_fetchers::is_ollama_quota_usage_response(&response) {
+                if response.get("totals").is_some() {
+                    // Requests are activity, not a replacement for measured quota.
+                    save(db, &id, "request_activity", "ollama", Value::Null, Value::Null,
+                        Value::Null, false, json!({
+                            "planType": plan, "accountLabel": label,
+                            "requestCount": response["totals"]["request_count"],
+                            "usagePeriod": {"from": response["from"], "until": response["until"], "range": response["range"]}
+                        }))?;
+                }
+                return Ok(());
+            }
+            let tx = db.unchecked_transaction()?;
+            let balance = response["source"] == "balance";
+            let reported = balance || response["source"] == "settings";
+            tx.execute(
+                "DELETE FROM provider_usage WHERE account_id=?1 AND provider_type='ollama'
+                 AND (rate_limit_type='request_activity' OR (?2 AND rate_limit_type IN ('five_hour','seven_day','monthly')))",
+                params![id, balance],
+            )?;
+            for (name, kind, minutes) in [
+                ("session", "five_hour", 300.), ("weekly", "seven_day", 10080.), ("monthly", "monthly", 43200.),
+            ] {
+                let limit = &response["limits"][name];
+                let Some(utilization) = limit["usage"].as_f64() else { continue };
+                let utilization = utilization.clamp(0., 1.);
+                let (deadline, source, start) = if reported {
+                    let reset = limit["resetsAt"].as_str().filter(|value| !value.is_empty());
+                    (json!(reset), json!(reset.map(|_| "provider-reported")), Value::Null)
+                } else {
+                    let previous = tx.query_row(
+                        "SELECT utilization,resets_at,raw_json,updated_at FROM provider_usage
+                         WHERE account_id=?1 AND rate_limit_type=?2 AND provider_type='ollama'",
+                        params![id, kind], |row| {
+                            let raw: Value = serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
+                            Ok(ResetSnapshot {
+                                utilization: row.get(0)?, resets_at: row.get(1)?,
+                                source: parse_ollama_reset_source(&raw["resetSource"]),
+                                observed_at: row.get(3)?,
+                            })
+                        },
+                    ).optional()?;
+                    let reset = derive_ollama_reset_window(ResetWindowInput {
+                        window_duration_mins: minutes, now_ms: Utc::now().timestamp_millis(),
+                        utilization: Some(utilization), previous: previous.as_ref(),
+                        anchor_iso: response["activity"]["period"]["starting_at"].as_str(),
+                    })?;
+                    (json!(reset.resets_at), json!(reset.source.as_str()), json!(reset.window_start_at))
+                };
+                let models: Vec<_> = limit["models"].as_array().into_iter().flatten()
+                    .map(|model| json!({"name":model["name"],"requestCount":model["request_count"]}))
+                    .collect();
+                let mut metadata = json!({
+                    "planType":plan, "windowDurationMins":minutes, "accountLabel":label,
+                    "windowStartAt":start, "resetSource":source, "models":models,
+                    "activityCost":response["activity"]["cost"],
+                });
+                if balance && kind == "monthly" {
+                    if let (Some(allowance), Some(remaining)) =
+                        (response["includedAllowance"].as_f64(), response["includedBalance"].as_f64())
+                    {
+                        metadata["activityCost"] = json!(format!("${:.2} of ${allowance:.2} included", (allowance - remaining).max(0.)));
+                    }
+                    if let Some(purchased) = response["purchasedBalance"].as_f64() {
+                        metadata["credits"] = json!({"balance":format!("{purchased:.2}")});
+                    }
+                }
+                save(&tx, &id, kind, "ollama", json!(status(utilization, false)), json!(utilization),
+                    deadline, false, metadata)?;
+            }
+            tx.commit()?;
+            Ok(())
+        }).await.map_err(|error| error.to_string())
     }
     /// Owner is authenticated by the caller; SQL independently checks ownership.
     pub async fn list_for_user(
@@ -331,6 +400,53 @@ impl ProviderUsageService {
 #[cfg(test)]
 mod orchestration_tests {
     use super::*;
+    #[tokio::test]
+    async fn usage_refresh_ollama_balance_replaces_only_that_profile_and_preserves_resets() {
+        let connection = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&connection).unwrap();
+        let db = DatabaseWorker::new(connection, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let usage = ProviderUsageService::new(db.clone(), None);
+        let id = "jait-backend:owner:local";
+        let other = "jait-backend:owner:office";
+        for profile in [id, other] {
+            usage
+                .record_ollama_usage(
+                    profile.into(),
+                    json!({
+                        "limits":{"weekly":{"usage":1.0,"models":[]}}
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let rows = |profile: &str| usage.list_for_user("owner".into(), vec![profile.to_owned()]);
+        let reset = "2099-01-01T00:00:00.000Z";
+        usage.record_ollama_usage(id.into(), json!({
+            "source":"balance", "limits":{"monthly":{"usage":0.25,"models":[],"resetsAt":reset}},
+            "includedBalance":15, "includedAllowance":20, "purchasedBalance":3
+        }), Some("Pro".into()), None).await.unwrap();
+        let fresh = rows(id).await.unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0]["rateLimitType"], "monthly");
+        assert_eq!(fresh[0]["status"], "allowed");
+        assert_eq!(fresh[0]["resetsAt"], reset);
+        assert_eq!(fresh[0]["resetSource"], "provider-reported");
+        assert_eq!(fresh[0]["credits"]["balance"], "3.00");
+        assert_eq!(fresh[0]["activityCost"], "$5.00 of $20.00 included");
+        assert_eq!(rows(other).await.unwrap()[0]["status"], "rejected");
+        usage
+            .record_ollama_usage(id.into(), json!({"totals":{"request_count":4}}), None, None)
+            .await
+            .unwrap();
+        let activity = rows(id).await.unwrap();
+        assert!(activity.iter().any(|row| row["rateLimitType"] == "monthly"
+            && row["quotaRefreshMissing"] == true
+            && row["utilization"] == 0.25));
+        db.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn synthetic_backend_quotas_require_the_owner_and_selected_id() {
         let db = Connection::open_in_memory().unwrap();

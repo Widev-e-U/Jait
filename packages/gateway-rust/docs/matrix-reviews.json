@@ -1728,5 +1728,747 @@
       "packages/gateway-rust/tests/binary_floorplan.rs": "802cb97cdefa2ac0a40750fbf6484ceb5f8087aa471400957126749ed7573cee"
     },
     "execution": "42bb69ae-f85b-40af-9e38-bff4d6dc6f69"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/project.ts",
+    "advantage": "Rust prevents storage of seven private project GET responses and associated denials. The TypeScript handlers omitted Cache-Control on 13 of 14 GET replies, including a failed download. Both used no-store for successful downloads.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/info",
+    "advantage": "Rust marks the project root and access errors private, no-store. The isolated TypeScript handler returned both project information and its missing-project error without a cache policy.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/list",
+    "advantage": "Rust marks project directory entries and denials private, no-store. The TypeScript handler omitted Cache-Control for a directory listing and a missing project.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/read",
+    "advantage": "Rust prevents storage of file contents, owner denials and a rejected path. The TypeScript handler omitted Cache-Control for a file and a missing project.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/stat",
+    "advantage": "Rust marks file metadata and access errors private, no-store. The TypeScript metadata and missing-project responses had no cache policy.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/backup",
+    "advantage": "Rust prevents caches from retaining either version of a file in a backup response as well as access errors. The TypeScript backup and missing-project replies omitted Cache-Control.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/search",
+    "advantage": "Rust sends private, no-store for project search results and denials. The TypeScript text match and missing-project responses had no cache policy.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/project/download",
+    "advantage": "Both handlers send no-store with a successful download. Rust also prevents storage on missing access and rejected paths. The TypeScript missing-project response omitted Cache-Control.",
+    "test": "project_file_reads_and_denials_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/project.ts": "d80ed2ad18c4b82202d2a2cf029e58ab48ecc36bdafee8294bcab822946acce4",
+      "packages/gateway-rust/src/routes/project.rs": "5a2c0ff5eab7ede7565d0de1b9a5cd031d3ba6f3aa56fcba7040762199e0cb42",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_project_cache.rs": "7e0581541701dd72ee7ef02edf232fdfd49f16783e989a6486060752aacea5d8"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/filesystem.ts",
+    "advantage": "Rust prevents storage of folder picker GET and HEAD replies for local browsing, input errors, unavailable nodes and login denials. TypeScript returned those local, input and unavailable-node replies without a cache policy.",
+    "test": "filesystem_browsing_and_errors_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/filesystem.ts": "09249c19abcdfd8da2bc8d1b6b8ca6e9969ea2e0a0ea57fc7f00935e5db67398",
+      "packages/gateway-rust/src/routes/filesystem.rs": "24eedbdf5d71445c344c65f0bd4e6bcf272497dc37587fd34626d8a2a83137e0",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_filesystem_cache.rs": "350af33f29558f74a67205abb29be38a7de38a8a5176b0254132a75c453a554a"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/filesystem/nodes",
+    "advantage": "Rust prevents storage of node lists and anonymous denials on GET and HEAD. The TypeScript node list had no cache policy on either method.",
+    "test": "filesystem_browsing_and_errors_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/filesystem.ts": "09249c19abcdfd8da2bc8d1b6b8ca6e9969ea2e0a0ea57fc7f00935e5db67398",
+      "packages/gateway-rust/src/routes/filesystem.rs": "24eedbdf5d71445c344c65f0bd4e6bcf272497dc37587fd34626d8a2a83137e0",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_filesystem_cache.rs": "350af33f29558f74a67205abb29be38a7de38a8a5176b0254132a75c453a554a"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/filesystem/roots",
+    "advantage": "Rust sends private, no-store on GET and HEAD for local roots, unavailable remote nodes and anonymous denials. The TypeScript root and offline-node replies omitted Cache-Control.",
+    "test": "filesystem_browsing_and_errors_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/filesystem.ts": "09249c19abcdfd8da2bc8d1b6b8ca6e9969ea2e0a0ea57fc7f00935e5db67398",
+      "packages/gateway-rust/src/routes/filesystem.rs": "24eedbdf5d71445c344c65f0bd4e6bcf272497dc37587fd34626d8a2a83137e0",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_filesystem_cache.rs": "350af33f29558f74a67205abb29be38a7de38a8a5176b0254132a75c453a554a"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/filesystem/browse",
+    "advantage": "Rust prevents storage of folder contents, path errors and unavailable-node replies on GET and HEAD. The TypeScript replies had no cache policy.",
+    "test": "filesystem_browsing_and_errors_prevent_storage",
+    "files": {
+      "packages/gateway/src/routes/filesystem.ts": "09249c19abcdfd8da2bc8d1b6b8ca6e9969ea2e0a0ea57fc7f00935e5db67398",
+      "packages/gateway-rust/src/routes/filesystem.rs": "24eedbdf5d71445c344c65f0bd4e6bcf272497dc37587fd34626d8a2a83137e0",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_filesystem_cache.rs": "350af33f29558f74a67205abb29be38a7de38a8a5176b0254132a75c453a554a"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/messenger/bridge-reauth/teams/passkey",
+    "advantage": "Rust rejects duplicate timestamps and references, including escaped duplicate keys, before looking up a Teams sign-in. The TypeScript handler reached the sign-in adapter in all three cases. Both reject invalid UTC timestamps and malformed identifiers.",
+    "test": "teams_passkey_rejects_ambiguous_and_invalid_requests_before_lookup",
+    "files": {
+      "packages/gateway/src/routes/messenger.ts": "666d284debad26fcc993f757513c752ad622644b634a0840e517f72e6131957c",
+      "packages/gateway-rust/src/routes/messenger.rs": "5606bc9fb5fcfdb5e1b7174fa82109791ca52d653db4d1130af9a31ea5b866c8",
+      "packages/gateway-rust/src/routes/messenger/teams_passkey.rs": "3960b8ce8220eb4eac01f799fdc9e11a464113b71f6747d9553953a647bb4ff0",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_teams_passkey_inputs.rs": "995cb3dd06aef8083b8f45cd69e77a36cab4542226ad64c3243709252e8810e3",
+      "packages/gateway-rust/tests/binary_coverage_100_batch4.rs": "3047a8e42b27de47bf5daea6741ec30aa360e85bec4b62c7298652437e68127a"
+    },
+    "execution": "1f5e7f90-13ee-472d-ab57-b7df078cef14"
+  },
+  {
+    "item": "providers \u00b7 packages/gateway/src/providers/provider-snapshot.ts",
+    "advantage": "Concurrent cold lists in Rust can use the completed sign-in result while another agent is still pending. The TypeScript snapshot waits for both. Both implementations reuse the completed results.",
+    "test": "provider_list_keeps_fast_answers_while_a_cold_check_is_held",
+    "files": {
+      "packages/gateway/src/providers/provider-snapshot.ts": "07448f1542663b848751cf5d7f81e5626063d6445ec2257a1ae646baac8ef9c1",
+      "packages/gateway/src/routes/providers.ts": "a664df57fa09bf4e9a60393c6b1f82209df453de099c3731594799e7e374a9e7",
+      "packages/gateway-rust/src/providers/acp_adapter.rs": "7559985fe02f30cc3a38f7fb5138b97f236643818266fb664e8e340c83f71a34",
+      "packages/gateway-rust/src/providers/acp_adapter/picker.rs": "d0e15f8740afa9b3b5d29e87c45240c0f92f6ca754150510cb410d9079729437",
+      "packages/gateway-rust/src/providers/registry_runtime.rs": "3b4348fb44b857757b86d2fa205a63dffcc0edde3382af41d8a0a59cf2af15bd",
+      "packages/gateway-rust/src/providers/registry_runtime/picker_deadline.rs": "1ab70b591a3e1cd93ad32a7963e63594d2b849da4e9b4e327d8830024e93ce1c",
+      "packages/gateway-rust/src/providers/registry.rs": "5f55cb6450dc3ad25da73a64a15fa14d33f029784e78252ed779d1908f45efc2",
+      "packages/gateway-rust/src/routes/providers.rs": "6ac2f78553fa08d621280b818137a9aa30258f76ec1c7b475772e6e15244e8e0",
+      "packages/gateway-rust/crates/providers/src/providers/snapshot.rs": "8f194894d5eba00b640574d2e3651b978a0f39d468d742f003acec1b0d3e3f38",
+      "packages/gateway-rust/tests/binary_provider_picker.rs": "c6029d20a3d93392bbda21f74ad18f2031568268b8afbf6be86522bad279d6a4",
+      "packages/gateway-rust/tests/binary_providers_routes.rs": "3ac108695e7d08e82675a7a32f52d6f2e8c9e28cacacabae610c39112a845c38"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/providers",
+    "advantage": "Both Rust callers saw the quick agent\u2019s signed-out state while the other was still pending. That agent\u2019s status remained unknown until it responded. Both TypeScript requests waited for the held check, including during startup warm-up.",
+    "test": "provider_list_keeps_fast_answers_while_a_cold_check_is_held",
+    "files": {
+      "packages/gateway/src/providers/provider-snapshot.ts": "07448f1542663b848751cf5d7f81e5626063d6445ec2257a1ae646baac8ef9c1",
+      "packages/gateway/src/routes/providers.ts": "a664df57fa09bf4e9a60393c6b1f82209df453de099c3731594799e7e374a9e7",
+      "packages/gateway-rust/src/providers/acp_adapter.rs": "7559985fe02f30cc3a38f7fb5138b97f236643818266fb664e8e340c83f71a34",
+      "packages/gateway-rust/src/providers/acp_adapter/picker.rs": "d0e15f8740afa9b3b5d29e87c45240c0f92f6ca754150510cb410d9079729437",
+      "packages/gateway-rust/src/providers/registry_runtime.rs": "3b4348fb44b857757b86d2fa205a63dffcc0edde3382af41d8a0a59cf2af15bd",
+      "packages/gateway-rust/src/providers/registry_runtime/picker_deadline.rs": "1ab70b591a3e1cd93ad32a7963e63594d2b849da4e9b4e327d8830024e93ce1c",
+      "packages/gateway-rust/src/providers/registry.rs": "5f55cb6450dc3ad25da73a64a15fa14d33f029784e78252ed779d1908f45efc2",
+      "packages/gateway-rust/src/routes/providers.rs": "6ac2f78553fa08d621280b818137a9aa30258f76ec1c7b475772e6e15244e8e0",
+      "packages/gateway-rust/crates/providers/src/providers/snapshot.rs": "8f194894d5eba00b640574d2e3651b978a0f39d468d742f003acec1b0d3e3f38",
+      "packages/gateway-rust/tests/binary_provider_picker.rs": "c6029d20a3d93392bbda21f74ad18f2031568268b8afbf6be86522bad279d6a4",
+      "packages/gateway-rust/tests/binary_providers_routes.rs": "3ac108695e7d08e82675a7a32f52d6f2e8c9e28cacacabae610c39112a845c38"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 PUT /api/persona-agents/:id",
+    "advantage": "Rust rejects a paired device's claim to another user's private account ID when saving a profile. The isolated TypeScript handler accepted the same claim. Rust still accepts ordinary capabilities on an owner's active device.",
+    "test": "paired_provider_selection_preserves_private_accounts",
+    "files": {
+      "packages/gateway/src/routes/threads.ts": "9896a6b16ce75b0f4469c3a9014372d0579577ca73017ebf9cae0dfbc32b0a3c",
+      "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
+      "packages/gateway/src/providers/registry.ts": "4e16409066f185feff5395f185688ffda25111a95789d269e79a24e6d84130b4",
+      "packages/gateway-rust/src/runtime/application.rs": "ffbd81164f30404c6d647ea5c8ffd6afebecbad5323a0beb25c17b0b08fafb75",
+      "packages/gateway-rust/src/runtime/node_ws.rs": "741fefbf70724d5fd1038a6931588aff5fa99bd3e41a76685cd044ea918f10bc",
+      "packages/gateway-rust/src/providers/registry.rs": "5f55cb6450dc3ad25da73a64a15fa14d33f029784e78252ed779d1908f45efc2",
+      "packages/gateway-rust/src/routes/threads.rs": "52d7fff672331504f2ff573dd838b953b2607de54ef57eca0166a1d55c3527ed",
+      "packages/gateway-rust/src/services/node_state_manager.rs": "dc8af9167ce3ac967817c6304a5aefc262ce95430726aa05e0a905daa1725fc1",
+      "packages/gateway-rust/tests/binary_paired_account.rs": "d6ce4534fe81af4ba1085e7f1abf2d5d0a806ced0dbd89097665b9d07e4a971d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/threads",
+    "advantage": "When a device advertises another user's private account ID, Rust refuses to create a thread with it. The TypeScript handler accepted that ID. A generic name on the signed-in owner's active device still works.",
+    "test": "paired_provider_selection_preserves_private_accounts",
+    "files": {
+      "packages/gateway/src/routes/threads.ts": "9896a6b16ce75b0f4469c3a9014372d0579577ca73017ebf9cae0dfbc32b0a3c",
+      "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
+      "packages/gateway/src/providers/registry.ts": "4e16409066f185feff5395f185688ffda25111a95789d269e79a24e6d84130b4",
+      "packages/gateway-rust/src/runtime/application.rs": "ffbd81164f30404c6d647ea5c8ffd6afebecbad5323a0beb25c17b0b08fafb75",
+      "packages/gateway-rust/src/runtime/node_ws.rs": "741fefbf70724d5fd1038a6931588aff5fa99bd3e41a76685cd044ea918f10bc",
+      "packages/gateway-rust/src/providers/registry.rs": "5f55cb6450dc3ad25da73a64a15fa14d33f029784e78252ed779d1908f45efc2",
+      "packages/gateway-rust/src/routes/threads.rs": "52d7fff672331504f2ff573dd838b953b2607de54ef57eca0166a1d55c3527ed",
+      "packages/gateway-rust/src/services/node_state_manager.rs": "dc8af9167ce3ac967817c6304a5aefc262ce95430726aa05e0a905daa1725fc1",
+      "packages/gateway-rust/tests/binary_paired_account.rs": "d6ce4534fe81af4ba1085e7f1abf2d5d0a806ced0dbd89097665b9d07e4a971d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 PATCH /api/threads/:id",
+    "advantage": "Rust rejects a change to another user's private account ID advertised by a paired device and retains the original thread provider. The TypeScript handler saved the selection.",
+    "test": "paired_provider_selection_preserves_private_accounts",
+    "files": {
+      "packages/gateway/src/routes/threads.ts": "9896a6b16ce75b0f4469c3a9014372d0579577ca73017ebf9cae0dfbc32b0a3c",
+      "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
+      "packages/gateway/src/providers/registry.ts": "4e16409066f185feff5395f185688ffda25111a95789d269e79a24e6d84130b4",
+      "packages/gateway-rust/src/runtime/application.rs": "ffbd81164f30404c6d647ea5c8ffd6afebecbad5323a0beb25c17b0b08fafb75",
+      "packages/gateway-rust/src/runtime/node_ws.rs": "741fefbf70724d5fd1038a6931588aff5fa99bd3e41a76685cd044ea918f10bc",
+      "packages/gateway-rust/src/providers/registry.rs": "5f55cb6450dc3ad25da73a64a15fa14d33f029784e78252ed779d1908f45efc2",
+      "packages/gateway-rust/src/routes/threads.rs": "52d7fff672331504f2ff573dd838b953b2607de54ef57eca0166a1d55c3527ed",
+      "packages/gateway-rust/src/services/node_state_manager.rs": "dc8af9167ce3ac967817c6304a5aefc262ce95430726aa05e0a905daa1725fc1",
+      "packages/gateway-rust/tests/binary_paired_account.rs": "d6ce4534fe81af4ba1085e7f1abf2d5d0a806ced0dbd89097665b9d07e4a971d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/plugins.ts",
+    "advantage": "Rust marks plugin lists, details, configuration and access errors private, no-store. All 24 GET and HEAD replies from the isolated TypeScript handlers lacked a cache policy.",
+    "test": "plugin_reads_are_private_and_head_never_scans",
+    "files": {
+      "packages/gateway/src/routes/plugins.ts": "1c9f58511666fa885e79e8298904ef7f774038b66c30d7155495143952db3b98",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/plugins.rs": "dee102910d68c102feda2ed1bd207efefd0acfa3ef870c3495f6613f1b72442c",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/plugins_host.rs": "610ab39fb8aed39ab75ce964d68358ed045bc943dcccc1209ff5ef5247a4b7ab",
+      "packages/gateway-rust/src/plugins/manager.rs": "a110f6d50457b53e26cfcfcb5fec68a8adcf20de2ab87c957f72bee2a38605ec",
+      "packages/gateway-rust/tests/binary_plugin_reads.rs": "6b3129daeaa8e8a94dce184076ee139f2aceb232ab7e09e7192fc87bb49cc20d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/plugins",
+    "advantage": "Rust prevents caches from retaining plugin lists and login denials for GET and HEAD. The TypeScript list handler omitted Cache-Control on all four replies.",
+    "test": "plugin_reads_are_private_and_head_never_scans",
+    "files": {
+      "packages/gateway/src/routes/plugins.ts": "1c9f58511666fa885e79e8298904ef7f774038b66c30d7155495143952db3b98",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/plugins.rs": "dee102910d68c102feda2ed1bd207efefd0acfa3ef870c3495f6613f1b72442c",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/plugins_host.rs": "610ab39fb8aed39ab75ce964d68358ed045bc943dcccc1209ff5ef5247a4b7ab",
+      "packages/gateway-rust/src/plugins/manager.rs": "a110f6d50457b53e26cfcfcb5fec68a8adcf20de2ab87c957f72bee2a38605ec",
+      "packages/gateway-rust/tests/binary_plugin_reads.rs": "6b3129daeaa8e8a94dce184076ee139f2aceb232ab7e09e7192fc87bb49cc20d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/plugins/:id",
+    "advantage": "Rust prevents storage of plugin details, missing IDs and login denials, including a lookup of the ID scan. The TypeScript detail handler sent those GET and HEAD replies without Cache-Control.",
+    "test": "plugin_reads_are_private_and_head_never_scans",
+    "files": {
+      "packages/gateway/src/routes/plugins.ts": "1c9f58511666fa885e79e8298904ef7f774038b66c30d7155495143952db3b98",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/plugins.rs": "dee102910d68c102feda2ed1bd207efefd0acfa3ef870c3495f6613f1b72442c",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/plugins_host.rs": "610ab39fb8aed39ab75ce964d68358ed045bc943dcccc1209ff5ef5247a4b7ab",
+      "packages/gateway-rust/src/plugins/manager.rs": "a110f6d50457b53e26cfcfcb5fec68a8adcf20de2ab87c957f72bee2a38605ec",
+      "packages/gateway-rust/tests/binary_plugin_reads.rs": "6b3129daeaa8e8a94dce184076ee139f2aceb232ab7e09e7192fc87bb49cc20d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/plugins/:id/config",
+    "advantage": "Rust prevents storage of a plugin\u2019s configuration, missing-plugin errors and login denials. The TypeScript configuration handler omitted Cache-Control for each GET and HEAD reply.",
+    "test": "plugin_reads_are_private_and_head_never_scans",
+    "files": {
+      "packages/gateway/src/routes/plugins.ts": "1c9f58511666fa885e79e8298904ef7f774038b66c30d7155495143952db3b98",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/plugins.rs": "dee102910d68c102feda2ed1bd207efefd0acfa3ef870c3495f6613f1b72442c",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/plugins_host.rs": "610ab39fb8aed39ab75ce964d68358ed045bc943dcccc1209ff5ef5247a4b7ab",
+      "packages/gateway-rust/src/plugins/manager.rs": "a110f6d50457b53e26cfcfcb5fec68a8adcf20de2ab87c957f72bee2a38605ec",
+      "packages/gateway-rust/tests/binary_plugin_reads.rs": "6b3129daeaa8e8a94dce184076ee139f2aceb232ab7e09e7192fc87bb49cc20d"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/channels.ts",
+    "advantage": "Rust marks channel lists, status, setup guides and denials private, no-store. Repeated reads preserved a live fixture pairing link and kept the credential hidden. All 20 GET and HEAD replies from the TypeScript handlers lacked a cache policy.",
+    "test": "channel_reads_keep_pairing_private_and_head_preserves_the_link",
+    "files": {
+      "packages/gateway/src/routes/channels.ts": "187075b505d2cb718e03a27b5be502f05b36b9c1caad9f95303bb72e14fafd4b",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/channels/telegram/connector.ts": "a4fabf9e0f9a3df81919332953314aa0e1741d42c89279d944e361da265e8e6c",
+      "packages/gateway/src/lib/small-utils.ts": "e32c9eab4c71d114da33dc94bdae928e03c16e641c82f748305b6f22f32d1052",
+      "packages/gateway-rust/src/routes/channels.rs": "d1c83661d8bb8379bc45f2f2ae7027ce4e8c68af06740a175d9f9e131bef5fc8",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/channels_host.rs": "6dac7f4bcb25910db07b60adfe2a6b52c6a34eab95444093808bcd6f40fe2ec6",
+      "packages/gateway-rust/tests/binary_channels_routes.rs": "62d31008090135ac73fa5a92e07d3356d8ce19c897924e6cf9934f4144822c61"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/channels",
+    "advantage": "Rust prevents storage of the channel list with its pairing link and of login errors on GET and HEAD. The TypeScript handler returned both without a cache policy.",
+    "test": "channel_reads_keep_pairing_private_and_head_preserves_the_link",
+    "files": {
+      "packages/gateway/src/routes/channels.ts": "187075b505d2cb718e03a27b5be502f05b36b9c1caad9f95303bb72e14fafd4b",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/channels/telegram/connector.ts": "a4fabf9e0f9a3df81919332953314aa0e1741d42c89279d944e361da265e8e6c",
+      "packages/gateway/src/lib/small-utils.ts": "e32c9eab4c71d114da33dc94bdae928e03c16e641c82f748305b6f22f32d1052",
+      "packages/gateway-rust/src/routes/channels.rs": "d1c83661d8bb8379bc45f2f2ae7027ce4e8c68af06740a175d9f9e131bef5fc8",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/channels_host.rs": "6dac7f4bcb25910db07b60adfe2a6b52c6a34eab95444093808bcd6f40fe2ec6",
+      "packages/gateway-rust/tests/binary_channels_routes.rs": "62d31008090135ac73fa5a92e07d3356d8ce19c897924e6cf9934f4144822c61"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/channels/:id/status",
+    "advantage": "Rust prevents storage of channel status and pairing details on GET and HEAD, including login and missing-channel errors. The TypeScript status replies omitted Cache-Control.",
+    "test": "channel_reads_keep_pairing_private_and_head_preserves_the_link",
+    "files": {
+      "packages/gateway/src/routes/channels.ts": "187075b505d2cb718e03a27b5be502f05b36b9c1caad9f95303bb72e14fafd4b",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/channels/telegram/connector.ts": "a4fabf9e0f9a3df81919332953314aa0e1741d42c89279d944e361da265e8e6c",
+      "packages/gateway/src/lib/small-utils.ts": "e32c9eab4c71d114da33dc94bdae928e03c16e641c82f748305b6f22f32d1052",
+      "packages/gateway-rust/src/routes/channels.rs": "d1c83661d8bb8379bc45f2f2ae7027ce4e8c68af06740a175d9f9e131bef5fc8",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/channels_host.rs": "6dac7f4bcb25910db07b60adfe2a6b52c6a34eab95444093808bcd6f40fe2ec6",
+      "packages/gateway-rust/tests/binary_channels_routes.rs": "62d31008090135ac73fa5a92e07d3356d8ce19c897924e6cf9934f4144822c61"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/channels/:id/setup",
+    "advantage": "Rust marks the setup guide with its QR image, login errors and missing-channel replies private, no-store on GET and HEAD. The TypeScript setup answers had no cache policy.",
+    "test": "channel_reads_keep_pairing_private_and_head_preserves_the_link",
+    "files": {
+      "packages/gateway/src/routes/channels.ts": "187075b505d2cb718e03a27b5be502f05b36b9c1caad9f95303bb72e14fafd4b",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/channels/telegram/connector.ts": "a4fabf9e0f9a3df81919332953314aa0e1741d42c89279d944e361da265e8e6c",
+      "packages/gateway/src/lib/small-utils.ts": "e32c9eab4c71d114da33dc94bdae928e03c16e641c82f748305b6f22f32d1052",
+      "packages/gateway-rust/src/routes/channels.rs": "d1c83661d8bb8379bc45f2f2ae7027ce4e8c68af06740a175d9f9e131bef5fc8",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/runtime/channels_host.rs": "6dac7f4bcb25910db07b60adfe2a6b52c6a34eab95444093808bcd6f40fe2ec6",
+      "packages/gateway-rust/tests/binary_channels_routes.rs": "62d31008090135ac73fa5a92e07d3356d8ce19c897924e6cf9934f4144822c61"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/security-assessments.ts",
+    "advantage": "Rust prevents storage of operator history, individual results and denials on GET and HEAD. The isolated TypeScript handlers omitted Cache-Control on all 19 replies. Both treated requests for history headers as reads.",
+    "test": "assessment_history_headers_never_start_work_and_reads_stay_private",
+    "files": {
+      "packages/gateway/src/routes/security-assessments.ts": "c58c536d586a8463939c825aeaba2bd9067550099e9ae18aa8c2e39e5b22627a",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/security_assessments.rs": "69eeb483a66a715fc7fc7f2037150485d458d595154003bd1f55747cbc94f7b5",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/assessments/service.rs": "4507c994b425b015c276f66e536eb50f5056df0f66e2da8e84147d502df4fdb4",
+      "packages/gateway-rust/src/assessments/store.rs": "3cea3838f926586bd516b17ff7fa3ff442ad6d56fecfc56d28188010d039ffe4",
+      "packages/gateway-rust/tests/binary_assessment_history.rs": "2fcd2c47ae3115db0b66fa834d808e2ffd1ff2efada122b8941450a0ea349b43"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/security/assessments",
+    "advantage": "Rust marks both populated and empty histories and login denials private, no-store. The TypeScript handler returned them without a cache policy. Both read history when HEAD included a body.",
+    "test": "assessment_history_headers_never_start_work_and_reads_stay_private",
+    "files": {
+      "packages/gateway/src/routes/security-assessments.ts": "c58c536d586a8463939c825aeaba2bd9067550099e9ae18aa8c2e39e5b22627a",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/security_assessments.rs": "69eeb483a66a715fc7fc7f2037150485d458d595154003bd1f55747cbc94f7b5",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/assessments/service.rs": "4507c994b425b015c276f66e536eb50f5056df0f66e2da8e84147d502df4fdb4",
+      "packages/gateway-rust/src/assessments/store.rs": "3cea3838f926586bd516b17ff7fa3ff442ad6d56fecfc56d28188010d039ffe4",
+      "packages/gateway-rust/tests/binary_assessment_history.rs": "2fcd2c47ae3115db0b66fa834d808e2ffd1ff2efada122b8941450a0ea349b43"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/security/assessments/:id",
+    "advantage": "Rust prevents storage of a saved result, login errors and missing or foreign results on GET and HEAD. The TypeScript handler sent those responses without a cache policy.",
+    "test": "assessment_history_headers_never_start_work_and_reads_stay_private",
+    "files": {
+      "packages/gateway/src/routes/security-assessments.ts": "c58c536d586a8463939c825aeaba2bd9067550099e9ae18aa8c2e39e5b22627a",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway-rust/src/routes/security_assessments.rs": "69eeb483a66a715fc7fc7f2037150485d458d595154003bd1f55747cbc94f7b5",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/assessments/service.rs": "4507c994b425b015c276f66e536eb50f5056df0f66e2da8e84147d502df4fdb4",
+      "packages/gateway-rust/src/assessments/store.rs": "3cea3838f926586bd516b17ff7fa3ff442ad6d56fecfc56d28188010d039ffe4",
+      "packages/gateway-rust/tests/binary_assessment_history.rs": "2fcd2c47ae3115db0b66fa834d808e2ffd1ff2efada122b8941450a0ea349b43"
+    },
+    "execution": "9889c9b6-82e8-4cf7-98c4-7eb4a237d8e3"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/store.ts",
+    "advantage": "Rust marks signed-in and denied store reads private and prevents storage. The retired store handlers omitted the cache policy across the same 17 responses.",
+    "test": "store_catalog_headers_read_details_without_downloading_or_changing_skills",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/store.ts": "4110b0dd17e439181ed307eb6a2e88be51a9864631ae6966f5fd0e85631f2add",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/store.rs": "03d232dd7baa457c52dbec0241d47f1c4fc07c270f8286d754ebd89e30a18c45",
+      "packages/gateway-rust/src/integrations/clawhub.rs": "7bddfe75731feb3a4da258e7070c8edde1a60d7821fb21909f538a22a229883b",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/binary_store_reads.rs": "6bc4b48d66eb0ce469d0e8f59a0b072a3559e55683975b027361896f8782f035",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/store/skills",
+    "advantage": "Rust prevents caching of search results that include locally installed skills and of login errors on GET and HEAD. The TypeScript search handler omitted the cache policy.",
+    "test": "store_catalog_headers_read_details_without_downloading_or_changing_skills",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/store.ts": "4110b0dd17e439181ed307eb6a2e88be51a9864631ae6966f5fd0e85631f2add",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/store.rs": "03d232dd7baa457c52dbec0241d47f1c4fc07c270f8286d754ebd89e30a18c45",
+      "packages/gateway-rust/src/integrations/clawhub.rs": "7bddfe75731feb3a4da258e7070c8edde1a60d7821fb21909f538a22a229883b",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/binary_store_reads.rs": "6bc4b48d66eb0ce469d0e8f59a0b072a3559e55683975b027361896f8782f035",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/store/skills/:slug",
+    "advantage": "Rust prevents caching of skill details, login errors and registry failures, including HEAD with a version in the body. The TypeScript handler supplied no cache policy for these replies.",
+    "test": "store_catalog_headers_read_details_without_downloading_or_changing_skills",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/store.ts": "4110b0dd17e439181ed307eb6a2e88be51a9864631ae6966f5fd0e85631f2add",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/store.rs": "03d232dd7baa457c52dbec0241d47f1c4fc07c270f8286d754ebd89e30a18c45",
+      "packages/gateway-rust/src/integrations/clawhub.rs": "7bddfe75731feb3a4da258e7070c8edde1a60d7821fb21909f538a22a229883b",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/binary_store_reads.rs": "6bc4b48d66eb0ce469d0e8f59a0b072a3559e55683975b027361896f8782f035",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/store/packages",
+    "advantage": "Rust marks package listings and login failures private and prevents storage for GET and HEAD. TypeScript returned both without a cache policy.",
+    "test": "store_catalog_headers_read_details_without_downloading_or_changing_skills",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/store.ts": "4110b0dd17e439181ed307eb6a2e88be51a9864631ae6966f5fd0e85631f2add",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/store.rs": "03d232dd7baa457c52dbec0241d47f1c4fc07c270f8286d754ebd89e30a18c45",
+      "packages/gateway-rust/src/integrations/clawhub.rs": "7bddfe75731feb3a4da258e7070c8edde1a60d7821fb21909f538a22a229883b",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/binary_store_reads.rs": "6bc4b48d66eb0ce469d0e8f59a0b072a3559e55683975b027361896f8782f035",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "routes \u00b7 packages/gateway/src/routes/pull-requests.ts",
+    "advantage": "Rust prevents storage of pull request lists, details, patches and access errors. The TypeScript handlers omitted that protection across 19 matching responses.",
+    "test": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/pull-requests.ts": "47afa963eb60194eeb4b8856015468e994c10b8677df030c8a0b72b1351b844e",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/pull_requests.rs": "ad7bb94d9b98f99bf467fbd92f65fceb20e53c04bb82f0961c68b695249b1766",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/runtime/git_network.rs": "726c52554850bf196e807773be93376998b60d77c8883d349db22500bab53b57",
+      "packages/gateway-rust/tests/fixtures/offline-commands/forge/gh": "47f2581c85c0d6714318ad558ecb68fdc6a1b18b51e38d5f58c890f224674c2f",
+      "packages/gateway-rust/tests/binary_git_routes.rs": "12dd96ec28c6f6e5a82be7210f2bbc727289a04cf89dfebd4c55f49df56d1d80"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:id/pull-requests",
+    "advantage": "Rust prevents caching of the filtered pull request list, sign-in errors and foreign repository denials on GET and HEAD. TypeScript omitted that cache policy.",
+    "test": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/pull-requests.ts": "47afa963eb60194eeb4b8856015468e994c10b8677df030c8a0b72b1351b844e",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/pull_requests.rs": "ad7bb94d9b98f99bf467fbd92f65fceb20e53c04bb82f0961c68b695249b1766",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/runtime/git_network.rs": "726c52554850bf196e807773be93376998b60d77c8883d349db22500bab53b57",
+      "packages/gateway-rust/tests/fixtures/offline-commands/forge/gh": "47f2581c85c0d6714318ad558ecb68fdc6a1b18b51e38d5f58c890f224674c2f",
+      "packages/gateway-rust/tests/binary_git_routes.rs": "12dd96ec28c6f6e5a82be7210f2bbc727289a04cf89dfebd4c55f49df56d1d80"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:id/pull-requests/:number",
+    "advantage": "Rust prevents storage of owner details and access errors, including a HEAD request carrying edit fields that only reads the pull request. The TypeScript handler sent the same statuses without a cache policy.",
+    "test": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/pull-requests.ts": "47afa963eb60194eeb4b8856015468e994c10b8677df030c8a0b72b1351b844e",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/pull_requests.rs": "ad7bb94d9b98f99bf467fbd92f65fceb20e53c04bb82f0961c68b695249b1766",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/runtime/git_network.rs": "726c52554850bf196e807773be93376998b60d77c8883d349db22500bab53b57",
+      "packages/gateway-rust/tests/fixtures/offline-commands/forge/gh": "47f2581c85c0d6714318ad558ecb68fdc6a1b18b51e38d5f58c890f224674c2f",
+      "packages/gateway-rust/tests/binary_git_routes.rs": "12dd96ec28c6f6e5a82be7210f2bbc727289a04cf89dfebd4c55f49df56d1d80"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:id/pull-requests/:number/diff",
+    "advantage": "Rust protects patch content and login or ownership denials with a private, no-store policy on GET and HEAD. TypeScript returned those responses without cache controls.",
+    "test": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary",
+    "files": {
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/routes/pull-requests.ts": "47afa963eb60194eeb4b8856015468e994c10b8677df030c8a0b72b1351b844e",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/src/routes/private_read.rs": "9fb467b952b471d5ace6ae1038b9c85ae388dd036faee0f1f30f10b5b3d90584",
+      "packages/gateway-rust/src/routes/pull_requests.rs": "ad7bb94d9b98f99bf467fbd92f65fceb20e53c04bb82f0961c68b695249b1766",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/runtime/git_network.rs": "726c52554850bf196e807773be93376998b60d77c8883d349db22500bab53b57",
+      "packages/gateway-rust/tests/fixtures/offline-commands/forge/gh": "47f2581c85c0d6714318ad558ecb68fdc6a1b18b51e38d5f58c890f224674c2f",
+      "packages/gateway-rust/tests/binary_git_routes.rs": "12dd96ec28c6f6e5a82be7210f2bbc727289a04cf89dfebd4c55f49df56d1d80"
+    },
+    "execution": "ad8fba4e-077d-40fe-8fe1-84a4affcfe3c"
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/messenger/keys",
+    "advantage": "Rust rejected all four repeated recovery keys without a backup request. The TypeScript route forwarded the last value in all four cases, and its decoder accepted three.",
+    "test": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary",
+    "files": {
+      "packages/gateway/src/routes/messenger.ts": "666d284debad26fcc993f757513c752ad622644b634a0840e517f72e6131957c",
+      "packages/gateway-rust/src/routes/messenger.rs": "5606bc9fb5fcfdb5e1b7174fa82109791ca52d653db4d1130af9a31ea5b866c8",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_coverage_100_batch4.rs": "3047a8e42b27de47bf5daea6741ec30aa360e85bec4b62c7298652437e68127a",
+      "packages/gateway/src/services/messenger-history.ts": "af4e3f4455b8da1ea04d8cf93b346c46973c43df2f2175b3ca9e33c75783867b",
+      "packages/gateway-rust/crates/messenger/src/messenger_history.rs": "a32d1cc4b7abb227e73a6fa1d07ec57984abed435c1a9275370d8acac7337334",
+      "packages/gateway-rust/crates/messenger/src/messenger_matrix_runtime.rs": "efc894f7b842df2fc0fb4dde7c744f6f847d1d2abea7656d489f05b6c381bfe9",
+      "packages/gateway-rust/tests/support/messenger_backup.rs": "b185179c5c5321f36a31fc6fc2d6ead5ad074e27fee1bd1ad4faab045ec00d75"
+    },
+    "execution": "1f5e7f90-13ee-472d-ab57-b7df078cef14"
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/messenger/command",
+    "advantage": "Rust checked room membership before uploading an encrypted attachment and sent no bytes when the check failed. The TypeScript command uploaded before the simulated send reported a membership error.",
+    "test": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary",
+    "files": {
+      "packages/gateway/src/routes/messenger.ts": "666d284debad26fcc993f757513c752ad622644b634a0840e517f72e6131957c",
+      "packages/gateway-rust/src/routes/messenger.rs": "5606bc9fb5fcfdb5e1b7174fa82109791ca52d653db4d1130af9a31ea5b866c8",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_coverage_100_batch4.rs": "3047a8e42b27de47bf5daea6741ec30aa360e85bec4b62c7298652437e68127a",
+      "packages/gateway/src/services/messenger-service.ts": "c9adfb4d045b991cdcb36cd2002e0117cc19342fb8d30554db1af59fa4d70fb6",
+      "packages/gateway-rust/src/routes/messenger/attachment.rs": "96f16c4d93d22959b510759461a90d767dcc1d8c9f16d644f6df37d57959809e",
+      "packages/gateway-rust/crates/messenger/src/messenger_matrix_runtime.rs": "efc894f7b842df2fc0fb4dde7c744f6f847d1d2abea7656d489f05b6c381bfe9",
+      "packages/gateway-rust/src/services/messenger_service.rs": "d8fbfd952c688b3a8c2c46e463b007a28278d8675980c14bb7fe3043874962ad"
+    },
+    "execution": "1f5e7f90-13ee-472d-ab57-b7df078cef14"
+  },
+  {
+    "item": "Services \u00b7 messengerConnection",
+    "advantage": "Rust let the owner leave during a delayed sync and discarded the stale reply. The TypeScript callback put the departed room back in the joined list until the next sync.",
+    "test": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary",
+    "files": {
+      "packages/gateway/src/routes/messenger.ts": "666d284debad26fcc993f757513c752ad622644b634a0840e517f72e6131957c",
+      "packages/gateway-rust/src/routes/messenger.rs": "5606bc9fb5fcfdb5e1b7174fa82109791ca52d653db4d1130af9a31ea5b866c8",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/binary_coverage_100_batch4.rs": "3047a8e42b27de47bf5daea6741ec30aa360e85bec4b62c7298652437e68127a",
+      "packages/gateway/src/services/messenger-service.ts": "c9adfb4d045b991cdcb36cd2002e0117cc19342fb8d30554db1af59fa4d70fb6",
+      "packages/gateway-rust/src/runtime/application.rs": "ffbd81164f30404c6d647ea5c8ffd6afebecbad5323a0beb25c17b0b08fafb75",
+      "packages/gateway-rust/src/services/messenger_service.rs": "d8fbfd952c688b3a8c2c46e463b007a28278d8675980c14bb7fe3043874962ad",
+      "packages/gateway-rust/src/routes/messenger/room_state.rs": "51f0fe407f64e8568d62e3673bc39f9263f2fe16e57f05911dac6ac062b1d108"
+    },
+    "execution": "1f5e7f90-13ee-472d-ab57-b7df078cef14"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos",
+    "advantage": "Rust forbade storage of the owner\u2019s repository list, a second user\u2019s empty list and the signed-out denial. TypeScript omitted that directive on GET and HEAD for all three readers.",
+    "test": "repository_metadata_reads_are_private_and_head_is_read_only",
+    "files": {
+      "packages/gateway/src/routes/repositories.ts": "739152dd5abc7dafebe45d19a3c25f5ba845bfb35735cbe0af5b2bb77619324f",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_state_consent.rs": "1f0c4a3ba6fc13d8f0a3a4361796c71407272be2a383f2a5bfe0f48a11d40486",
+      "packages/gateway-rust/tests/binary_repository_privacy.rs": "da2ef331c7b5c6b901342bc6edc58eada64954c423e0f724069274cefdb9e88f",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/services/repositories.rs": "2f1194f02d040dc178d15ee9374ffd5ccb1da740656989eb179fb2b52edfee69",
+      "packages/gateway-rust/tests/binary_repos.rs": "722f24ac18dfe6b2cce7cabf50550255914f2c66befd5f01fdf961f0b356c26b"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:id/strategy",
+    "advantage": "Rust sent no-store for the saved strategy and for the 404 and 401 replies, including HEAD. The TypeScript handler returned the same statuses without a cache policy.",
+    "test": "repository_metadata_reads_are_private_and_head_is_read_only",
+    "files": {
+      "packages/gateway/src/routes/repositories.ts": "739152dd5abc7dafebe45d19a3c25f5ba845bfb35735cbe0af5b2bb77619324f",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_repos.rs": "722f24ac18dfe6b2cce7cabf50550255914f2c66befd5f01fdf961f0b356c26b",
+      "packages/gateway-rust/tests/binary_repository_privacy.rs": "da2ef331c7b5c6b901342bc6edc58eada64954c423e0f724069274cefdb9e88f",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/services/repositories.rs": "2f1194f02d040dc178d15ee9374ffd5ccb1da740656989eb179fb2b52edfee69"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:repoId/plans",
+    "advantage": "Rust sent no-store on empty and populated plan lists, owner HEAD requests and denied reads. TypeScript omitted the directive for both list states.",
+    "test": "repository_plan_reads_forbid_storage_for_owners_and_denials",
+    "files": {
+      "packages/gateway/src/routes/plans.ts": "d00d95780c30ca73cbe734a37f13c060f6e6ba8d73a43c0c06eae85f31036341",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/plans.rs": "3aa8cb7d83d6d1343369bdf9cc1379012eb96a76e52ce31a351f5a8aeb8f68f4",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_plans_routes.rs": "998ddf5ff1a2b890f181b31f32ba14d5d9a283051aa0cf08f3352a63b07bc9c6",
+      "packages/gateway-rust/tests/binary_plan_privacy.rs": "83408804352ec15d11a5b2e1d77eb5130db95914092dbd96a48c9850f44c8f43",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/services/plans.rs": "6ccea5675e35f536f3090a0bf4198b2be456136a8fb762170bb19c84049ead13"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/plans/:id",
+    "advantage": "Rust sent no-store on the owner\u2019s plan and on both access denials for GET and HEAD. The TypeScript responses omitted a cache policy in all six checks.",
+    "test": "repository_plan_reads_forbid_storage_for_owners_and_denials",
+    "files": {
+      "packages/gateway/src/routes/plans.ts": "d00d95780c30ca73cbe734a37f13c060f6e6ba8d73a43c0c06eae85f31036341",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/plans.rs": "3aa8cb7d83d6d1343369bdf9cc1379012eb96a76e52ce31a351f5a8aeb8f68f4",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_plans_routes.rs": "998ddf5ff1a2b890f181b31f32ba14d5d9a283051aa0cf08f3352a63b07bc9c6",
+      "packages/gateway-rust/tests/binary_plan_privacy.rs": "83408804352ec15d11a5b2e1d77eb5130db95914092dbd96a48c9850f44c8f43",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/routes/repositories.rs": "3284b36cb938f3e70abd67f199f7f2b54e2def58caaebeea898c2ff1393dbfe5",
+      "packages/gateway-rust/src/services/plans.rs": "6ccea5675e35f536f3090a0bf4198b2be456136a8fb762170bb19c84049ead13"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:repoId/todos",
+    "advantage": "Rust forbade storage of the saved todo list and both access denials on GET and HEAD. The TypeScript todo route omitted the directive for each reader.",
+    "test": "proposal_lists_are_private_and_head_cannot_create",
+    "files": {
+      "packages/gateway/src/routes/repo-proposals.ts": "2ee8e502f3852314f3daf02a05d3db79f632e2f8045b6c1c1dce45991824d4d2",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/repo_proposals.rs": "89730c2d3818aecb33100316704249112fd718a5bd983c78e6981c7a71443b61",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_repo_proposals_routes.rs": "62ab6aa7f5a72cfeab3a414c1efcfdb435e92c1e6ffeac934f4f5af6ccb5d008",
+      "packages/gateway-rust/tests/binary_proposal_privacy.rs": "1204b2101f9db171afa7fa97731239a684330434510dc08e58a6d3d32fe9706e",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/services/repo_proposals.rs": "6c496c55fa65c8cecf5a8a5aca320da69e32cf1feeb1b312327ed5677946bedf",
+      "packages/gateway-rust/src/services/repositories.rs": "2f1194f02d040dc178d15ee9374ffd5ccb1da740656989eb179fb2b52edfee69"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
+  },
+  {
+    "item": "HTTP \u00b7 GET /api/repos/:repoId/proposals",
+    "advantage": "Rust sent no-store for the owner\u2019s proposal list and both denials, including headers-only requests. The TypeScript proposal alias omitted a cache policy in all six replies.",
+    "test": "proposal_lists_are_private_and_head_cannot_create",
+    "files": {
+      "packages/gateway/src/routes/repo-proposals.ts": "2ee8e502f3852314f3daf02a05d3db79f632e2f8045b6c1c1dce45991824d4d2",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway-rust/src/routes/repo_proposals.rs": "89730c2d3818aecb33100316704249112fd718a5bd983c78e6981c7a71443b61",
+      "packages/gateway-rust/src/routes/auth.rs": "154bf894c8a26d137e5030215549a737353f2365e75fb43d7afc76cd97fd6e32",
+      "packages/gateway-rust/tests/support/fixture.rs": "0fafae4a0eae1995ad2e48862cf23faa94cfca9537052c0d8bc705f1d2e35898",
+      "packages/gateway-rust/tests/support/gateway.rs": "ad22440bb15ba697e4239c3a4e1734be6c0e0c0d7de6cd37bd4d494d411395ea",
+      "packages/gateway-rust/tests/binary_repo_proposals_routes.rs": "62ab6aa7f5a72cfeab3a414c1efcfdb435e92c1e6ffeac934f4f5af6ccb5d008",
+      "packages/gateway-rust/tests/binary_proposal_privacy.rs": "1204b2101f9db171afa7fa97731239a684330434510dc08e58a6d3d32fe9706e",
+      "packages/gateway/src/security/ownership.ts": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
+      "packages/gateway-rust/src/services/repo_proposals.rs": "6c496c55fa65c8cecf5a8a5aca320da69e32cf1feeb1b312327ed5677946bedf",
+      "packages/gateway-rust/src/services/repositories.rs": "2f1194f02d040dc178d15ee9374ffd5ccb1da740656989eb179fb2b52edfee69"
+    },
+    "execution": "93a7be22-97f7-4227-8677-e767141e0a8e"
   }
 ]

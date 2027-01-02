@@ -64,6 +64,9 @@ struct Bridge {
     teams: bool,
     #[serde(default)]
     whatsapp: bool,
+    // Older caches kept the bot ID for display but not who published it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    published_by_bot: Option<bool>,
     avatar: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     labels: Option<BridgeLabels>,
@@ -162,6 +165,15 @@ impl RoomArtworkState {
                             .map(str::to_owned),
                         teams: is_teams_protocol(&content["protocol"]),
                         whatsapp: is_whatsapp_protocol(&content["protocol"]),
+                        published_by_bot: Some(
+                            joined
+                                && content["bridgebot"].is_string()
+                                && event["sender"] == content["bridgebot"]
+                                && content["protocol"]["id"].as_str().is_some_and(|id| {
+                                    id.eq_ignore_ascii_case("whatsapp")
+                                        || id.eq_ignore_ascii_case("go.mau.fi/mautrix-whatsapp")
+                                }),
+                        ),
                         avatar: joined
                             .then(|| mxc(content.pointer("/channel/avatar_url")))
                             .flatten(),
@@ -175,6 +187,9 @@ impl RoomArtworkState {
     }
 
     pub(super) fn merge(&mut self, update: Self) -> bool {
+        if *self == update {
+            return false;
+        }
         let mut changed = false;
         if update.explicit_avatar.is_some() && self.explicit_avatar != update.explicit_avatar {
             self.explicit_avatar = update.explicit_avatar;
@@ -303,6 +318,37 @@ impl RoomArtworkState {
         self.bridges.first().is_some_and(|bridge| bridge.whatsapp)
     }
 
+    pub(super) fn has_member_or_bridge_state(&self) -> bool {
+        !self.members.is_empty() || !self.bridges.is_empty()
+    }
+
+    pub(super) fn needs_bridge_state(&self) -> bool {
+        self.bridges
+            .iter()
+            .any(|b| b.whatsapp && b.published_by_bot.is_none())
+    }
+
+    /// Mautrix sends room keys as the bot and messages as individual contacts.
+    /// Only joined members on the bot's server can be its local bridge users.
+    pub(super) fn whatsapp_key_owner(&self, sender: &str) -> Option<&str> {
+        let bridge = self.bridges.first()?;
+        if !bridge.whatsapp || bridge.published_by_bot != Some(true) {
+            return None;
+        }
+        let bot = bridge.user_id.as_deref()?;
+        let joined = |id: &str| self.members.iter().any(|m| m.joined && m.id == id);
+        if sender == bot
+            || !super::is_valid_matrix_user_id(sender)
+            || !super::is_valid_matrix_user_id(bot)
+            || sender.split_once(':')?.1 != bot.split_once(':')?.1
+            || !joined(bot)
+            || !joined(sender)
+        {
+            return None;
+        }
+        Some(bot)
+    }
+
     pub(super) fn member_display_name(&self, user: &str) -> Option<&str> {
         self.members
             .iter()
@@ -425,7 +471,7 @@ fn is_whatsapp_protocol(protocol: &Value) -> bool {
         .to_ascii_lowercase()
         .as_str()
     {
-        "whatsapp" => true,
+        "whatsapp" | "go.mau.fi/mautrix-whatsapp" => true,
         "telegram"
         | "signal"
         | "discord"

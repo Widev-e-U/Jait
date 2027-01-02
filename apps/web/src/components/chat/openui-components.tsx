@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useState, type ReactNode } from 'react'
+import { SelectField } from '@/components/ui/select'
 import {
   createLibrary,
   defineComponent,
@@ -720,19 +721,14 @@ function SelectView({
       <label htmlFor={inputId} className="block text-xs font-medium text-foreground">
         {props.label}
       </label>
-      <select
+      <SelectField
         id={inputId}
         disabled={isStreaming}
         value={value}
-        onChange={(e) => setFieldValue(formName, 'Select', props.name, e.target.value, false)}
-        className="min-h-11 w-full rounded-lg border border-muted-foreground/75 bg-background/90 px-3 py-2 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 sm:[@media(pointer:fine)]:min-h-10 sm:[@media(pointer:fine)]:text-sm"
-      >
-        {options.map((opt, idx) => (
-          <option key={idx} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
+        onValueChange={next => setFieldValue(formName, 'Select', props.name, next, false)}
+        className="h-10 text-base sm:text-sm"
+        options={[...new Set(options)].map(option => ({ value: option, label: option }))}
+      />
     </div>
   )
 }

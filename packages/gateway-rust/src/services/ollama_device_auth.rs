@@ -26,14 +26,29 @@ pub struct OllamaAuthError {
     pub status: Option<u16>,
     #[serde(skip)]
     kind: AuthErrorKind,
+    #[serde(skip)]
+    pub(crate) retry_at_ms: Option<i64>,
 }
 impl OllamaAuthError {
+    pub(crate) fn rate_limited(retry_after: Option<&str>) -> Self {
+        let limit = super::usage_refresh_cache::RefreshError::from_retry_after(
+            "Ollama",
+            retry_after,
+            (default_clock())(),
+        );
+        Self {
+            retry_at_ms: limit.retry_at_ms(),
+            ..Self::usage(limit.as_str().to_owned(), 429)
+        }
+    }
+
     pub fn transport(name: String, message: String, status: Option<u16>) -> Self {
         Self {
             name,
             message,
             status,
             kind: AuthErrorKind::General,
+            retry_at_ms: None,
         }
     }
     pub(crate) fn plain(message: impl Into<String>) -> Self {
@@ -42,6 +57,7 @@ impl OllamaAuthError {
             message: message.into(),
             status: None,
             kind: AuthErrorKind::General,
+            retry_at_ms: None,
         }
     }
     pub(crate) fn usage(message: String, status: u16) -> Self {
@@ -50,6 +66,7 @@ impl OllamaAuthError {
             message,
             status: Some(status),
             kind: AuthErrorKind::UsageHttp,
+            retry_at_ms: None,
         }
     }
 }
@@ -460,8 +477,8 @@ impl OllamaDeviceAuth {
         };
         let response = self.transport.send(request).await?;
         if response.status == 429 {
-            return Err(OllamaAuthError::plain(
-                "Ollama limited usage requests (HTTP 429). Jait will retry later.",
+            return Err(OllamaAuthError::rate_limited(
+                response.retry_after.as_deref(),
             ));
         }
         if !(200..300).contains(&response.status) {
@@ -475,7 +492,7 @@ impl OllamaDeviceAuth {
         }
         response.body
     }
-    fn parse_balance(body: &Value) -> Result<Value, OllamaAuthError> {
+    pub(crate) fn parse_balance(body: &Value) -> Result<Value, OllamaAuthError> {
         let invalid = || OllamaAuthError::plain("Ollama returned an unexpected balance response");
         let included = &body["included"];
         let finite = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
@@ -551,7 +568,9 @@ impl OllamaDeviceAuth {
         }
         match self.signed_request(key, "GET", "/api/balance").await {
             Ok(balance) => return Self::parse_balance(&balance),
-            Err(error) if error.kind == AuthErrorKind::UsageHttp && error.status == Some(404) => {}
+            Err(error)
+                if error.kind == AuthErrorKind::UsageHttp
+                    && matches!(error.status, Some(404 | 405)) => {}
             Err(error) => return Err(error),
         }
         let usage = self.signed_request(key, "GET", "/api/usage").await?;
@@ -597,6 +616,9 @@ impl OllamaDeviceAuth {
                     }
                 })
             }
+            Ok(response) if response.status == 429 => Err(OllamaAuthError::rate_limited(
+                response.retry_after.as_deref(),
+            )),
             Ok(response) => Err(OllamaAuthError::usage(
                 format!("Ollama usage request failed ({})", response.status),
                 response.status,
@@ -606,10 +628,17 @@ impl OllamaDeviceAuth {
         match initial {
             Err(error)
                 if error.kind == AuthErrorKind::UsageHttp
-                    && error.status == Some(404)
-                    && is_local_ollama_url(base_url) =>
+                    && matches!(error.status, Some(404 | 405)) =>
             {
-                self.fetch_ollama_device_usage(account, None).await
+                // A remote daemon must use its own session. The gateway's device
+                // key may belong to a different Ollama account.
+                super::provider_quota_fetchers::fetch_ollama_balance(
+                    self.transport.as_ref(),
+                    None,
+                    Some(base),
+                    10_000,
+                )
+                .await
             }
             other => other,
         }

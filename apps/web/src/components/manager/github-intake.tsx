@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { agentsApi, type GithubIntakeRule, type GithubIntakeState } from '@/lib/agents-api'
@@ -38,7 +39,8 @@ export function GithubIntake({ agentId }: { agentId: string }) {
       <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); void save([...data.rules, { repository: repository.trim(), sender: sender.trim(), event, action: action.trim() }]) }}>
         <label>Repository <input className="block w-40 rounded border bg-background px-2 py-1" value={repository} onChange={e => setRepository(e.target.value)} placeholder="owner/repo" required /></label>
         <label>Sender <input className="block w-32 rounded border bg-background px-2 py-1" value={sender} onChange={e => setSender(e.target.value)} placeholder="GitHub login" required /></label>
-        <label>Event <select className="block rounded border bg-background px-2 py-1" value={event} onChange={e => setEvent(e.target.value)}>{events.map(item => <option key={item}>{item}</option>)}</select></label>
+        <label>Event <SelectField aria-label="Event" className="h-8" value={event} onValueChange={setEvent}
+          options={events.map(value => ({ value, label: value }))} /></label>
         <label>Action <input className="block w-28 rounded border bg-background px-2 py-1" value={action} onChange={e => setAction(e.target.value)} required /></label>
         <Button size="sm" type="submit" disabled={busy || data.rules.length >= 20}>Add rule</Button>
       </form>

@@ -485,6 +485,9 @@ impl ProjectRoutes {
         axum::Router::new()
             .route("/api/project", axum::routing::any(any_handler))
             .route("/api/project/{*rest}", axum::routing::any(any_handler))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .with_state(self)
     }
 }

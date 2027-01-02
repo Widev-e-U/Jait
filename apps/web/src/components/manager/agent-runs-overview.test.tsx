@@ -106,6 +106,21 @@ it('shows when a startup check deferred to a project review in local time', () =
   expect(html).not.toContain('Open thread')
 })
 
+it('keeps current deadlines separate from an earlier decision and shows blocked reports', () => {
+  const html = renderToStaticMarkup(<AgentRunsOverview agent={agent} threads={[]} onOpenThread={vi.fn()}
+    reviewState={{ delegated: 3, blockedReports: 1, state: 'paused', reason: 'All agents are halted.', syncGap: true }}
+    checkHistory={[{ at: 1800000000000, trigger: 'project review', status: 'waiting', summary: 'Requested a review.', reviewAt: 1800000010000, durationMs: 720 }]}
+  />)
+  expect(html).toContain('3 delegated milestones')
+  expect(html).toContain('1 blocked')
+  expect(html).toContain('All agents are halted.')
+  expect(html).toContain('Some changes may be missing.')
+  expect(html).toContain('Requested a review.')
+  expect(html).toContain('720 ms')
+  expect(html).not.toContain('Project review due')
+  expect(html).not.toContain('Next review')
+})
+
 it('shows scheduled decisions even when no work thread was created', () => {
   const html = renderToStaticMarkup(<AgentRunsOverview agent={agent} threads={[]} onOpenThread={vi.fn()} checkHistory={[
     { at: 1800000000000, trigger: 'scheduled', status: 'skipped', summary: 'Thread recovery is pending.' },

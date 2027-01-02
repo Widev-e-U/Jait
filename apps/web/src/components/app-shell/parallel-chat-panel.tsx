@@ -9,6 +9,8 @@ import { X } from 'lucide-react'
 
 import { Conversation, Message, MessageQueue, PromptInput, type PromptSkill, type ReferencedFile } from '@/components/chat'
 import { Button } from '@/components/ui/button'
+import { useComposerCall } from '@/hooks/useChatCall'
+import type { CallAgent, SpokenTurn } from '@/lib/chat-call-routing'
 import { createSteerQueuedMessageId, useChat, type ChatAttachment, type ChatMode } from '@/hooks/useChat'
 import type { ProjectSession } from '@/hooks/useProjects'
 import { API_URL } from '@/lib/gateway-url'
@@ -64,6 +66,7 @@ export interface ParallelChatPanelProps {
   isolated?: boolean
   onSessionViewed?: (sessionId: string, lastActiveAt: string) => void
   session: ProjectSession
+  chatAgent?: CallAgent
   token: string | null
   initialPrompt?: ParallelChatPrompt
   provider: ProviderId
@@ -123,6 +126,7 @@ export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, nex
 
   return (
     sameSession &&
+    prev.chatAgent === next.chatAgent &&
     prev.token === next.token &&
     prev.initialPrompt === next.initialPrompt &&
     prev.isolated === next.isolated &&
@@ -150,6 +154,7 @@ export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, nex
 
 function ParallelChatPanelImpl({
   session,
+  chatAgent,
   isolated,
   onSessionViewed,
   token,
@@ -258,9 +263,12 @@ function ParallelChatPanelImpl({
     setPanelMode(next)
   }, [customizeSelection])
 
-  const sendPrompt = useCallback(async (prompt: ParallelChatPrompt, queuedMessageId?: string) => {
+  const sendPrompt = useCallback(async (prompt: ParallelChatPrompt, queuedMessageId?: string, spoken?: SpokenTurn) => {
     const result = await sendMessage(prompt.content, {
       token,
+      clientMessageId: spoken?.clientMessageId,
+      signal: spoken?.signal,
+      ...(spoken && chatAgent ? { personaAgentId: chatAgent.id } : {}),
       sessionId: session.id,
       mode: panelMode,
       provider: panelProvider,
@@ -278,7 +286,13 @@ function ParallelChatPanelImpl({
       ...(queuedMessageId ? { queued: true, queuedMessageId } : {}),
     })
     return result
-  }, [panelMode, panelModel, panelProvider, panelReasoningEffort, panelResponseStyle, panelRuntimeMode, sendMessage, session.id, token])
+  }, [chatAgent, panelMode, panelModel, panelProvider, panelReasoningEffort, panelResponseStyle, panelRuntimeMode, sendMessage, session.id, token])
+
+  const voiceCall = useComposerCall({
+    kind: 'chat', sessionId: session.id, agent: chatAgent, messages,
+    busy: isLoading || messageQueue.length > 0, loading: isLoadingHistory,
+    send: turn => sendPrompt({ content: turn.text }, undefined, turn),
+  }, isLoadingHistory)
 
   useEffect(() => {
     if (!initialPrompt || isLoadingHistory || initialPromptSentRef.current) return
@@ -535,6 +549,7 @@ function ParallelChatPanelImpl({
         <div className={`ui-inset-surface rounded-2xl border overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
         <PromptInput
           {...composerContext}
+          voiceCall={voiceCall}
           merged
           value={draft}
           syncKey={inputVersion}

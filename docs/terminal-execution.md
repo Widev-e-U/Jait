@@ -54,6 +54,28 @@ parameter and exact tool metadata; `gateway_rust_prompts` checks updated guidanc
 The complete terminal engine is not yet native and gains no migration credit
 from these tests.
 
+## Correct a password in chat
+
+When a command in the local terminal asks for a password, use the private
+field above the message box. Open **View command** to check what will receive
+your answer. If the program asks again, Jait shows **Try again** with an empty,
+masked field. The command keeps running in its original terminal. Cancelling
+the prompt interrupts it.
+
+For an interactive SSH login, leave the usual password retries enabled. If
+SSH or the server allows just one attempt, the program may exit after a typo.
+Jait cannot ask that process again and does not run the command a second time.
+
+**Remember password if this command succeeds** starts unchecked. Jait saves
+the selected password in your encrypted store after a successful exit. When
+a prompt repeats, the new answer replaces the pending choice and you can
+decide again whether to save it. A failed or cancelled command leaves saved
+passwords unchanged. Verification codes stay one-time.
+
+A saved password is available only to the same account for the matching
+project, device, command and prompt. Choose **Use saved password** to send it.
+An SSH login and a later sudo prompt have separate entries.
+
 ## Program status in the terminal
 
 The interactive terminal understands [OSC 7501 program status reports](https://www.superlogical.com/rex/docs/build/program-status).

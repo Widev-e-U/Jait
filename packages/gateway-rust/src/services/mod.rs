@@ -2,6 +2,7 @@ pub use jait_gateway_providers::services::{
     provider_reset_windows, subscription_usage_fetchers, usage_refresh_cache, usage_summary,
 };
 
+pub(crate) mod agent_runtime;
 pub(crate) mod agent_work;
 pub mod json_state;
 pub mod node_credentials;
@@ -90,6 +91,7 @@ pub mod agent_control;
 
 pub mod attention;
 
+pub mod network_inventory;
 pub mod network_resources;
 
 pub mod jait_models;
@@ -141,6 +143,7 @@ pub mod database_retention;
 
 pub mod disk_janitor;
 
+pub(crate) mod machines;
 pub mod maintenance;
 
 pub mod plugin_registry;

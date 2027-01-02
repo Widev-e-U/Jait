@@ -23,6 +23,10 @@ describe('toAgentControlMembers', () => {
     ])
   })
 
+  it('keeps the paused flag for an agent’s direct call button', () => {
+    expect(toAgentControlMembers([{ ...profile(), paused: true }])[0].paused).toBe(true)
+  })
+
   it('drops unknown liveState values crossing the API to null (idle)', () => {
     const [member] = toAgentControlMembers([profile({ liveState: 'exploded' as never })])
     expect(member?.liveState).toBeNull()

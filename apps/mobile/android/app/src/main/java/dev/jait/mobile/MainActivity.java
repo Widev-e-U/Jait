@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
 
     private JaitSplashView splashView;
     private WebViewListener splashWebViewListener;
+    private RendererRecovery recovery;
     private long splashShownAt;
     private boolean webViewFinishedLoading;
 
@@ -25,6 +26,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PermissionsPlugin.class);
         registerPlugin(MeetingRecorderPlugin.class);
         registerSplashDismissal();
+        recovery = new RendererRecovery(this, savedInstanceState);
+        bridgeBuilder.addWebViewListener(recovery);
         super.onCreate(savedInstanceState);
         // Capacitor displays its fallback when the WebView cannot be created.
         if (getBridge() == null) {
@@ -37,9 +40,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        recovery.save(state);
+    }
+
+    @Override
     public void onDestroy() {
         // Capacitor iterates its live listener list when dispatching page events.
         removeSplashListener();
+        recovery.dispose();
         super.onDestroy();
     }
 

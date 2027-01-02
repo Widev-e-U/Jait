@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSy
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { approvalClient, clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
-import { applyBinaryEvidence } from './binary-test-evidence.mjs';
+import { applyBinaryEvidence, checkChatStreamTransport } from './binary-test-evidence.mjs';
 import { broadcastHelperLiterals, clientFrameLiterals, exportedFrameBuilders, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
 import { backgroundInventory } from './services-inventory.mjs';
 import { gatewayRoutes } from './routes-inventory.mjs';
@@ -316,7 +316,7 @@ for (const route of gatewayRoutes(nodeSources)) {
 
 // Modules whose routers the production composition root (runtime/application.rs, Gateway
 // mount_* helpers) actually serves. Everything else is a library router no binary serves yet.
-const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/meeting_recordings/notes.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/floorplan.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/browser_profiles.rs', 'routes/node_credentials.rs', 'routes/node_pairing.rs', 'routes/terminal_chat.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
+const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/meeting_recordings/notes.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/floorplan.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/machines.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/browser_profiles.rs', 'routes/node_credentials.rs', 'routes/node_pairing.rs', 'routes/terminal_chat.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 const FAIL_CLOSED = new Set([]);
@@ -455,12 +455,13 @@ const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
 wsClientFiles.push({ path: WS_CLIENT_EVENT_TYPES, text: readFileSync(join(pkgs, '..', WS_CLIENT_EVENT_TYPES), 'utf8') });
 const RUST_PRIMARY_LINK_SOURCES = new Set([join('runtime', 'primary_link.rs'), join('services', 'primary_link.rs')]);
 const providerCallbacks = [];
+const rustSocketHub = [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
+  .map((file) => readFileSync(file, 'utf8')).join('\n');
 const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
   {
-    ws: [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
-      .map((file) => readFileSync(file, 'utf8')).join('\n'),
+    ws: rustSocketHub,
     voice: readFileSync(join(rustSrc, 'voice_assistant/mod.rs'), 'utf8'),
     // These modules implement the paired node's side of the connection to a primary gateway.
     all: walk(rustSrc, ['.rs'])
@@ -604,6 +605,9 @@ const nonLiteralRequestCalls = requestSites.filter((site) => !site.literal).leng
 // These reviewed calls have known methods and parameter positions. A pairing
 // request ID must not intersect /api/nodes/:id/credential by wildcard matching.
 const exactClientMethods = new Map([
+  // The machine client selects GET for a missing body and POST for enrollment and actions.
+  ['/api/machines', ['GET', 'POST']],
+  ['/api/machines/actions', ['POST']],
   ['/api/terminal-chat/auth/settings', ['GET']],
   ['/api/nodes/pairing/{}/poll', ['POST']],
   ['/api/terminal-chat/sessions', ['GET']],
@@ -718,6 +722,7 @@ const services = background.services.map((service) => {
   };
 });
 const manifest = JSON.parse(readFileSync(join(here, 'binary-test-evidence.json'), 'utf8'));
+checkChatStreamTransport(manifest, rustSocketHub + '\n' + rustTransport);
 const evidence = applyBinaryEvidence(entries, wsEntries, services, manifest, (file) => readFileSync(join(here, '..', file), 'utf8'));
 // A fail-closed WS control must never count as native, even if a manifest entry names a test for it.
 const mappedFailClosed = wsEntries.filter((w) => WS_FAIL_CLOSED.has(`${w.direction} ${w.type}`) && w.status === 'native-tested');

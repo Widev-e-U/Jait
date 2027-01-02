@@ -1155,7 +1155,7 @@ impl TurnLease {
         self.publish_streaming(&turn.owner, true);
         let source = match admission {
             Admission::Drained => Some("queued_messages"),
-            Admission::Synthetic => Some("system_notification"),
+            Admission::Synthetic | Admission::Terminal { .. } => Some("system_notification"),
             _ => None,
         };
         if let (Some(source), Some(events)) = (source, &self.routes.session_events) {
@@ -1871,6 +1871,7 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, mut input: ChatBod
 enum Admission {
     Direct,
     Synthetic,
+    Terminal { log_id: i64 },
     Drained,
     Recovery { attempts: i64 },
 }
@@ -2446,6 +2447,10 @@ async fn start_scoped_turn_inner(
             .with_chat_activity(state.user_events.clone())
             .with_submission(input.controlled.clone())
             .with_persona(input.selection.persona.clone());
+        let store = match admission {
+            Admission::Terminal { log_id } => store.with_terminal_followup(log_id),
+            _ => store,
+        };
         if (admission == Admission::Synthetic && !input.background_terminal_continuation)
             || relay.is_some()
         {
@@ -2662,7 +2667,7 @@ async fn start_scoped_turn_inner(
         state.limits.channel_capacity
     };
     let (sender, receiver) = mpsc::channel(capacity);
-    if admission == Admission::Synthetic {
+    if matches!(admission, Admission::Synthetic | Admission::Terminal { .. }) {
         let start =
             crate::runtime::chat_store::synthetic_request_frame(input.system_notice.as_deref());
         // The channel is open and empty, so this frame precedes provider output.
@@ -4301,7 +4306,7 @@ impl ChatRoutes {
                 })
                 .await
             {
-                Ok(batch) if batch.is_empty() => return,
+                Ok(batch) if batch.is_empty() => break,
                 Ok(batch) => batch,
                 Err(error) => {
                     eprintln!("Chat restart recovery could not read its queue: {error}");
@@ -4317,6 +4322,7 @@ impl ChatRoutes {
                 })
                 .await;
         }
+        terminal_dispatch::recover(self, stopped).await;
     }
 
     async fn recover_chat_candidate(

@@ -24,9 +24,11 @@ pub mod security_assessments;
 pub mod jobs;
 
 pub mod filesystem;
+mod private_read;
 
 pub mod update_failure;
 
+pub(crate) mod machines;
 pub mod maintenance;
 
 pub mod environment;

@@ -1901,6 +1901,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
     pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
+    pub direct_tools: catalog::DirectTools,
     pub account_tool_db: Option<DatabaseWorker>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub file_backups: Option<crate::routes::project::Backups>,
@@ -2376,10 +2377,14 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
                 | "codegraph.path"
                 | "codegraph.query"
                 | crate::tools::computer_tools::COMPUTER_TARGETS
-        );
+                | "machine.list"
+        ) || super::query_tools::is_personal_query(name);
         permissions.push(permission(
             name,
-            if name == super::query_tools::RESOURCE_WORKER {
+            if matches!(
+                name,
+                super::query_tools::RESOURCE_WORKER | "machine.doctor" | "machine.run"
+            ) {
                 ConsentLevel::Once
             } else if read {
                 ConsentLevel::None
@@ -2498,6 +2503,7 @@ fn build_project_tools(
         questions,
         question_resume,
         mut disabled_tools,
+        direct_tools,
         account_tool_db,
         terminals,
         file_backups,
@@ -2592,11 +2598,20 @@ fn build_project_tools(
     let device_reviewer = terminals
         .as_ref()
         .map(super::chat_terminal::ChatTerminals::device_reviewer);
+    let machine_reviewer = query_tools
+        .as_ref()
+        .and_then(|q| q.managed_machines.as_ref())
+        .map(super::machines::Machines::reviewer);
     let web_reviewer = query_tools
         .as_ref()
         .map(super::query_tools::QueryTools::web_reviewer);
-    if query_tools.is_some() {
-        turn_tools.extend(QUERY_DEFS.iter().map(|d| borrowed_turn_tool(d, "")));
+    if let Some(queries) = &query_tools {
+        turn_tools.extend(
+            QUERY_DEFS
+                .iter()
+                .filter(|d| queries.supports(d))
+                .map(|d| borrowed_turn_tool(d, "")),
+        );
     }
     turn_tools.extend(
         crate::tools::camera::DEFINITIONS
@@ -2920,6 +2935,13 @@ fn build_project_tools(
                 .map(|tool| tool.name.clone()),
         );
     }
+    if crate::tools::remote_executor::disabled("terminal.run", &disabled_tools)
+        || consent_session_id.is_some()
+        || supervised_team_handoff
+        || machine_reviewer.is_none()
+    {
+        disabled_tools.extend(super::machines::tools::NAMES.map(str::to_owned));
+    }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
     let list_disabled = disabled_tools.clone();
@@ -3137,7 +3159,7 @@ fn build_project_tools(
                         }));
                     }
                 }
-                if let Some(tools)=query_tools{tools.register(&mut registry);}
+                if let Some(tools)=query_tools{tools.register(&mut registry,thread_execution);}
                 for definition in crate::tools::camera::DEFINITIONS.iter() {
                     let name = definition["name"].as_str().expect("camera name");
                     registry.register(definition.clone(), Rc::new(move |_, input, ctx| {
@@ -3660,7 +3682,7 @@ fn build_project_tools(
                                     crate::security::consent_executor::ExecutionOrigin::Mcp => json!({"requestedBy":"mcp-client"}),
                                     _ => Value::Null,
                                 };
-                                let out = tool.execute(&input.value(), &context);
+                                let out = tool.execute_with_direct(&input.value(), &context, &direct_tools);
                                 Box::pin(async move { Ok(rendered_result(out)) })
                             }),
                         );
@@ -3709,6 +3731,7 @@ fn build_project_tools(
     .with_personal_reviewer(personal_reviewer)
     .with_mail_questions(mail_questions)
     .with_web_reviewer(web_reviewer)
+    .with_machine_reviewer(machine_reviewer)
     .with_device_reviewer(device_reviewer)
     .with_external_tools(external_names)
     .with_disabled_tools(disabled_tools)

@@ -342,28 +342,100 @@ fn fallback(kind: &str) -> Vec<Value> {
         .collect()
 }
 
+fn vibe_probe_error(error: TransportError) -> &'static str {
+    match error {
+        TransportError::Rpc(error) if error.code == -32000 => {
+            "Sign in to Mistral Vibe to refresh its usage."
+        }
+        TransportError::Rpc(error) if error.code == -32601 => {
+            "This version of Mistral Vibe does not support account usage."
+        }
+        TransportError::Timeout(_) => "Mistral Vibe usage request timed out.",
+        _ => "Could not read Mistral Vibe usage.",
+    }
+}
+
+async fn read_vibe_budget(
+    transport: &mut AcpTransport,
+    session: &str,
+) -> Result<Value, &'static str> {
+    async fn read(transport: &mut AcpTransport, session: &str) -> Result<Value, &'static str> {
+        transport
+            .request("_account/read", json!({"sessionId":session}))
+            .await
+            .map_err(vibe_probe_error)
+    }
+
+    // Vibe can return identity before the billing request has completed.
+    // Retry just that read once on the same session, sharing the original deadline.
+    timeout(Duration::from_millis(acp_probe_timeout_ms()), async {
+        let first = read(transport, session).await?;
+        if (first["status"] == "ready" && first["budget"].is_null())
+            || first["status"] == "unavailable"
+        {
+            return read(transport, session).await;
+        }
+        Ok(first)
+    })
+    .await
+    .map_err(|_| "Mistral Vibe usage request timed out.")?
+}
+
 impl AcpAdapter {
     pub(crate) async fn read_vibe_usage(&self) -> Result<Value, String> {
-        const FAILED: &str = "Could not read Mistral Vibe usage";
         if self.account.is_none() || self.provider.config.provider_type != "mistral-vibe" {
-            return Err(FAILED.into());
+            return Err("Mistral Vibe usage profile unavailable.".into());
         }
-        let (mut transport, _events, initialized) =
-            self.spawn_initialized().await.map_err(|_| FAILED)?;
-        let result = async {
-            let (session, _) = open_probe_session(&mut transport, true)
-                .await
-                .map_err(|_| FAILED)?;
-            let response = timeout(
-                Duration::from_millis(acp_probe_timeout_ms()),
-                transport.request("_account/read", json!({"sessionId":session})),
-            )
-            .await;
-            close_probe_session(&mut transport, &initialized, session).await;
-            response.map_err(|_| FAILED)?.map_err(|_| FAILED)
-        }
-        .await;
+        let (mut transport, _events, initialized) = self
+            .spawn_initialized()
+            .await
+            .map_err(|_| "Could not start Mistral Vibe to check usage.")?;
+        let result = match open_probe_session(&mut transport, true).await {
+            Ok((session, _)) => {
+                let response = read_vibe_budget(&mut transport, &session).await;
+                close_probe_session(&mut transport, &initialized, session).await;
+                response
+            }
+            Err(error) => Err(vibe_probe_error(error)),
+        };
         transport.shutdown().await;
         result.map_err(str::to_owned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::acp_adapter::definitions_from_env;
+
+    #[tokio::test]
+    async fn usage_refresh_vibe_reuses_one_session_and_does_not_retry_rejected_credentials() {
+        let script = r#"
+const first = process.argv[1]
+let reads = 0
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {id,method,params} = JSON.parse(line)
+  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0",id,result}))
+  if (method === "initialize") return reply({protocolVersion:1,agentCapabilities:{},authMethods:[]})
+  if (method !== "_account/read" || params.sessionId !== "fixture" || ++reads > 2) process.exit(1)
+  if (reads === 1) return reply({status:first,budget:null})
+  if (first === "unauthorized") process.exit(2)
+  reply({status:"ready",budget:{usagePercentage:23}})
+})
+"#;
+        for first in ["ready", "unavailable", "unauthorized"] {
+            let config = json!([{"id":"fixture","providerType":"mistral-vibe",
+                "command":"node","args":["-e",script,first]}]);
+            let adapter =
+                AcpAdapter::new(definitions_from_env(Some(&config.to_string())).remove(0));
+            let (mut transport, _events, _) = adapter.spawn_initialized().await.unwrap();
+            let account = read_vibe_budget(&mut transport, "fixture").await.unwrap();
+            transport.shutdown().await;
+            if first == "unauthorized" {
+                assert_eq!(account["status"], "unauthorized");
+            } else {
+                assert_eq!(account["budget"]["usagePercentage"], 23);
+            }
+        }
     }
 }

@@ -9,8 +9,11 @@ mod room_state;
 mod teams_host;
 mod teams_invites;
 pub(crate) mod teams_login;
+mod teams_passkey;
 mod teams_token;
 mod typing;
+#[cfg(test)]
+mod whatsapp_tests;
 
 use room_state::RoomArtworkState;
 use teams_invites::{JoinResult, TeamsInvites};
@@ -22,8 +25,8 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     services::messenger_history::{MatrixBackupHttpClient, MessengerHistory, NoCancellation},
     services::messenger_matrix_runtime::{
-        CryptoBackend, NativeBackupCrypto, NativeHistoryMachines, NativeMatrixCryptoStore,
-        decrypt_messenger_event, encrypt_media,
+        CryptoBackend, EncryptedRoomEvent, NativeBackupCrypto, NativeHistoryMachines,
+        NativeMatrixCryptoStore, decrypt_messenger_event, encrypt_media,
     },
     services::messenger_service::{
         MessageAttachment, PresenceEntry, encode_uri_component, matrix_display_presence,
@@ -84,6 +87,8 @@ struct LoadedEvent {
     timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event_type: Option<String>,
+    #[serde(default)]
+    was_encrypted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,8 +126,16 @@ impl LoadedEvent {
         }
     }
 
+    fn unable_to_decrypt(&self) -> bool {
+        self.event_type.as_deref() == Some("m.room.encrypted")
+    }
+
+    fn encrypted(&self) -> bool {
+        self.was_encrypted || self.unable_to_decrypt()
+    }
+
     fn visible_body<'a>(&self, content: &'a Self) -> &'a str {
-        if self.event_type.as_deref() == Some("m.room.encrypted") {
+        if self.unable_to_decrypt() {
             "Unable to decrypt this message. Restore encrypted history keys for the gateway device."
         } else {
             &content.body
@@ -156,15 +169,14 @@ impl LoadedEvent {
         room: &LoadedRoom,
         relations: &reactions::MessageRelations<'_>,
     ) -> ProjectedMessage {
-        let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
             "id": self.id,
             "sender": self.sender_name(room),
             "body": self.visible_body(content),
             "timestamp": self.timestamp,
             "own": self.sender == user_id,
-            "encrypted": encrypted,
-            "unableToDecrypt": encrypted,
+            "encrypted": self.encrypted(),
+            "unableToDecrypt": self.unable_to_decrypt(),
             "pending": false,
             "failed": false,
             "edited": edited,
@@ -177,7 +189,11 @@ impl LoadedEvent {
         if let Some(avatar) = room.artwork.member_avatar(&self.sender).flatten() {
             message["senderAvatarUrl"] = json!(avatar);
         }
-        if let Some(formatted_body) = content.formatted_body.as_deref().filter(|_| !encrypted) {
+        if let Some(formatted_body) = content
+            .formatted_body
+            .as_deref()
+            .filter(|_| !self.unable_to_decrypt())
+        {
             message["formattedBody"] = json!(formatted_body);
         }
         if let Some(thread_root_id) = &self.thread_root_id {
@@ -458,12 +474,44 @@ enum SyncReadiness {
     Interrupted,
 }
 
+// Owner commands keep their turn across network waits. Sync only needs the
+// shared state lock, which protects room checks and the device store.
+#[derive(Debug, Default)]
+struct CommandLock {
+    turn: Arc<AsyncMutex<()>>,
+    state: Arc<AsyncMutex<()>>,
+}
+
+struct CommandGuard {
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+    state: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl CommandLock {
+    async fn lock_owned(&self) -> CommandGuard {
+        let turn = self.turn.clone().lock_owned().await;
+        let state = self.state.clone().lock_owned().await;
+        CommandGuard { _turn: turn, state }
+    }
+}
+
+impl CommandGuard {
+    async fn during_send<T>(self, send: impl Future<Output = T>) -> (Self, T) {
+        let Self { _turn, state } = self;
+        let lock = Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&state));
+        drop(state);
+        let result = send.await;
+        let state = lock.lock_owned().await;
+        (Self { _turn, state }, result)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PersistedSession {
     #[serde(skip, default = "uuid::Uuid::new_v4")]
     generation: uuid::Uuid,
     #[serde(skip)]
-    command_lock: Arc<AsyncMutex<()>>,
+    command_lock: Arc<CommandLock>,
     #[serde(skip)]
     membership_revision: u64,
     #[serde(skip)]
@@ -501,6 +549,13 @@ struct PersistedSession {
     rooms: Vec<LoadedRoom>,
     #[serde(default)]
     direct_rooms: HashMap<String, String>,
+}
+
+struct SyncCursor<'a> {
+    owner: &'a str,
+    generation: uuid::Uuid,
+    since: &'a str,
+    full_state: bool,
 }
 
 #[derive(Default)]
@@ -609,7 +664,7 @@ fn messenger_snapshot(
                 "markedUnread": room.marked_unread.unwrap_or_default(),
                 "hidden": room.hidden.unwrap_or_default(),
                 "membership": if room.joined { "join" } else if room.invited { "invite" } else { "leave" },
-                "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
+                "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(LoadedEvent::encrypted)),
                 "timestamp": timestamp,
                 "preview": latest.map_or(
                     if room.invited { "Invitation" } else { "No messages yet" },
@@ -786,38 +841,65 @@ struct MissingSession {
     room: String,
     session: String,
     sender: String,
-    sender_key: String,
+    bridge_bot: Option<String>,
+    sender_key: Option<String>,
 }
 
-fn pending_sessions(rooms: &[LoadedRoom]) -> Vec<MissingSession> {
+fn pending_sessions(rooms: &[LoadedRoom], delta: Option<&SyncUpdate>) -> Vec<MissingSession> {
+    // Cached events can outlive a membership change or predate the first
+    // bridge record. Use the same state as this sync's timeline.
+    let updates: HashMap<_, _> = delta
+        .into_iter()
+        .flat_map(|d| &d.rooms)
+        .map(|r| (r.id.as_str(), r))
+        .collect();
     let mut pending = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for room in rooms.iter().filter(|room| room.joined) {
+        let update = updates.get(room.id.as_str()).copied();
+        if delta.is_some_and(|d| d.departed_rooms.contains(&room.id))
+            || update.is_some_and(|r| !r.joined)
+        {
+            continue;
+        }
+        let artwork = update
+            .map(|r| &r.artwork)
+            .filter(|a| a.has_member_or_bridge_state())
+            .unwrap_or(&room.artwork);
         for event in room.events.iter().rev() {
-            if room.redacted_event_ids.contains(&event.id) {
-                continue;
-            }
             let Some(raw) = &event.pending_encrypted else {
                 continue;
             };
+            if room.redacted_event_ids.contains(&event.id)
+                || update.is_some_and(|r| r.redacted_event_ids.contains(&event.id))
+            {
+                continue;
+            }
             let content = &raw["content"];
             if content["algorithm"] != "m.megolm.v1.aes-sha2" {
                 continue;
             }
-            let (Some(session), Some(sender_key)) = (
-                content["session_id"].as_str(),
-                content["sender_key"].as_str(),
-            ) else {
+            let Some(session) = content["session_id"].as_str() else {
                 continue;
             };
-            if seen.insert((&room.id, session)) {
-                pending.push(MissingSession {
-                    room: room.id.clone(),
-                    session: session.to_owned(),
-                    sender: event.sender.clone(),
-                    sender_key: sender_key.to_owned(),
-                });
+            let key = (room.id.as_str(), session);
+            if seen.contains(&key) {
+                continue;
             }
+            let bridge_bot = artwork.whatsapp_key_owner(&event.sender);
+            let sender_key = content["sender_key"].as_str();
+            if sender_key.is_none() && (bridge_bot.is_none() || content.get("sender_key").is_some())
+            {
+                continue;
+            }
+            seen.insert(key);
+            pending.push(MissingSession {
+                room: room.id.clone(),
+                session: session.to_owned(),
+                sender: event.sender.clone(),
+                bridge_bot: bridge_bot.map(str::to_owned),
+                sender_key: sender_key.map(str::to_owned),
+            });
         }
     }
     pending
@@ -943,15 +1025,18 @@ impl NativeMessengerService {
             .map_err(|_| "Matrix crypto store unavailable".to_string())
     }
 
-    /// Devices returned for joined members, excluding our own device.
-    async fn room_member_devices(
+    async fn joined_room_members(
         &self,
         homeserver: &str,
         token: &str,
         room_id: &str,
         own_user_id: &str,
-        device_id: &str,
-    ) -> Result<Vec<RoomMemberDevice>, ()> {
+    ) -> Result<serde_json::Map<String, Value>, ()> {
+        #[derive(Deserialize)]
+        struct Members {
+            joined: serde_json::Map<String, Value>,
+        }
+
         let members_url = format!(
             "{homeserver}/_matrix/client/v3/rooms/{}/joined_members",
             encode_uri_component(room_id)
@@ -966,8 +1051,25 @@ impl NativeMessengerService {
         if !response.status().is_success() {
             return Err(());
         }
-        let body: Value = response.json().await.map_err(|_| ())?;
-        let joined = body.get("joined").and_then(Value::as_object).ok_or(())?;
+        let Members { joined } = response.json().await.map_err(|_| ())?;
+        if !joined.get(own_user_id).is_some_and(Value::is_object) {
+            return Err(());
+        }
+        Ok(joined)
+    }
+
+    /// Devices returned for joined members, excluding our own device.
+    async fn room_member_devices(
+        &self,
+        homeserver: &str,
+        token: &str,
+        room_id: &str,
+        own_user_id: &str,
+        device_id: &str,
+    ) -> Result<Vec<RoomMemberDevice>, ()> {
+        let joined = self
+            .joined_room_members(homeserver, token, room_id, own_user_id)
+            .await?;
         let mut query_devices = serde_json::Map::new();
         for member in joined.keys() {
             query_devices.insert(member.clone(), json!([]));
@@ -1406,7 +1508,7 @@ impl NativeMessengerService {
                         .iter()
                         .rev()
                         .filter(|e| {
-                            e.event_type.as_deref() == Some("m.room.encrypted")
+                            e.unable_to_decrypt()
                                 && e.pending_encrypted.is_none()
                                 && e.id.starts_with('$')
                                 && !r.redacted_event_ids.contains(&e.id)
@@ -1448,10 +1550,17 @@ impl NativeMessengerService {
                         s.owner_id.clone(),
                         s.generation,
                         s.membership_revision,
+                        s.sync_ticks,
+                        s.command_lock.state.clone(),
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.user_id.clone(),
                         s.device_id.clone(),
+                        // Recover the publisher of cached bridge state once without losing the sync token.
+                        s.sync_readiness != SyncReadiness::Ready
+                            && s.rooms
+                                .iter()
+                                .any(|room| room.joined && room.artwork.needs_bridge_state()),
                         // Older snapshots need full state to recover invites and encryption.
                         s.next_batch.clone().filter(|_| {
                             s.invite_state_synced
@@ -1467,42 +1576,77 @@ impl NativeMessengerService {
             owner_id,
             generation,
             membership_revision,
+            sync_ticks,
+            command_lock,
             homeserver,
             access_token,
             user_id,
             device_id,
+            full_state,
             since,
         ) in snapshot
         {
-            // Sync and sends both persist the device and room ratchets.
-            let Ok((current, _command)) = self.lock_command(&owner_id).await else {
-                continue;
+            let matches_snapshot = |s: &PersistedSession| {
+                s.generation == generation
+                    && s.membership_revision == membership_revision
+                    && s.sync_ticks == sync_ticks
             };
-            if current != generation {
+            let current = || {
+                self.sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&owner_id)
+                    .is_some_and(matches_snapshot)
+            };
+            let cursor = since.as_deref().map(|since| SyncCursor {
+                owner: &owner_id,
+                generation,
+                since,
+                full_state,
+            });
+            // Wait for earlier commands, but let leave and logout proceed during the GET.
+            {
+                let _command = command_lock.lock().await;
+                if !current() {
+                    continue;
+                }
+            }
+            let response = self
+                .fetch_sync_body(&homeserver, &access_token, cursor.as_ref())
+                .await;
+            // Sync and sends persist the same device and room ratchets. Only open
+            // the store after checking the response still belongs to this snapshot.
+            let _command = command_lock.lock().await;
+            if !current() {
                 continue;
             }
-            let mut crypto = self.open_crypto_store(&owner_id, &device_id).ok();
-            let update = self
-                .fetch_sync(
-                    &homeserver,
-                    &access_token,
-                    &user_id,
-                    crypto.as_mut(),
-                    since.as_deref(),
-                )
-                .await;
+            let mut crypto = None;
+            let update = match response {
+                Ok(body) => {
+                    crypto = self.open_crypto_store(&owner_id, &device_id).ok();
+                    self.process_sync(
+                        &homeserver,
+                        &access_token,
+                        &user_id,
+                        crypto.as_mut(),
+                        cursor,
+                        body,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
             if let Ok(delta) = &update
                 && let Some(store) = crypto.as_mut()
             {
-                let mut pending = {
+                let pending = {
                     let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                     guard
                         .get(&owner_id)
-                        .filter(|s| s.generation == generation)
-                        .map(|s| pending_sessions(&s.rooms))
+                        .filter(|s| matches_snapshot(s))
+                        .map(|s| pending_sessions(&s.rooms, Some(delta)))
                         .unwrap_or_default()
                 };
-                pending.retain(|key| !delta.departed_rooms.contains(&key.room));
                 // Bound recovery work so a slow server cannot hold up sends.
                 let _ = tokio::time::timeout(
                     Duration::from_secs(2),
@@ -1518,10 +1662,7 @@ impl NativeMessengerService {
                 Vec::new()
             };
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(session) = guard.get_mut(&owner_id).filter(|session| {
-                session.generation == generation
-                    && session.membership_revision == membership_revision
-            }) else {
+            let Some(session) = guard.get_mut(&owner_id).filter(|s| matches_snapshot(s)) else {
                 continue;
             };
             let Ok(mut update) = update else {
@@ -1553,22 +1694,13 @@ impl NativeMessengerService {
                         r.id == room_id && r.joined && !r.redacted_event_ids.contains(&id)
                     })
                     && let Some(event) = room.events.iter_mut().find(|e| {
-                        e.id == id
-                            && e.event_type.as_deref() == Some("m.room.encrypted")
-                            && e.pending_encrypted.is_none()
+                        e.id == id && e.unable_to_decrypt() && e.pending_encrypted.is_none()
                     })
                     && raw["sender"] == event.sender
                 {
                     event.pending_encrypted = Some(raw);
                     update.retry_keys = true;
                 }
-            }
-            // Key-only syncs may have no timeline updates. Also retry once
-            // after loading a persisted session with newly restored keys.
-            if (became_ready || update.retry_keys)
-                && let Some(store) = crypto.as_ref()
-            {
-                changed |= retry_cached_messages(&mut session.rooms, store);
             }
             for (sender, presence) in update.peer_presence {
                 session.peer_presence_probes.remove(&sender);
@@ -1588,6 +1720,13 @@ impl NativeMessengerService {
                 }
                 changed |=
                     room.apply_typing(update.typing.remove(&room.id).unwrap_or_default(), now);
+            }
+            // Apply departures first. Keys can arrive on their own or with
+            // membership changes, and restored sessions need one initial retry.
+            if (became_ready || update.retry_keys)
+                && let Some(store) = crypto.as_ref()
+            {
+                changed |= retry_cached_messages(&mut session.rooms, store);
             }
             if reschedule_typing {
                 self.typing_updated.notify_one();
@@ -1788,18 +1927,56 @@ impl NativeMessengerService {
         guard.clear();
     }
 
+    // An incremental /sync usually omits the bridge and membership state.
+    // Only reuse it for the same owner, connection and joined room.
+    fn cached_bridge_state(
+        &self,
+        cursor: &SyncCursor<'_>,
+        room_id: &str,
+        bridge_update: bool,
+    ) -> Option<RoomArtworkState> {
+        if cursor.full_state {
+            return None;
+        }
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions
+            .get(cursor.owner)
+            .filter(|s| s.generation == cursor.generation)?;
+        let room = session
+            .rooms
+            .iter()
+            .find(|room| room.joined && room.id == room_id)?;
+        (bridge_update || room.artwork.is_whatsapp_bridge()).then(|| room.artwork.clone())
+    }
+
     async fn fetch_sync(
         &self,
         homeserver: &str,
         access_token: &str,
         user_id: &str,
-        mut crypto: Option<&mut NativeMatrixCryptoStore>,
-        since: Option<&str>,
+        crypto: Option<&mut NativeMatrixCryptoStore>,
+        cursor: Option<SyncCursor<'_>>,
     ) -> Result<SyncUpdate, String> {
+        let body = self
+            .fetch_sync_body(homeserver, access_token, cursor.as_ref())
+            .await?;
+        self.process_sync(homeserver, access_token, user_id, crypto, cursor, body)
+            .await
+    }
+
+    async fn fetch_sync_body(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        cursor: Option<&SyncCursor<'_>>,
+    ) -> Result<Value, String> {
         let mut url = format!("{homeserver}/_matrix/client/v3/sync?timeout=0");
-        if let Some(s) = since {
+        if let Some(cursor) = cursor {
             url.push_str("&since=");
-            url.push_str(&encode_uri_component(s));
+            url.push_str(&encode_uri_component(cursor.since));
+            if cursor.full_state {
+                url.push_str("&full_state=true");
+            }
         }
         let resp = self
             .http
@@ -1811,10 +1988,20 @@ impl NativeMessengerService {
         if !resp.status().is_success() {
             return Err("Matrix sync returned error".into());
         }
-        let body: Value = resp
-            .json()
+        resp.json()
             .await
-            .map_err(|_| "Invalid Matrix sync payload".to_owned())?;
+            .map_err(|_| "Invalid Matrix sync payload".to_owned())
+    }
+
+    async fn process_sync(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        user_id: &str,
+        mut crypto: Option<&mut NativeMatrixCryptoStore>,
+        cursor: Option<SyncCursor<'_>>,
+        body: Value,
+    ) -> Result<SyncUpdate, String> {
         let next_batch = body
             .get("next_batch")
             .and_then(Value::as_str)
@@ -1937,8 +2124,30 @@ impl NativeMessengerService {
                             .and_then(Value::as_array)
                     })
                     .flatten();
+                let mut artwork = RoomArtworkState::from_sync_room(room_val, joined);
+                let bridge_update = artwork.is_whatsapp_bridge();
+                let state_update = artwork.has_member_or_bridge_state();
+                let encrypted_timeline = joined_timeline
+                    .is_some_and(|events| events.iter().any(|e| e["type"] == "m.room.encrypted"));
+                if joined
+                    && (state_update || encrypted_timeline)
+                    && let Some(cursor) = &cursor
+                    && let Some(mut cached) =
+                        self.cached_bridge_state(cursor, room_id, bridge_update)
+                {
+                    let changed = cached.merge(artwork);
+                    retry_keys |= changed && state_update;
+                    artwork = cached;
+                }
+                retry_keys |= joined && bridge_update;
                 let decrypted_timeline = decrypt_room_events(
-                    crypto.as_deref(),
+                    crypto
+                        .as_deref()
+                        .map(|store| RoomCrypto {
+                            store,
+                            artwork: &artwork,
+                        })
+                        .as_ref(),
                     room_id,
                     joined_timeline.into_iter().flatten().cloned(),
                 );
@@ -1986,7 +2195,7 @@ impl NativeMessengerService {
                         .flatten()
                         .filter(|cursor| !cursor.is_empty())
                         .map(|cursor| HistoryCursor::Previous(cursor.to_owned())),
-                    artwork: RoomArtworkState::from_sync_room(room_val, joined),
+                    artwork,
                     typing: None,
                     events,
                     redacted_event_ids,
@@ -2005,7 +2214,7 @@ impl NativeMessengerService {
                     access_token,
                     user_id,
                     store,
-                    pending_sessions(&rooms),
+                    pending_sessions(&rooms, None),
                 ),
             )
             .await;
@@ -2039,13 +2248,17 @@ impl NativeMessengerService {
             room,
             session,
             sender,
+            bridge_bot,
             sender_key,
         } in pending
         {
-            if store
-                .pending_key_requests(&room, std::slice::from_ref(&session))
-                .is_empty()
-            {
+            let needed = match &bridge_bot {
+                Some(bot) => store.needs_bridge_key_request(&room, &session, bot),
+                None => !store
+                    .pending_key_requests(&room, std::slice::from_ref(&session))
+                    .is_empty(),
+            };
+            if !needed {
                 continue;
             }
             if remaining == 0 {
@@ -2061,6 +2274,43 @@ impl NativeMessengerService {
             let Ok(devices) = &by_room[&room] else {
                 continue;
             };
+            // A bridge contact generally has no devices. A missing deprecated
+            // sender_key is unambiguous only for a single joined bot device.
+            // A real Matrix device in the same room can still own its own key.
+            let direct = bridge_bot.is_some()
+                && sender_key.as_ref().is_some_and(|key| {
+                    devices
+                        .iter()
+                        .any(|d| d.user_id == sender && d.curve_key == *key)
+                });
+            let (owner, sender_key) = if let Some(bot) = &bridge_bot
+                && !direct
+            {
+                let mut candidates = devices.iter().filter(|device| {
+                    device.user_id == *bot
+                        && sender_key
+                            .as_ref()
+                            .is_none_or(|key| *key == device.curve_key)
+                });
+                let Some(device) = candidates.next() else {
+                    continue;
+                };
+                if candidates.next().is_some() {
+                    continue;
+                }
+                (bot, &device.curve_key)
+            } else if let Some(key) = &sender_key {
+                if direct
+                    && store
+                        .pending_key_requests(&room, std::slice::from_ref(&session))
+                        .is_empty()
+                {
+                    continue;
+                }
+                (&sender, key)
+            } else {
+                continue;
+            };
             let request = json!({
                 "action":"request", "request_id":uuid::Uuid::new_v4().to_string(),
                 "requesting_device_id":own_device,
@@ -2069,7 +2319,10 @@ impl NativeMessengerService {
             });
             let mut messages = serde_json::Map::new();
             for device in devices {
-                if device.user_id != user_id && device.user_id != sender {
+                if device.user_id != user_id
+                    && (device.user_id != *owner
+                        || (bridge_bot.is_some() && device.curve_key != *sender_key))
+                {
                     continue;
                 }
                 let targets = messages
@@ -2092,15 +2345,12 @@ impl NativeMessengerService {
                 .await
                 .is_ok_and(|response| response.status().is_success());
             if sent {
-                let _ = store.mark_key_requested(&room, &session, &sender, &sender_key);
+                let _ = store.mark_key_requested(&room, &session, owner, sender_key);
             }
         }
     }
 
-    async fn lock_command(
-        &self,
-        owner: &str,
-    ) -> Result<(uuid::Uuid, tokio::sync::OwnedMutexGuard<()>), ()> {
+    async fn lock_command(&self, owner: &str) -> Result<(uuid::Uuid, CommandGuard), ()> {
         let (generation, command_lock) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = sessions.get(owner).ok_or(())?;
@@ -2304,7 +2554,19 @@ impl NativeMessengerService {
                 encrypted,
             )
         };
+        let still_writable = || {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).ok_or(())?;
+            let (_, current_encryption) = writable_room(session, generation, room_id).ok_or(())?;
+            (current_encryption == encrypted).then_some(()).ok_or(())
+        };
         let (upload_bytes, encrypted_file) = if encrypted {
+            // The local joined flag can be stale. Do not upload even encrypted bytes
+            // until the homeserver confirms the sender. Key sharing fetches a new
+            // roster after upload, so a change in membership cannot reuse this one.
+            self.joined_room_members(&homeserver, &token, room_id, &own_user_id)
+                .await?;
+            still_writable()?;
             let media = encrypt_media(&bytes).map_err(|_| ())?;
             (media.ciphertext, Some(media.file))
         } else {
@@ -2340,15 +2602,8 @@ impl NativeMessengerService {
             .as_str()
             .filter(|uri| uri.len() <= 2048 && mxc_location(uri).is_some())
             .ok_or(())?;
-        {
-            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            let (_, current_encryption) =
-                writable_room(sessions.get(owner).ok_or(())?, generation, room_id).ok_or(())?;
-            // The uploaded bytes and room event must use the same encryption state.
-            if current_encryption != encrypted {
-                return Err(());
-            }
-        }
+        // The uploaded bytes and room event must use the same encryption state.
+        still_writable()?;
         let msgtype = if matrix_image_mime(mime) {
             "m.image"
         } else {
@@ -2378,6 +2633,7 @@ impl NativeMessengerService {
                 &own_user_id,
             )
             .await?;
+            still_writable()?;
         }
         let (send_type, send_content) = if encrypted {
             let mut store = self
@@ -2706,7 +2962,13 @@ impl NativeMessengerService {
                 return Ok(());
             }
             let decrypted = decrypt_room_events(
-                crypto.as_ref(),
+                crypto
+                    .as_ref()
+                    .map(|store| RoomCrypto {
+                        store,
+                        artwork: &room.artwork,
+                    })
+                    .as_ref(),
                 room_id,
                 chunk[..limit.min(chunk.len())].iter().rev().cloned(),
             );
@@ -3063,6 +3325,7 @@ fn parse_timeline_events<'a>(
             reply_target,
             timestamp: ts,
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
+            was_encrypted: ev["unsigned"]["jaitEncrypted"] == true,
             message_type,
             replacement_fallback_body: replaces.as_ref().and_then(|_| {
                 ev.pointer("/content/body")
@@ -3175,6 +3438,22 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                     continue;
                 }
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
+                    // A replay can arrive with the key. Replace every field at
+                    // once, including the body, sender metadata and relations.
+                    if current.unable_to_decrypt() != ev.unable_to_decrypt() {
+                        if current.unable_to_decrypt()
+                            && ev.was_encrypted
+                            && current.sender == ev.sender
+                        {
+                            *current = ev;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if ev.was_encrypted && !current.was_encrypted {
+                        current.was_encrypted = true;
+                        changed = true;
+                    }
                     if current.reaction.is_none() && ev.reaction.is_some() {
                         current.reaction = ev.reaction;
                         changed = true;
@@ -3694,6 +3973,152 @@ mod tests {
         assert_eq!(plaintext["room_id"], "!room:local");
         assert_eq!(plaintext["session_id"], session_id);
         assert_eq!(plaintext["session_key"], session_key);
+    }
+
+    #[tokio::test]
+    async fn waiting_send_allows_sync_without_losing_its_turn() {
+        let lock = CommandLock::default();
+        let sending = lock.lock_owned().await;
+        assert!(lock.state.try_lock().is_err());
+        let release = Notify::new();
+        let mut wait = Box::pin(sending.during_send(release.notified()));
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        let sync = lock.state.try_lock().expect("sync can record a redaction");
+        let mut next = Box::pin(lock.lock_owned());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        release.notify_one();
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        drop(sync);
+        let (confirmed, ()) = wait.await;
+        assert!(lock.state.try_lock().is_err());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(confirmed);
+
+        let mut cancelled = Box::pin(next.await.during_send(std::future::pending::<()>()));
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        assert!(lock.turn.try_lock().is_err());
+        drop(cancelled);
+        assert!(lock.turn.try_lock().is_ok());
+        assert!(lock.state.try_lock().is_ok());
+    }
+
+    #[test]
+    fn late_acknowledgement_needs_the_same_joined_room_and_live_edit_target() {
+        let session: PersistedSession = serde_json::from_value(json!({
+            "owner_id":"owner","homeserver":"https://example.invalid","user_id":"@me:local",
+            "device_id":"TEST","access_token":"fixture",
+            "rooms":[{"id":"!room:local","name":"Room","joined":true,"encrypted":false,
+                "events":[{"id":"$old","sender":"@me:local","body":"before","timestamp":1,
+                    "message_type":"m.text"}]}]
+        }))
+        .unwrap();
+        let allowed = |s: &mut PersistedSession, event, replaces| {
+            confirmed_message_room(
+                s,
+                session.generation,
+                0,
+                "!room:local",
+                false,
+                event,
+                replaces,
+            )
+            .is_some()
+        };
+        let mut current = session.clone();
+        assert!(allowed(&mut current, "$ack", None));
+        assert!(allowed(&mut current, "$ack", Some("$old")));
+        assert!(!allowed(&mut current, "$old", None));
+        assert!(!allowed(&mut current, "$ack", Some("$missing")));
+        let changes: [fn(&mut PersistedSession); 6] = [
+            |s| s.generation = uuid::Uuid::new_v4(),
+            |s| s.membership_revision += 1,
+            |s| s.rooms[0].joined = false,
+            |s| s.rooms[0].encrypted = Some(true),
+            |s| s.rooms[0].encrypted = None,
+            |s| {
+                s.rooms[0].redacted_event_ids.insert("$ack".into());
+            },
+        ];
+        for change in changes {
+            let mut changed = session.clone();
+            change(&mut changed);
+            assert!(!allowed(&mut changed, "$ack", None));
+            assert!(!allowed(&mut changed, "$ack", Some("$old")));
+        }
+        let mut other = session.clone();
+        other.rooms[0].events[0].sender = "@other:local".into();
+        assert!(!allowed(&mut other, "$ack", Some("$old")));
+        current.rooms[0].redacted_event_ids.insert("$old".into());
+        assert!(!allowed(&mut current, "$ack", Some("$old")));
+        assert!(allowed(&mut current, "$ack", None));
+    }
+
+    #[tokio::test]
+    async fn stale_sync_cannot_open_device_store_or_advance_session() {
+        let changes: [fn(&mut PersistedSession); 3] = [
+            |s| s.generation = uuid::Uuid::new_v4(),
+            |s| s.membership_revision += 1,
+            |s| s.sync_ticks += 1,
+        ];
+        for change in changes {
+            let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let service = NativeMessengerService::new(dir.clone(), Weak::new());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let requested = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let router = Router::new().route(
+                "/_matrix/client/v3/sync",
+                get({
+                    let requested = requested.clone();
+                    let release = release.clone();
+                    move || {
+                        let release = release.clone();
+                        requested.notify_one();
+                        async move {
+                            release.notified().await;
+                            Json(json!({
+                                "next_batch":"stale",
+                                "rooms":{"join":{"!left:local":{"timeline":{"events":[]}}}}
+                            }))
+                        }
+                    }
+                }),
+            );
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let session: PersistedSession = serde_json::from_value(json!({
+                "owner_id":"owner","homeserver":homeserver,"user_id":"@me:local","device_id":"TEST",
+                "access_token":"fixture","next_batch":"current","invite_state_synced":true
+            }))
+            .unwrap();
+            service
+                .sessions
+                .lock()
+                .unwrap()
+                .insert("owner".into(), session);
+            let intervene = async {
+                requested.notified().await;
+                let (_, _command) = service.lock_command("owner").await.unwrap();
+                let mut sessions = service.sessions.lock().unwrap();
+                let session = sessions.get_mut("owner").unwrap();
+                change(session);
+                release.notify_one();
+                session.sync_ticks
+            };
+            let (_, expected_ticks) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(service.sync_all_once(), intervene)
+            })
+            .await
+            .expect("commands must run during a pending sync");
+            server.abort();
+            let sessions = service.sessions.lock().unwrap();
+            let session = &sessions["owner"];
+            assert_eq!(session.next_batch.as_deref(), Some("current"));
+            assert_eq!(session.sync_ticks, expected_ticks);
+            assert!(session.rooms.is_empty());
+            assert!(!service.crypto_store_dir("owner").exists());
+            assert!(!service.session_file("owner").exists());
+        }
     }
 
     #[tokio::test]
@@ -4489,34 +4914,11 @@ async fn teams_reauth_passkey(
         Ok(b) => b,
         Err(_) => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
     };
-    let Ok(val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+    let Some(input) = teams_passkey::parse(&raw_bytes) else {
         return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
     };
-    let Some(obj) = val.as_object() else {
-        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
-    };
-    let allowed = ["startedAt", "referenceId"];
-    if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
-        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
-    }
-    let Some(started_at) = obj
-        .get("startedAt")
-        .and_then(Value::as_str)
-        .filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
-    else {
-        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
-    };
-    let reference_id = match obj.get("referenceId") {
-        None => None,
-        Some(v) => match v
-            .as_str()
-            .filter(|s| uuid::Uuid::parse_str(s).is_ok())
-            .map(str::to_owned)
-        {
-            Some(id) => Some(id),
-            None => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
-        },
-    };
+    let started_at = input.started_at.as_str();
+    let reference_id = input.reference_id;
     let active = {
         let guard = state
             .service
@@ -4704,11 +5106,38 @@ async fn search_messages(
     )
 }
 
+// Check the original object because the parsed value keeps only the last key.
+fn unique_recovery_key(text: &str) -> bool {
+    #[derive(Deserialize)]
+    struct RestoreFields {
+        #[serde(rename = "recoveryKey")]
+        _key: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<RestoreFields>(text).is_ok()
+}
+
 async fn restore_keys(
     State(state): State<MessengerRoutes>,
     Authenticated(user): Authenticated,
-    ParsedBody(body): ParsedBody,
+    headers: axum::http::HeaderMap,
+    body: Body,
 ) -> Response {
+    let body = match super::auth::parse_body_for_method_with_json_object_check(
+        &axum::http::Method::POST,
+        body,
+        &headers,
+        Some(unique_recovery_key),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(mut response) => {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return *response;
+        }
+    };
     let Some(obj) = body.as_object() else {
         return no_store_json(
             400,
@@ -4852,6 +5281,41 @@ fn writable_room(
         .map(|index| (index, session.rooms[index].encrypted == Some(true)))
 }
 
+// Acknowledgement can arrive after a sync removed a room, an event or its
+// original. Return the remote event ID to the sender, but never cache it here.
+fn confirmed_message_room<'a>(
+    session: &'a mut PersistedSession,
+    generation: uuid::Uuid,
+    membership_revision: u64,
+    room_id: &str,
+    encrypted: bool,
+    event_id: &str,
+    replaces: Option<&str>,
+) -> Option<&'a mut LoadedRoom> {
+    let (index, current_encryption) = writable_room(session, generation, room_id)?;
+    if session.membership_revision != membership_revision || current_encryption != encrypted {
+        return None;
+    }
+    let room = &mut session.rooms[index];
+    if room.redacted_event_ids.contains(event_id)
+        || room.events.iter().any(|event| event.id == event_id)
+    {
+        return None;
+    }
+    if let Some(target) = replaces
+        && (room.redacted_event_ids.contains(target)
+            || !room.events.iter().any(|event| {
+                event.id == target
+                    && event.sender == session.user_id
+                    && event.replaces.is_none()
+                    && matches!(event.message_type.as_deref(), Some("m.text" | "m.notice"))
+            }))
+    {
+        return None;
+    }
+    Some(room)
+}
+
 fn encrypt_room_send(
     store: &mut NativeMatrixCryptoStore,
     room_id: &str,
@@ -4869,9 +5333,18 @@ fn encrypt_room_send(
 /// retained `pending_encrypted` payload plays that role here.
 fn retry_cached_messages(rooms: &mut [LoadedRoom], store: &NativeMatrixCryptoStore) -> bool {
     let mut changed = false;
-    for room in rooms {
+    for room in rooms.iter_mut().filter(|room| room.joined) {
+        let backend = RoomCrypto {
+            store,
+            artwork: &room.artwork,
+        };
         changed |= retry_pending_decrypts(&room.id, &mut room.events, &|id, raw| {
-            Some(decrypt_messenger_event(Some(store), None, id, raw.clone()))
+            Some(decrypt_messenger_event(
+                Some(&backend),
+                None,
+                id,
+                raw.clone(),
+            ))
         });
     }
     changed
@@ -4894,7 +5367,11 @@ fn retry_pending_decrypts(
             continue;
         }
         let (mut parsed, _) = parse_timeline_events(std::slice::from_ref(&clear), None);
-        if let Some(parsed) = parsed.pop() {
+        if let Some(mut parsed) = parsed.pop()
+            && parsed.id == event.id
+            && parsed.sender == event.sender
+        {
+            parsed.was_encrypted = true;
             *event = parsed;
             changed = true;
         }
@@ -4902,8 +5379,27 @@ fn retry_pending_decrypts(
     changed
 }
 
+struct RoomCrypto<'a> {
+    store: &'a NativeMatrixCryptoStore,
+    artwork: &'a RoomArtworkState,
+}
+
+impl CryptoBackend for RoomCrypto<'_> {
+    fn decrypt_room_event(
+        &self,
+        event: &EncryptedRoomEvent,
+        room_id: &str,
+    ) -> Result<Value, String> {
+        let bot = event.event()["sender"]
+            .as_str()
+            .and_then(|sender| self.artwork.whatsapp_key_owner(sender));
+        self.store
+            .decrypt_room_event_with_bridge(event, room_id, bot)
+    }
+}
+
 fn decrypt_room_events(
-    backend: Option<&NativeMatrixCryptoStore>,
+    backend: Option<&impl CryptoBackend>,
     room_id: &str,
     events: impl IntoIterator<Item = Value>,
 ) -> Vec<Value> {
@@ -5402,7 +5898,7 @@ async fn run_command(
             } else {
                 None
             };
-            let Ok((generation, _command)) = state.service.lock_command(&user.id).await else {
+            let Ok((generation, command)) = state.service.lock_command(&user.id).await else {
                 return no_store_json(
                     400,
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
@@ -5436,7 +5932,7 @@ async fn run_command(
                             "m.text"
                         };
                         Some((
-                            session.generation,
+                            session.membership_revision,
                             session.homeserver.clone(),
                             session.access_token.clone(),
                             session.user_id.clone(),
@@ -5448,7 +5944,7 @@ async fn run_command(
                     })
             };
             let Some((
-                generation,
+                membership_revision,
                 homeserver,
                 access_token,
                 matrix_user,
@@ -5518,27 +6014,27 @@ async fn run_command(
                 encode_uri_component(&send_type),
                 encode_uri_component(&txn)
             );
-            let resp = state
+            let request = state
                 .service
                 .http
                 .put(&url)
                 .bearer_auth(&access_token)
-                .json(&send_content)
-                .send()
+                .json(&send_content);
+            let (_command, payload) = command
+                .during_send(async {
+                    let response = request.send().await.ok()?;
+                    if !response.status().is_success() {
+                        return None;
+                    }
+                    Some(response.json::<Value>().await.unwrap_or(Value::Null))
+                })
                 .await;
-            let Ok(res) = resp else {
+            let Some(payload) = payload else {
                 return no_store_json(
                     400,
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
                 );
             };
-            if !res.status().is_success() {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            }
-            let payload: Value = res.json().await.unwrap_or(Value::Null);
             let event_id = payload
                 .get("event_id")
                 .and_then(Value::as_str)
@@ -5550,36 +6046,39 @@ async fn run_command(
                     .sessions
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                if let Some(session) = guard
-                    .get_mut(&user.id)
-                    .filter(|s| s.generation == generation)
+                if let Some(session) = guard.get_mut(&user.id)
+                    && let Some(room) = confirmed_message_room(
+                        session,
+                        generation,
+                        membership_revision,
+                        room_id,
+                        encrypted,
+                        &event_id,
+                        replaces,
+                    )
                 {
-                    if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id)
-                        && !room.redacted_event_ids.contains(&event_id)
-                        && !room.events.iter().any(|event| event.id == event_id)
-                    {
-                        room.events.push(LoadedEvent {
-                            id: event_id.clone(),
-                            sender: matrix_user,
-                            body: text.to_owned(),
-                            formatted_body: None,
-                            thread_root_id: None,
-                            reply_target: None,
-                            timestamp: chrono::Utc::now().timestamp_millis(),
-                            event_type: Some("m.room.message".to_owned()),
-                            message_type: Some(message_type),
-                            replaces: replaces.map(str::to_owned),
-                            replacement_fallback_body: replaces.map(|_| format!("* {text}")),
-                            encrypted_relation: false,
-                            hidden_relation: replaces.is_some(),
-                            edited: false,
-                            reaction: None,
-                            avatar_mxc: room.avatar_mxc.clone(),
-                            notification_image: None,
-                            attachment: None,
-                            pending_encrypted: None,
-                        });
-                    }
+                    room.events.push(LoadedEvent {
+                        id: event_id.clone(),
+                        sender: matrix_user,
+                        body: text.to_owned(),
+                        formatted_body: None,
+                        thread_root_id: None,
+                        reply_target: None,
+                        timestamp: chrono::Utc::now().timestamp_millis(),
+                        event_type: Some("m.room.message".to_owned()),
+                        was_encrypted: encrypted,
+                        message_type: Some(message_type),
+                        replaces: replaces.map(str::to_owned),
+                        replacement_fallback_body: replaces.map(|_| format!("* {text}")),
+                        encrypted_relation: false,
+                        hidden_relation: replaces.is_some(),
+                        edited: false,
+                        reaction: None,
+                        avatar_mxc: room.avatar_mxc.clone(),
+                        notification_image: None,
+                        attachment: None,
+                        pending_encrypted: None,
+                    });
                     state.service.session_updated(session);
                 }
             }

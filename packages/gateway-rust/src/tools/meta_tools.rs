@@ -22,7 +22,18 @@ pub fn metadata() -> &'static Value {
     &DATA
 }
 pub(crate) fn list_metadata() -> &'static Value {
-    &metadata()[0]
+    // Categories come from the caller's visible tools, including integrations.
+    // The reference enum cannot describe a live registry. Filtering happens
+    // after the owner, visibility and disabled-tool checks in list_registered.
+    static LIST: LazyLock<Value> = LazyLock::new(|| {
+        let mut tool = metadata()[0].clone();
+        tool["parameters"]["properties"]["category"] = json!({
+            "type":"string", "minLength":1,
+            "description":"Exact category returned by tools.list. Omit to see all available categories."
+        });
+        tool
+    });
+    &LIST
 }
 const MAX_QUERIES: usize = 8;
 const MAX_QUERY_CHARS: usize = 512;

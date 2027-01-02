@@ -1,0 +1,44 @@
+.voice-call-avatar {
+  --speech-level: 0;
+  isolation: isolate;
+}
+
+.voice-call-halo {
+  background: radial-gradient(circle, transparent 40%, color-mix(in srgb, var(--call-highlight) 21%, transparent) 82%);
+  border: 1px solid color-mix(in srgb, var(--call-color) 45%, transparent);
+}
+
+.voice-call-orbit {
+  border: 2px solid transparent;
+  border-top-color: var(--call-highlight);
+  border-bottom-color: var(--call-color);
+}
+
+.voice-call-avatar[data-call-phase="idle"] .voice-call-orbit,
+.voice-call-avatar[data-call-phase="idle"] .voice-call-halo { opacity: 0.3; }
+
+.voice-call-avatar[data-call-phase="speaking"] .voice-call-halo {
+  background: color-mix(in srgb, var(--call-highlight) 28%, transparent);
+  border: 2px solid var(--call-color);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--call-highlight) 20%, transparent);
+}
+
+.voice-call-avatar[data-call-phase="speaking"] .voice-call-orbit { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-call-avatar[data-animate="true"]:not([data-call-phase="idle"]) .voice-call-orbit {
+    animation: voice-call-orbit calc(var(--call-period) * 1.8) linear infinite;
+  }
+  .voice-call-avatar[data-animate="true"]:not([data-call-phase="idle"]) .voice-call-halo {
+    animation: voice-call-pulse var(--call-period) ease-in-out infinite;
+  }
+  .voice-call-avatar[data-call-phase="speaking"] .voice-call-face {
+    transform: translateY(calc(var(--speech-level) * -3%)) scale(calc(1 + var(--speech-level) * 0.055));
+  }
+  .voice-call-avatar[data-call-phase="speaking"] .voice-call-halo {
+    scale: calc(1 + var(--speech-level) * 0.07);
+  }
+}
+
+@keyframes voice-call-orbit { to { transform: rotate(360deg); } }
+@keyframes voice-call-pulse { 50% { transform: scale(1.055); } }

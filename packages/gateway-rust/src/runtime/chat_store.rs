@@ -2,6 +2,7 @@
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
 mod replay;
+pub(crate) mod terminal_followups;
 
 use super::chat_events::{EventBus, client_stream_frame};
 use super::chat_projection::{
@@ -504,6 +505,7 @@ pub struct SqliteTurnStore {
     events: Arc<EventBus>,
     turn_id: Option<String>,
     recovery: Option<(String, i64, ProcessCancellation)>,
+    terminal_followup: Option<i64>,
     database_owner: Option<Arc<dyn Send + Sync>>,
     immediate_stream_writes: bool,
     queued_message_id: Option<String>,
@@ -582,6 +584,7 @@ impl SqliteTurnStore {
             events: EventBus::new(),
             turn_id: None,
             recovery: None,
+            terminal_followup: None,
             database_owner: None,
             immediate_stream_writes: false,
             queued_message_id: None,
@@ -715,6 +718,11 @@ impl SqliteTurnStore {
 
     pub(crate) fn with_turn(mut self) -> Self {
         self.turn_id = Some(uuid::Uuid::new_v4().to_string());
+        self
+    }
+
+    pub(crate) fn with_terminal_followup(mut self, log_id: i64) -> Self {
+        self.terminal_followup = Some(log_id);
         self
     }
 
@@ -1390,6 +1398,8 @@ impl SqliteTurnStore {
         } else {
             encode_turn_records(&event)?
         };
+        let user_request = matches!(&event, TurnEvent::User { .. });
+        let terminal_followup = self.terminal_followup;
         let hint = match event {
             TurnEvent::User { content } if payloads.len() == 1 && !has_persona_snapshot => {
                 Some(IncrementalMessage::User(content))
@@ -1496,6 +1506,15 @@ impl SqliteTurnStore {
                 }
             }
             if start.is_some() && let Some(turn_id) = &turn_id {
+                // Commit delivery and the new recovery checkpoint together. If
+                // admission rolls back, a later sweep can still claim the receipt.
+                if let Some(log_id) = terminal_followup {
+                    if !terminal_followups::consume(&tx, &owner, &session, log_id)? {
+                        return Err("Terminal follow-up was withdrawn".into());
+                    }
+                } else if user_request {
+                    terminal_followups::discard(&tx, &owner, &session)?;
+                }
                 let insert_turn = |tx: &Connection| -> rusqlite::Result<()> {
                     tx.prepare_cached(
                         "INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)",
@@ -1806,14 +1825,17 @@ pub(crate) struct RestartCandidate {
 const PENDING_CHAT: &str = "t.state='interrupted' AND s.status='active' AND t.owner_id=s.user_id";
 
 pub(crate) fn discard_restart(db: &Connection, owner: &str, session: &str) -> Result<(), Error> {
-    ensure_lifecycle_schema(db)?;
-    db.prepare_cached(
+    let tx = db.unchecked_transaction()?;
+    ensure_lifecycle_schema(&tx)?;
+    terminal_followups::discard(&tx, owner, session)?;
+    tx.prepare_cached(
         "DELETE FROM rust_chat_recovery AS r WHERE r.session_id=?1
          AND EXISTS (SELECT 1 FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id
                      WHERE t.turn_id=r.turn_id AND t.session_id=r.session_id
                      AND t.owner_id=?2 AND s.user_id=?2 AND s.status='active')",
     )?
     .execute(params![session, owner])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -2014,12 +2036,15 @@ async fn reconcile_startup_inner(
 ) -> Result<(), crate::routes::auth::Error> {
     const BATCH: usize = 128;
     const MAX_BATCHES: usize = 32;
-    for _ in 0..MAX_BATCHES {
+    for batch in 0..MAX_BATCHES {
         let job_owner = owner.clone();
         let count = auth.with_database(move |db| {
             let _owner = job_owner;
             let tx = db.unchecked_transaction()?;
             ensure_lifecycle_schema(&tx)?;
+            if batch == 0 {
+                terminal_followups::prepare(&tx)?;
+            }
             let turns = {
                 let mut statement = tx.prepare("SELECT turn_id,session_id,owner_id FROM rust_chat_turns WHERE state='started' ORDER BY session_id LIMIT ?")?;
                 let rows = statement.query_map([BATCH as i64], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?;
@@ -2710,6 +2735,79 @@ mod tests {
         })
         .await
         .expect("the completed job must release the database lock");
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn terminal_followup_consumption_rolls_back_with_a_failed_request() {
+        use crate::runtime::chat_projection::{ReceiptWrite, record_terminal_receipt};
+        use crate::services::background_command_monitor::ExecutionSnapshot;
+        let auth = open(Path::new(":memory:"));
+        let receipt = record_terminal_receipt(
+            &auth,
+            EventBus::new(),
+            "owner".into(),
+            "session".into(),
+            &ExecutionSnapshot {
+                terminal_id: "term".into(),
+                execution_id: "exec".into(),
+                status: "completed".into(),
+                output: "".into(),
+                exit_code: Some(0.0),
+                duration_ms: 20.0,
+            },
+            "Terminal finished".into(),
+            true,
+        )
+        .await
+        .unwrap();
+        let ReceiptWrite::Recorded {
+            followup: Some(log_id),
+            ..
+        } = receipt
+        else {
+            panic!("expected a pending delivery");
+        };
+        reconcile_startup(&auth).await.unwrap();
+        auth.with_database(|db| {
+            db.execute_batch("CREATE TRIGGER reject_request BEFORE INSERT ON session_events WHEN NEW.type='rust.chat.stream' BEGIN SELECT RAISE(ABORT, 'injected'); END;")?;
+            Ok(())
+        }).await.unwrap();
+        let request = || TurnEvent::SyntheticUser {
+            content: "Terminal finished".into(),
+            notice: None,
+        };
+        let delivery = || {
+            store(&auth)
+                .with_turn()
+                .with_terminal_followup(log_id)
+                .with_recovery("{}".into(), 0, ProcessCancellation::default())
+        };
+        assert!(delivery().append(request()).await.is_err());
+        auth.with_database(|db| {
+            db.execute_batch("DROP TRIGGER reject_request")?;
+            assert_eq!(terminal_followups::list(db, None)?.len(), 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let admitted = delivery();
+        admitted.append(request()).await.unwrap();
+        admitted
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        assert!(
+            delivery().append(request()).await.is_err(),
+            "stale delivery"
+        );
+        reconcile_startup(&auth).await.unwrap();
+        auth.with_database(|db| {
+            assert!(terminal_followups::list(db, None)?.is_empty());
+            Ok(())
+        })
+        .await
+        .unwrap();
         auth.shutdown().await.unwrap();
     }
 

@@ -17,6 +17,8 @@
 //! through the secret prompt, and the answer is typed into the terminal without reaching the
 //! model. A cancelled or expired prompt interrupts the command.
 mod device;
+#[cfg(all(test, unix))]
+mod private_input_tests;
 
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -31,14 +33,15 @@ use crate::{
     },
     services::{
         background_command_monitor::{BackgroundCommandMonitor, Completion, ExternalOptions},
-        input_requests::{SecretInput, SecretInputService},
+        input_requests::{SecretInput, SecretInputService, TERMINAL_PASSWORD},
+        user_secrets::{SaveSecretParams, UserSecretService},
     },
     ws::WsHub,
 };
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
@@ -68,6 +71,11 @@ static SECRET_PROMPTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .map(|pattern| Regex::new(pattern).expect("secret prompt pattern"))
     .collect()
 });
+// Some challenges also end in "password:". Never offer storage for a one-time response.
+static ONE_TIME_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:verification|one[\s-]*time|otp|totp|2fa|mfa)\b")
+        .expect("one-time prompt pattern")
+});
 static SSH_COMMAND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*ssh(?:\s|$)").expect("ssh command pattern"));
 static SSH_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
@@ -84,7 +92,9 @@ fn secret_prompt(output: &str) -> Option<String> {
 
 /// The prompt title Node picks for a non-elevated command.
 fn secret_title(command: &str, prompt: &str) -> &'static str {
-    if SSH_COMMAND.is_match(command) && SSH_PROMPT.is_match(prompt) {
+    if prompt.to_ascii_lowercase().starts_with("[sudo]") {
+        "sudo password"
+    } else if SSH_COMMAND.is_match(command) && SSH_PROMPT.is_match(prompt) {
         "SSH password"
     } else {
         "Terminal input required"
@@ -135,6 +145,7 @@ pub struct ChatTerminals {
     hub: HubSlot,
     state: Arc<Mutex<State>>,
     secrets: Option<SecretInputService>,
+    vault: Option<UserSecretService>,
     monitor: BackgroundCommandMonitor,
     authority: EffectAuthority,
     runtime: tokio::runtime::Handle,
@@ -189,6 +200,7 @@ impl ChatTerminals {
             state: Arc::default(),
             device: None,
             secrets: None,
+            vault: None,
             monitor,
             authority,
             runtime: tokio::runtime::Handle::current(),
@@ -265,7 +277,12 @@ impl ChatTerminals {
     }
 
     /// Answers password prompts through the owner's secret prompt.
-    pub(crate) fn with_secrets(mut self, secrets: SecretInputService) -> Self {
+    pub(crate) fn with_secrets(
+        mut self,
+        secrets: SecretInputService,
+        vault: UserSecretService,
+    ) -> Self {
+        self.vault = Some(vault);
         self.secrets = Some(secrets);
         self
     }
@@ -417,6 +434,68 @@ impl ChatTerminals {
         Ok(())
     }
 
+    async fn private_prompt(
+        &self,
+        context: &ToolExecutionContext,
+        command: &str,
+        prompt: String,
+        repeated: bool,
+    ) -> SecretInput {
+        let title = secret_title(command, &prompt);
+        let mut input = SecretInput {
+            session_id: context.session_id.clone(),
+            user_id: Some(context.user_id.clone()),
+            requested_by: Some("terminal.run".into()),
+            title: if repeated {
+                format!("{title} · Try again")
+            } else {
+                title.into()
+            },
+            prompt,
+            command: Some(command.into()),
+            timeout_ms: Some(SECRET_TIMEOUT_MS),
+            ..Default::default()
+        };
+        let Some(vault) = self.vault.clone() else {
+            return input;
+        };
+        if ONE_TIME_PROMPT.is_match(&input.prompt) {
+            return input;
+        }
+
+        // Restrict reuse to this exact operation without storing command text in the vault.
+        // The vault additionally restricts every lookup and save to the owner.
+        use sha2::{Digest, Sha256};
+        let scope = json!([
+            context.project_root.to_string_lossy(),
+            self.device.as_ref().map(|d| &d.node),
+            command,
+            input.prompt
+        ]);
+        let key = format!("{:x}", Sha256::digest(scope.to_string().as_bytes()));
+        if !repeated {
+            let owner = context.user_id.clone();
+            let lookup = key.clone();
+            input.saved_secret_id = self
+                .auth
+                .with_read_database(move |db| {
+                    Ok(vault
+                        .list(db, Some(&owner), Some(TERMINAL_PASSWORD))?
+                        .into_iter()
+                        .find(|r| r.key == lookup)
+                        .map(|r| r.id))
+                })
+                .await
+                .ok()
+                .flatten();
+        }
+        input.rememberable = Some(true);
+        input.remember_label = Some(format!("{} · {}", input.prompt, &key[..8]));
+        input.secret_type = Some(TERMINAL_PASSWORD.into());
+        input.secret_key = Some(key);
+        input
+    }
+
     async fn run_claimed(
         &self,
         context: &ToolExecutionContext,
@@ -450,12 +529,15 @@ impl ChatTerminals {
             marker: &marker,
             timeout_ms: timeout.as_millis() as f64,
         }));
-        // As in `executeInTerminal`, one prompt per command is answered through the secret prompt.
+        // Only fresh output after a submission can open the next private request.
         let mut watch = self
             .secrets
             .clone()
             .map(|secrets| (secrets, PromptTail::new(output_offset)));
-        let mut submitted_answer = None;
+        let mut answers = Vec::<String>::new();
+        let mut seen = HashSet::new();
+        // Keep only the most recent opt-in per prompt. Every answer still needs redaction.
+        let mut pending_saves = HashMap::new();
         let device_watch = async {
             let Some(device) = &self.device else {
                 return std::future::pending::<()>().await;
@@ -478,18 +560,15 @@ impl ChatTerminals {
                     let Some((secrets, tail)) = watch.as_mut() else { continue };
                     let Some(prompt) = tail.read(handle.as_ref()) else { continue };
                     let secrets = secrets.clone();
-                    watch = None;
-                    let request = secrets.request_secret(SecretInput {
-                        session_id: context.session_id.clone(),
-                        user_id: Some(context.user_id.clone()),
-                        requested_by: Some("terminal.run".into()),
-                        title: secret_title(command, &prompt).into(),
-                        prompt,
-                        command: Some(command.into()),
-                        timeout_ms: Some(SECRET_TIMEOUT_MS),
-                        ..SecretInput::default()
-                    });
+                    let repeated = !seen.insert(prompt.clone());
+                    let input = self.private_prompt(context, command, prompt, repeated).await;
+                    let target = input.secret_key.clone().zip(input.remember_label.clone());
+                    if let Some((key, _)) = &target {
+                        pending_saves.remove(key);
+                    }
+                    let request = secrets.request_secret(input);
                     let Ok(request) = request else {
+                        watch = None;
                         let _ = handle.write("\u{3}\r");
                         continue;
                     };
@@ -509,12 +588,17 @@ impl ChatTerminals {
                         }
                         answer = request.result => answer.ok().flatten(),
                     };
-                    match answer.as_ref().and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    let remember = answer.as_ref().and_then(|a| a.get("rememberAfterSuccess")).and_then(Value::as_str);
+                    match remember.or_else(|| answer.as_ref().and_then(Value::as_str)).filter(|s| !s.is_empty()) {
                         Some(secret) => {
+                            *tail = PromptTail::new(handle.output_since(usize::MAX).next);
                             if let Err(error) = handle.write(&format!("{secret}\r")) {
                                 break Some(Err(error));
                             }
-                            submitted_answer = Some(secret.to_owned());
+                            if remember.is_some() && let Some((key, label)) = target {
+                                pending_saves.insert(key, (label, answers.len()));
+                            }
+                            answers.push(secret.to_owned());
                         }
                         // Cancelled or timed out: interrupt the command. Ctrl+C also drops the
                         // status trailer, so, as in Node, the run ends 500 ms later with no exit code.
@@ -561,7 +645,30 @@ impl ChatTerminals {
         execution["outputEndOffset"] = json!(end.next);
         self.announce(context, &terminal_id, execution);
         let mut output = finish_output(&outcome.raw_output, command, &marker);
-        if let Some(answer) = submitted_answer {
+        if outcome.exit_code == Some(0)
+            && let Some(vault) = self.vault.clone()
+        {
+            for (key, (label, index)) in pending_saves {
+                let vault = vault.clone();
+                let params = SaveSecretParams {
+                    user_id: Some(context.user_id.clone()),
+                    r#type: TERMINAL_PASSWORD.into(),
+                    key,
+                    label,
+                    value: answers[index].clone(),
+                };
+                if self
+                    .auth
+                    .with_database(move |db| vault.save(db, params))
+                    .await
+                    .is_err()
+                {
+                    output.push_str("\nJait could not remember the password.");
+                }
+            }
+        }
+        answers.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        for answer in answers {
             output = output.replace(&answer, "[redacted]");
         }
         Ok(json!({
@@ -727,6 +834,10 @@ mod tests {
 
     #[test]
     fn ssh_password_prompts_get_the_ssh_title() {
+        assert_eq!(
+            secret_title("ssh me@host sudo id", "[sudo] password for me:"),
+            "sudo password"
+        );
         assert_eq!(
             secret_title("ssh me@host", "me@host's password:"),
             "SSH password"

@@ -8,7 +8,7 @@ use crate::{
     services::{
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{
-            CLAUDE_NOT_SIGNED_IN, UsageTransport, fetch_claude_usage_for_refresh,
+            CLAUDE_NOT_SIGNED_IN, CLAUDE_REJECTED, UsageTransport, fetch_claude_usage_for_refresh,
             fetch_open_code_go_usage_for_refresh,
         },
         usage_refresh_cache::{RefreshError, RefreshOptions, UsageRefreshCache},
@@ -102,6 +102,14 @@ pub trait AccountAdapterFactory: Send + Sync {
     ) -> futures_util::future::BoxFuture<'static, Result<Value, String>> {
         Box::pin(async { Err("Codex usage refresh failed".into()) })
     }
+    /// Let the provider check an expired session in its own isolated home.
+    /// The caller always re-reads the credential, regardless of CLI availability.
+    fn check_claude_session(
+        &self,
+        _account: &ProviderAccountRecord,
+    ) -> futures_util::future::BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     fn read_subscription_usage(
         &self,
         _account: &ProviderAccountRecord,
@@ -113,6 +121,12 @@ pub trait AccountAdapterFactory: Send + Sync {
     /// Invalidate model and authentication probes after credential replacement.
     fn reset_models(&self, id: &str) -> Result<(), String>;
 }
+// No Debug or Serialize. The refresh token stays with Claude Code.
+enum ClaudeCredential {
+    Current(String),
+    Expired,
+}
+
 #[derive(Clone)]
 pub struct ProviderAccountService {
     db: DatabaseWorker,
@@ -1149,11 +1163,11 @@ impl ProviderAccountService {
         Ok(Some(guard))
     }
 
-    async fn read_usage_credential(
+    async fn read_usage_credential<T: Send + 'static>(
         &self,
         account: &ProviderAccountRecord,
-        read: fn(&PrivateHome) -> Result<Option<String>, String>,
-    ) -> Result<Option<String>, String> {
+        read: fn(&PrivateHome) -> Result<Option<T>, String>,
+    ) -> Result<Option<T>, String> {
         let Some(guard) = self.lock_usage_account(account).await? else {
             return Ok(None);
         };
@@ -1176,27 +1190,34 @@ impl ProviderAccountService {
         usage: &ProviderUsageService,
         transport: &UsageTransport,
     ) -> Result<(), RefreshError> {
-        let token = self
-            .read_usage_credential(account, PrivateHome::read_claude_token)
-            .await?;
-        let Some(token) = token else {
+        let credential = || self.read_usage_credential(account, PrivateHome::read_claude_token);
+        let mut current = credential().await?;
+        if matches!(current, Some(ClaudeCredential::Expired)) {
+            self.factory.check_claude_session(account).await;
+            current = credential().await?;
+        }
+        let Some(ClaudeCredential::Current(token)) = current else {
             return Err(CLAUDE_NOT_SIGNED_IN.into());
         };
-        let windows = fetch_claude_usage_for_refresh(transport, &token).await?;
+        let windows = match fetch_claude_usage_for_refresh(transport, &token).await {
+            Err(error) if error.as_str() == CLAUDE_REJECTED => {
+                // A concurrent Claude session can rotate its token during the request.
+                let Some(ClaudeCredential::Current(replacement)) = credential().await? else {
+                    return Err(error);
+                };
+                if token == replacement {
+                    return Err(error);
+                }
+                fetch_claude_usage_for_refresh(transport, &replacement).await?
+            }
+            result => result?,
+        };
         let Some(_guard) = self.lock_usage_account(account).await? else {
             return Ok(());
         };
-        for window in windows {
-            let info = json!({
-                "rateLimitType": window.kind,
-                "status": if window.utilization >= 1.0 { "rejected" } else { "allowed" },
-                "utilization": window.utilization,
-                "resetsAt": window.resets_at,
-            });
-            usage
-                .record_claude_rate_limit(account.id.clone(), account.provider_type.clone(), info)
-                .await?;
-        }
+        usage
+            .replace_claude_usage(account.id.clone(), windows)
+            .await?;
         Ok(())
     }
 
@@ -1713,8 +1734,7 @@ mod private_storage {
             self.read_json("auth.json")
         }
         /// Read the account's own Claude OAuth token (never logged or returned).
-        /// Unreadable or expired credentials read as absent, like the reference.
-        pub(super) fn read_claude_token(&self) -> Result<Option<String>, String> {
+        pub(super) fn read_claude_token(&self) -> Result<Option<ClaudeCredential>, String> {
             let Ok(auth) = self
                 .subdir(&[".claude"], false)
                 .and_then(|directory| directory.read_json(".credentials.json"))
@@ -1727,11 +1747,14 @@ mod private_storage {
                 .filter(|token| !token.is_empty());
             let expired = oauth["expiresAt"]
                 .as_f64()
-                .is_some_and(|expires| expires < Utc::now().timestamp_millis() as f64);
+                .is_some_and(|expires| expires <= Utc::now().timestamp_millis() as f64);
             Ok(if expired {
-                None
+                oauth["refreshToken"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .map(|_| ClaudeCredential::Expired)
             } else {
-                token.map(str::to_string)
+                token.map(|token| ClaudeCredential::Current(token.to_owned()))
             })
         }
         pub(super) fn read_go(&self) -> Result<Option<String>, String> {
@@ -2258,6 +2281,7 @@ mod private_storage {
         #[cfg(target_os = "linux")]
         #[derive(Default)]
         struct CleanupFactory {
+            renew_claude: Option<PathBuf>,
             fail: std::sync::atomic::AtomicBool,
             calls: std::sync::atomic::AtomicUsize,
             gate: Option<Arc<tokio::sync::Notify>>,
@@ -2273,6 +2297,22 @@ mod private_storage {
             }
             fn reset_models(&self, _: &str) -> Result<(), String> {
                 Ok(())
+            }
+            fn check_claude_session(
+                &self,
+                account: &ProviderAccountRecord,
+            ) -> futures_util::future::BoxFuture<'static, ()> {
+                let path = self.renew_claude.clone();
+                assert_eq!(account.id, "claude-account");
+                Box::pin(async move {
+                    if let Some(path) = path {
+                        std::fs::write(
+                            path,
+                            br#"{"claudeAiOauth":{"accessToken":"fixture-token"}}"#,
+                        )
+                        .unwrap();
+                    }
+                })
             }
             fn quiesce_private(
                 &self,
@@ -2508,7 +2548,7 @@ mod private_storage {
             use tokio::sync::Notify;
 
             let fixture = Fixture::new();
-            let (service, db, usage) = usage_refresh_service(&fixture).await;
+            let (mut service, db, usage) = usage_refresh_service(&fixture).await;
             let claude = "claude-account";
             db.run(move |db| {
                 db.execute("INSERT INTO provider_accounts VALUES(?1,'owner','claude-code','gateway','Claude','now','now')", [claude])?;
@@ -2524,8 +2564,13 @@ mod private_storage {
                 .mode(0o600)
                 .open(account.join(".claude/.credentials.json"))
                 .unwrap()
-                .write_all(br#"{"claudeAiOauth":{"accessToken":"fixture-token"}}"#)
+                .write_all(br#"{"claudeAiOauth":{"accessToken":"expired","expiresAt":1,"refreshToken":"fixture"}}"#)
                 .unwrap();
+
+            service.factory = Arc::new(CleanupFactory {
+                renew_claude: Some(account.join(".claude/.credentials.json")),
+                ..Default::default()
+            });
 
             let go_started = Arc::new(Notify::new());
             let finish_go = Arc::new(Notify::new());
@@ -2551,7 +2596,11 @@ mod private_storage {
                                 } else {
                                     (15, "2099-01-01T00:00:00Z")
                                 };
-                            let body = json!({"five_hour": {"utilization": utilization, "resets_at": reset}});
+                            let mut body = json!({"five_hour": {"utilization": utilization, "resets_at": reset}});
+                            if utilization == 100 {
+                                body["seven_day_opus"] =
+                                    json!({"utilization":100, "resets_at":reset});
+                            }
                             Ok(UsageResponse::with_chunks(
                                 200,
                                 vec![body.to_string().into_bytes()],
@@ -2610,12 +2659,68 @@ mod private_storage {
             assert!(errors.is_empty(), "{errors:?}");
             assert_eq!(claude_calls.load(Ordering::SeqCst), 2);
             let refreshed = quotas().await.unwrap();
+            assert_eq!(
+                refreshed.len(),
+                1,
+                "an old exhausted window must not survive"
+            );
+            assert_eq!(refreshed[0]["resetSource"], "provider-reported");
             assert_eq!(refreshed[0]["resetsAt"], "2099-01-01T00:00:00.000Z");
             assert_eq!(refreshed[0]["utilization"], 0.15);
             assert!(!all.is_finished());
             finish_go.notify_one();
             assert!(all.await.unwrap().unwrap().is_empty());
             db.shutdown().await.unwrap();
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn usage_refresh_muse_uses_the_installed_profile_binary() {
+            use crate::providers::{
+                account_process::AccountScope, acp_provider::AcpProviderConfig,
+                db_accounts::installed_muse,
+            };
+            use crate::services::provider_quota_fetchers::fetch_private_cli_usage;
+            use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+            let fixture = Fixture::new();
+            let scope = AccountScope::new(AccountHomeLease(Arc::new(fixture.open().unwrap())));
+            let relative = ".jait/acp-agents/muse-code/1.0/linux-x86_64/muse";
+            let binary = fixture.home().join(relative);
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            std::fs::write(
+                &binary,
+                r#"#!/bin/sh
+[ "$1" = usage ] && [ "$2" = --json ] && [ "$HOME" = /home/agent ] || exit 1
+echo 'Muse startup'
+echo '{"allowance":{"window":{"usedPercent":33}}}'
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let config = |version: &str| {
+                let spec = json!({"id":"muse-code","cmd":"./muse","target":"linux-x86_64","version":version});
+                AcpProviderConfig {
+                    id: "fixture".into(),
+                    command: "node".into(),
+                    provider_type: "muse-code".into(),
+                    args: vec![
+                        "/app/dist/providers/acp-binary-launcher.js".into(),
+                        URL_SAFE_NO_PAD.encode(spec.to_string()),
+                    ],
+                    execution_node_id: None,
+                }
+            };
+            assert!(installed_muse(&scope, &config("../1.0")).is_none());
+            let path = installed_muse(&scope, &config("1.0")).unwrap();
+            assert_eq!(path, format!("/home/agent/{relative}"));
+            if scope.available("/usr/bin/env").await.is_ok() {
+                let body = fetch_private_cli_usage(&scope, Path::new("/usr/bin/env"), vec![path])
+                    .await
+                    .unwrap();
+                assert_eq!(body["allowance"]["window"]["usedPercent"], 33);
+            }
+            scope.quiesce().await.unwrap();
         }
 
         #[cfg(target_os = "linux")]
@@ -3266,7 +3371,7 @@ impl PrivateHome {
     fn read_go(&self) -> Result<Option<String>, String> {
         Err("Private account filesystem unsupported".into())
     }
-    fn read_claude_token(&self) -> Result<Option<String>, String> {
+    fn read_claude_token(&self) -> Result<Option<ClaudeCredential>, String> {
         Err("Private account filesystem unsupported".into())
     }
 }

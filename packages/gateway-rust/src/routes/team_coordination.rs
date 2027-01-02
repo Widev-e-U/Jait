@@ -175,7 +175,7 @@ fn goal_follow_up_content(unstaffed: &[&Value]) -> String {
 
 /// Ask the coordinator to continue open milestones that nobody is working on.
 /// Mirrors the TypeScript thread-settlement `queueGoalFollowUp` producer.
-fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<()> {
+pub(crate) fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<()> {
     if halted(db, owner)? {
         return Ok(());
     }
@@ -386,6 +386,13 @@ pub(crate) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
     };
     let terminal = match status.as_str() {
         "completed" | "failed" => {
+            // A correlated answer has its own continuation. Do not separately
+            // dispatch an unsolicited manager review for the same answer.
+            if status == "completed"
+                && crate::services::persona_self_check::answer_received(db, owner, id)?
+            {
+                return Ok(());
+            }
             review_delivery(db, owner, id)?;
             if error.as_deref().is_some_and(backend_failure) {
                 return Ok(());

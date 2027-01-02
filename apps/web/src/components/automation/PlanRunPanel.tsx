@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 /**
  * Plan runs for one plan: start a run, follow its tasks, workers, attempts and
@@ -196,20 +197,17 @@ export function PlanRunDetail({
             return (
               <div key={taskId} className="flex flex-wrap items-center gap-2">
                 <span className="font-mono">{taskId}</span>
-                <select
+                <SelectField
                   aria-label={`Decision for ${taskId}`}
-                  className="h-7 rounded border bg-background px-1 text-xs"
+                  className="h-8 w-auto text-xs"
                   value={draft?.decision ?? ''}
-                  onChange={(event) => {
-                    const choice = event.target.value
+                  emptyLabel="Choose"
+                  options={[{ value: 'retry', label: 'Retry' }, { value: 'fail', label: 'Fail' }]}
+                  onValueChange={(choice) => {
                     const decision: PlanRunDecisionKind | undefined = choice === 'retry' || choice === 'fail' ? choice : undefined
                     onDraftChange(taskId, { decision, note: draft?.note ?? '' })
                   }}
-                >
-                  <option value="">Choose</option>
-                  <option value="retry">Retry</option>
-                  <option value="fail">Fail</option>
-                </select>
+                />
                 <Input
                   aria-label={`Note for ${taskId}`}
                   className="h-7 min-w-48 flex-1 text-xs"

@@ -514,6 +514,7 @@ mod tests {
                     record: true,
                     task: true,
                     browser_type: true,
+                    ..Default::default()
                 };
                 let prompt = lease.instructions(provider, tools).unwrap();
                 let disabled = lease.instructions(provider, Default::default()).unwrap();

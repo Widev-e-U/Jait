@@ -108,6 +108,16 @@ Run `jait node --background` to keep the node connected without an open terminal
 
 For unattended pairing, pass the gateway URL as an argument or set `JAIT_PRIMARY_GATEWAY`. Supply a gateway access token through `JAIT_PRIMARY_TOKEN`. Later runs use the saved node credential.
 
+### Read the network map
+
+Open **Network** and select a machine to see how Jait can reach it. **Inspect resource** searches by name, address or access method, including containers inside collapsed groups.
+
+- **Jait node** means the device is connected and supports at least one action you’ve allowed. Select it to see which actions are available.
+- **Recent SSH** shows when a login succeeded and which port it used. An enrolled machine’s health check counts for up to two minutes. A successful SSH command from Network deployment counts for up to 15 minutes. A later login can still fail.
+- **SSH unverified** means the port responded but Jait has no recent login confirmation. **Offline** means the device disconnected.
+
+The map refreshes every 30 seconds while visible. Opening it starts no scan or SSH connection. **Discover devices** and **Rescan network** take you to [Service inventory](docs/security-service-checks.md), where you choose and authorize the targets.
+
 ---
 
 ## Configuration

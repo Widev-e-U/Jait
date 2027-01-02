@@ -797,11 +797,11 @@ pub(crate) enum ReceiptWrite {
     Ignored,
     Recorded {
         inline: Option<(String, String)>,
-        has_saved_loop: bool,
+        followup: Option<i64>,
     },
 }
 
-/// Commit the receipt and its bounded output together. The output lives outside
+/// Commit receipt, bounded output and pending delivery together. The output lives outside
 /// the journal so receipt projection, replay, and model history cannot include it.
 pub(crate) async fn record_terminal_receipt(
     auth: &AuthState,
@@ -810,6 +810,7 @@ pub(crate) async fn record_terminal_receipt(
     session: String,
     snapshot: &ExecutionSnapshot,
     content: String,
+    exited: bool,
 ) -> Result<ReceiptWrite, String> {
     let ExecutionSnapshot {
         terminal_id: terminal,
@@ -880,6 +881,10 @@ pub(crate) async fn record_terminal_receipt(
             )",
             params![session, MAX_TERMINAL_OUTPUTS],
         )?;
+        let followup = (exited && !has_saved_loop).then_some(log_id);
+        if followup.is_some() {
+            super::chat_store::terminal_followups::enqueue(&tx, &owner, &session, log_id)?;
+        }
         stats.max_log_id = log_id;
         let frame_id = log_id + 1;
         if let Some((_, data)) = frame.as_ref() {
@@ -895,7 +900,7 @@ pub(crate) async fn record_terminal_receipt(
         if let Some((_, data)) = &frame {
             let _ = events.publish_serialized(&session, frame_id, data.clone());
         }
-        Ok(ReceiptWrite::Recorded { inline: frame, has_saved_loop })
+        Ok(ReceiptWrite::Recorded { inline: frame, followup })
     })
     .await
     .map_err(|error| error.to_string())
@@ -3676,6 +3681,7 @@ mod tests {
                     "s".into(),
                     &snapshot,
                     receipt.into(),
+                    true,
                 )
                 .await
             }
@@ -3688,7 +3694,7 @@ mod tests {
             write_receipt("u", "e").await.unwrap(),
             ReceiptWrite::Recorded {
                 inline: None,
-                has_saved_loop: false
+                followup: Some(_)
             }
         ));
         assert!(matches!(
@@ -3827,6 +3833,7 @@ mod tests {
             "s".into(),
             &test_terminal_snapshot("e"),
             receipt.into(),
+            true,
         )
         .await
         .unwrap();

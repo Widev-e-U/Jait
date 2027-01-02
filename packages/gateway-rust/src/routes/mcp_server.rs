@@ -214,6 +214,9 @@ pub struct McpToolContext {
     /// Established exclusively by bearer authentication and the owned-session
     /// check. ACP additionally requires a live grant and the deferred signature.
     pub(crate) settings_access: bool,
+    /// Discovery only. A live ordinary ACP lease has a separate signed
+    /// settings connection. Calls still require settings_access on that connection.
+    pub(crate) settings_on_deferred: bool,
     pub(crate) acp_project_tools: bool,
     pub(crate) acp_personal_chat: bool,
     pub(crate) acp_terminal: bool,
@@ -239,6 +242,7 @@ impl Default for McpToolContext {
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
             settings_access: false,
+            settings_on_deferred: false,
             acp_project_tools: false,
             acp_personal_chat: false,
             acp_terminal: false,

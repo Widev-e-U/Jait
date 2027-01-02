@@ -38,7 +38,7 @@ fn is_transient_spawn_error(_error: &io::Error) -> bool {
     false
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ProcessRequest {
     pub argv: Vec<String>,
     pub cwd: PathBuf,
@@ -47,6 +47,19 @@ pub struct ProcessRequest {
     pub timeout: Duration,
     pub output_limit: usize,
 }
+// Captured processes can contain credentials on stdin as well as tokens in
+// arguments and environment values. Diagnostics need bounds, never payloads.
+impl std::fmt::Debug for ProcessRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessRequest")
+            .field("argc", &self.argv.len())
+            .field("has_input", &self.input.is_some())
+            .field("timeout", &self.timeout)
+            .field("output_limit", &self.output_limit)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Receives decoded output chunks without changing the existing capture budget.
 /// The observer runs inline and must never block on a consumer.
 pub type ProcessOutputObserver = dyn Fn(bool, &str) + Send + Sync;
@@ -866,6 +879,17 @@ mod captured_tests {
             output_limit: limit,
         }
     }
+    #[test]
+    fn process_debug_omits_private_arguments_environment_and_stdin() {
+        let mut req = request("private-command", 4096);
+        req.environment
+            .insert("TEST".into(), "private-value".into());
+        req.input = Some(vec![111, 222, 130, 45]);
+        let debug = format!("{req:?}");
+        assert!(debug.contains("has_input: true"));
+        assert!(!debug.contains("private") && !debug.contains("111, 222"));
+    }
+
     #[tokio::test]
     async fn quarantine_retains_unknown_and_releases_only_no_spawn() {
         struct Capability(Arc<std::sync::atomic::AtomicUsize>);

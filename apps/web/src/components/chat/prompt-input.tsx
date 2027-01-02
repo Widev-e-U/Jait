@@ -8,7 +8,7 @@ import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
-import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, MessagesSquare, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
+import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Phone, PhoneOff, Square, Loader2, Paperclip, Copy, Check, MessagesSquare, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { createLoadingIndicator, LoadingIndicator } from '@/components/ui/loading-state'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
@@ -157,6 +157,7 @@ interface PromptInputProps {
   footerTrailingContent?: ReactNode
   /** A single icon menu immediately before Send or Stop. */
   actionMenu?: ReactNode
+  voiceCall?: { label: string; active: boolean; disabled: boolean; onClick: () => void }
   onVoiceInput?: () => void
   voiceInputDisabled?: boolean
   /** True while mic is actively recording */
@@ -1153,6 +1154,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   footerLeadingContent,
   footerTrailingContent,
   actionMenu,
+  voiceCall,
   onVoiceInput,
   voiceInputDisabled,
   voiceRecording,
@@ -2896,6 +2898,29 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showDictate = onVoiceInput && !voiceRecording && !voiceTranscribing
   const hasTrailingControls = Boolean(footerTrailingContent || actionMenu)
 
+  const CallIcon = voiceCall?.active ? PhoneOff : Phone
+  const callButton = voiceCall && !voiceRecording && !voiceTranscribing && (
+    <TooltipHint side="bottom" content={voiceCall.label}>
+      <Button
+        type="button"
+        size="icon"
+        variant={voiceCall.active ? 'destructive' : 'ghost'}
+        className={cn(
+          'shrink-0 rounded-lg',
+          compactLayout && 'h-9 w-9 rounded-full [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11',
+          compactLayout && !voiceCall.active && 'text-muted-foreground hover:text-foreground',
+        )}
+        disabled={!voiceCall.active && (composerDisabled || voiceCall.disabled)}
+        {...guideTarget('chat', 'call')}
+        onClick={voiceCall.onClick}
+        aria-label={voiceCall.label}
+        aria-controls={voiceCall.active ? 'voice-call-panel' : undefined}
+      >
+        <CallIcon aria-hidden="true" />
+      </Button>
+    </TooltipHint>
+  )
+
   const dictateButton = showDictate ? (
     <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
       <Button
@@ -2903,7 +2928,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         size="icon"
         variant="ghost"
         className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11')}
-        disabled={composerDisabled || voiceInputDisabled}
+        disabled={composerDisabled || voiceInputDisabled || voiceCall?.active}
         {...guideTarget('chat', 'voice')}
         onClick={() => onVoiceInput()}
         aria-label={compactLayout ? 'Dictate' : 'Voice input'}
@@ -3062,6 +3087,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       {!compactLayout && actionMenu}
       {!matchSelectorSpacing && secondaryStopButton}
       {compactLayout && attachButton}
+      {compactLayout && callButton}
       {showComposerMic && dictateButton}
     </>
   )
@@ -3465,6 +3491,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             )}>
               {matchSelectorSpacing && secondaryStopButton}
               {attachButton}
+              {callButton}
               {dictateButton}
               {controlsBeforeSend}
             </div>

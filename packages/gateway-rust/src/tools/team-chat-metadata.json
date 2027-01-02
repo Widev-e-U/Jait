@@ -106,6 +106,13 @@
         "type": "string",
         "description": "Optional for action=milestone: the team member accountable for this criterion."
       },
+      "dependsOn": {
+        "type": "array",
+        "maxItems": 19,
+        "uniqueItems": true,
+        "items": { "type": "integer", "minimum": 0, "maximum": 19 },
+        "description": "Optional for action=milestone. List zero-based criterion indices in this goal whose changes should prompt this owner to reassess. Omit to keep existing prerequisites or pass [] to clear."
+      },
       "blockedReason": {
         "type": "string",
         "description": "Optional for action=milestone status=blocked: what external action or decision is needed."

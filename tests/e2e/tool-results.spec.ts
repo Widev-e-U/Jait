@@ -1,6 +1,34 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+test('machine discovery separates known devices from unavailable desktop actions', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 760 })
+  await page.goto('/capability-catalog.html')
+  const card = page.getByTestId('machine-catalog')
+  await card.getByRole('button').first().click()
+  await expect(card.getByText('See known machines', { exact: false })).toBeVisible()
+  await expect(card.getByText('This action is unavailable in this chat.')).toHaveCount(1)
+  await expect(card.getByText('See connected paired desktops', { exact: false })).toBeVisible()
+  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-machine-discovery.png'), animations: 'disabled' })
+  const network = card.getByRole('button', { name: 'Open Network' })
+  await expect(network).toHaveCount(1)
+  await network.click()
+  await expect(page.getByTestId('destination')).toHaveText('/network')
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect.poll(() => card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  const skills = page.getByTestId('skill-catalog')
+  await skills.getByRole('button').first().click()
+  await expect(skills.getByText('Only some actions are available in this chat.')).toBeVisible()
+  await skills.getByRole('button', { name: 'Open Settings' }).click()
+  await expect(page.getByTestId('destination')).toHaveText('/settings?tab=skills&skillsTab=installed')
+  const other = page.getByTestId('recommendations')
+  await other.getByRole('button').first().click()
+  await other.getByRole('button', { name: 'Open Team Chats' }).click()
+  await expect(page.getByTestId('destination')).toHaveText('/?panel=team-chats')
+  await other.getByRole('button', { name: 'Connect a mailbox' }).click()
+  await expect(page.getByTestId('destination')).toHaveText('/settings?tab=email')
+})
+
 test('Rust gateway Code Mode uses a concise header and shows code and output when expanded', async ({ page }) => {
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/tool-results.tsx'))

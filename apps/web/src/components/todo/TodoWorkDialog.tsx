@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useId, useRef, useState } from 'react'
 import { jaitDestinationHref, type JaitTodoWorkAction } from '@jait/shared'
 import { navigateInternalLink } from '@/lib/notification-navigation'
@@ -7,8 +8,6 @@ import { agentsApi, TodoWorkConflictError, type JaitTodo } from '@/lib/agents-ap
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { todoLeaseActive, useTodoLeaseClock } from './useTodoLeaseClock'
 import { LoadingIndicator } from '@/components/ui/loading-state'
-
-const selectClass = 'w-full rounded-md border bg-background px-2 py-1.5 text-sm disabled:opacity-50'
 
 export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsError, onClose, onUpdated }: {
   todo: JaitTodo
@@ -110,10 +109,9 @@ export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsEr
             <div className="grid gap-2">
               <div className="grid gap-1 text-sm">
                 <label htmlFor={assigneeFieldId}>{attempt ? 'Hand off to' : 'Assign to'}</label>
-                <select id={assigneeFieldId} className={selectClass} value={agentId} disabled={loadingAgents || busy} onChange={(event) => setAgentId(event.target.value)}>
-                  <option value="">Select an agent</option>
-                  {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-                </select>
+                <SelectField id={assigneeFieldId} value={agentId} disabled={loadingAgents || busy}
+                  onValueChange={setAgentId} emptyLabel="Select an agent"
+                  options={agents.map(agent => ({ value: agent.id, label: agent.name }))} />
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" disabled={busy || !agentId || agentId === work?.assigneeId} onClick={() => void apply(attempt ? { action: 'handoff', attemptId: attempt, agentId } : { action: 'assign', agentId })}>
@@ -139,11 +137,13 @@ export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsEr
               </Button>
               <div className="grid gap-1 text-sm">
                 <label htmlFor={threadFieldId}>Execution thread</label>
-                <select id={threadFieldId} className={selectClass} value={reviewThreadId} disabled={busy || loadingThreads || matchingThreads.length === 0} onChange={(event) => setManualThreadId(event.target.value)}>
-                  {!linkedThreadId && <option value="">Select a thread in this repository</option>}
-                  {linkedThreadId && <option value={linkedThreadId}>Linked execution thread</option>}
-                  {matchingThreads.map((thread) => <option key={thread.id} value={thread.id}>{thread.title}</option>)}
-                </select>
+                <SelectField id={threadFieldId} value={reviewThreadId}
+                  disabled={busy || loadingThreads || matchingThreads.length === 0} onValueChange={setManualThreadId}
+                  emptyLabel={linkedThreadId ? undefined : 'Select a thread in this repository'}
+                  options={[
+                    ...(linkedThreadId ? [{ value: linkedThreadId, label: 'Linked execution thread' }] : []),
+                    ...matchingThreads.map(thread => ({ value: thread.id, label: thread.title })),
+                  ]} />
               </div>
               <Button disabled={busy || !reviewThreadId} onClick={() => void apply({ action: 'request_review', attemptId: attempt, threadId: reviewThreadId })}>Request review</Button>
             </div>

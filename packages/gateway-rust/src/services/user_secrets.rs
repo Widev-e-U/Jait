@@ -55,6 +55,13 @@ fn normalize(value: &str) -> String {
     js_trim(value).to_string()
 }
 
+// Keep generic secret prompts and client-selected secret types from
+// reusing or replacing credentials outside the machine policy transaction.
+fn machine_kind(value: &str) -> bool {
+    use crate::services::machines::{ADMIN, LOGIN};
+    matches!(js_trim(value), ADMIN | LOGIN)
+}
+
 fn derive_key(secret: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(format!("jait:user-secrets:{secret}"));
@@ -173,6 +180,32 @@ impl UserSecretService {
         type_filter: &str,
         key: &str,
     ) -> Result<Option<String>, Error> {
+        if machine_kind(type_filter) {
+            return Err(fail("Use machine enrollment for this credential"));
+        }
+        self.read_value(db, user_id, type_filter, key)
+    }
+
+    pub(crate) fn machine_value(
+        &self,
+        db: &Connection,
+        owner: &str,
+        kind: &str,
+        machine_id: &str,
+    ) -> Result<Option<String>, Error> {
+        if !machine_kind(kind) {
+            return Err(fail("Invalid machine credential"));
+        }
+        self.read_value(db, Some(owner), kind, machine_id)
+    }
+
+    fn read_value(
+        &self,
+        db: &Connection,
+        user_id: Option<&str>,
+        type_filter: &str,
+        key: &str,
+    ) -> Result<Option<String>, Error> {
         let row = match user_id {
             Some(user) => db
                 .query_row(
@@ -213,6 +246,28 @@ impl UserSecretService {
     }
 
     pub fn save(
+        &self,
+        db: &Connection,
+        params: SaveSecretParams,
+    ) -> Result<UserSecretRecord, Error> {
+        if machine_kind(&params.r#type) {
+            return Err(fail("Use machine enrollment for this credential"));
+        }
+        self.write_value(db, params)
+    }
+
+    pub(crate) fn save_machine(
+        &self,
+        db: &Connection,
+        params: SaveSecretParams,
+    ) -> Result<UserSecretRecord, Error> {
+        if !machine_kind(&params.r#type) || params.user_id.is_none() {
+            return Err(fail("Invalid machine credential"));
+        }
+        self.write_value(db, params)
+    }
+
+    fn write_value(
         &self,
         db: &Connection,
         params: SaveSecretParams,

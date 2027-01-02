@@ -27,6 +27,17 @@ describe('chat list send lifecycle', () => {
     expect(updateStreams(retry, settle)).toBe(retry)
   })
 
+  it('rechecks confirmed streams without losing a pending send or refreshing unchanged rows', () => {
+    const current = updateStreams(pending, { type: 'snapshot', ids: ['finished', 'running'] })
+    expect(updateStreams(current, { type: 'snapshot', ids: ['running', 'finished'] })).toBe(current)
+    const refreshed = updateStreams(current, { type: 'snapshot', ids: ['running', 'new'] })
+    expect(refreshed.has('finished')).toBe(false)
+    expect(refreshed.get('running')).toBe(true)
+    expect(refreshed.get('new')).toBe(true)
+    expect(refreshed.get(id)).toBe(request)
+    expect(updateStreams(refreshed, { type: 'snapshot', ids: [] })).toEqual(pending)
+  })
+
   it('reconciles reconnects and clears all local state on account change', () => {
     const confirmed = updateStreams(pending, { type: 'snapshot', ids: [id] })
     expect(updateStreams(confirmed, settle)).toBe(confirmed)

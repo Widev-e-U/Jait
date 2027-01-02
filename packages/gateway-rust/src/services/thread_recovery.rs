@@ -881,6 +881,7 @@ pub fn mark_interrupted(connection: &Connection, id: &str, owner: &str, now: &st
             return Ok(false);
         }
         clear_recovery(connection, id)?;
+        super::persona_self_check::stop_check(connection, owner, id, now)?;
         connection.execute(
             "update team_room_deliveries set status = 'cancelled', error = ?2
               where session_id = ?1 and status = 'queued'

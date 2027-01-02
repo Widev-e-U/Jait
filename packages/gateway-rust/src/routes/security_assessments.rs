@@ -24,8 +24,11 @@ impl SecurityAssessmentRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/security/assessments", get(handle).post(handle))
-            .route("/api/security/scopes", post(handle))
             .route("/api/security/assessments/{id}", get(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
+            .route("/api/security/scopes", post(handle))
             .route("/api/security/assessments/{id}/cancel", post(handle))
             .with_state(self)
     }
@@ -133,7 +136,8 @@ async fn handle(State(state): State<SecurityAssessmentRoutes>, request: Request)
         };
     }
     if path == "/api/security/assessments" {
-        if method == Method::GET {
+        // Axum also routes HEAD here. Only POST may start work.
+        if matches!(method, Method::GET | Method::HEAD) {
             return match service.history_detailed(&user.id).await {
                 Ok(history) => response(200, history),
                 Err(failure) => {
@@ -144,6 +148,9 @@ async fn handle(State(state): State<SecurityAssessmentRoutes>, request: Request)
                     response(500, body)
                 }
             };
+        }
+        if method != Method::POST {
+            return error(405, "Method not allowed");
         }
         let Some(scope_id) = body.get("scopeId").and_then(Value::as_str) else {
             return error(400, "scopeId required");

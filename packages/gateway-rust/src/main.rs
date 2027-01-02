@@ -20,6 +20,14 @@ const WS_MAX_CONNECTIONS: usize = 512;
 const WS_AUTHORITY_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    if let Some(ok) = jait_gateway::runtime::askpass_entry() {
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(jait_gateway_code_mode::WORKER_ARG))
     {

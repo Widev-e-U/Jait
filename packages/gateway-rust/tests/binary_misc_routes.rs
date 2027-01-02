@@ -952,9 +952,72 @@ async fn release_routes_report_upstream_failures_through_the_binary() {
     }
 }
 
+// The real Codex account is absent in the isolated gateway. These cases
+// exercise profile ownership without starting a provider or reading credentials.
+fn gateway_with_persona_provider() -> Gateway {
+    Gateway::start_with_env(
+        |_| None,
+        &[(
+            "JAIT_ACP_PROVIDERS",
+            r#"[{"id":"codex","command":"/bin/false","auth":false}]"#,
+        )],
+    )
+}
+
+#[tokio::test]
+async fn unconfigured_persona_provider_is_rejected_without_saving_a_profile() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let profiles = format!("{}/api/persona-agents", gateway.base);
+    let response = client
+        .put(format!("{profiles}/helper"))
+        .bearer_auth(token)
+        .json(&json!({
+            "name":"Helper", "persona":"Help the owner", "avatar":"Nova", "providerId":"codex",
+            "requiresApproval":false, "paused":false, "repositoryIds":[], "skillIds":[],
+            "allowedTools":[], "schedule":{"kind":"adaptive", "rules":""},
+            "notificationChannels":[], "notificationEvents":[]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"error":"Invalid agent profile"})
+    );
+    let listing: Value = client
+        .get(&profiles)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listing["agents"], json!([]));
+}
+
 #[tokio::test]
 async fn persona_agent_chat_through_the_binary() {
-    let gateway = Gateway::start();
+    let gateway = gateway_with_persona_provider();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
@@ -1140,7 +1203,7 @@ async fn persona_agent_chat_through_the_binary() {
 
 #[tokio::test]
 async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
-    let gateway = Gateway::start();
+    let gateway = gateway_with_persona_provider();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()

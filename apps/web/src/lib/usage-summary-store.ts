@@ -48,6 +48,32 @@ function publish() {
   listeners.forEach(listener => listener())
 }
 
+type UsageProfile = UsageSummary['profiles'][number]
+
+function latestObservation(profile: UsageProfile) {
+  return (profile.quotas ?? []).reduce((latest, quota) => {
+    const time = Date.parse(quota.updatedAt)
+    return Number.isFinite(time) ? Math.max(latest, time) : latest
+  }, -Infinity)
+}
+
+function savedProfile(snapshot: UsageProfile, previous?: UsageProfile) {
+  if (!previous || previous.providerType !== snapshot.providerType || previous.nodeId !== snapshot.nodeId ||
+    previous.accountLabel !== snapshot.accountLabel || snapshot.usageSupported === false) {
+    return snapshot
+  }
+  // Prefer the newest observations while keeping the gateway's current label,
+  // connection details and error. OpenRouter spend is never stored on disk.
+  const newer = latestObservation(previous) > latestObservation(snapshot)
+  return {
+    ...snapshot,
+    ...(newer && { quotas: previous.quotas }),
+    ...(previous.openRouterKeyUsage && !snapshot.openRouterKeyUsage && {
+      openRouterKeyUsage: previous.openRouterKeyUsage,
+    }),
+  }
+}
+
 /** Shared by every mounted header/sidebar; the gateway also shares across devices. */
 export function refreshUsageSummary(force = false): Promise<void> {
   const token = syncOwner()
@@ -76,27 +102,26 @@ export function refreshUsageSummary(force = false): Promise<void> {
         const snapshot = await request('0')
         if (!isCurrent()) return
         const previous = new Map(summary?.profiles.map(profile => [profile.id, profile]))
-        const profiles = snapshot.profiles.filter(profile => profile.usageSupported !== false &&
+        const saved = snapshot.profiles.map(profile => savedProfile(profile, previous.get(profile.id)))
+        const profiles = saved.filter(profile => profile.usageSupported !== false &&
           profile.locationLabel !== 'Remote profile' && (profile.nodeId ?? 'gateway') === 'gateway')
         refreshingProfiles = new Set(profiles.map(profile => profile.id))
         summary = {
           generatedAt: summary?.generatedAt ?? snapshot.generatedAt,
-          profiles: snapshot.profiles.map(profile => {
-            if (!refreshingProfiles.has(profile.id)) return profile
-            const saved = previous.get(profile.id) ?? profile
-            return saved.error ? { ...saved, error: null } : saved
-          }),
+          profiles: saved.map(profile => refreshingProfiles.has(profile.id) && profile.error
+            ? { ...profile, error: null }
+            : profile),
         }
         publish()
 
         await Promise.all(profiles.map(async profile => {
-          let result = previous.get(profile.id) ?? profile
+          let result = profile
           let generatedAt: string | undefined
           try {
             const data = await request('force', profile.id)
             const refreshed = data.profiles.find(candidate => candidate.id === profile.id)
             if (!refreshed) throw new Error('Usage profile was unavailable')
-            result = refreshed
+            result = refreshed.error ? savedProfile(refreshed, profile) : refreshed
             generatedAt = data.generatedAt
           } catch (error) {
             result = { ...result, error: error instanceof Error ? error.message : 'Failed to refresh usage' }
@@ -124,7 +149,11 @@ export function refreshUsageSummary(force = false): Promise<void> {
         if (!isCurrent()) return
         const data = await request('1')
         if (!isCurrent()) return
-        summary = data
+        const previous = new Map(summary?.profiles.map(profile => [profile.id, profile]))
+        summary = {
+          ...data,
+          profiles: data.profiles.map(profile => profile.error ? savedProfile(profile, previous.get(profile.id)) : profile),
+        }
         publish()
       }
       if (isCurrent()) {

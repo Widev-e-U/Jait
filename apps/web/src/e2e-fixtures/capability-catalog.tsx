@@ -26,6 +26,21 @@ function Fixture() {
         { pageId: 'email', featureId: 'mail', availability: 'needs-setup' },
       ],
     })} /></section>
+    <section data-testid="machine-catalog">
+      <ToolCallCard call={{ ...call('machines', 'jait.catalog', {
+        pages: [],
+        recommendations: [
+          { pageId: 'network', featureId: 'discovery', availability: 'available', toolAvailability: 'available' },
+          { pageId: 'network', featureId: 'paired_desktops', availability: 'restricted', toolAvailability: 'unavailable' },
+        ],
+      }), args: { query: 'Which of my machines can you access?' } }} />
+    </section>
+    <section data-testid="skill-catalog"><ToolCallCard call={call('skills', 'jait.catalog', {
+      pages: [],
+      recommendations: [
+        { pageId: 'settings', featureId: 'installed-skills', availability: 'available', toolAvailability: 'partial' },
+      ],
+    })} /></section>
     <section data-testid="profile"><ToolCallCard call={call('profile', 'mcp__jait__agent_profiles', { agent: { id: 'worker', name: 'Developer' } })} /></section>
     <section data-testid="external-catalog"><ToolCallCard call={call('external', 'functions.mcp__jait_core__jait_catalog', { content: [{ type: 'text', text: 'Catalog\n' + JSON.stringify(data) }] })} /></section>
     <section data-testid="explicit-link"><ToolCallCard call={call('link', 'jait.link', { kind: 'jait-link', href: '/agents', label: 'View the updated team' })} /></section>

@@ -112,6 +112,9 @@ impl PullRequestRoutes {
                 get(handle).patch(handle),
             )
             .route("/api/repos/{id}/pull-requests/{number}/diff", get(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .route(
                 "/api/repos/{id}/pull-requests/{number}/comments",
                 post(handle),
@@ -148,7 +151,8 @@ async fn dispatch(s: PullRequestRoutes, req: Request) -> ApiResult<Response> {
     let query = req.uri().query().unwrap_or("").to_owned();
     let owner = auth::require_user(&s.auth, &h).await?.id;
     let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
-    let port = if method == Method::GET {
+    let read = matches!(method, Method::GET | Method::HEAD);
+    let port = if read {
         s.reads.or(s.operations)
     } else {
         s.writes.or(s.operations)
@@ -195,13 +199,16 @@ async fn dispatch(s: PullRequestRoutes, req: Request) -> ApiResult<Response> {
     let number = parse_integer(&parts[4])
         .filter(|n| *n > 0)
         .ok_or_else(|| error(400, "Invalid pull request number"))? as u64;
-    if parts.len() == 5 && method == Method::GET {
+    if parts.len() == 5 && read {
         return Ok(bounded(
             200,
             json!({"pullRequest":invoke(PullRequestOperation::Get{number}).await?}),
         ));
     }
     if parts.len() == 5 {
+        if method != Method::PATCH {
+            return Err(error(405, "Method not allowed"));
+        }
         let state = body["state"].as_str().filter(|v| !v.is_empty());
         if state.is_some_and(|s| !matches!(s, "open" | "closed")) {
             return Err(error(400, "Invalid pull request state"));

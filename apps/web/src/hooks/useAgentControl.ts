@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { agentsApi } from '@/lib/agents-api'
 import { isAgentLiveState, type AgentLiveState } from '@/lib/agent-live-state'
-import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
 import { subscribeGatewayEvents } from '@/lib/gateway-events'
 
-type AgentControlMember = { id: string; name: string; avatar: string; chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
+type AgentControlMember = { id: string; name: string; avatar: string; paused?: boolean; chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
 
 /**
  * Sidebar members from persona profiles. Keeps the gateway-computed
@@ -14,10 +13,10 @@ type AgentControlMember = { id: string; name: string; avatar: string; chatSessio
  * its threads were running. Unknown values crossing the API become `null`.
  */
 export function toAgentControlMembers(
-  agents: readonly Pick<PersonaAgentDraft, 'id' | 'name' | 'avatar' | 'chatSessionId' | 'reportsToId' | 'providerId' | 'model' | 'liveState'>[],
+  agents: readonly AgentControlMember[],
 ): AgentControlMember[] {
-  return agents.map(({ id, name, avatar, chatSessionId, reportsToId, providerId, model, liveState }) => ({
-    id, name, avatar, chatSessionId, reportsToId, providerId, model,
+  return agents.map(({ id, name, avatar, paused, chatSessionId, reportsToId, providerId, model, liveState }) => ({
+    id, name, avatar, paused, chatSessionId, reportsToId, providerId, model,
     liveState: isAgentLiveState(liveState) ? liveState : null,
   }))
 }

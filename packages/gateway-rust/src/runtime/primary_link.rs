@@ -442,6 +442,11 @@ impl PrimaryLink {
                                 commands
                                     .start(self, id, args, project_root, background_id)
                                     .await
+                            } else if tool == "terminal.machine-service"
+                                && background_id.is_none()
+                                && self.endpoint.scheme() == "wss"
+                            {
+                                commands.service(self, id, args, project_root).await
                             } else if tool == "os.query" && background_id.is_none() {
                                 Some(commands::os_query(id))
                             } else if !files::TOOLS.contains(&tool.as_str())

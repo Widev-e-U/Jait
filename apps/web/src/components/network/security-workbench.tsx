@@ -19,9 +19,13 @@ const PROFILES: Array<{ id: SecurityProfile; label: string; description: string 
   { id: 'trivy', label: 'Software configuration', description: 'Offline Trivy configuration checks on a bounded Linux project snapshot. No secrets or database downloads.' },
   { id: 'telemetry', label: 'Import sensor alerts', description: 'Import a scoped Wazuh/Suricata JSONL file from the Linux gateway; source alerts remain unverified reports.' },
 ]
-export function SecurityWorkbench({ token, sessionId }: { token: string | null; sessionId?: string }) {
+export function SecurityWorkbench({ token, sessionId, initialTab = 'checks' }: {
+  token: string | null
+  sessionId?: string
+  initialTab?: 'checks' | 'tcp'
+}) {
   const client = useMemo(() => new JaitClient({ baseUrl: getApiUrl(), wsUrl: '', token: token ?? undefined }), [token])
-  const [tab, setTab] = useState<'checks' | 'tcp' | 'findings'>('checks')
+  const [tab, setTab] = useState<'checks' | 'tcp' | 'findings'>(initialTab)
   const [profile, setProfile] = useState<SecurityProfile>('tls')
   const [target, setTarget] = useState('')
   const [port, setPort] = useState('443')

@@ -7,6 +7,10 @@ const secret = {
   requestedBy: 'jait.terminal', command: 'sudo example-command', rememberable: true, rememberLabel: 'this terminal',
   expiresAt: '2099-01-01', status: 'pending',
 }
+const login = {
+  ...secret, title: 'SSH password', prompt: "alice@example.test's password:",
+  requestedBy: 'terminal.run', command: 'ssh alice@example.test', secretType: 'terminal-password',
+}
 const question = {
   id: 'question', sessionId: 'session', title: 'Choose your preferences', requestedBy: null, attention: 'normal',
   expiresAt: '2099-01-01', status: 'pending', questions: [
@@ -18,12 +22,15 @@ const question = {
       options: [{ label: 'Morning' }, { label: 'Evening' }], allowFreeformInput: false },
   ],
 }
-async function openPrompt(page: Page, mode: 'secret' | 'question', request = question) {
+async function openPrompt<T extends { id: string; sessionId: string; title: string }>(
+  page: Page, mode: 'secret' | 'question', override?: T,
+) {
+  const request = override ?? (mode === 'secret' ? secret : question)
   const submissions: unknown[] = []
   await page.routeWebSocket(/.*/, () => {})
   await page.route('**/api/secrets/requests**', async route => {
     if (route.request().method() === 'POST') submissions.push(route.request().postDataJSON())
-    await route.fulfill({ json: { requests: mode === 'secret' && route.request().method() === 'GET' ? [secret] : [] } })
+    await route.fulfill({ json: { requests: mode === 'secret' && route.request().method() === 'GET' ? [request] : [] } })
   })
   await page.route('**/api/user-questions/requests**', async route => {
     if (route.request().method() === 'POST') submissions.push(route.request().postDataJSON())
@@ -53,6 +60,90 @@ test('terminal passwords appear above the composer and remain private', async ({
   await page.getByRole('textbox', { name: 'Secret' }).press('Enter')
   await expect(card).toHaveCount(0)
   expect(submissions).toEqual([{ value: 'test-secret', remember: true }])
+})
+
+test('a rejected SSH password opens a fresh private form for the same command', async ({ page }) => {
+  const submissions = await openPrompt(page, 'secret', login)
+  const card = page.getByTestId('inline-secret-prompt')
+  const field = card.getByLabel('Secret', { exact: true })
+  const original = await field.evaluateHandle(element => element)
+  await expect(card.getByRole('checkbox', { name: 'Remember password if this command succeeds' })).toBeVisible()
+  await expect(card.getByRole('checkbox')).not.toBeChecked()
+  await field.fill('sample-typo')
+  await card.getByRole('button', { name: 'Show password' }).click()
+  await card.getByRole('checkbox').check()
+
+  // Simulate the gateway events arriving together, before the first POST completes.
+  await page.route('**/api/secrets/requests/password/submit', async route => {
+    submissions.push(route.request().postDataJSON())
+    await page.evaluate(async request => {
+      const eventsPath = '/src/lib/gateway-events.ts'
+      const { publishGatewayEvent } = await import(eventsPath)
+      publishGatewayEvent('secret.resolved', { id: request.id, status: 'submitted' })
+      publishGatewayEvent('secret.requested', { ...request, id: 'retry', title: 'SSH password · Try again' })
+    }, login)
+    await route.fulfill({ json: { ok: true } })
+  })
+  await card.getByRole('button', { name: 'Submit' }).click()
+  await expect(card.getByRole('heading', { name: 'SSH password · Try again' })).toBeVisible()
+  await expect(field).toHaveValue('')
+  await expect(field).toHaveAttribute('type', 'password')
+  await expect(card.getByRole('checkbox')).not.toBeChecked()
+  await expect(card.getByRole('button', { name: 'Use saved password' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Submit' })).toBeDisabled()
+  expect(await original.evaluate(element => element.isConnected)).toBe(false)
+  await card.getByText('View command').click()
+  await expect(card.getByText(login.command, { exact: true })).toBeVisible()
+  await card.getByText('View command').click()
+  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/terminal-password-retry.png') })
+  await field.fill('sample-correction')
+  await field.press('Enter')
+  await expect(card).toHaveCount(0)
+  expect(submissions).toEqual([
+    { value: 'sample-typo', remember: true },
+    { value: 'sample-correction', remember: false },
+  ])
+})
+
+test('reusing a saved terminal password requires a click and sends no value', async ({ page }) => {
+  const savedLogin = { ...login, savedSecretId: 'stored-id' }
+  const submissions = await openPrompt(page, 'secret', savedLogin)
+  const card = page.getByTestId('inline-secret-prompt')
+  await expect(card.getByLabel('Secret', { exact: true })).toHaveValue('')
+  await expect(card.getByRole('checkbox')).not.toBeChecked()
+  expect(submissions).toEqual([])
+  await card.getByRole('button', { name: 'Use saved password' }).click()
+  await expect(card).toHaveCount(0)
+  expect(submissions).toEqual([{ useSaved: true }])
+})
+
+test.describe('private requests on desktop', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false })
+
+  test('a retry in another chat stays private when the owner opens that chat', async ({ page }) => {
+    const retry = { ...login, id: 'retry', sessionId: 'another-chat', title: 'SSH password · Try again' }
+    const submissions = await openPrompt(page, 'secret', retry)
+    const notification = page.getByTestId('background-secret-prompt')
+    const inline = page.getByTestId('inline-secret-prompt')
+    await expect(notification.getByText(retry.title)).toBeVisible()
+    await expect(inline).toHaveCount(0)
+    const field = notification.getByLabel('Secret', { exact: true })
+    await expect(field).not.toBeFocused()
+    await field.fill('sample-draft')
+    await notification.getByRole('checkbox').check()
+    await notification.getByRole('button', { name: 'Open chat' }).click()
+    await expect(notification).toHaveCount(0)
+    await expect(inline.getByRole('heading', { name: retry.title })).toBeVisible()
+    const active = inline.getByLabel('Secret', { exact: true })
+    await expect(active).toHaveValue('')
+    await expect(active).toHaveAttribute('type', 'password')
+    await expect(inline.getByRole('checkbox')).not.toBeChecked()
+    expect(submissions).toEqual([])
+    await active.fill('sample-correction')
+    await active.press('Enter')
+    await expect(inline).toHaveCount(0)
+    expect(submissions).toEqual([{ value: 'sample-correction', remember: false }])
+  })
 })
 
 test('compact questions preserve answers across steps and support custom text', async ({ page }) => {

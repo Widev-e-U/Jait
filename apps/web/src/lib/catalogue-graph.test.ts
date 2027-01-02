@@ -8,6 +8,20 @@ const tools: CatalogueTool[] = [
   { name: 'custom.new.tool', description: 'A newly registered capability', page: 'agents' },
 ]
 describe('live catalogue graph', () => {
+  it('keeps installed skills and their tools together and resolves the native terminal', () => {
+    const tools = ['skills.search', 'skills.read', 'terminal.run'].map(name => ({ name, description: name }))
+    const graph = buildCatalogueGraph(tools, 'all', '', [
+      { id: 'machines', name: 'Machines', source: 'bundled', description: 'Known devices', enabled: true },
+    ])
+    const branch = 'feature:settings:installed-skills'
+    expect(graph.nodes.filter(node => node.label.toLowerCase() === 'installed skills')).toHaveLength(1)
+    for (const target of ['skill:machines', 'tool:skills.search', 'tool:skills.read']) {
+      expect(graph.links).toContainEqual({ source: branch, target })
+    }
+    expect(graph.nodes.find(node => node.id === 'tool:terminal.run')?.available).toBe(true)
+    expect(graph.nodes.some(node => node.id === 'tool:jait.terminal')).toBe(false)
+    expect(buildCatalogueGraph([], 'network', 'Tailscale').nodes.map(n => n.id)).toContain('feature:network:discovery')
+  })
   it('matches separate server and tool words without returning unrelated siblings', () => {
     const external = ['list_stacks', 'list_servers'].map(name => ({
       name: `mcp.komodo.${name}`, category: 'external', source: 'mcp', description: 'List resources',

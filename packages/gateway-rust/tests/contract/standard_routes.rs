@@ -17,6 +17,8 @@ mod mobile;
 mod mobile_routes;
 #[path = "../binary_move_trust.rs"]
 mod move_trust;
+#[path = "../binary_network_security_routes.rs"]
+mod network_security;
 #[path = "../binary_project_files.rs"]
 mod project_files;
 #[path = "../binary_project_membership.rs"]
@@ -35,3 +37,5 @@ mod sessions_projects;
 mod terminal;
 #[path = "../binary_terminals_routes.rs"]
 mod terminals_routes;
+#[path = "../binary_tool_policy.rs"]
+mod tool_policy;

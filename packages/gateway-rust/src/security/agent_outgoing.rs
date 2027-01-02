@@ -80,7 +80,9 @@ pub(super) fn outgoing(name: &str, input: &Value, external: bool) -> bool {
                 }
         }
         "jait.terminal" | "terminal.run" | "terminal.stream" | "execute" | "os.exec"
-        | "ssh.run" | "ssh.session.run" => input["command"].as_str().is_some_and(outgoing_command),
+        | "ssh.run" | "ssh.session.run" | "machine.exec" => {
+            input["command"].as_str().is_some_and(outgoing_command)
+        }
         _ => false,
     }
 }

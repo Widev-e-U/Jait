@@ -22,6 +22,7 @@ struct Active {
     cancellation: ProcessCancellation,
     background: Option<String>,
     limit: u64,
+    maintenance: bool,
 }
 
 pub(super) struct Commands {
@@ -48,6 +49,40 @@ fn failed(request: &str, message: &str) -> Value {
     reply(request, json!({"ok":false,"message":message}))
 }
 
+/// Keep private input confined to a known action, even for malformed frames.
+/// The caller supplies the directory handle already checked against node state.
+fn service_process(
+    scheme: &str,
+    args: Map<String, Value>,
+    cwd: std::path::PathBuf,
+) -> Option<ProcessRequest> {
+    use crate::services::machines::{Maintenance, valid_secret};
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        action: Maintenance,
+        password: Option<String>,
+    }
+    if scheme != "wss" {
+        return None;
+    }
+    let input = serde_json::from_value::<Input>(Value::Object(args)).ok()?;
+    if input.password.as_deref().is_some_and(|s| !valid_secret(s)) {
+        return None;
+    }
+    Some(ProcessRequest {
+        argv: input.action.argv(input.password.is_some()).ok()?,
+        cwd,
+        environment: HashMap::from([
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("LANG".into(), "C".into()),
+        ]),
+        input: input.password.map(|s| format!("{s}\n").into_bytes()),
+        timeout: Duration::from_secs(input.action.seconds()),
+        output_limit: 1024,
+    })
+}
+
 impl Commands {
     pub(super) fn new() -> Self {
         Self {
@@ -61,6 +96,61 @@ impl Commands {
         if let Some(active) = self.active.get(request) {
             active.cancellation.cancel();
         }
+    }
+
+    /// Only the dedicated authenticated node command accepts this frame.
+    /// No terminal prompt, shell command or background events receive input.
+    pub(super) async fn service(
+        &mut self,
+        link: &PrimaryLink,
+        request: &str,
+        args: Map<String, Value>,
+        root: Option<String>,
+    ) -> Option<Value> {
+        let denied = || Some(failed(request, "Maintenance is unavailable on this node."));
+        if link.endpoint.scheme() != "wss"
+            || self.active.len() >= usize::from(MAX_ACTIVE)
+            || self.active.contains_key(request)
+        {
+            return denied();
+        }
+        let Some(root) = root.filter(|s| !s.is_empty() && s.len() <= 4096) else {
+            return denied();
+        };
+        let state = link.state_dir.clone();
+        let Ok(Ok(directory)) = link
+            .filesystem_lane
+            .run(move || files::working_directory(root, state, "."))
+            .await
+        else {
+            return denied();
+        };
+        let Some(process) = service_process(
+            link.endpoint.scheme(),
+            args,
+            directory.child_working_directory(),
+        ) else {
+            return denied();
+        };
+        let limit = process.timeout.as_millis() as u64;
+        let cancellation = ProcessCancellation::default();
+        self.active.insert(
+            request.into(),
+            Active {
+                cancellation: cancellation.clone(),
+                background: None,
+                limit,
+                maintenance: true,
+            },
+        );
+        let id = request.to_owned();
+        let pool = self.pool.clone();
+        self.running.spawn(async move {
+            let report = pool.run(process, cancellation).await;
+            drop(directory);
+            (id, report)
+        });
+        None
     }
 
     pub(super) async fn start(
@@ -165,6 +255,7 @@ impl Commands {
             Active {
                 cancellation: cancellation.clone(),
                 background: None,
+                maintenance: false,
                 limit,
             },
         );
@@ -210,6 +301,14 @@ impl Commands {
             }
             let (request, report) = self.running.join_next().await?.ok()?;
             let active = self.active.remove(&request)?;
+            if active.maintenance {
+                let success =
+                    report.is_ok_and(|r| !r.cancelled && !r.timed_out && r.exit_code == Some(0));
+                return Some(reply(
+                    &request,
+                    json!({"ok":success,"message":if success{"Maintenance completed."}else{"Maintenance failed."}}),
+                ));
+            }
             if let Some(background) = active.background {
                 if background.is_empty() {
                     continue;
@@ -286,4 +385,88 @@ pub(super) fn os_query(request: &str) -> Value {
             "uptime":info.uptime,"homedir":std::env::home_dir(),"tmpdir":std::env::temp_dir(),
         }}),
     )
+}
+
+#[cfg(test)]
+mod machines {
+    use super::*;
+
+    #[test]
+    fn maintenance_request_uses_only_fixed_argv_and_one_private_line() {
+        let input = json!({"action":{"operation":"restart","unit":"worker.service"},"password":"fixture-private"});
+        let build = |scheme: &str, v: &Value| {
+            service_process(scheme, v.as_object().unwrap().clone(), "/srv/repo".into())
+        };
+        assert!(build("ws", &input).is_none());
+        for (field, value) in [
+            ("command", json!("ignored")),
+            ("password", json!("first\nsecond")),
+            (
+                "action",
+                json!({"operation":"restart","unit":"x;bad.service"}),
+            ),
+            (
+                "action",
+                json!({"operation":"prepare","profile":"arbitrary"}),
+            ),
+        ] {
+            let mut bad = input.clone();
+            bad[field] = value;
+            assert!(build("wss", &bad).is_none());
+        }
+        let request = build("wss", &input).unwrap();
+        assert_eq!(request.argv[0], "/usr/bin/sudo");
+        assert_eq!(request.argv.last().unwrap(), "worker.service");
+        assert!(!request.argv.iter().any(|a| a.contains("fixture-private")));
+        assert!(
+            !request
+                .environment
+                .values()
+                .any(|a| a.contains("fixture-private"))
+        );
+        assert!(!format!("{request:?}").contains("fixture-private"));
+        assert!(request.input.as_deref() == Some(&b"fixture-private\n"[..]));
+        let no_password = build(
+            "wss",
+            &json!({"action":{"operation":"prepare","profile":"basics"}}),
+        )
+        .unwrap();
+        assert!(no_password.input.is_none());
+        assert!(no_password.argv.iter().any(|a| a == "-n"));
+    }
+
+    #[tokio::test]
+    async fn maintenance_replies_drop_all_captured_text_even_on_failure() {
+        let mut commands = Commands::new();
+        for code in [0, 1] {
+            let key = "test".to_string();
+            commands.active.insert(
+                key.clone(),
+                Active {
+                    cancellation: ProcessCancellation::default(),
+                    background: None,
+                    limit: 1000,
+                    maintenance: true,
+                },
+            );
+            commands.running.spawn(async move {
+                (
+                    key,
+                    Ok(ProcessResult {
+                        output: "fixture-sensitive-message".into(),
+                        exit_code: Some(code),
+                        timed_out: false,
+                        cancelled: false,
+                        truncated: false,
+                    }),
+                )
+            });
+            let frame = tokio::time::timeout(Duration::from_secs(2), commands.next())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(frame["payload"]["result"]["ok"], code == 0);
+            assert!(!frame.to_string().contains("fixture-sensitive-message"));
+        }
+    }
 }

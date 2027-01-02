@@ -35,9 +35,6 @@ pub(crate) fn disabled(name: &str, disabled: &std::collections::HashSet<String>)
         "read" | "file.read" => &["read", "file.read"],
         "edit" | "file.write" => &["edit", "file.write"],
         "file.search" | "search" => &["search", "file.search"],
-        "terminal.run" | "execute" | "jait.terminal" => {
-            &["terminal.run", "execute", "jait.terminal"]
-        }
         _ => return super::tool_names::is_tool_disabled(name, disabled),
     };
     aliases

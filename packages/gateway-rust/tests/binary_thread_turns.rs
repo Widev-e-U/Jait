@@ -231,7 +231,7 @@ const TERMINAL_SECOND_COMMAND: &str = "echo again-${JAIT_KEPT:-lost}";
 const TERMINAL_SLEEP_COMMAND: &str = "sleep 30.4375; touch woke-up.txt";
 /// Prints a computed `Password:` prompt, so the echoed command line never looks like one, then
 /// reads the answer with echo off and reports only whether it matched.
-const TERMINAL_SECRET_COMMAND: &str = "p=Pass; printf \"${p}word: \"; stty -echo; read -r answer; stty echo; echo; echo \"$answer\"; if [ \"$answer\" = \"$(printf hunter-%s 77)\" ]; then echo accepted-$((7*11)); else echo rejected-$((7*11)); fi";
+const TERMINAL_SECRET_COMMAND: &str = "p=Pass; stty -echo; printf \"${p}word: \"; read -r first; echo; echo \"$first\"; echo 'Sorry, try again.'; printf \"${p}word: \"; stty -echo; read -r answer; stty echo; echo; echo \"$answer\"; if [ \"$answer\" = \"$(printf hunter-%s 77)\" ]; then echo accepted-$((7*11)); else echo rejected-$((7*11)); fi";
 /// The secret the owner types. It must never reach the model.
 const TERMINAL_SECRET: &str = "hunter-77";
 
@@ -2729,7 +2729,7 @@ async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_b
         &base,
         &owner,
         &format!("/api/secrets/requests/{id}/submit"),
-        json!({ "value": TERMINAL_SECRET }),
+        json!({ "value": "wrong-private-77", "remember": true }),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -2742,8 +2742,44 @@ async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_b
         json!({"id": id, "sessionId": session, "status": "submitted"}),
         "{resolved}"
     );
+    assert_eq!(request["rememberable"], true);
+    let retry = ws
+        .until("secret.requested", WAIT)
+        .await
+        .expect("fresh password prompt");
+    let retry = &retry["payload"];
+    assert_ne!(retry["id"], request["id"]);
+    assert_eq!(retry["secretKey"], request["secretKey"]);
+    assert!(retry["savedSecretId"].is_null());
+    let (status, stored) = private_list(
+        client
+            .get(format!("{base}/api/secrets?type=terminal-password"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(stored["secrets"], json!([]));
+    let retry_id = retry["id"].as_str().unwrap();
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        &format!("/api/secrets/requests/{retry_id}/submit"),
+        json!({"value": TERMINAL_SECRET, "remember": true}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
     wait_for_status(&client, &base, &owner, &thread, "completed").await;
     let results = model.tool_results().to_string();
+    let (status, stored) = private_list(
+        client
+            .get(format!("{base}/api/secrets?type=terminal-password"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(stored["secrets"][0]["key"], request["secretKey"]);
+    assert!(!results.contains("wrong-private-77"), "{results}");
     assert!(results.contains("accepted-77"), "{results}");
     assert!(!results.contains(TERMINAL_SECRET), "{results}");
     assert!(!results.contains("rejected-77"), "{results}");

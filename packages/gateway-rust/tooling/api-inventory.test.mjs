@@ -45,6 +45,7 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.deepEqual([...new Set(routes.map(route => route.path))].sort(), clientOnly.map(c => c.path).sort());
   // Details and decisions share a URL. Require every method exactly once.
   assert.deepEqual(routes.map(route => route.method + ' ' + route.path).sort(), [
+    'GET /api/machines',
     'GET /api/nodes/pairing/{}',
     'GET /api/projects/{}/skill-proposals',
     'GET /api/sessions/{}/review',
@@ -57,6 +58,8 @@ test('inventory does not turn path references into tested parity claims', () => 
     'POST /api/email/draft',
     'POST /api/jait-todos/{}/start',
     'POST /api/jait-todos/{}/work',
+    'POST /api/machines',
+    'POST /api/machines/actions',
     'POST /api/nodes/pairing',
     'POST /api/nodes/pairing/{}',
     'POST /api/nodes/pairing/{}/poll',

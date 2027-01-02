@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Check, ChevronDown, FolderTree, GitBranch } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -257,10 +258,12 @@ export function SourceControlRepository({
                 <form className="space-y-2" onSubmit={create}>
                   <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>Create</span>
-                    <select className="min-h-11 rounded-md border border-input bg-background px-2 text-foreground" value={createMode} onChange={(event) => setCreateMode(event.target.value === 'branch' ? 'branch' : 'worktree')} disabled={disabled}>
-                      <option value="branch">Branch and switch</option>
-                      <option value="worktree">Worktree with new branch</option>
-                    </select>
+                    <SelectField aria-label="Create" className="min-h-11 w-auto text-foreground"
+                      value={createMode} onValueChange={value => setCreateMode(value === 'branch' ? 'branch' : 'worktree')}
+                      disabled={disabled} options={[
+                        { value: 'branch', label: 'Branch and switch' },
+                        { value: 'worktree', label: 'Worktree with new branch' },
+                      ]} />
                   </label>
                   <div className="flex flex-wrap gap-2">
                     <Input className="min-h-11 min-w-24 flex-1" aria-label="New branch name" placeholder="New branch name" value={name} onChange={(event) => setName(event.target.value)} disabled={disabled} />

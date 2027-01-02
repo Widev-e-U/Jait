@@ -37,11 +37,28 @@ const BROWSER_EVAL_TOOLS: [&str; 5] = [
     "browser.network",
 ];
 
+/// A named task is an exact command the owner has approved. Never turn
+/// recognized outgoing, privileged or irreversible actions into a routine.
+pub(crate) fn machine_routine_allowed(command: &str) -> bool {
+    !tool_permissions::classify_irreversible_command(command).irreversible
+        && !super::agent_outgoing::outgoing("terminal.run", &json!({"command":command}), false)
+        && !command
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|word| {
+                matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "sudo" | "doas" | "pkexec" | "runas" | "su"
+                )
+            })
+}
+
 pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
     !crate::tools::plan::CHANGES.contains(&tool_name)
         && !matches!(
             tool_name,
             "settings.update"
+                | "machine.exec"
+                | "machine.run"
                 | "email_send"
                 | "browser.eval"
                 | "browser.profiles"
@@ -257,6 +274,7 @@ pub struct ConsentAwareExecutor {
     mail_questions: Option<crate::services::input_requests::UserQuestionService>,
     personal_reviewer: Option<ActionReviewer>,
     web_reviewer: Option<ActionReviewer>,
+    machine_reviewer: Option<ActionReviewer>,
     device_reviewer: Option<ActionReviewer>,
     browser_action_reviewer: Option<BrowserActionReviewer>,
     #[cfg(unix)]
@@ -296,6 +314,7 @@ impl ConsentAwareExecutor {
             mail_questions: None,
             personal_reviewer: None,
             web_reviewer: None,
+            machine_reviewer: None,
             device_reviewer: None,
             browser_action_reviewer: None,
             #[cfg(unix)]
@@ -427,6 +446,11 @@ impl ConsentAwareExecutor {
 
     pub(crate) fn set_agent_scope(&mut self, scope: AgentScope) {
         self.agent_scope = Some(scope);
+    }
+
+    pub(crate) fn with_machine_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.machine_reviewer = reviewer;
+        self
     }
 
     pub(crate) fn with_device_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
@@ -639,6 +663,36 @@ impl ConsentAwareExecutor {
             })
         {
             return Ok(ToolResult::message(false, "Invalid device target."));
+        }
+        let machine_work = matches!(name, "machine.run" | "machine.exec");
+        if crate::runtime::machines::tools::NAMES.contains(&name)
+            && (self.authority.is_none()
+                || self.machine_reviewer.is_none()
+                || !self.options.permissions.contains_key(name)
+                || !self.options.permissions.contains_key("terminal.run")
+                || self.turn_tool_denial("terminal.run").is_some()
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
+                )
+                || context.session_id.starts_with("channel:")
+                || context.session_id != self.options.session_id
+                || context.user_id != self.options.user_id
+                || (name == "machine.run"
+                    && self
+                        .options
+                        .permissions
+                        .get("terminal.run")
+                        .is_some_and(|p| {
+                            p.allowed_commands.is_some() || p.denied_commands.is_some()
+                        })))
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Machine work requires an authorized project session with terminal access.",
+            ));
         }
         let device_request = targeted && paired_tool_target(input);
         if device_request
@@ -860,10 +914,11 @@ impl ConsentAwareExecutor {
         let mut irreversible = None;
         let is_command_tool = matches!(
             name,
-            "terminal.run" | "terminal.stream" | "execute" | "jait.terminal"
+            "terminal.run" | "terminal.stream" | "execute" | "jait.terminal" | "machine.exec"
         );
         if is_command_tool && let Some(command) = input.get("command").and_then(Value::as_str) {
-            let command_permission = if matches!(name, "execute" | "jait.terminal") {
+            let command_permission = if matches!(name, "execute" | "jait.terminal" | "machine.exec")
+            {
                 self.options
                     .permissions
                     .get("terminal.run")
@@ -978,7 +1033,7 @@ impl ConsentAwareExecutor {
                 "The API key will be stored as plaintext in a private file. A separate private prompt will ask for the key.",
             );
         }
-        if device_request {
+        if device_request || name == "machine.exec" {
             irreversible.get_or_insert("Approve this action on the selected device only.");
         }
         let camera = matches!(name, "camera.install" | "camera.snapshot" | "camera.live");
@@ -1033,8 +1088,10 @@ impl ConsentAwareExecutor {
         }
         // Explicit device targets and project-bound device actions both need
         // a decision for that specific operation.
-        let scoped_device_action =
-            camera || device_request || self.individual_tools.contains(&name);
+        let scoped_device_action = camera
+            || device_request
+            || name == "machine.exec"
+            || self.individual_tools.contains(&name);
         let scoped_review = scoped_device_action
             || outgoing
             || web_request
@@ -1217,6 +1274,7 @@ impl ConsentAwareExecutor {
             .filter(|action| action.navigates)
             .map(|_| "browser.navigate");
         let bound = if device_request
+            || machine_work
             || manage_mcp
             || chat_action
             || account_update
@@ -1229,7 +1287,9 @@ impl ConsentAwareExecutor {
             {
                 return Ok(ToolResult::message(false, reason));
             }
-            let Some(reviewer) = (if device_request {
+            let Some(reviewer) = (if machine_work {
+                &self.machine_reviewer
+            } else if device_request {
                 &self.device_reviewer
             } else if web_request {
                 &self.web_reviewer

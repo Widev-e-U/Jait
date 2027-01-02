@@ -76,6 +76,28 @@ it('keeps the saved snapshot and backs off when a provider refresh fails', async
   expect(fetch).toHaveBeenCalledTimes(3)
 })
 
+it('uses the newest saved quota if a manual check fails and clears it on recovery', async () => {
+  const values = [0.98, 0.41, 0.12]
+  const profile = (index: number) => ({
+    id: 'muse', providerType: 'muse-code', profileLabel: 'Personal', error: null,
+    quotas: [{ utilization: values[index], updatedAt: new Date(index * 60_000).toISOString() }],
+  })
+  let round = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const query = new URL(url).searchParams
+    if (query.get('refresh') === 'force' && round === 1) return new Response(null, { status: 503 })
+    return Response.json({ generatedAt: new Date().toISOString(), profiles: [profile(round)] })
+  }))
+  const store = await import('./usage-summary-store')
+  await store.refreshUsageSummary()
+  round = 1
+  await store.refreshUsageSummary(true)
+  expect(store.getUsageSummary()?.profiles[0]).toEqual({ ...profile(1), error: 'Usage request failed (503)' })
+  round = 2
+  await store.refreshUsageSummary(true)
+  expect(store.getUsageSummary()?.profiles[0]).toEqual(profile(2))
+})
+
 it('clears stale errors during a retry and reports only current failures', async () => {
   const snapshot = { generatedAt: new Date().toISOString(), profiles: [
     { id: 'a', error: 'Old warning', quotas: [{ utilization: 0.3 }] },
@@ -99,4 +121,26 @@ it('clears stale errors during a retry and reports only current failures', async
   await retry
   expect(store.getUsageSummary()?.profiles[0].quotas[0].utilization).toBe(0.6)
   expect(store.getRefreshingUsageProfiles().size).toBe(0)
+})
+
+it('keeps measurements on a provider error but follows renames and account changes', async () => {
+  const quota = { utilization: 0.6, updatedAt: new Date().toISOString() }
+  const profile = { id: 'local', providerType: 'ollama', profileLabel: 'Local', accountLabel: 'one', quotas: [quota] }
+  let saved = false
+  let accountLabel = 'one'
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    generatedAt: new Date().toISOString(),
+    profiles: [saved ? { ...profile, accountLabel, profileLabel: 'Renamed', quotas: [], error: 'Unavailable' } : profile],
+  })))
+  const store = await import('./usage-summary-store')
+  await store.refreshUsageSummary()
+  saved = true
+  vi.advanceTimersByTime(300_000)
+  await store.refreshUsageSummary()
+  expect(store.getUsageSummary()?.profiles[0]).toMatchObject({ profileLabel: 'Renamed', quotas: [quota], error: 'Unavailable' })
+  await store.refreshUsageSummary(true)
+  expect(store.getUsageSummary()?.profiles[0].quotas).toEqual([quota])
+  accountLabel = 'two'
+  await store.refreshUsageSummary(true)
+  expect(store.getUsageSummary()?.profiles[0].quotas).toEqual([])
 })

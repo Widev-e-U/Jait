@@ -1,5 +1,6 @@
 import { parseChatPersona, type ChatPersona } from '@/lib/chat-persona'
 import { createUserMessageEditSubmission } from '@/components/chat/message-edit'
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
 import type { ToolCallInfo } from '@/components/chat/tool-call-card'
 import type { TodoItem } from '@/components/chat/todo-list'
@@ -749,7 +750,11 @@ export function buildReasoningEffortRequestField(
   return reasoningEffort === undefined ? {} : { reasoningEffort }
 }
 
-interface SendMessageOptions {
+export interface SendMessageOptions {
+  /** The caller can correlate an accepted send with its streamed or restored reply. */
+  clientMessageId?: string
+  /** Stop preparation and retries. Submitted turns still belong to the chat. */
+  signal?: AbortSignal
   onSendStart?: (sessionId: string) => (accepted: boolean) => void
   personaAgentId?: string
   token?: string | null
@@ -1680,6 +1685,7 @@ export function useChat(
     let validationTimer: ReturnType<typeof setTimeout> | null = null
     let validating = false
     let validateAgain = false
+    let recoveryCursor: string | null = null
     const validateHistory = () => {
       if (!isCurrent() || !snapshotApplied) return
       if (validating) { validateAgain = true; return }
@@ -1688,6 +1694,8 @@ export function useChat(
         validationTimer = null
         validating = true
         const revision = turnRevision
+        const checkCursor = recoveryCursor
+        recoveryCursor = null
         try {
           const res = await fetch(
             `${API_URL}/api/sessions/${sessionId}/messages?limit=${STREAM_SNAPSHOT_LIMIT}`,
@@ -1695,6 +1703,17 @@ export function useChat(
           )
           if (!res.ok || !isCurrent()) return
           const data = await res.json() as SnapshotResponse
+          // A WS signal is a hint. Only replace a stalled reader if the saved
+          // transcript is ahead and no durable frame arrived during the read.
+          const reader = subscriptionRef.current
+          if (checkCursor !== null && revision === turnRevision
+            && reader?.getLastEventId() === checkCursor && reader.getHealth().state === 'open'
+            && typeof data.seq === 'number' && data.seq > Number(checkCursor)) {
+            reader.close()
+            applySnapshot(data)
+            subscribe(String(data.seq))
+            return
+          }
           // Never overwrite a newer/queued turn with an older HTTP response.
           if (!isCurrent() || revision !== turnRevision || assistantId || data.streaming
             || pendingAssistantPlaceholderRef.current?.sessionId === sessionId) return
@@ -1797,6 +1816,33 @@ export function useChat(
       })
     }
 
+    // session.streaming covers ordinary turns too, including parallel panels.
+    // Give the independent transcript stream time to deliver the same change.
+    let checkTimer: ReturnType<typeof setTimeout> | null = null
+    let scheduledCursor: string | null = null
+    const unsubscribeStatus = sharedReadOnly ? undefined : subscribeGatewayEvents(
+      ['session.streaming', 'session.streaming-snapshot'],
+      ({ type, payload }) => {
+        const status = payload as { sessionId?: string; streaming?: boolean; sessionIds?: string[] } | null
+        if (type === 'session.streaming') {
+          if (status?.sessionId !== sessionId || typeof status.streaming !== 'boolean') return
+        } else if (!Array.isArray(status?.sessionIds) || status.sessionIds.includes(sessionId) === turnActive) return
+        const reader = subscriptionRef.current
+        const cursor = reader?.getLastEventId()
+        if (!reader || cursor == null || cursor === scheduledCursor) return
+        if (checkTimer !== null) clearTimeout(checkTimer)
+        scheduledCursor = cursor
+        checkTimer = setTimeout(() => {
+          checkTimer = null
+          scheduledCursor = null
+          if (!isCurrent() || reader !== subscriptionRef.current || reader.getLastEventId() !== cursor
+            || reader.getHealth().state !== 'open') return
+          recoveryCursor = cursor
+          validateHistory()
+        }, 3000)
+      },
+    )
+
     if (sharedReadOnly) {
       subscriptionRef.current = openSessionEventSubscription({
         url: `${API_URL}/api/sessions/${sessionId}/shared-stream`,
@@ -1881,6 +1927,8 @@ export function useChat(
     return () => {
       cancelled = true
       requestAbort.abort()
+      unsubscribeStatus?.()
+      if (checkTimer !== null) clearTimeout(checkTimer)
       if (validationTimer !== null) clearTimeout(validationTimer)
       if (validateHistoryRef.current === validateHistory) validateHistoryRef.current = null
       subscriptionRef.current?.close()
@@ -1975,6 +2023,7 @@ export function useChat(
     content: string,
     options: SendMessageOptions = {}
   ): Promise<SendMessageResult> => {
+    if (options.signal?.aborted) return 'aborted'
     const { token, sessionId: explicitSessionId, onLoginRequired: requestLoginRequired } = options
     const effectiveToken = token ?? authToken
     const notifyLoginRequired = requestLoginRequired ?? onLoginRequired
@@ -1987,7 +2036,7 @@ export function useChat(
     // flips to "sent" rather than a second, freshly appended copy.
     const reuseUserMessageId = options.reuseOptimisticMessageId
     const userMessage: ChatMessage = {
-      id: reuseUserMessageId ?? createOptimisticMessageId('user'),
+      id: reuseUserMessageId ?? options.clientMessageId ?? createOptimisticMessageId('user'),
       role: 'user',
       content,
       optimistic: true,
@@ -2024,6 +2073,16 @@ export function useChat(
         })
       } catch {
         requestSessionId = null
+      }
+      if (options.signal?.aborted) {
+        // The call ended before the prompt left this tab. Remove only its
+        // placeholders, leaving a newly selected chat and its state alone.
+        setState(prev => prev.messages.some(message => message.id === userMessage.id) ? {
+          ...prev,
+          isLoading: false,
+          messages: prev.messages.filter(message => message.id !== userMessage.id && message.id !== assistantId),
+        } : prev)
+        return 'aborted'
       }
       if (cancellation !== cancelledSendRef.current) return 'retry'
     }
@@ -2138,6 +2197,7 @@ export function useChat(
         }
         // A live request event already confirmed delivery during backoff.
         if (pendingSend.confirmed) return 'sent'
+        if (options.signal?.aborted) throw new Error('Could not confirm delivery. Check the chat before resending.')
         pendingSend.at = Date.now()
       }
 

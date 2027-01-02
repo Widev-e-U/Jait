@@ -37,6 +37,18 @@ describe('BrowserHandoffPrompt', () => {
 })
 
 describe('BackgroundSecretPrompt', () => {
+  it('offers opt-in storage and explicit password reuse for eligible prompts', () => {
+    const render = (overrides: Partial<SecretInputRequest>) => renderToStaticMarkup(
+      <BackgroundSecretPrompt request={backgroundRequest(overrides)} submitting={false}
+        onSubmit={vi.fn(async () => {})} onCancel={vi.fn(async () => {})} onOpenChat={vi.fn()} />,
+    )
+    const markup = render({ rememberable: true, secretType: 'terminal-password', savedSecretId: 'saved' })
+    expect(markup).toContain('Remember password if this command succeeds')
+    expect(markup).toContain('Use saved password')
+    expect(markup).not.toContain('checked=')
+    expect(render({ prompt: 'Verification code:' })).not.toContain('Remember')
+  })
+
   it('shows command context, a masked input, and a chat navigation action', () => {
     const markup = renderToStaticMarkup(
       <BackgroundSecretPrompt

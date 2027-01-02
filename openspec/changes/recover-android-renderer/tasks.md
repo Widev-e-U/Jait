@@ -1,0 +1,2 @@
+- [x] Handle renderer loss and bound retries
+- [x] Verify recovery scenarios and Android build

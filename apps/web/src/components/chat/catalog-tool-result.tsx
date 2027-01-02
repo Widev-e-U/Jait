@@ -31,26 +31,49 @@ export function CatalogToolResult({ data }: { data: unknown }) {
   const guide = useGuideLinks()
   const record = unwrapCatalogData(data)
   const pages = Array.isArray(record.pages) ? record.pages : []
+  type Group = {
+    id: string
+    label: string
+    items: { id: string; description: string; notice?: string; unknown: boolean }[]
+  }
+  const groups = new Map<string, Group>()
+  for (const entry of Array.isArray(record.recommendations) ? record.recommendations : []) {
+    if (!entry || !JAIT_PAGE_IDS.includes(entry.pageId)) continue
+    const page: JaitPageContract = JAIT_PAGES[entry.pageId as JaitPageId]
+    const feature = page.features.find(feature => feature.id === entry.featureId)
+    if (!feature) continue
+    const integration = feature.integration ?? page.integration
+    const setup = integration && entry.availability === 'needs-setup' ? JAIT_INTEGRATION_SETUP[integration] : undefined
+    const href = setup?.href ?? feature.href ?? page.path
+    const label = setup?.label ?? (feature.id === 'team_chat' ? 'Open Team Chats'
+      : feature.id === 'meeting_recording' ? 'Open meeting settings' : `Open ${page.title}`)
+    const notice = setup ? undefined
+      : entry.toolAvailability === 'unavailable' ? 'This action is unavailable in this chat.'
+      : entry.availability === 'restricted' ? 'Assistant access is restricted.'
+      : entry.toolAvailability === 'partial' ? 'Only some actions are available in this chat.'
+      : undefined
+    const id = `${entry.pageId}:${feature.id}`
+    const group: Group = groups.get(href) ?? { id: feature.id, label, items: [] }
+    if (!group.items.some(item => item.id === id)) {
+      group.items.push({ id, description: feature.description, notice, unknown: entry.availability === 'unknown' })
+      groups.set(href, group)
+    }
+  }
   return <div className="space-y-3" data-testid="jait-catalog-result">
-    {Array.isArray(record.recommendations) && record.recommendations.map((entry) => {
-      if (!entry || !JAIT_PAGE_IDS.includes(entry.pageId)) return null
-      const page: JaitPageContract = JAIT_PAGES[entry.pageId as JaitPageId]
-      const feature = page.features.find(feature => feature.id === entry.featureId)
-      if (!feature) return null
-      const integration = feature.integration ?? page.integration
-      const setup = integration && entry.availability === 'needs-setup' ? JAIT_INTEGRATION_SETUP[integration] : undefined
-      const href = setup?.href ?? feature.href ?? page.path
-      return <section key={`${entry.pageId}:${feature.id}`} className="space-y-2 rounded-md border p-3">
-        <p className="text-sm">{feature.description}</p>
-        {entry.availability === 'restricted' && <p className="text-xs text-muted-foreground">Assistant access is restricted.</p>}
-        {entry.availability === 'unknown' && <p className="text-xs text-muted-foreground">Connection status is unavailable.</p>}
-        <Button type="button" size="sm" variant="outline" onClick={() => {
-          if (!guide?.open(href)) openNotification({ id: `catalog:${feature.id}`, link: href })
+    {Array.from(groups, ([href, group]) => (
+      <section key={href} className="space-y-3 rounded-lg border p-3">
+        {group.items.map(item => <div key={item.id} className="space-y-1">
+          <p className="text-pretty text-sm">{item.description}</p>
+          {item.notice && <p className="text-pretty text-xs text-muted-foreground">{item.notice}</p>}
+          {item.unknown && <p className="text-xs text-muted-foreground">Connection status is unavailable.</p>}
+        </div>)}
+        <Button type="button" size="panel" variant="outline" onClick={() => {
+          if (!guide?.open(href)) openNotification({ id: `catalog:${group.id}`, link: href })
         }}>
-          {setup?.label ?? (feature.id === 'team_chat' ? 'Open Team Chats' : feature.id === 'meeting_recording' ? 'Open meeting settings' : `Open ${page.title}`)}
+          {group.label}
         </Button>
       </section>
-    })}
+    ))}
     {pages.map((entry) => {
       if (!entry || typeof entry !== 'object') return null
       const page = entry as { id?: string; features?: Array<{ id: string; description: string; missingToolRefs?: string[] }>; tools?: Array<{ name: string }>; toolCount?: number; hasMoreTools?: boolean }

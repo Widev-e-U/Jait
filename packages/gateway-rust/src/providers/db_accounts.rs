@@ -212,6 +212,20 @@ struct NativeAccountFactory {
     adapters: Arc<Mutex<HashMap<String, Arc<PrivateAccountAdapter>>>>,
 }
 
+impl NativeAccountFactory {
+    fn usage_adapter(&self, account: &ProviderAccountRecord) -> Option<Arc<PrivateAccountAdapter>> {
+        let adapters = self.adapters.lock().ok()?;
+        let adapter = adapters.get(&account.id)?;
+        (account.node_id == "gateway"
+            && adapter.owner_user_id == account.user_id
+            && adapter.provider_type == account.provider_type
+            && adapter.node_id == "gateway"
+            && adapter.created_at == account.created_at
+            && !adapter.fenced.load(Ordering::SeqCst))
+        .then(|| adapter.clone())
+    }
+}
+
 impl AccountAdapterFactory for NativeAccountFactory {
     fn build(&self, launch: AccountLaunch) -> Result<Arc<dyn ProviderAdapter>, String> {
         if launch.execution_node_id.is_none() {
@@ -275,19 +289,30 @@ impl AccountAdapterFactory for NativeAccountFactory {
         })
     }
 
+    fn check_claude_session(&self, account: &ProviderAccountRecord) -> BoxFuture<'static, ()> {
+        let adapter = self.usage_adapter(account);
+        Box::pin(async move {
+            if let Some(adapter) = adapter
+                && adapter.provider_type == "claude-code"
+                && let Some(scope) = &adapter.scope
+                && let Some(executable) = usage_executable("claude")
+            {
+                // A concurrent login can also have completed. Only a fresh
+                // credential read by the caller establishes success.
+                let _ = crate::services::provider_quota_fetchers::check_private_claude_session(
+                    scope,
+                    &executable,
+                )
+                .await;
+            }
+        })
+    }
+
     fn read_subscription_usage(
         &self,
         account: &ProviderAccountRecord,
     ) -> BoxFuture<'static, Result<Value, String>> {
-        let adapter = self.adapters.lock().ok().and_then(|adapters| {
-            let adapter = adapters.get(&account.id)?;
-            (adapter.owner_user_id == account.user_id
-                && adapter.provider_type == account.provider_type
-                && adapter.node_id == "gateway"
-                && adapter.created_at == account.created_at
-                && !adapter.fenced.load(Ordering::SeqCst))
-            .then(|| adapter.clone())
-        });
+        let adapter = self.usage_adapter(account);
         Box::pin(async move {
             let adapter = adapter.ok_or("Usage profile unavailable")?;
             let scope = adapter.scope.as_ref().ok_or("Usage profile unavailable")?;
@@ -307,11 +332,26 @@ impl AccountAdapterFactory for NativeAccountFactory {
                         "muse" | "muse-code" => "muse",
                         _ => return Err("Unsupported usage provider".into()),
                     };
-                    let executable = usage_executable(command)
-                        .ok_or_else(|| format!("{command} is unavailable on this gateway"))?;
+                    let muse = if command == "muse" {
+                        adapter
+                            .acp_launch()
+                            .and_then(|launch| installed_muse(scope, &launch.config))
+                    } else {
+                        None
+                    };
+                    // Resolve account-local paths only inside the namespace. Never
+                    // pass them as host bind mounts or interpolate them into a shell.
+                    let (executable, args) = if let Some(muse) = muse {
+                        (PathBuf::from("/usr/bin/env"), vec![muse])
+                    } else {
+                        let executable = usage_executable(command)
+                            .ok_or_else(|| format!("{command} is unavailable on this gateway"))?;
+                        (executable, Vec::new())
+                    };
                     crate::services::provider_quota_fetchers::fetch_private_cli_usage(
                         scope,
                         &executable,
+                        args,
                     )
                     .await
                     .map_err(|_| {
@@ -328,15 +368,10 @@ impl AccountAdapterFactory for NativeAccountFactory {
         &self,
         account: &ProviderAccountRecord,
     ) -> BoxFuture<'static, Result<Value, String>> {
-        let scope = self.adapters.lock().ok().and_then(|adapters| {
-            let adapter = adapters.get(&account.id)?;
-            (adapter.owner_user_id == account.user_id
-                && adapter.provider_type == "codex"
-                && adapter.created_at == account.created_at
-                && !adapter.fenced.load(Ordering::SeqCst))
-            .then(|| adapter.scope.clone())
-            .flatten()
-        });
+        let scope = self
+            .usage_adapter(account)
+            .filter(|adapter| adapter.provider_type == "codex")
+            .and_then(|adapter| adapter.scope.clone());
         Box::pin(async move {
             let scope = scope.ok_or("Codex usage refresh failed")?;
             let executable = resolve_codex_usage_executable()
@@ -370,6 +405,54 @@ impl AccountAdapterFactory for NativeAccountFactory {
         }
         Ok(())
     }
+}
+
+/// The registry installs the native Muse executable inside the account's
+/// private namespace. The host's "muse" can be a shell shim pointing outside it.
+#[cfg(target_os = "linux")]
+pub(crate) fn installed_muse(scope: &AccountScope, config: &AcpProviderConfig) -> Option<String> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use std::os::unix::fs::PermissionsExt;
+
+    if !config.uses_native_muse_host()
+        || !Path::new(config.args.first()?).ends_with("dist/providers/acp-binary-launcher.js")
+    {
+        return None;
+    }
+    let spec: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(config.args.get(1)?).ok()?).ok()?;
+    let id = spec["id"].as_str()?;
+    if !matches!(id, "muse" | "muse-code")
+        || !matches!(spec["cmd"].as_str(), Some("muse" | "./muse"))
+    {
+        return None;
+    }
+    let component = |name: &str| {
+        spec[name].as_str().filter(|value| {
+            !matches!(*value, "" | "." | "..")
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c))
+        })
+    };
+    let relative = format!(
+        ".jait/acp-agents/{id}/{}/{}/muse",
+        component("version")?,
+        component("target")?
+    );
+    scope.with_home(|home| {
+        let metadata = home
+            .open_regular(Path::new(&relative))
+            .ok()?
+            .metadata()
+            .ok()?;
+        (metadata.permissions().mode() & 0o111 != 0).then(|| format!("/home/agent/{relative}"))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn installed_muse(_: &AccountScope, _: &AcpProviderConfig) -> Option<String> {
+    None
 }
 
 fn resolve_codex_usage_executable() -> Option<String> {

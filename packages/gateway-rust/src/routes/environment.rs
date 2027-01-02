@@ -23,7 +23,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 pub trait EnvironmentControlPlane: Send + Sync {
-    fn nodes(&self) -> Result<Vec<Value>, String>;
+    fn nodes<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<Value>, String>>;
     fn filesystem_nodes<'a>(
         &'a self,
         owner: &'a str,
@@ -100,7 +103,7 @@ struct NetworkHost {
     mac: Option<String>,
     hostname: Option<String>,
     vendor: Option<String>,
-    alive: bool,
+    alive: Option<bool>,
     open_ports: JsonDocument,
     ssh_reachable: bool,
     agent_status: String,
@@ -134,41 +137,27 @@ fn snapshot_response(value: SnapshotEnvelope) -> Response {
         Err(error) => internal(&error.to_string()),
     }
 }
-fn hosts(db: &rusqlite::Connection) -> Result<Vec<NetworkHost>, OperationError> {
-    let mut query=db.prepare("SELECT ip,mac,hostname,os_version,open_ports,ssh_reachable,agent_status,providers,last_seen_at FROM network_hosts ORDER BY last_seen_at DESC")?;
-    let rows = query.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, i64>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, String>(8)?,
-        ))
-    })?;
+fn hosts(db: &rusqlite::Connection, owner: &str) -> Result<Vec<NetworkHost>, OperationError> {
     let mut hosts = vec![];
-    for row in rows {
-        let (ip, mac, hostname, os_version, ports, ssh, status, providers, last_seen) = row?;
-        let open_ports = json_diagnostic::parse(&ports)?;
-        let providers = providers
+    for row in crate::services::network_inventory::saved_rows(db, owner)? {
+        let open_ports = json_diagnostic::parse(&row.open_ports)?;
+        let providers = row
+            .providers
             .filter(|s| !s.is_empty())
             .map(|s| json_diagnostic::parse(&s))
             .transpose()?;
         hosts.push(NetworkHost {
-            ip,
-            mac,
-            hostname,
+            ip: row.ip,
+            mac: row.mac,
+            hostname: row.hostname,
             vendor: None,
-            alive: true,
+            alive: None,
             open_ports,
-            ssh_reachable: ssh == 1,
-            agent_status: status,
-            os_version,
+            ssh_reachable: row.ssh_reachable,
+            agent_status: row.agent_status,
+            os_version: row.os_version,
             providers,
-            last_seen,
+            last_seen: row.last_seen,
         });
     }
     Ok(hosts)
@@ -191,7 +180,11 @@ async fn dispatch(state: EnvironmentRoutes, request: Request) -> Response {
   let assistants=if let Some(worker)=&state.assistants{
    worker.run(move|db|Ok(AssistantProfileService::new(db).list(Some(&owner))?)).await.map_err(database_error)?
   }else{vec![]};
-  let nodes=state.nodes.as_ref().map(|s|s.nodes()).transpose().map_err(|e|Box::new(internal(&e)))?.unwrap_or_default();
+  let nodes = if let Some(nodes) = &state.nodes {
+      nodes.nodes(&user.id).await.map_err(|error| Box::new(internal(&error)))?
+  } else {
+      vec![]
+  };
   let owner=user.id.clone();
   let projects=if let Some(worker)=&state.projects{
    worker.run(move|db|{
@@ -220,11 +213,14 @@ async fn dispatch(state: EnvironmentRoutes, request: Request) -> Response {
    }).await.map_err(database_error)?
   }else{vec![]};
   let mut connectors=if let Some(providers)=&state.providers {
-   providers.check_all().await.into_iter().map(|p|json!({"id":p["id"],"kind":"provider","name":p["name"],"status":if truthy(&p["available"]){"ready"}else{"offline"},"details":p.get("unavailableReason").filter(|v|!v.is_null()).cloned().unwrap_or(Value::Null)})).collect::<Vec<_>>()
+   providers.check_all().await.into_iter()
+    .filter(|p| p["id"].as_str().is_some_and(|id| providers.is_visible_to(id, &user.id)))
+    .map(|p|json!({"id":p["id"],"kind":"provider","name":p["name"],"status":if truthy(&p["available"]){"ready"}else{"offline"},"details":p.get("unavailableReason").filter(|v|!v.is_null()).cloned().unwrap_or(Value::Null)})).collect::<Vec<_>>()
   }else{vec![]};
   connectors.extend(nodes.iter().map(|n|json!({"id":n["id"],"kind":"node","name":n["name"],"status":if n["lifecycle"]=="ready"{"ready"}else{"offline"},"details":format!("{} · {}",js_text(&n["platform"]),js_text(&n["role"]))})));
   let server_time=chrono::DateTime::from_timestamp_millis((state.clock)()).ok_or_else(||Box::new(internal("Invalid time value")))?.to_rfc3339_opts(chrono::SecondsFormat::Millis,true);
-  let network_hosts=if let Some(worker)=&state.network_hosts{worker.run(hosts).await.map_err(database_error)?}else{vec![]};
+  let owner = user.id.clone();
+  let network_hosts=if let Some(worker)=&state.network_hosts{worker.run_read(move |db| hosts(db, &owner)).await.map_err(database_error)?}else{vec![]};
   Ok(SnapshotEnvelope{snapshot:EnvironmentSnapshot{server_time,assistants,nodes,projects,repositories,network_hosts,connectors}})
  }.await;
     match result {

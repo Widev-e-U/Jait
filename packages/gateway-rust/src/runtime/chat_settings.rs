@@ -491,6 +491,7 @@ impl SettingsChatFactory {
                 plugin_tools: Vec::new(),
                 questions: self.questions.clone(),
                 disabled_tools,
+                direct_tools: Default::default(),
                 account_tool_db: Some(self.auth.worker()),
                 terminals: self.terminals.clone(),
                 file_backups: Some(self.auth.file_backups.clone()),
@@ -1394,12 +1395,13 @@ impl ChatFactory for SettingsChatFactory {
                 Some(
                     ask_mode_tools()
                         .iter()
+                        .cloned()
+                        .chain(super::query_tools::PERSONAL_QUERIES.map(str::to_owned))
                         .filter(|tool| {
                             delivery_allowed_tools
                                 .as_ref()
-                                .is_none_or(|allowed| allowed.contains(*tool))
+                                .is_none_or(|allowed| allowed.contains(tool))
                         })
-                        .cloned()
                         .collect(),
                 )
             } else {
@@ -1521,6 +1523,15 @@ impl ChatFactory for SettingsChatFactory {
                 )
                 .await?
             } else {
+                // Loop actions are dispatched by SavedLoopTools, outside the
+                // project registry. Describe exactly the same filtered menu.
+                let loops = self
+                    .loops
+                    .as_ref()
+                    .filter(|_| !selection.thread_execution && selection.persona.id().is_none());
+                let loop_menu = loops
+                    .map(|_| mounted_loop_tools(allowed_tools.as_ref(), &disabled_tools))
+                    .unwrap_or_default();
                 let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                     &user.id,
                     &session.id,
@@ -1560,6 +1571,10 @@ impl ChatFactory for SettingsChatFactory {
                         },
                         questions: self.questions.clone(),
                         disabled_tools: disabled_tools.clone(),
+                        direct_tools: loop_menu
+                            .iter()
+                            .map(|tool| (tool.name.clone(), "native"))
+                            .collect(),
                         account_tool_db: Some(self.auth.worker()),
                         terminals: self.terminals.clone(),
                         file_backups: Some(self.auth.file_backups.clone()),
@@ -1601,13 +1616,8 @@ impl ChatFactory for SettingsChatFactory {
                     self.auth.clone(),
                     self.project_root.clone(),
                 );
-                // Loop tools are top-level-chat only, matching TS
-                // `withoutLoopToolsForAgent` in tools/meta-tools.ts.
-                let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
-                    && !selection.thread_execution
-                    && selection.persona.id().is_none()
-                {
-                    tools.extend(mounted_loop_tools(allowed_tools.as_ref(), &disabled_tools));
+                let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = loops {
+                    tools.extend(loop_menu);
                     Arc::new(SavedLoopTools {
                         project: executor,
                         loops: loops.clone(),
@@ -1668,32 +1678,12 @@ impl ChatFactory for SettingsChatFactory {
                 && allowed_tools.is_none()
                 && !disabled_tools.contains("agent.spawn")
                 && !disabled_tools.contains("agent");
-            let mut initial_tool_names = if interactive
-                && selection.persona.id().is_none()
-                && allowed_tools.is_none()
-                && tools.iter().any(|tool| tool.name == "tools.search")
-            {
-                Some(super::chat_tools::initial_chat_tool_names(
-                    instructions.goal.is_some(),
-                )?)
-            } else {
-                None
-            };
-            if delegation_eligible && let Some(names) = &mut initial_tool_names {
-                names.insert("agent".to_owned());
-                names.insert("agent.spawn".to_owned());
-            }
-            // Project chats can reach the provider's limit after adding loop
-            // tools. Keep the optional navigation card discoverable in the
-            // registry without consuming a provider slot in that case.
-            if initial_tool_names.is_none()
-                && tools.iter().filter(|tool| !tool.compatibility_only).count()
-                    > super::chat_turn::MAX_ADVERTISED_TOOLS
-                && tools.iter().any(|tool| tool.name == "tools.search")
-                && let Some(link) = tools.iter_mut().find(|tool| tool.name == "jait.link")
-            {
-                link.compatibility_only = true;
-            }
+            let initial_tool_names = initial_provider_tools(
+                &tools,
+                interactive && selection.persona.id().is_none() && allowed_tools.is_none(),
+                delegation_eligible,
+                instructions.goal.is_some(),
+            )?;
             let provider_model = Model {
                 context_window,
                 context_identity,
@@ -1833,6 +1823,32 @@ fn temporary_tools(scope: TemporaryContext, disabled: &HashSet<String>) -> Vec<T
     tools
 }
 
+/// Keep room for definitions discovered later. A scoped turn can also reach
+/// the provider limit, even with no interactive chat or with a persona.
+fn initial_provider_tools(
+    tools: &[TurnTool],
+    compact: bool,
+    delegation: bool,
+    has_goal: bool,
+) -> Result<Option<HashSet<String>>, String> {
+    let count = tools.iter().filter(|tool| !tool.compatibility_only).count()
+        + if delegation { 2 } else { 0 };
+    let oversized = count > super::chat_turn::MAX_ADVERTISED_TOOLS;
+    let has = |name: &str| {
+        tools
+            .iter()
+            .any(|tool| !tool.compatibility_only && tool.name == name)
+    };
+    if !((compact || oversized) && has("tools.search") || oversized && has("jait.catalog")) {
+        return Ok(None);
+    }
+    let mut names = super::chat_tools::initial_chat_tool_names(has_goal)?;
+    if delegation {
+        names.extend(["agent".to_owned(), "agent.spawn".to_owned()]);
+    }
+    Ok(Some(names))
+}
+
 fn mounted_loop_tools(
     allowed_tools: Option<&HashSet<String>>,
     disabled_tools: &HashSet<String>,
@@ -1851,6 +1867,35 @@ fn mounted_loop_tools(
 mod tests {
     use super::mounted_loop_tools;
     use std::collections::HashSet;
+
+    #[test]
+    fn chat_discovery_reserves_slots_for_new_definitions_in_large_scoped_menus() {
+        use super::super::{chat_tools::turn_tool, chat_turn::MAX_ADVERTISED_TOOLS};
+        let tool = |name: &str| {
+            turn_tool(
+                &serde_json::json!({"name":name,"parameters":{"type":"object"}}),
+                name,
+            )
+        };
+        let mut tools = vec![tool("tools.search"), tool("jait.catalog")];
+        tools.extend((2..MAX_ADVERTISED_TOOLS).map(|id| tool(&format!("plugin.example{id}"))));
+        assert!(
+            super::initial_provider_tools(&tools, false, false, false)
+                .unwrap()
+                .is_none()
+        );
+        let initial = super::initial_provider_tools(&tools, false, true, false)
+            .unwrap()
+            .unwrap();
+        assert!(initial.contains("tools.search") && initial.contains("agent.spawn"));
+        tools.extend(super::super::query_tools::PERSONAL_QUERIES.map(tool));
+        let initial = super::initial_provider_tools(&tools, false, false, false)
+            .unwrap()
+            .unwrap();
+        assert!(initial.contains("jait.catalog"));
+        assert!(!initial.contains("agent.spawn"));
+        assert!(initial.len() < MAX_ADVERTISED_TOOLS);
+    }
 
     #[tokio::test]
     async fn native_tool_source_review_matches_each_projected_provider_request() {

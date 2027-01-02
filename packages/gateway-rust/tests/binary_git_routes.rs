@@ -812,6 +812,28 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
     assert_eq!(status, 200, "{record}");
     let id = record["repo"]["id"].as_str().unwrap();
     let pull_requests = format!("{}/api/repos/{id}/pull-requests", api.base);
+    let assert_private = |response: &reqwest::Response| {
+        let mut policies = response.headers().get_all("cache-control").iter();
+        assert_eq!(
+            policies.next().map(|value| value.as_bytes()),
+            Some(&b"private, no-store"[..]),
+            "{}",
+            response.url()
+        );
+        assert!(policies.next().is_none());
+    };
+    let pr_calls = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once('|'))
+            .filter(|(_, args)| args.starts_with("pr "))
+            .map(|(token, args)| {
+                assert_eq!(token, "good-token");
+                args.to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
     for (suffix, pointer, expected) in [
         ("?state=all&limit=1", "/pullRequests/0/number", json!(7)),
         ("/7", "/pullRequest/body", json!("Feature notes")),
@@ -822,8 +844,11 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
         ),
     ] {
         let url = format!("{pull_requests}{suffix}");
+        let before = pr_calls();
+        let before_denials = std::fs::read(&log).unwrap();
         let response = client.get(&url).send().await.unwrap();
         assert_eq!(response.status(), 401, "{url}");
+        assert_private(&response);
         let response = client
             .get(&url)
             .bearer_auth(&other.token)
@@ -831,6 +856,17 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
             .await
             .unwrap();
         assert_eq!(response.status(), 404, "{url}");
+        assert_private(&response);
+        for (request, status) in [
+            (client.head(&url), 401),
+            (client.head(&url).bearer_auth(&other.token), 404),
+        ] {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), status, "{url}");
+            assert_private(&response);
+            assert!(response.bytes().await.unwrap().is_empty());
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), before_denials);
         let request = client.get(&url).bearer_auth(&api.token).send();
         let response = if suffix.starts_with('?') {
             let (response, ()) = tokio::join!(
@@ -847,10 +883,36 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
             request.await.unwrap()
         };
         assert_eq!(response.status(), 200, "{url}");
+        assert_private(&response);
         let body: Value = response.json().await.unwrap();
         assert_eq!(body.pointer(pointer), Some(&expected), "{url}: {body}");
         if suffix.ends_with("/diff") {
             assert_eq!(body["truncated"], false);
+        }
+        let after_get = pr_calls();
+        assert_eq!(after_get.len(), before.len() + 1);
+        assert!(after_get.starts_with(&before));
+        let read = after_get.last().unwrap();
+        let prefix = match suffix {
+            "/7" => "pr view 7 --repo github.com/acme/widget ",
+            "/7/diff" => "pr diff 7 --repo github.com/acme/widget ",
+            _ => "pr list --repo github.com/acme/widget ",
+        };
+        assert!(read.starts_with(prefix), "{read}");
+        let mut expected_calls = after_get.clone();
+        let mut headers = vec![client.head(&url)];
+        if suffix == "/7" {
+            headers.push(client.head(&url).json(&json!({
+                "title":"must not edit", "body":"ignored", "state":"closed"
+            })));
+        }
+        for request in headers {
+            let response = request.bearer_auth(&api.token).send().await.unwrap();
+            assert_eq!(response.status(), 200, "{url}");
+            assert_private(&response);
+            assert!(response.bytes().await.unwrap().is_empty());
+            expected_calls.push(read.clone());
+            assert_eq!(pr_calls(), expected_calls);
         }
     }
 

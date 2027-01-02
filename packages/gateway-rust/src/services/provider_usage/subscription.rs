@@ -1,4 +1,5 @@
 use super::{ProviderUsageService, save, status};
+use crate::services::subscription_usage_fetchers::{CLAUDE_USAGE_WINDOWS, ClaudeUsageWindow};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
@@ -76,17 +77,40 @@ fn windows<'a>(provider: &str, body: &'a Value) -> Result<Vec<Window<'a>>, Strin
             }
         }
         "mistral-vibe" => {
+            match body["status"].as_str() {
+                Some("missing_key" | "unauthorized") => {
+                    return Err("Sign in to Mistral Vibe to refresh its usage.".into());
+                }
+                Some("ready") => {}
+                _ => return Err("Mistral Vibe usage is temporarily unavailable.".into()),
+            }
             let budget = &body["budget"];
-            if body["status"] == "ready"
-                && let Some(percent) = budget["usagePercentage"].as_f64().filter(|v| *v >= 0.)
-            {
+            let plan = text(&body["plan"]["title"]);
+            let payg = budget["paygEnabled"] == true;
+            if let Some(percent) = budget["usagePercentage"].as_f64().filter(|v| *v >= 0.) {
                 windows.push(Window {
                     kind: "monthly",
                     used: percent / 100.,
                     reset: reset(&budget["resetAt"]),
-                    payg: budget["paygEnabled"] == true,
-                    metadata: json!({"planType":text(&body["plan"]["title"])}),
+                    payg,
+                    metadata: json!({"planType":plan}),
                 });
+            }
+            if let Some(week) = budget["windows"]
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["name"] == "week"))
+                && let Some(percent) = week["usagePercentage"].as_f64().filter(|v| *v >= 0.)
+            {
+                windows.push(Window {
+                    kind: "seven_day",
+                    used: percent / 100.,
+                    reset: reset(&week["resetsAt"]),
+                    payg,
+                    metadata: json!({"planType":plan, "windowDurationMins":10080}),
+                });
+            }
+            if windows.is_empty() {
+                return Err("Mistral Vibe did not report a subscription allowance.".into());
             }
         }
         _ => return Err("Unsupported usage provider".into()),
@@ -98,6 +122,57 @@ fn windows<'a>(provider: &str, body: &'a Value) -> Result<Vec<Window<'a>>, Strin
 }
 
 impl ProviderUsageService {
+    /// A successful OAuth response is a complete snapshot of the subscription
+    /// windows. Keep unrelated chat-only observations, including overage.
+    pub(crate) async fn replace_claude_usage(
+        &self,
+        id: String,
+        windows: Vec<ClaudeUsageWindow>,
+    ) -> Result<(), String> {
+        if windows.is_empty() {
+            return Err("Claude returned no usage windows.".into());
+        }
+        let account = id.clone();
+        let windows = self.db.run(move |db| {
+            let tx = db.unchecked_transaction()?;
+            for kind in CLAUDE_USAGE_WINDOWS {
+                tx.execute(
+                    "DELETE FROM provider_usage WHERE account_id=?1 AND provider_type='claude-code' AND rate_limit_type=?2",
+                    (&account, kind),
+                )?;
+            }
+            for window in &windows {
+                let reset = super::epoch(&json!(window.resets_at));
+                let metadata = json!({
+                    "rateLimitType": window.kind,
+                    "status": if window.utilization >= 1.0 { "rejected" } else { "allowed" },
+                    "utilization": window.utilization,
+                    "resetsAt": window.resets_at,
+                    "resetSource": reset.as_str().map(|_| "provider-reported"),
+                });
+                save(
+                    &tx, &account, window.kind, "claude-code", metadata["status"].clone(),
+                    json!(window.utilization), reset, false, metadata,
+                )?;
+            }
+            tx.commit()?;
+            Ok(windows)
+        }).await.map_err(|error| error.to_string())?;
+        for kind in CLAUDE_USAGE_WINDOWS {
+            let value = windows
+                .iter()
+                .find(|window| window.kind == kind)
+                .map(|w| w.utilization);
+            self.update_claude_warning(
+                id.clone(),
+                kind.to_owned(),
+                value,
+                value.is_some_and(|v| v >= 0.9),
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn record_subscription(
         &self,
         id: String,
@@ -149,6 +224,27 @@ impl ProviderUsageService {
 mod tests {
     use super::*;
     use crate::db::worker::DatabaseWorker;
+
+    #[test]
+    fn usage_refresh_vibe_records_reported_weekly_budget_and_distinguishes_sign_in() {
+        let body = json!({"status":"ready","budget":{"usagePercentage":25,
+            "windows":[{"name":"week","usagePercentage":64,"resetsAt":"2099-03-01T01:00:00Z"}]}});
+        let limits = windows("mistral-vibe", &body).unwrap();
+        assert_eq!(limits.len(), 2);
+        assert_eq!(limits[1].kind, "seven_day");
+        assert_eq!(limits[1].used, 0.64);
+        assert_eq!(limits[1].reset.as_deref(), Some("2099-03-01T01:00:00.000Z"));
+        for state in ["missing_key", "unauthorized"] {
+            let failure = windows("mistral-vibe", &json!({"status":state}))
+                .err()
+                .unwrap();
+            assert!(failure.contains("Sign in to Mistral Vibe"));
+        }
+        let failure = windows("mistral-vibe", &json!({"status":"ready"}))
+            .err()
+            .unwrap();
+        assert!(failure.contains("allowance") && !failure.contains("sign-in"));
+    }
 
     #[tokio::test]
     async fn vibe_monthly_limits_distinguish_exhaustion_and_overage() {

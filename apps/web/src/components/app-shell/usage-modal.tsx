@@ -223,6 +223,11 @@ function SpendResetButton({ profile, retry, disabled, onMessage }: { profile: Us
   )
 }
 
+function isCodexUnavailable(profile: UsageProfile) {
+  return profile.providerType === 'codex' &&
+    (isCodexUsageConnectionError(profile.error) || profile.error === 'Codex usage request timed out')
+}
+
 function ProfileUsage({ profile, retry, busy, refreshing }: {
   profile: UsageProfile
   retry: () => Promise<void>
@@ -235,8 +240,7 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
   const resetCredits = describeResetCredits(profile.quotas.find((quota) => quota.resetCredits)?.resetCredits)
   const hasGroups = profile.quotas.some((quota) => Boolean(quota.groupName))
   const groupedQuotas = hasGroups ? groupQuotas(profile.quotas) : null
-  const codexUnavailable = profile.providerType === 'codex' &&
-    (isCodexUsageConnectionError(profile.error) || profile.error === 'Codex usage request timed out')
+  const codexUnavailable = isCodexUnavailable(profile)
 
   return (
     <div className="space-y-4" aria-busy={refreshing || undefined}>
@@ -559,10 +563,12 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                   </span>
                 )}
                 {!profileRefreshing && profile.error && (
-                  <span title="Refresh issue" className="shrink-0 text-amber-600 dark:text-amber-400">
-                    <CircleAlert aria-hidden="true" className="size-3.5" />
-                    <span className="sr-only">Refresh issue</span>
-                  </span>
+                  <TooltipHint content={isCodexUnavailable(profile) ? 'Couldn’t reach Codex.' : profile.error}>
+                    <span className="shrink-0 text-amber-600 dark:text-amber-400">
+                      <CircleAlert aria-hidden="true" className="size-3.5" />
+                      <span className="sr-only">Refresh issue</span>
+                    </span>
+                  </TooltipHint>
                 )}
               </button>
             )

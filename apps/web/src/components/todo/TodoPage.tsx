@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
 import { agentsApi, type AutomationRepo, type JaitTodo, type ProviderId } from '@/lib/agents-api'
@@ -826,15 +826,14 @@ function TodoBoard({ todos, agentsById, loadingAgents, runningTodoIds, onMove, o
                       {todo.priority === 'low' && <Badge variant="outline">Low priority</Badge>}
                       {todo.dueDate && <time dateTime={todo.dueDate} className="text-xs text-muted-foreground">Due {todo.dueDate}</time>}
                       {parseTags(todo.tags).map((tag) => <Badge key={tag} variant="secondary" className="max-w-full break-all">{tag}</Badge>)}
-                      <select
+                      <SelectField
                         aria-label={`Move ${todo.message}`}
                         value={todo.status}
                         disabled={boardMoveBlocked(todo, now) || moving.has(todo.id) || runningTodoIds.has(todo.id)}
-                        onChange={(event) => void move(todo, event.target.value as TodoStatus)}
-                        className="ml-auto h-8 max-w-full rounded-md border bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                      >
-                        {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
+                        onValueChange={value => void move(todo, value as TodoStatus)}
+                        className="ml-auto h-8 w-auto text-xs"
+                        options={statusOptions}
+                      />
                       {todo.status === 'open' && !todo.work && (
                         <TooltipHint content="Run todo as thread">
                           <Button

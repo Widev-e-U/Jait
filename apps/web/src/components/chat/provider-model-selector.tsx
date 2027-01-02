@@ -11,7 +11,7 @@ import {
 } from '@/components/icons/provider-icons'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { agentsApi, type ProviderId } from '@/lib/agents-api'
@@ -1646,16 +1646,15 @@ export function ProviderModelSelector({
         <div className="shrink-0 border-t px-3 py-2">
           <label className="flex items-center justify-between gap-3 text-xs">
             <span>Reasoning effort</span>
-            <select
+            <SelectField
               aria-label="Reasoning effort"
               disabled={disabled}
               value={reasoningLabel ? (reasoningEffort ?? '') : ''}
-              onChange={(event) => handleReasoningEffortChange(event.target.value || null)}
-              className="rounded-md border bg-background px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-            >
-              <option value="">Default</option>
-              {reasoningEfforts!.map((effort) => <option key={effort.value} value={effort.value}>{effort.label}</option>)}
-            </select>
+              onValueChange={value => handleReasoningEffortChange(value || null)}
+              className="h-8 w-auto text-xs"
+              emptyLabel="Default"
+              options={reasoningEfforts!}
+            />
           </label>
         </div>
       )}

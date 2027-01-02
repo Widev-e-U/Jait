@@ -43,7 +43,7 @@ export function browserMatrix({ callbacks, sources, read, page, groups, state, v
       : state(x) === 'native-tested' ? 'Mapped' : state(x) === 'missing' ? 'Incomplete' : 'Reference only';
     return [
       label, [x.method ?? x.direction, x.path ?? x.type ?? x.name].filter(Boolean).join(' '),
-      status, x.rustFile ?? '—', tests?.map(t => t.file + ' · ' + t.name).join('\n') || '—',
+      status, x.rustFile ?? x.disposition ?? '—', tests?.map(t => t.file + ' · ' + t.name).join('\n') || '—',
     ];
   }));
   const log = page[page.indexOf('## Improvement log and refresh') + 2];

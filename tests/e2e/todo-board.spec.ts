@@ -46,7 +46,8 @@ test('board moves persist through the repository Todo API', async ({ page, reque
   const title = 'Draft the release notes'
   await expect(open.getByText('High priority')).toBeVisible()
   const move = page.getByRole('combobox', { name: `Move ${title}` })
-  await move.selectOption('in_progress')
+  await move.click()
+  await page.getByRole('option', { name: 'In progress', exact: true }).click()
   await expect(inProgress.getByText(title)).toBeVisible()
   await expect(move).toBeEnabled()
   await inProgress.getByRole('article').filter({ hasText: title }).locator('[draggable="true"]').dragTo(done.getByRole('heading'))
@@ -66,7 +67,8 @@ test('board moves persist through the repository Todo API', async ({ page, reque
   ])
 
   // Reopen via the same keyboard- and touch-accessible control used on mobile.
-  await move.selectOption('open')
+  await move.click()
+  await page.getByRole('option', { name: 'Open', exact: true }).click()
   await expect(open.getByText(title)).toBeVisible()
   await expect(move).toBeEnabled()
 })

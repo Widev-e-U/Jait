@@ -3,7 +3,6 @@ use super::*;
 use crate::services::team_chat::{TeamRoom, team_goal_milestones};
 
 const MINUTE: i64 = 60_000;
-pub(super) const TICK_MS: u64 = 5_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Review {
@@ -13,6 +12,8 @@ pub(super) struct Review {
     pub reason: String,
     pub due: i64,
     pub attempts: u32,
+    pub lease: i64,
+    pub idle_rounds: u32,
 }
 
 impl ProjectCheck {
@@ -25,7 +26,7 @@ impl ProjectCheck {
 }
 
 // SQLite stores integers as signed 64-bit values. Never wrap a goal revision.
-fn sql_revision(revision: u64) -> rusqlite::Result<i64> {
+pub(super) fn sql_revision(revision: u64) -> rusqlite::Result<i64> {
     i64::try_from(revision).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
@@ -38,7 +39,7 @@ impl Review {
             return Ok(None);
         };
         db.query_row(
-            "SELECT room_id,token,reason,due_ms,attempts FROM agent_project_reviews
+            "SELECT room_id,token,reason,due_ms,attempts,lease_until_ms,idle_rounds FROM agent_project_reviews
             WHERE user_id=?1 AND agent_id=?2 AND room_id=?3 AND goal_revision=?4",
             params![
                 snapshot.user_id,
@@ -54,6 +55,8 @@ impl Review {
                     reason: r.get(2)?,
                     due: r.get(3)?,
                     attempts: r.get(4)?,
+                    lease: r.get(5)?,
+                    idle_rounds: r.get(6)?,
                 })
             },
         )
@@ -63,7 +66,7 @@ impl Review {
 
 // One row per owner, agent and room. Only executable inputs are fixed reason codes
 // and times chosen by the gateway. The model cannot select an identity or a scope.
-fn replace(
+pub(super) fn replace(
     db: &Connection,
     user: &str,
     agent: &str,
@@ -81,9 +84,11 @@ fn replace(
           AND json_extract(r.data,'$.memberIds') IS NULL
           AND json_extract(r.data,'$.projectId') IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM agent_control WHERE user_id=?1 AND halted=1)
+          AND NOT EXISTS(SELECT 1 FROM agent_goal_signals WHERE user_id=?1 AND agent_id=?2
+                         AND room_id=?3 AND goal_revision=?4 AND kind='stop')
         ON CONFLICT(user_id,agent_id,room_id) DO UPDATE SET
           token=excluded.token, goal_revision=excluded.goal_revision, reason=excluded.reason,
-          due_ms=excluded.due_ms, attempts=0",
+          due_ms=excluded.due_ms, attempts=0, lease_until_ms=0, idle_rounds=0",
         params![user,agent,room,sql_revision(revision)?,uuidv7().to_string(),reason,due])?;
     Ok(())
 }
@@ -113,7 +118,7 @@ pub(super) fn queue_restart(
     let protected: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_project_reviews
          WHERE user_id=?1 AND agent_id=?2 AND room_id=?3
-           AND (goal_revision<>?4 OR reason<>'review' OR attempts<>0))",
+           AND (goal_revision<>?4 OR reason<>'review' OR attempts<>0 OR lease_until_ms>0))",
         params![owner, agent, room, sql_revision(revision)?],
         |r| r.get(0),
     )?;
@@ -131,18 +136,23 @@ pub(crate) fn queue_project_review(
     revision: u64,
     reason: &str,
 ) -> rusqlite::Result<()> {
-    replace(
-        db,
-        user,
-        agent,
-        room,
-        revision,
-        reason,
-        (default_clock())().saturating_add(2_000),
-    )
+    let now = default_clock()();
+    if db
+        .prepare_cached(
+            "SELECT 1 FROM agent_project_reviews WHERE user_id=?1 AND agent_id=?2
+            AND room_id=?3 AND goal_revision=?4 AND attempts>0 AND due_ms>?5",
+        )?
+        .exists(params![user, agent, room, sql_revision(revision)?, now])?
+    {
+        return Ok(());
+    }
+    replace(db, user, agent, room, revision, reason, now)
 }
 
 pub(super) fn actionable_owner(item: &Value) -> Option<&str> {
+    if item["status"] == "blocked" {
+        return item["ownerId"].as_str();
+    }
     if matches!(item["status"].as_str(), Some("pending" | "active"))
         && item["blockedReason"]
             .as_str()
@@ -154,8 +164,8 @@ pub(super) fn actionable_owner(item: &Value) -> Option<&str> {
     }
 }
 
-/// Called inside the same transaction that writes the room. Ignore note-only
-/// changes, including an agent recording its own evidence on an existing task.
+/// The same transaction writes the room, revokes obsolete reviews and
+/// notifies owners of changed assignments or explicit prerequisites.
 pub(crate) fn milestones_changed(
     db: &Connection,
     user: &str,
@@ -172,6 +182,10 @@ pub(crate) fn milestones_changed(
         && previous.member_ids == room.member_ids;
     if !same {
         db.execute(
+            "DELETE FROM agent_goal_signals WHERE user_id=?1 AND room_id=?2",
+            params![user, room.id],
+        )?;
+        db.execute(
             "DELETE FROM agent_project_reviews WHERE user_id=?1 AND room_id=?2",
             params![user, room.id],
         )?;
@@ -186,6 +200,7 @@ pub(crate) fn milestones_changed(
     {
         return Ok(());
     }
+    let members = coordination::members(db, user, &room.id)?;
     let old_items = team_goal_milestones(old, &previous.root_agent_id);
     let items = team_goal_milestones(goal, &room.root_agent_id);
     if same {
@@ -196,6 +211,15 @@ pub(crate) fn milestones_changed(
         let owners: std::collections::BTreeSet<_> =
             items.iter().filter_map(actionable_owner).collect();
         for &former in previous_owners.difference(&owners) {
+            // A manager who delegated the last criterion retains oversight.
+            if items
+                .iter()
+                .any(|m| coordination::oversees(former, m, &members))
+            {
+                continue;
+            }
+            db.execute("DELETE FROM agent_goal_signals WHERE user_id=?1 AND room_id=?2 AND agent_id=?3 AND goal_revision=?4",
+                params![user,room.id,former,sql_revision(rev)?])?;
             db.execute(
                 "DELETE FROM agent_project_reviews
                  WHERE user_id=?1 AND room_id=?2 AND agent_id=?3 AND goal_revision=?4",
@@ -213,20 +237,69 @@ pub(crate) fn milestones_changed(
                 prev["ownerId"] == item["ownerId"]
                     && prev["status"] == item["status"]
                     && prev["blockedReason"] == item["blockedReason"]
+                    && prev["dependsOn"] == item["dependsOn"]
             })
         {
             continue;
         }
         if actionable_owner(item).is_some() {
             recipients.insert(agent.to_owned());
-        } else if agent != room.root_agent_id
-            && matches!(item["status"].as_str(), Some("met" | "blocked"))
+        }
+        if same
+            && old_items
+                .get(i)
+                .is_some_and(|m| m["ownerId"] != item["ownerId"])
         {
-            recipients.insert(room.root_agent_id.clone());
+            db.execute("DELETE FROM agent_goal_signals WHERE user_id=?1 AND room_id=?2 AND agent_id=?3 AND goal_revision=?4 AND kind='stop'",
+                params![user,room.id,agent,sql_revision(rev)?])?;
+        }
+        if matches!(item["status"].as_str(), Some("met" | "blocked"))
+            && let Some(lead) = coordination::manager(agent, &members)
+        {
+            recipients.insert(lead);
         }
     }
-    for agent in recipients {
-        queue_project_review(db, user, &agent, &room.id, rev, "milestone")?;
+    for agent in &recipients {
+        queue_project_review(db, user, agent, &room.id, rev, "milestone")?;
+    }
+    if same {
+        let scope = coordination::Goal {
+            db,
+            user,
+            room: &room.id,
+            revision: rev,
+            now: default_clock()(),
+        };
+        for (index, item) in items.iter().enumerate() {
+            if old_items.get(index).is_some_and(|prior| {
+                ["ownerId", "status", "blockedReason", "evidence"]
+                    .iter()
+                    .all(|key| prior[*key] == item[*key])
+            }) {
+                continue;
+            }
+            // Only explicit edges carry evidence across milestones. Repeating
+            // an identical note, changing a timestamp or leaving a discussion
+            // message does not renew a lease or wake every blocked owner.
+            for dependent in &items {
+                let Some(target) = actionable_owner(dependent) else {
+                    continue;
+                };
+                if !recipients.contains(target)
+                    && dependent["dependsOn"]
+                        .as_array()
+                        .is_some_and(|v| v.contains(&item["criterion"]))
+                {
+                    scope.signal(
+                        target,
+                        "dependency",
+                        &index.to_string(),
+                        &coordination::version(&[item]),
+                        None,
+                    )?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -245,10 +318,17 @@ pub(super) fn finish(
     let Some((room, revision)) = project.scope() else {
         return Ok(());
     };
+    let idle = if choice == SelfCheckChoice::Idle && coordination::has_open(project) {
+        Review::read(db, snapshot)?.map_or(1, |r| r.idle_rounds.saturating_add(1).min(24))
+    } else {
+        0
+    };
     let (reason, minutes) = match choice {
         SelfCheckChoice::Wait15 => ("follow-up", 15),
         SelfCheckChoice::WaitHour => ("follow-up", 60),
         SelfCheckChoice::WaitDay => ("follow-up", 1440),
+        SelfCheckChoice::Idle if idle == 1 => ("review", 10),
+        SelfCheckChoice::Idle if idle == 2 => ("review", 30),
         SelfCheckChoice::Idle
             if project.evidence["adaptiveRules"]
                 .as_str()
@@ -266,7 +346,12 @@ pub(super) fn finish(
         revision,
         reason,
         now.saturating_add(minutes * MINUTE),
-    )
+    )?;
+    if idle > 0 {
+        db.execute("UPDATE agent_project_reviews SET idle_rounds=?5 WHERE user_id=?1 AND agent_id=?2 AND room_id=?3 AND goal_revision=?4",
+            params![snapshot.user_id,snapshot.agent_id,room,sql_revision(revision)?,idle])?;
+    }
+    Ok(())
 }
 
 fn defer(
@@ -281,76 +366,173 @@ fn defer(
     // to ordinary reconciliation. Never consume a newer signal.
     db.execute(
         "UPDATE agent_project_reviews SET
-        due_ms=?4 + CASE WHEN NOT ?5 THEN 60000 WHEN attempts=0 THEN 120000
+        lease_until_ms=0, due_ms=?4 + CASE WHEN NOT ?5 THEN 60000 WHEN attempts=0 THEN 120000
             WHEN attempts=1 THEN 600000 ELSE 1800000 END,
         reason=CASE WHEN ?5 AND attempts>=2 THEN 'review' ELSE reason END,
         attempts=CASE WHEN ?5 THEN min(attempts+1,3) ELSE attempts END
-        WHERE user_id=?1 AND agent_id=?2 AND token=?3 AND due_ms<=?4",
+        WHERE user_id=?1 AND agent_id=?2 AND token=?3 AND (lease_until_ms>?4 OR (lease_until_ms=0 AND due_ms<=?4))",
         params![user, agent, token, now, failed],
     )?;
     Ok(())
 }
 
 impl PersonaSelfCheck {
-    pub(crate) async fn drain_reviews(&self) {
-        let now = (self.clock)();
-        let pending = self
-            .db
-            .run(move |db| {
-                let mut rows = db.prepare(
-                    "SELECT w.user_id,w.agent_id,w.token FROM agent_project_reviews w
-                JOIN persona_agents p ON p.id=w.agent_id AND p.user_id=w.user_id
-                JOIN team_rooms r ON r.id=w.room_id AND r.user_id=w.user_id
-                WHERE w.due_ms<=?1 AND w.reason!='review'
-                  AND json_extract(p.data,'$.paused') IS NOT 1
-                  AND json_extract(r.data,'$.goal.status')='active'
-                  AND json_extract(r.data,'$.goal.revision')=w.goal_revision
-                  AND NOT EXISTS(SELECT 1 FROM agent_control WHERE user_id=w.user_id AND halted=1)
-                ORDER BY w.due_ms LIMIT 16",
-                )?;
-                Ok(rows
-                    .query_map([now], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?)
-            })
-            .await;
-        let Ok(rows) = pending else {
-            eprintln!("Project review queue unavailable");
-            return;
+    pub(super) async fn background_check(
+        &self,
+        guard: Reservation,
+        ticket: Option<scheduler::Ticket>,
+        startup: bool,
+    ) {
+        let permit = tokio::select! {
+            biased;
+            _ = guard.cancel.wait_cancelled() => return,
+            p = self.background.decisions.acquire() => p,
         };
-        for (user, agent, token) in rows {
-            if self.closed.load(Ordering::SeqCst) {
-                break;
+        let Ok(_permit) = permit else { return };
+        let (owner, agent) = &guard.key;
+        let now = (self.clock)();
+        let claimed = if let Some(t) = ticket {
+            if !self.rollout.active(&t.room) {
+                if startup {
+                    self.record_outcome(owner,agent,"gateway startup",&Ok(json!({
+                        "status":"observing","reason":"Automatic project reviews are in observation mode."
+                    }))).await;
+                }
+                return;
             }
-            let Some(guard) = self.reserve(&user, &agent) else {
-                continue;
-            };
-            let result = self
-                .assess(
-                    &user,
-                    &agent,
-                    guard.cancel.clone(),
-                    CheckTrigger::ProjectReview(&token),
+            if startup && !t.startup_due(now) {
+                let reason = if t.lease > now {
+                    "Another review has reserved this decision."
+                } else if t.attempts > 0 {
+                    "Waiting before retrying a failed review."
+                } else {
+                    "A project review is pending."
+                };
+                self.record_outcome(
+                    owner,
+                    agent,
+                    "gateway startup",
+                    &Ok(json!({
+                        "status":"waiting","reason":reason,"reviewAt":t.ready_at()
+                    })),
                 )
                 .await;
-            let failed = result.is_err();
-            if failed || result.as_ref().is_ok_and(|v| v["status"] == "skipped") {
-                let now = (self.clock)();
-                if self
-                    .db
-                    .run(move |db| Ok(defer(db, &user, &agent, &token, failed, now)?))
-                    .await
-                    .is_err()
-                {
-                    eprintln!("Could not defer pending project review");
+                return;
+            }
+            let due = t.due;
+            match self
+                .db
+                .run(move |db| Ok(scheduler::claim(db, &t, now, startup)?))
+                .await
+            {
+                Ok(Some(token)) => Some((token, due)),
+                Ok(None) => return,
+                Err(_) => {
+                    eprintln!("Could not reserve a project review");
+                    return;
                 }
             }
+        } else {
+            None
+        };
+        let cause = match &claimed {
+            Some((token, due)) if !startup => CheckTrigger::ProjectReview(token, *due),
+            _ if startup => {
+                CheckTrigger::Startup(claimed.as_ref().map(|(token, _)| token.as_str()))
+            }
+            _ => CheckTrigger::Scheduled,
+        };
+        let result = self.assess(owner, agent, guard.cancel.clone(), cause).await;
+        let failed = result.is_err();
+        if let Some((token, _)) = claimed
+            && (failed || result.as_ref().is_ok_and(|v| v["status"] == "skipped"))
+        {
+            let now = (self.clock)();
+            let (user, agent) = guard.key.clone();
+            if self
+                .db
+                .run(move |db| Ok(defer(db, &user, &agent, &token, failed, now)?))
+                .await
+                .is_err()
+            {
+                eprintln!("Could not defer pending project review");
+            }
         }
+    }
+
+    /// Keep processing new tickets as soon as a slot frees up. One slow provider
+    /// must not hold a complete batch or hide an earlier deadline.
+    pub(crate) async fn run_reviews(&self, stop: ProcessCancellation) {
+        let background = self.background.clone();
+        if self
+            .db
+            .run_mut(move |db| {
+                background.listen(db)?;
+                Ok(())
+            })
+            .await
+            .is_err()
+        {
+            eprintln!("Agent queue notifications unavailable. Using deadline reconciliation.");
+        }
+        let mut active = futures_util::stream::FuturesUnordered::new();
+        // Let startup take its snapshot first. The timeout keeps the queue
+        // operational if the startup scan could not access the database.
+        if self.first_sweep.load(Ordering::SeqCst) {
+            tokio::select! {
+                _ = stop.wait_cancelled() => return,
+                _ = self.background.reviews.notified() => {},
+                _ = tokio::time::sleep(scheduler::RECONCILE) => {},
+            }
+        }
+        while !stop.is_cancelled() && !self.closed.load(Ordering::SeqCst) {
+            let mut delay = scheduler::RECONCILE;
+            if active.len() < agent_runtime::DECISIONS {
+                let now = (self.clock)();
+                let rollout=self.rollout.clone();
+                match self.db.run(move |db| Ok(scheduler::window_for(db,now,&rollout)?)).await {
+                    Ok((rows, next)) => {
+                        delay = next;
+                        for ticket in rows {
+                            if active.len() >= agent_runtime::DECISIONS {
+                                break;
+                            }
+                            if let Some(guard) = self.reserve(&ticket.owner, &ticket.agent) {
+                                active.push(self.background_check(guard, Some(ticket), false));
+                            } else {
+                                delay = delay.min(Duration::from_millis(500));
+                            }
+                        }
+                    }
+                    Err(_) => eprintln!("Project review queue unavailable"),
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = stop.wait_cancelled() => break,
+                Some(()) = active.next(), if !active.is_empty() => {},
+                _ = self.background.reviews.notified(), if active.len() < agent_runtime::DECISIONS => {},
+                _ = tokio::time::sleep(delay) => {},
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn drain_reviews(&self) {
+        let now = (self.clock)();
+        let rollout=self.rollout.clone();
+        let (rows, _) = self
+            .db
+            .run(move |db| Ok(scheduler::window_for(db,now,&rollout)?))
+            .await
+            .unwrap();
+        futures_util::stream::iter(rows)
+            .for_each_concurrent(agent_runtime::DECISIONS, |ticket| async move {
+                if let Some(guard) = self.reserve(&ticket.owner, &ticket.agent) {
+                    self.background_check(guard, Some(ticket), false).await;
+                }
+            })
+            .await;
     }
 }
 
@@ -373,6 +555,26 @@ mod tests {
     fn ticket(db: &Connection) -> Review {
         let check = build_snapshot(db, "u", "a", NOW, 0).unwrap().unwrap();
         Review::read(db, &check).unwrap().unwrap()
+    }
+
+    #[test]
+    fn blocking_a_milestone_schedules_both_owner_and_lead() {
+        let db = fixture();
+        let previous = room(&db);
+        let mut current = previous.clone();
+        let item = &mut current.goal.as_mut().unwrap()["milestones"][0];
+        item["status"] = json!("blocked");
+        item["blockedReason"] = json!("waiting for verification");
+        milestones_changed(&db, "u", &previous, &current).unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT count(DISTINCT agent_id) FROM agent_project_reviews
+                 WHERE room_id='room' AND agent_id IN ('a','lead') AND reason='milestone'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
     }
 
     #[test]

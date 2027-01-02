@@ -2,12 +2,30 @@
 
 ## Tool discovery and dispatch
 
-- Start with the tool definition and [ToolRegistry](../../packages/gateway/src/tools/registry.ts). The [gateway entry point](../../packages/gateway/src/index.ts) registers built-in tools. Check the [MCP route](../../packages/gateway/src/routes/mcp-server.ts) for provider-facing discovery and invocation, or [MCP server tools](../../packages/gateway/src/tools/mcp-server-tools.ts) for registering tools from an external server.
-- If you change a name, schema, or visibility rule, check discovery and invocation for the affected providers. Use the [tool testing guide](../tool-testing.md) and [MCP route tests](../../packages/gateway/src/routes/mcp-server.test.ts).
+- Start with the Rust [tool registry](../../packages/gateway-rust/src/tools/registry.rs) and [chat bindings](../../packages/gateway-rust/src/runtime/chat_tools.rs). Follow provider discovery and invocation through the [MCP route](../../packages/gateway-rust/src/routes/mcp_server.rs). For external servers, see the [MCP runtime](../../packages/gateway-rust/src/runtime/external_mcp.rs).
+- After changing a name, schema or visibility rule, check discovery and invocation for the affected providers. Use the [tool testing guide](../tool-testing.md) and the [Rust tool policy tests](../../packages/gateway-rust/tests/binary_tool_policy.rs).
 
 For an explicitly identified chat or thread belonging to the resolved user, both MCP catalogs expose `tools.execute` with the same filtered session tools. Direct calls still use the advertised server. Each scripted call goes through the gateway executor with the session's permissions. Inferred and unbound connections retain their catalog limits.
 
 For local Rust provider chats, the [provider adapter](../../packages/gateway-rust/src/runtime/channels_mount.rs) verifies a live ordinary chat before offering email, plan, thread, meeting note and agent profile tools. Personal and project chats use the same check. Tool search, the Jait catalog and scripted calls use the same session permissions. The [mail service](../../packages/gateway-rust/src/runtime/mail_tools.rs) checks the owner and tool settings again before acting. A session ID alone does not grant mailbox access. The [tool policy tests](../../packages/gateway-rust/tests/binary_tool_policy.rs) exercise both chat types with an isolated account.
+
+### Rust chat discovery
+
+Start with the [Rust query bindings](../../packages/gateway-rust/src/runtime/query_tools.rs). The active session determines which tools enter discovery. The [catalog](../../packages/gateway-rust/src/tools/catalog.rs) resolves feature references against that list and the provider's direct bindings. Check `toolAvailability` independently of the page and its account connection. A `directTools` entry names the server that handles the action. It grants no permissions and adds no scripted executor.
+
+To browse by category, call `tools.list` and pass one of its returned category names as `category`. The [native filter](../../packages/gateway-rust/src/tools/meta_tools.rs) applies after the visibility check. The `network` category includes machine lookup and `skills` includes permitted workflow actions.
+
+For a machine question use `network.machines` and follow `nextOffset`. The [inventory](../../packages/gateway-rust/src/services/network_inventory.rs) supplies both chat and the Network map. It keeps paired device grants separate from saved addresses, earlier port observations and temporary evidence from Network SSH operations. Chat reads local records without running Docker, a scan or an SSH client. `computer.targets` covers connected desktops only.
+
+[Skill lookup](../../packages/gateway-rust/src/runtime/skills_mount/discovery.rs) uses the live registry and authorized reader. Search and read respect source restrictions, manual invocation requirements, enabled flags and worker pins. Exercise the [binary discovery scenarios](../../packages/gateway-rust/tests/tool_policy/discovery.rs) when changing visibility or routing.
+
+### Agent machines
+
+For approved work use `machine.list` and `machine.run` in an authorized project. The [setup guide](../agent-machines.md) describes the difference between passive discovery, enrollment and an active grant. The [Network view](../../apps/web/src/components/network/machines/machine-panel.tsx) calls the [typed client](../../packages/api-client/src/agent-machines.ts) and [owner routes](../../packages/gateway-rust/src/routes/machines.rs). Passwords go through the private enrollment body only.
+
+Follow the [tool definitions and reviewer](../../packages/gateway-rust/src/runtime/machines/tools.rs) through the [consent executor](../../packages/gateway-rust/src/security/consent_executor.rs), [transactional admission](../../packages/gateway-rust/src/services/machines/store.rs) and [job supervisor](../../packages/gateway-rust/src/runtime/machines/jobs.rs). The [transport](../../packages/gateway-rust/src/runtime/machines/transport.rs) rechecks the owner and destination. The [health loop](../../packages/gateway-rust/src/runtime/machines/doctor.rs) owns opt-in recovery. The [paired relay test](../../packages/gateway-rust/src/ws/remote_ops/machines.rs) runs in process without binding a server.
+
+Run `bun run test:gateway:batch --lib machines` with the [local Rust settings](release-deployment-rust.md#local-rust-verification). Exercise the embedded worker with `python3 scripts/artifact-retention.py --run machine-worker -- python3 -B packages/gateway-rust/tests/machine_worker_test.py -v`. The [UI scenarios](../../tests/e2e/agent-machines.spec.ts) use the Network fixture and sample accounts.
 
 ### Searching for several tools
 

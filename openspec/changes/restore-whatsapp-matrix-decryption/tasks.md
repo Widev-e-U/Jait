@@ -1,0 +1,5 @@
+- [x] 1. Reproduce the blocked contact message and incorrect encryption flags with synthetic Matrix events.
+- [x] 2. Bind WhatsApp decryption and missing-key requests to room state while retaining sender, device and room checks.
+- [x] 3. Preserve encrypted origin across sync, cache, history and decryption retries.
+- [x] 4. Verify the same scenarios and nearby Messenger tests and validate the change.
+- [x] 5. Deploy the tested Rust gateway and verify Messenger readiness and the counts-only check.

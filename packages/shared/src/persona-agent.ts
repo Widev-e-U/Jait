@@ -35,6 +35,22 @@ export const personaAgentProfileSchema = z.object({
 
 export type PersonaAgentProfile = z.infer<typeof personaAgentProfileSchema>;
 
+/** Read-only projection shared by profile inspection and the Agents page. */
+export interface AgentReviewState {
+  state?: "scheduled" | "checking" | "due" | "waiting" | "retrying" | "assigned" | "stopped" | "paused" | "observing";
+  reason?: string;
+  nextReviewAt?: number;
+  responsibility?: string;
+  additional?: number;
+  delegated?: number;
+  blockedReports?: number;
+  manager?: string;
+  blockedReason?: string;
+  waitingFor?: string[];
+  lastVerified?: string;
+  syncGap?: boolean;
+}
+
 /** Server-owned identity captured for a chat turn, retained after profile edits. */
 export interface ChatPersona {
   id: string;

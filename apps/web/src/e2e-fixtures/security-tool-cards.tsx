@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ToolCallCard, ToolCallGroup, type ToolCallInfo } from '@/components/chat/tool-call-card'
@@ -30,9 +31,12 @@ function Fixture() {
     </section>
     <section data-testid="plan-card"><ToolCallCard call={call('plan', 'security.remediation.plan', plan)} /></section>
     <section data-testid="verify-card">
-      <label>Verification fixture <select aria-label="Verification outcome" value={verification} onChange={event => setVerification(event.target.value)} className="rounded border bg-background p-2">
-        <option value="inconclusive">Inconclusive</option><option value="still-observed">Still observed</option><option value="verified-absent">Verified absent</option>
-      </select></label>
+      <label>Verification fixture <SelectField aria-label="Verification outcome" value={verification} onValueChange={setVerification}
+        options={[
+          { value: 'inconclusive', label: 'Inconclusive' },
+          { value: 'still-observed', label: 'Still observed' },
+          { value: 'verified-absent', label: 'Verified absent' },
+        ]} /></label>
       <ToolCallCard call={{ ...call('verify', 'mcp.call', { findingId: cardFinding.id, runId: 'verification-run', status: verification, reason: verification === 'inconclusive' ? 'Repeat check timed out' : 'Compatible repeat measurement' }), args: { server: 'jait', tool: 'security_verification_run', arguments: { findingId: cardFinding.id } } }} />
     </section>
     <section data-testid="scope-card"><ToolCallCard

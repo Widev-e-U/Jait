@@ -29,7 +29,16 @@ pub(super) fn launch(
     secret: &str,
     configure: impl FnOnce(&mut Command),
 ) -> (Child, String) {
-    let mut command = Command::new(binary());
+    launch_binary(binary(), directory, secret, configure)
+}
+
+pub(super) fn launch_binary(
+    program: impl AsRef<std::ffi::OsStr>,
+    directory: &Path,
+    secret: &str,
+    configure: impl FnOnce(&mut Command),
+) -> (Child, String) {
+    let mut command = Command::new(program);
     command
         .env_clear()
         .env("HOME", directory)

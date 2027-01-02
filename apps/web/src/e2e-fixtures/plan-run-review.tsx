@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import type { OrchestrationRunView, OrchestrationTaskView, PlanTemplate } from '@jait/shared'
-import { PlanRunDetail } from '@/components/automation/PlanRunPanel'
-import { PlanTemplateForm } from '@/components/automation/PlanTemplatePicker'
+import { PlanRunDetail, PlanRunPanel } from '@/components/automation/PlanRunPanel'
+import { PlanTemplateForm, PlanTemplatePicker } from '@/components/automation/PlanTemplatePicker'
 import '../index.css'
 
 const noop = () => {}
@@ -26,9 +26,10 @@ function task(overrides: Partial<OrchestrationTaskView> & Pick<OrchestrationTask
   }
 }
 
+const planId = 'plan-1'
 const run: OrchestrationRunView = {
   id: 'run-research',
-  planId: 'plan-1',
+  planId,
   title: 'Research exactly-once job queues',
   status: 'passed',
   paused: false,
@@ -102,7 +103,14 @@ const templates: PlanTemplate[] = [{
   ],
 }]
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+if (new URLSearchParams(location.search).has('pickers')) {
+  // The browser tests intercept all API calls, including any resume request.
+  root.render(<main className="mx-auto max-w-2xl">
+    <PlanTemplatePicker repoId="repo-1" onCreated={noop} onCancel={noop} />
+    <PlanRunPanel planId={planId} />
+  </main>)
+} else root.render(
   <main className="mx-auto max-w-2xl space-y-6 p-4">
     <section aria-label="Finished run" className="rounded-xl border p-3">
       <h1 className="mb-2 text-sm font-semibold">{run.title}</h1>

@@ -1,5 +1,7 @@
 //! Tool adapters share the composed graph service and the authenticated
 //! owner's settings. Never take a project root or owner from tool input.
+#[cfg(test)]
+mod tests;
 pub(crate) mod web;
 
 use crate::{
@@ -23,10 +25,14 @@ type DesktopHub = std::sync::Weak<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>
 pub(crate) struct QueryTools {
     graph: CodeGraphRoutes,
     repository: Option<PathBuf>,
+    machines: Option<crate::services::network_inventory::MachineInventory>,
+    skills: Option<super::skills_mount::TurnSkills>,
     devices: Option<(Arc<super::node_ws::ComposedNodes>, DesktopHub)>,
+    pub(super) managed_machines: Option<super::machines::Machines>,
 }
 
 pub(super) const RESOURCE_WORKER: &str = "resource.worker";
+pub(super) use crate::tools::tool_names::{MACHINES, PERSONAL_QUERIES, is_personal_query};
 
 pub(super) fn definitions() -> Vec<Value> {
     let mut list = code_graph::metadata()
@@ -52,9 +58,31 @@ pub(super) fn definitions() -> Vec<Value> {
         }
         list.push(def);
     }
+    for skill in crate::tools::skill_discovery::metadata()
+        .as_array()
+        .expect("skill discovery tools")
+    {
+        let mut definition = skill.clone();
+        definition["category"] = json!("skills");
+        list.push(definition);
+    }
+    list.push(json!({
+        "name":MACHINES, "displayName":"Known machines", "page":"network",
+        "description":"List known machines, paired devices, servers and dated SSH evidence for this user. Read local records before considering remote access or Wake-on-LAN. No scan or connection. Follow nextOffset until null.",
+        "discovery":{"aliases":[
+            "my machines computers PCs servers hosts network devices NAS", "which machines can you access",
+            "SSH Tailscale private network", "Wake on LAN WoL",
+            "meine Server Computer Maschinen Rechner Geräte Netzwerk erreichen Zugriff aufwecken"
+        ]},
+        "tier":"standard", "source":"builtin","category":"network", "risk":"low", "defaultConsentLevel":"none",
+        "parameters":{"type":"object","additionalProperties":false,"properties":{
+            "offset":{"type":"integer","minimum":0,"description":"Use the preceding nextOffset."},
+            "limit":{"type":"integer","minimum":1,"maximum":25,"description":"Maximum number of records, default 15."}
+        }}
+    }));
     let mut targets = computer_tools::definition(COMPUTER_TARGETS).clone();
     targets["description"] = json!(
-        "List your connected desktop nodes and nodeId for remote terminal commands. terminalGranted reports terminal permission. available describes keyboard and mouse support only."
+        "List only connected paired desktops and nodeId for remote terminal commands. Other known hosts are outside this result. terminalGranted reports terminal permission. available describes keyboard and mouse support only."
     );
     list.push(targets);
     list.push(json!({
@@ -72,6 +100,7 @@ pub(super) fn definitions() -> Vec<Value> {
             "required": ["action"],
         },
     }));
+    list.extend(super::machines::tools::definitions());
     list
 }
 
@@ -85,9 +114,16 @@ impl QueryTools {
             graph,
             repository: None,
             devices: None,
+            managed_machines: None,
+            machines: None,
+            skills: None,
         }
     }
 
+    pub(crate) fn with_managed_machines(mut self, machines: super::machines::Machines) -> Self {
+        self.managed_machines = Some(machines);
+        self
+    }
     pub(crate) fn with_devices(
         mut self,
         nodes: Arc<super::node_ws::ComposedNodes>,
@@ -96,11 +132,33 @@ impl QueryTools {
         self.devices = Some((nodes, hub));
         self
     }
+    pub(super) fn with_discovery(
+        mut self,
+        machines: crate::services::network_inventory::MachineInventory,
+        skills: Option<super::skills_mount::TurnSkills>,
+    ) -> Self {
+        self.machines = Some(machines);
+        self.skills = skills;
+        self
+    }
+
     pub(crate) fn workflow(&self, repository: Option<PathBuf>) -> Self {
         Self {
-            graph: self.graph.clone(),
             repository,
-            devices: None,
+            ..Self::new(self.graph.clone())
+        }
+    }
+
+    /// Apply the same binding check to the initial menu and the live registry.
+    pub(super) fn supports(&self, definition: &Value) -> bool {
+        match definition["name"].as_str().unwrap_or_default() {
+            RESOURCE_WORKER | COMPUTER_TARGETS => self.devices.is_some(),
+            MACHINES => self.machines.is_some(),
+            name if super::machines::tools::NAMES.contains(&name) => {
+                self.managed_machines.is_some()
+            }
+            "skills.search" | "skills.read" => self.skills.is_some(),
+            _ => true,
         }
     }
 
@@ -108,11 +166,9 @@ impl QueryTools {
         web::reviewer(self.graph.auth.worker())
     }
 
-    pub(super) fn register(self, registry: &mut ToolRegistry<RegistryAuthority>) {
+    pub(super) fn register(self, registry: &mut ToolRegistry<RegistryAuthority>, worker: bool) {
         for definition in definitions() {
-            if (definition["name"] == RESOURCE_WORKER || definition["name"] == COMPUTER_TARGETS)
-                && self.devices.is_none()
-            {
+            if !self.supports(&definition) {
                 continue;
             }
             let service = self.clone();
@@ -127,7 +183,7 @@ impl QueryTools {
                         let answer = tokio::select! {
                             biased;
                             _=exec.cancellation.wait_cancelled()=>fail("Request cancelled."),
-                            value=service.execute(name,input,exec)=>value,
+                            value=service.execute(name,input,exec,worker)=>value,
                         };
                         Ok(answer)
                     })
@@ -141,6 +197,7 @@ impl QueryTools {
         name: &str,
         input: Value,
         ctx: &ToolExecutionContext,
+        worker: bool,
     ) -> RegistryResult {
         if ctx.user_id.is_empty()
             || ctx.session_id.is_empty()
@@ -153,6 +210,59 @@ impl QueryTools {
             )
         {
             return fail("An authenticated project or workflow is required.");
+        }
+        if is_personal_query(name) && ctx.origin == ExecutionOrigin::Workflow {
+            return fail("An interactive session is required.");
+        }
+        if name == MACHINES {
+            let Some(machines) = &self.machines else {
+                return fail("Machine inventory is unavailable.");
+            };
+            let Some(fields) = input.as_object() else {
+                return fail("Expected an object.");
+            };
+            if fields
+                .keys()
+                .any(|key| !matches!(key.as_str(), "offset" | "limit"))
+            {
+                return fail("Use only offset and limit.");
+            }
+            let offset = input.get("offset").map_or(Some(0), Value::as_u64);
+            let limit = input.get("limit").map_or(Some(15), Value::as_u64);
+            let (Some(offset), Some(limit @ 1..=25)) = (offset, limit) else {
+                return fail("Use a nonnegative offset and a limit from 1 to 25.");
+            };
+            let Ok(offset) = usize::try_from(offset) else {
+                return fail("Invalid offset.");
+            };
+            let Ok(data) = machines.page(&ctx.user_id, offset, limit as usize).await else {
+                return fail(
+                    "Could not read the known machine inventory. No devices were contacted.",
+                );
+            };
+            return super::chat_tools::rendered_result(json!({"ok":true,
+                "message":"Known machine records. Current remote access is untested.", "data":data}));
+        }
+        if matches!(name, "skills.search" | "skills.read") {
+            let Some(skills) = &self.skills else {
+                return fail("Skill discovery is unavailable.");
+            };
+            return skills
+                .query(&self.graph.auth, ctx, worker, name, input)
+                .await
+                .map(super::chat_tools::rendered_result)
+                .unwrap_or_else(|| {
+                    fail("This skill request is unavailable in the current session.")
+                });
+        }
+        if super::machines::tools::NAMES.contains(&name) {
+            let Some(service) = &self.managed_machines else {
+                return fail("Machine management is unavailable.");
+            };
+            return match service.query(name, &input, ctx).await {
+                Ok(data) => super::chat_tools::rendered_result(data),
+                Err(message) => fail(message),
+            };
         }
         if name == COMPUTER_TARGETS {
             let Some((_, hub)) = &self.devices else {
@@ -168,7 +278,7 @@ impl QueryTools {
                 return fail("Could not check connected desktops.");
             };
             let message = if targets.is_empty() {
-                "No paired desktops are connected."
+                "No paired desktops are connected. This does not cover other known machines or SSH hosts."
             } else {
                 "Connected desktops. Terminal commands still require the usual access checks."
             };

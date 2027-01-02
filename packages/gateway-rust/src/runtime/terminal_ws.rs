@@ -247,41 +247,41 @@ impl WsTerminalReplay for TerminalStreams {
         }
         let stream = streams.entry(terminal_id.to_owned()).or_default();
         let leader_changed = stream.register_viewer(client_id, options);
-        let leader_now = stream.size_leader.clone();
-        let sent = stream.sent();
-        let seq = stream.seq;
-        let exited = stream.exited;
-        drop(streams);
-
-        if leader_changed {
-            broadcast_size_leader(hub, terminal_id, leader_now.as_deref());
-        }
-        let Some(handle) = handle else {
-            return true;
-        };
-        handle.touch();
-        let data = replay_text(handle.as_ref(), sent, range);
-        if !data.is_empty() {
-            let mut payload = json!({
-                "type": "terminal.output",
-                "terminalId": terminal_id,
-                "data": data,
-                "streamId": stream_id(terminal_id),
-                "seq": seq,
-                "replay": true,
-            });
-            if let Some(end) = range.end {
-                payload["outputOffset"] = json!(end);
+        // Queue the initial frames while still ordered with the output pump.
+        // A newly elected size leader must not split the receipt and replay.
+        if let Some(handle) = handle {
+            handle.touch();
+            let data = replay_text(handle.as_ref(), stream.sent(), range);
+            if !data.is_empty() {
+                let mut payload = json!({
+                    "type": "terminal.output",
+                    "terminalId": terminal_id,
+                    "data": data,
+                    "streamId": stream_id(terminal_id),
+                    "seq": stream.seq,
+                    "replay": true,
+                });
+                if let Some(end) = range.end {
+                    payload["outputOffset"] = json!(end);
+                }
+                hub.send_to_terminal_subscriber(
+                    client_id,
+                    terminal_id,
+                    "surface.connected",
+                    payload,
+                );
             }
-            hub.send_to_terminal_subscriber(client_id, terminal_id, "surface.connected", payload);
+            if stream.exited {
+                hub.send_to_terminal_subscriber(
+                    client_id,
+                    terminal_id,
+                    "surface.connected",
+                    json!({ "type": "terminal.exit", "terminalId": terminal_id }),
+                );
+            }
         }
-        if exited {
-            hub.send_to_terminal_subscriber(
-                client_id,
-                terminal_id,
-                "surface.connected",
-                json!({ "type": "terminal.exit", "terminalId": terminal_id }),
-            );
+        if leader_changed {
+            broadcast_size_leader(hub, terminal_id, stream.size_leader.as_deref());
         }
         true
     }

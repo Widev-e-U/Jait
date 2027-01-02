@@ -29,6 +29,8 @@ export interface TeamGoalMilestone {
   assignedBy?: string;
   evidence: string[];
   blockedReason?: string;
+  /** Zero-based prerequisite criteria within this goal revision. */
+  dependsOn?: number[];
   updatedAt?: string;
   updatedBy?: string;
 }

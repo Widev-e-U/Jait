@@ -41,7 +41,7 @@ interface UpdateInfo {
 interface JaitNodesPanelProps {
   gateway: JaitNode | null
   meshNodes: JaitNode[]
-  devices?: Array<{ id: string; name: string; online: boolean }>
+  devices?: Array<{ id: string; name: string; online: boolean; version?: string }>
   token?: string | null
   loadError?: string | null
   loading?: boolean
@@ -138,7 +138,7 @@ export function JaitNodesPanel({ gateway, meshNodes, devices = [], token, loadEr
   }
 
   return (
-    <aside aria-label="Jait nodes" className="absolute right-0 top-0 z-20 flex h-full w-80 max-w-full flex-col border-l bg-background shadow-lg">
+    <aside aria-label="Jait nodes" className="absolute right-0 top-0 z-20 flex h-full w-80 max-w-full flex-col border-l bg-background shadow-lg lg:static lg:shrink-0 lg:shadow-none">
       <div className="flex items-center justify-between border-b p-4">
         <div><h3 className="text-sm font-semibold">Jait nodes</h3><p className="text-xs text-muted-foreground">Versions and updates</p></div>
         <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close Jait nodes"><X className="h-4 w-4" /></Button>
@@ -179,7 +179,7 @@ export function JaitNodesPanel({ gateway, meshNodes, devices = [], token, loadEr
         })}
         {devices.filter(device => !pairedNodes?.some(node => device.id === `device-${node.id}`)).map(device => <section key={`device-${device.id}`} className="space-y-2 rounded-md border p-3">
           <div className="flex items-center justify-between gap-2"><h4 className="truncate text-sm font-medium">{device.name}</h4><span className="text-xs text-muted-foreground">{device.online ? 'Online' : 'Offline'}</span></div>
-          <p className="text-xs text-muted-foreground">Connected device · Version unknown</p>
+          <p className="text-xs text-muted-foreground">{device.online ? 'Connected' : 'Paired'} device · Version {device.version ? `v${device.version.replace(/^v/, '')}` : 'unknown'}</p>
           <p className="text-xs text-muted-foreground">{pairedError ? 'Update support could not be checked.' : pairedNodes === null ? 'Checking update support…' : 'Updates are not available here.'}</p>
         </section>)}
         {meshNodes.map(node => <section key={node.id} className="space-y-2 rounded-md border p-3">

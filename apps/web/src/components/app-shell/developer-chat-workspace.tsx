@@ -2,6 +2,8 @@ import { guideTarget } from '@/components/app-shell/guide-targets'
 import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
 import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
+import { useComposerCall } from '@/hooks/useChatCall'
+import type { ChatCallSource } from '@/lib/chat-call-routing'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
 import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop, readChatLoopHistory } from '@jait/shared'
@@ -71,6 +73,7 @@ interface DeveloperChatWorkspaceProps {
   hideGatewaySwitch?: boolean
   newChatContext?: ReactNode
   chatAgent?: ComposerAgent
+  callSource?: ChatCallSource
   /** Whether the addressed agent's right-side details panel is currently open. */
   agentPanelOpen?: boolean
   /** Toggles the addressed agent's right-side details panel when clicking the peeking agent. */
@@ -218,6 +221,7 @@ export function DeveloperChatWorkspace({
   hideGatewaySwitch = false,
   newChatContext,
   chatAgent,
+  callSource,
   agentPanelOpen = false,
   onToggleAgentPanel,
   agentActiveThreads,
@@ -547,7 +551,9 @@ export function DeveloperChatWorkspace({
   }
 
   const editorOwnsVoiceInput = editComposerBag?.voiceInputTargetId != null
+  const voiceCall = useComposerCall(callSource, callSource?.loading || editorOwnsVoiceInput)
   const composerVoiceProps = {
+    voiceCall,
     onVoiceInput,
     voiceInputDisabled: editorOwnsVoiceInput,
     voiceRecording: voiceRecording && !editorOwnsVoiceInput,

@@ -185,6 +185,32 @@ tool_names! {
     CoreJait => "jait",
 }
 
+/// The managed machine service can execute on the gateway, SSH or a node.
+/// Its use needs the same terminal grant on every transport.
+pub(crate) const MACHINE_TOOLS: [&str; 4] = [
+    "machine.list",
+    "machine.doctor",
+    "machine.run",
+    "machine.exec",
+];
+
+/// Read-only discovery of the user's machine records and installed workflows.
+/// All transports must keep these out of implicit or paired project access.
+pub(crate) const MACHINES: &str = "network.machines";
+pub(crate) const PERSONAL_QUERIES: [&str; 3] = [MACHINES, "skills.search", "skills.read"];
+pub(crate) fn is_personal_query(name: &str) -> bool {
+    PERSONAL_QUERIES.contains(&name)
+}
+
+/// Both private inventory and worker access require an explicit, owned project session.
+pub(crate) fn owned_session_tools() -> impl Iterator<Item = &'static str> {
+    PERSONAL_QUERIES.into_iter().chain(MACHINE_TOOLS)
+}
+
+pub(crate) fn requires_owned_session(name: &str) -> bool {
+    owned_session_tools().any(|tool| tool == name)
+}
+
 /// Legacy name to canonical name, in the reference's `BROWSER_TOOL_REPLACEMENTS` order.
 pub const BROWSER_TOOL_REPLACEMENTS: &[(&str, &str)] = &[
     ("preview.open", "browser.open"),
@@ -212,15 +238,39 @@ pub fn policy_names(name: &str) -> Vec<&str> {
         .collect()
 }
 pub fn is_tool_disabled(name: &str, disabled: &std::collections::HashSet<String>) -> bool {
-    !disabled.is_empty()
-        && policy_names(name)
-            .into_iter()
-            .any(|candidate| disabled.contains(candidate))
+    if disabled.is_empty() {
+        return false;
+    }
+    // These names lead to the same terminal executor on every transport.
+    const TERMINAL: [&str; 3] = ["terminal.run", "jait.terminal", "execute"];
+    if (TERMINAL.contains(&name) || MACHINE_TOOLS.contains(&name))
+        && TERMINAL.iter().any(|alias| disabled.contains(*alias))
+    {
+        return true;
+    }
+    policy_names(name)
+        .into_iter()
+        .any(|candidate| disabled.contains(candidate))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_discovery_respects_each_terminal_alias() {
+        for name in ["terminal.run", "execute", "jait.terminal"] {
+            let disabled = std::collections::HashSet::from([name.to_owned()]);
+            for alias in ["terminal.run", "execute", "jait.terminal"] {
+                assert!(is_tool_disabled(alias, &disabled));
+            }
+            for tool in MACHINE_TOOLS {
+                assert!(is_tool_disabled(tool, &disabled));
+            }
+            assert!(!is_tool_disabled(MACHINES, &disabled));
+            assert!(!is_tool_disabled("tools.execute", &disabled));
+        }
+    }
 
     #[test]
     fn canonical_names_round_trip_without_aliasing() {

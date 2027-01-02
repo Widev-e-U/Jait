@@ -195,6 +195,8 @@ impl Drop for PendingAdd<'_> {
 fn authorized_owner(db: &Connection, caller: &ToolExecutionContext) -> bool {
     if caller.user_id.trim().is_empty()
         || caller.session_id.trim().is_empty()
+        // Workers have active, owner-scoped session rows but cannot host an approval.
+        || caller.session_id.starts_with("thread-run-")
         || caller.action_id.trim().is_empty()
         || caller.cancellation.is_cancelled()
         || !matches!(
@@ -202,25 +204,56 @@ fn authorized_owner(db: &Connection, caller: &ToolExecutionContext) -> bool {
             ExecutionOrigin::Agent | ExecutionOrigin::User
         )
         || caller.runtime_mode == RuntimeMode::Supervised
-        || !UserService::new(db)
-            .is_owner(&caller.user_id)
-            .unwrap_or(false)
     {
         return false;
     }
-    SessionService::new(db)
-        .get(&caller.session_id, Some(&caller.user_id))
-        .ok()
-        .flatten()
-        .is_some_and(|session| {
-            session.status.as_deref() == Some("active")
-                && session
-                    .allows_local_execution(db, &caller.user_id)
-                    .unwrap_or(false)
-        })
+
+    // The document lock cannot refresh a caller's SQLite snapshot. Even in
+    // autocommit mode an unfinished SELECT can still see the previous owner.
+    if !db.is_autocommit()
+        || !matches!(
+            db.transaction_state::<&str>(None),
+            Ok(rusqlite::TransactionState::None)
+        )
+    {
+        return false;
+    }
+    let Ok(view) = db.unchecked_transaction() else {
+        return false;
+    };
+    let eligible = UserService::new(&view)
+        .is_owner(&caller.user_id)
+        .unwrap_or(false)
+        && SessionService::new(&view)
+            .get(&caller.session_id, Some(&caller.user_id))
+            .ok()
+            .flatten()
+            .is_some_and(|session| {
+                session.status.as_deref() == Some("active")
+                    // A later duplicate key must not hide an earlier remote location.
+                    && session.metadata.as_deref().is_none_or(|raw| {
+                        super::super::config_json::parse(raw.as_bytes()).is_ok()
+                    })
+                    && session
+                        .allows_local_execution(&view, &caller.user_id)
+                        .unwrap_or(false)
+            });
+    view.commit().is_ok() && eligible && !caller.cancellation.is_cancelled()
 }
 
 fn proposed_row(owner: &str, id: &str, url: &str) -> Option<Value> {
+    // The reference tool truncates IDs at 64. Never ask to replace a shared prefix.
+    // valid_loader admits only ASCII identifiers, so bytes and characters agree.
+    const MAX_ID_BYTES: usize = 64;
+    if id.len() > MAX_ID_BYTES {
+        return None;
+    }
+    // Reject ambiguous characters before parsing or showing the address for approval.
+    static AMBIGUOUS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[\s\p{Cc}\p{Cf}\\]").unwrap());
+    if url.len() > super::super::MAX_URL_BYTES || AMBIGUOUS.is_match(url) {
+        return None;
+    }
     let proposal = json!({
         "id": id, "name": id, "ownerId": owner, "vaultVariables": {},
         "callTemplate": {
@@ -246,6 +279,22 @@ struct Caller<'a> {
     origin: &'a str,
 }
 
+// A plain replacement cannot show or preserve extensions to UtcpManualConfig.
+// Approval metadata is recognized here, but never copied into the new proposal.
+fn known_manual_field(key: &str) -> bool {
+    matches!(
+        key,
+        "id" | "name"
+            | "ownerId"
+            | "callTemplate"
+            | "vaultVariables"
+            | "applyApiKeyToTools"
+            | "allowPrivateNetwork"
+            | "enabled"
+            | "approvedToolDigest"
+    )
+}
+
 fn snapshot(scope: &ScopedFileRoot, id: &str, owner: &str) -> Option<Value> {
     let doc = read_scoped(scope)
         .ok()?
@@ -260,6 +309,7 @@ fn snapshot(scope: &ScopedFileRoot, id: &str, owner: &str) -> Option<Value> {
             // discovery data, vault bindings or custom request settings.
             // The plain proposal uses the ID as its display name.
             if row["name"] != id
+                || !row.as_object()?.keys().all(|key| known_manual_field(key))
                 || !valid_loader(row)
                 || !plain_get(row)
                 || row.get("applyApiKeyToTools").is_some_and(|v| v != false)
@@ -632,6 +682,158 @@ mod owner_consent {
     }
 
     #[tokio::test]
+    async fn utcp_add_rejects_long_ids_without_prompting_for_the_shared_prefix() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        let id = "b".repeat(64);
+        let original = proposed_row(&caller.user_id, &id, URL).unwrap();
+        let saved = save_fixture(&dir, vec![original]);
+        let path = dir.join("utcp-manuals.json");
+        let replacement = "http://127.0.0.1:19876/replacement";
+
+        for longer in [format!("{id}a"), format!("{id}b")] {
+            assert!(begin_add(&db, &manager, &dir, &caller, &longer, replacement).is_none());
+            assert_eq!(manager.pending_count(), 0);
+        }
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+        let pending = begin_add(&db, &manager, &dir, &caller, &id, replacement).unwrap();
+        let req = &pending.consent.id;
+        let request = manager.get_request(req).unwrap().snapshot();
+        let manual = &request.preview["manual"];
+        assert_eq!(request.preview["replace"], true);
+        assert_eq!(request.individual_approval, Some(true));
+        assert_eq!(manual["ownerId"], caller.user_id);
+        assert_eq!(manual["id"], id);
+        assert_eq!(manual["name"], id);
+        assert_eq!(manual["callTemplate"]["name"], id);
+        assert_eq!(manual["callTemplate"]["url"], replacement);
+        let once = Some(ApprovalScope::Once);
+        assert!(!decide(&db, &manager, &other, req, true, once));
+        assert!(decide(&db, &manager, &caller.user_id, req, true, once));
+        assert!(!decide(&db, &manager, &caller.user_id, req, true, once));
+        assert_eq!(pending.finish(&db).await.as_ref(), Some(manual));
+        assert_eq!(manager.pending_count(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_ambiguous_addresses_before_requesting_consent() {
+        let dir = fixture();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        for address in [
+            "http://127.0.0.1:19876/a b",
+            "http://127.0.0.1:19876/a\\b",
+            " http://127.0.0.1:19876/manual",
+            "http://127.0.0.1:19876/manual ",
+            "http://127.0.0.1:19876/a\tb",
+            "http://127.0.0.1:19876/a\u{1f}b",
+            "http://127.0.0.1:19876/a\u{202e}b",
+            "http://127.0.0.1:19876/a\u{200b}b",
+            "http://127.0.0.1:19876/a\u{a0}b",
+            "http://127.0.0.1:19876/a\u{2028}b",
+        ] {
+            assert!(
+                begin_add(&db, &manager, &dir, &caller, "target", address).is_none(),
+                "unexpected consent for {address:?}"
+            );
+            assert_eq!(manager.pending_count(), 0);
+        }
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        for address in [URL, "http://127.0.0.1:19876/a%20b"] {
+            let pending = begin_add(&db, &manager, &dir, &caller, "target", address).unwrap();
+            let id = &pending.consent.id;
+            let request = manager.get_request(id).unwrap().snapshot();
+            assert_eq!(request.preview["manual"]["callTemplate"]["url"], address);
+            assert_eq!(request.individual_approval, Some(true));
+            let once = Some(ApprovalScope::Once);
+            assert!(decide(&db, &manager, &caller.user_id, id, true, once));
+            assert!(!decide(&db, &manager, &caller.user_id, id, true, once));
+            assert_eq!(
+                pending.finish(&db).await,
+                Some(request.preview["manual"].clone())
+            );
+            assert_eq!(manager.pending_count(), 0);
+        }
+        assert!(!dir.join("utcp-manuals.json").exists());
+    }
+
+    #[tokio::test]
+    async fn utcp_add_requires_a_chat_even_for_an_active_owner_worker() {
+        let dir = fixture();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let worker = SessionService::new(&db)
+            .create_thread_execution(
+                CreateSession {
+                    user_id: Some(caller.user_id.clone()),
+                    ..Default::default()
+                },
+                Some("full-access"),
+            )
+            .unwrap();
+        assert_eq!(worker.status.as_deref(), Some("active"));
+        assert!(worker.allows_local_execution(&db, &caller.user_id).unwrap());
+        assert!(owns_sqlite_consent_session(&db, &worker.id, &caller.user_id, false).unwrap());
+        let manager = ConsentManager::default();
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        let original = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![original]);
+        let replacement = "http://127.0.0.1:19876/replacement";
+
+        for origin in [ExecutionOrigin::Agent, ExecutionOrigin::User] {
+            for runtime_mode in [RuntimeMode::Guarded, RuntimeMode::FullAccess] {
+                let context = ToolExecutionContext {
+                    session_id: worker.id.clone(),
+                    origin,
+                    runtime_mode,
+                    ..caller.clone()
+                };
+                assert!(begin_add(&db, &manager, &dir, &context, "target", replacement).is_none());
+            }
+        }
+        assert_eq!(manager.pending_count(), 0);
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", replacement).unwrap();
+        let id = &pending.consent.id;
+        let request = manager.get_request(id).unwrap().snapshot();
+        assert_eq!(request.session_id, caller.session_id);
+        assert_eq!(request.preview["replace"], true);
+        assert_eq!(
+            request.preview["manual"]["callTemplate"]["url"],
+            replacement
+        );
+        assert_eq!(request.individual_approval, Some(true));
+        let once = Some(ApprovalScope::Once);
+        assert!(decide(&db, &manager, &caller.user_id, id, true, once));
+        assert!(!decide(&db, &manager, &caller.user_id, id, true, once));
+        assert_eq!(
+            pending.finish(&db).await,
+            Some(request.preview["manual"].clone())
+        );
+        assert_eq!(manager.pending_count(), 0);
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
     async fn utcp_add_checks_chat_and_storage_at_staging() {
         let dir = fixture();
         let db = database();
@@ -879,6 +1081,33 @@ mod owner_consent {
     }
 
     #[tokio::test]
+    async fn utcp_add_preserves_unrelated_extensions_without_reusing_a_saved_approval() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let mut target = proposed_row(&caller.user_id, "target", URL).unwrap();
+        target["approvedToolDigest"] = json!("c".repeat(64));
+        let mut neighbor = proposed_row(&other, "other_manual", URL).unwrap();
+        neighbor["extension"] = json!({"preserve":true});
+        let saved = save_fixture(&dir, vec![target, neighbor]);
+        let replacement = "http://127.0.0.1:19876/replacement";
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", replacement).unwrap();
+        let id = &pending.consent.id;
+        let request = manager.get_request(id).unwrap().snapshot();
+        let expected = proposed_row(&caller.user_id, "target", replacement).unwrap();
+        assert_eq!(request.preview["replace"], true);
+        assert_eq!(request.preview["manual"], expected);
+        assert!(expected.get("approvedToolDigest").is_none());
+        let once = Some(ApprovalScope::Once);
+        assert!(decide(&db, &manager, &caller.user_id, id, true, once));
+        assert!(!decide(&db, &manager, &caller.user_id, id, true, once));
+        assert_eq!(pending.finish(&db).await, Some(expected));
+        assert_eq!(manager.pending_count(), 0);
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
     async fn utcp_add_revalidates_current_owner_and_snapshot_after_lock_wait() {
         let dir = fixture();
         let db = database();
@@ -951,6 +1180,10 @@ mod owner_consent {
             ("manual", json!({"name":"sample"})),
             ("pendingToolDigest", json!("a".repeat(64))),
             ("digest", json!("b".repeat(64))),
+            ("extension", json!({"preserve":true})),
+            ("customLabel", json!("Example")),
+            ("futureOption", json!(5)),
+            ("", json!(false)),
         ] {
             unrelated[field] = value.clone();
             for saved in [value, Value::Null] {
@@ -959,6 +1192,7 @@ mod owner_consent {
                 invalid_rows.push(row);
             }
         }
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
         for blocked in [&custom, &post, &malformed]
             .into_iter()
             .chain(&invalid_rows)
@@ -968,6 +1202,10 @@ mod owner_consent {
             assert_eq!(manager.pending_count(), 0);
             assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
         }
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         let mut bound = original.clone();
         bound["vaultVariables"] = json!({"TOKEN": "service-key"});
         for mapping in [
@@ -1160,6 +1398,99 @@ mod owner_consent {
     }
 
     #[tokio::test]
+    async fn utcp_add_rejects_stale_owner_reads_before_consent_and_under_lock() {
+        for explicit in [true, false] {
+            let dir = fixture();
+            let path = dir.join("owner.sqlite");
+            let db = Connection::open(&path).unwrap();
+            let mode: String = db
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+            crate::db::migrate_database(&db).unwrap();
+            let writer = Connection::open(path).unwrap();
+            let (caller, other) = owner_chat(&db, &dir);
+            let manager = ConsentManager::default();
+            let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+            let saved = save_fixture(&dir, vec![row]);
+            let approve = || {
+                let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+                assert!(decide(
+                    &db,
+                    &manager,
+                    &caller.user_id,
+                    &pending.consent.id,
+                    true,
+                    Some(ApprovalScope::Once)
+                ));
+                pending
+            };
+            // A clean connection accepts the original owner without persisting the proposal.
+            assert!(approve().finish(&db).await.is_some());
+            assert!(db.is_autocommit());
+            let pending = approve();
+            let document = pending.document.clone();
+            let held = document.lock.clone().lock_owned().await;
+            let mut waiting = std::pin::pin!(pending.lock_for_commit());
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+                _ = std::future::ready(()) => {}
+            }
+
+            // Even without BEGIN an unfinished SELECT pins the earlier owner.
+            if explicit {
+                db.execute_batch("BEGIN").unwrap();
+            }
+            let mut stmt = db
+                .prepare("SELECT id FROM users ORDER BY created_at,id")
+                .unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            assert_eq!(
+                rows.next().unwrap().unwrap().get::<_, String>(0).unwrap(),
+                caller.user_id
+            );
+            assert_eq!(db.is_autocommit(), !explicit);
+            writer
+                .execute(
+                    "UPDATE users SET created_at=?1 WHERE id=?2",
+                    ["2025-12-31T00:00:00Z", &other],
+                )
+                .unwrap();
+            assert!(UserService::new(&writer).is_owner(&other).unwrap());
+            assert!(UserService::new(&db).is_owner(&caller.user_id).unwrap());
+            drop(held);
+
+            let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                locked.validate(&db).is_none(),
+                "accepted an old owner after waiting, explicit={explicit}"
+            );
+            assert!(document.lock.try_lock().is_ok());
+            assert!(begin_add(&db, &manager, &dir, &caller, "target", URL).is_none());
+            assert_eq!(manager.pending_count(), 0);
+            // Rejection must not end somebody else's transaction or consume their cursor.
+            assert_eq!(db.is_autocommit(), !explicit);
+            assert_eq!(
+                rows.next().unwrap().unwrap().get::<_, String>(0).unwrap(),
+                other
+            );
+            drop(rows);
+            drop(stmt);
+            if explicit {
+                assert!(UserService::new(&db).is_owner(&caller.user_id).unwrap());
+                db.execute_batch("ROLLBACK").unwrap();
+            }
+            assert!(UserService::new(&db).is_owner(&other).unwrap());
+            assert!(begin_add(&db, &manager, &dir, &caller, "target", URL).is_none());
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
+    }
+
+    #[tokio::test]
     async fn utcp_add_rejects_gateway_owner_change_after_lock_wait() {
         let dir = fixture();
         let db = database();
@@ -1248,6 +1579,97 @@ mod owner_consent {
             .unwrap();
         assert!(locked.validate(&db).is_none());
         assert!(document.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn utcp_add_rejects_ambiguous_chat_location_before_and_after_consent() {
+        let dir = fixture();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let row = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let saved = save_fixture(&dir, vec![row]);
+        // Store the original bytes. Serializing a JSON value first would drop duplicates.
+        let set_metadata = |raw: &str| {
+            assert_eq!(
+                db.execute(
+                    "UPDATE sessions SET metadata=?3 WHERE id=?1 AND user_id=?2 AND status='active'",
+                    [caller.session_id.as_str(), caller.user_id.as_str(), raw],
+                )
+                .unwrap(),
+                1
+            );
+        };
+        let local = r#"{"nodeId":"gateway","chat":{"nodeId":"gateway"},"extra":[{"k":1},{"k":2}]}"#;
+        for raw in [
+            r#"{"nodeId":"remote","nodeId":"gateway"}"#,
+            r#"{"nodeId":"remote","node\u0049d":null}"#,
+            r#"{"chat":{"nodeId":"remote"},"chat":{"nodeId":"gateway"}}"#,
+            r#"{"chat":{"nodeId":"remote"},"ch\u0061t":null}"#,
+            r#"{"chat":{"nodeId":"remote","nodeId":"gateway"}}"#,
+            r#"{"chat":{"nodeId":"remote","node\u0049d":null}}"#,
+            r#"{"nodeId":"gateway","nodeId":"gateway"}"#,
+            r#"{"nodeId":"gateway","extra":[{"k":1,"\u006b":2}]}"#,
+            r#"{"chat":{"nodeId":"remote"}}"#,
+            r#"{"chat":{"nodeId":"gateway","nodeId":"remote"}}"#,
+        ] {
+            let manager = ConsentManager::default();
+            let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+            set_metadata(raw);
+            assert!(
+                begin_add(&db, &manager, &dir, &caller, "target", URL).is_none(),
+                "{raw}"
+            );
+            assert_eq!(manager.pending_count(), 0);
+            assert!(matches!(
+                events.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ));
+
+            // The very same chat can request consent with unique local metadata.
+            set_metadata(local);
+            let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+            assert!(decide(
+                &db,
+                &manager,
+                &caller.user_id,
+                &pending.consent.id,
+                true,
+                Some(ApprovalScope::Once)
+            ));
+            let document = pending.document.clone();
+            let held = document.lock.clone().lock_owned().await;
+            let mut waiting = std::pin::pin!(pending.lock_for_commit());
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+                _ = std::future::ready(()) => {}
+            }
+            set_metadata(raw);
+            drop(held);
+            let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(locked.validate(&db).is_none(), "{raw}");
+            assert!(document.lock.try_lock().is_ok());
+            assert_eq!(manager.pending_count(), 0);
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        }
+
+        // Reusing the same key in separate objects is unambiguous.
+        set_metadata(local);
+        let manager = ConsentManager::default();
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        let id = &pending.consent.id;
+        let once = Some(ApprovalScope::Once);
+        assert!(decide(&db, &manager, &caller.user_id, id, true, once));
+        assert!(!decide(&db, &manager, &caller.user_id, id, true, once));
+        assert_eq!(
+            pending.finish(&db).await,
+            proposed_row(&caller.user_id, "target", URL)
+        );
+        assert_eq!(manager.pending_count(), 0);
         assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
     }
 

@@ -6,6 +6,7 @@ Use this standard when building or reviewing Jait’s web UI, including the shar
 
 - Use the live navigation sidebar, chat list and panel, chat composer, and Settings header menu as the visual references across Jait. Carry their compact spacing, quiet dividers, flat surfaces, restrained color, and clear selected state into other pages and shared controls.
 - Define shared visual scales in [Tailwind](../apps/web/tailwind.config.js) and theme colors and surfaces in [index.css](../apps/web/src/index.css). Start with a [shared UI primitive](../apps/web/src/components/ui) for buttons, inputs, selects, tooltips, menus, and dialogs. Read a neighboring surface before introducing a new pattern.
+- Use the shared shadcn `SelectField` or `Select` for dropdowns. Use a searchable `Popover` with keyboard navigation for long lists and editable suggestions. Avoid browser-native select and datalist menus throughout Jait.
 - Match by role across screens. A provider mark, page title, timestamp, and primary action each get a consistent treatment wherever they appear. Each may use a different treatment from the other roles.
 - Apply the defaults to new and touched UI. When a shared primitive produces the same defect on several screens, fix it there and verify representative callers. Add a token when a recurring role needs one and the existing scale cannot express it. Document where to use it here. Give deliberate exceptions a reason, such as a graph label or a branded mark.
 

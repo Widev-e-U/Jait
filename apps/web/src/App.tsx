@@ -86,7 +86,7 @@ import { FloatingScreenShareWindow } from '@/components/screen-share/floating-sc
 import { MobileBottomNav } from '@/components/mobile/mobile-bottom-nav'
 import { MobileNavDrawer } from '@/components/mobile/mobile-nav-drawer'
 import { useSessionStreaming } from '@/hooks/useSessionStreaming'
-import { createSteerQueuedMessageId, useChat, type ChatMode } from '@/hooks/useChat'
+import { createSteerQueuedMessageId, useChat, type ChatMode, type SendMessageOptions } from '@/hooks/useChat'
 import { useSkills } from '@/hooks/useSkills'
 import { useProjects, type ProjectSession } from '@/hooks/useProjects'
 import { activeAgentRecentChats, RECENT_CHAT_LIMIT, useRecentChats } from '@/hooks/useRecentChats'
@@ -117,6 +117,8 @@ import { useWakeWord } from '@/hooks/useWakeWord'
 import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { useVoiceSession } from '@/hooks/useVoiceSession'
+import { ChatCallContext, useChatCallHost } from '@/hooks/useChatCall'
+import type { SpokenTurn } from '@/lib/chat-call-routing'
 import { useGatewayReachable } from '@/hooks/useGatewayReachable'
 import { isLegacyTeamChatLocation, useViewRouting } from '@/hooks/useViewRouting'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
@@ -795,10 +797,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setPendingApprovals((prev) => applyPendingApprovalEvent(prev, event))
   }, [])
   const { questionSessionIds, sessionWaits, questionResolutions, handleWaitEvent, handleQuestionResolved } = useChatWaits(token)
-  const {
-    streamingSessionIds, handleSessionStreamingSnapshot, handleSessionStreamingChange,
-    startSessionSend, cancelStartingSession,
-  } = useSessionStreaming(token)
 
   const secretInput = useSecretInputPrompt({ token, sessionId: activeSessionId, })
 
@@ -1031,6 +1029,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     isReadOnlyChatSession(activeSessionRecord),
     settingsEvent,
   )
+  const {
+    streamingSessionIds, handleSessionStreamingSnapshot, handleSessionStreamingChange,
+    startSessionSend, cancelStartingSession,
+  } = useSessionStreaming(token, isLoading || isLoadingHistory ? null : activeSessionId)
   // viewedActivityAt belongs to this session and is only set for idle,
   // confirmed history. Never use another chat's cached or partial transcript.
   const untitledId = activeSessionRecord?.status === 'active' && !isReadOnlyChatSession(activeSessionRecord)
@@ -4365,6 +4367,51 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     [activeSessionId, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, forkSession, openSecondaryChatPanel, parallelChats.length, preparePromptSubmission, setInputSegments, setInputValue],
   )
 
+  // Typed and spoken turns share the provider, persona and first-session binding.
+  const chatSendOptions = (displayContent: string, spoken?: SpokenTurn): SendMessageOptions => {
+    const sid = activeSessionId
+    const shouldAutoTitle = shouldAutoTitleSession(activeSessionRecord?.name)
+    const titleSelection = { provider: effectiveChatProvider, model: effectiveCliModel ?? undefined }
+    if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleSelection)
+    return {
+      token,
+      clientMessageId: spoken?.clientMessageId,
+      signal: spoken?.signal,
+      personaAgentId: chatPersonaAgentId,
+      sessionId: sid,
+      onSendStart: startSessionSend,
+      createSession: sid ? undefined : async (adoptDraft) => {
+        const session = await createSession(undefined, undefined, {
+          signal: spoken?.signal,
+          beforeActivate: id => {
+            spoken?.onCreated(id)
+            adoptDraft(id)
+          },
+          runtimeMode: chatProviderRuntimeMode, nodeId: draftChatNodeId,
+        })
+        if (session) {
+          setDraftRuntimeMode(null)
+          setDraftChatNodeId('gateway')
+          if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleSelection)
+        }
+        return session?.id ?? null
+      },
+      mode: chatMode,
+      provider: effectiveChatProvider,
+      runtimeMode: chatProviderRuntimeMode,
+      responseStyle: chatResponseStyle,
+      model: effectiveCliModel ?? undefined,
+      reasoningEffort: chatReasoningEffort,
+      onLoginRequired: () => setShowLoginDialog(true),
+    }
+  }
+
+  const sendSpokenTurn = async (turn: SpokenTurn) => {
+    await flushPendingAgentProvider()
+    turn.signal.throwIfAborted()
+    return sendMessage(turn.text, chatSendOptions(turn.text, turn))
+  }
+
   const handleSubmit = async (chipFiles?: ReferencedFile[], fileAttachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
     if (changingNewChatContextRef.current || draftSettingsStatus) return
     if (sendTarget === 'thread') {
@@ -4388,10 +4435,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
 
     await flushPendingAgentProvider()
-    const sid = activeSessionId
-    const shouldAutoTitle = shouldAutoTitleSession(activeSessionRecord?.name)
-    const titleSelection = { provider: effectiveChatProvider, model: effectiveCliModel ?? undefined }
-    if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleSelection)
+    const options = chatSendOptions(displayContent)
 
     if (isLoading || messageQueue.length > 0) {
       enqueueMessage({
@@ -4414,26 +4458,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
 
     sendMessage(promptText, {
-      token,
-      personaAgentId: chatPersonaAgentId,
-      sessionId: sid,
-      onSendStart: startSessionSend,
-      createSession: sid ? undefined : async (beforeActivate) => {
-        const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode, nodeId: draftChatNodeId })
-        if (session) {
-          setDraftRuntimeMode(null)
-          setDraftChatNodeId('gateway')
-          if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleSelection)
-        }
-        return session?.id ?? null
-      },
+      ...options,
       mode: outboundMode,
-      provider: effectiveChatProvider,
-      runtimeMode: chatProviderRuntimeMode,
-      responseStyle: chatResponseStyle,
-      model: effectiveCliModel ?? undefined,
-      reasoningEffort: chatReasoningEffort,
-      onLoginRequired: () => setShowLoginDialog(true),
       attachments: fileAttachments,
       ...(prepared?.displayContent ? { displayContent: prepared.displayContent || promptText } : {}),
       ...(prepared?.referencedFiles ? { referencedFiles: prepared.referencedFiles } : {}),
@@ -5217,7 +5243,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // ── Push-to-talk voice recording ───────────────────────────────
   const {
     voiceRecording, voiceTranscribing, voiceLevels, voiceInputTargetId,
-    handleVoiceInput, stopRecordingAndTranscribe, cancelTranscription, cancelVoiceInput,
+    handleVoiceInput: startDictation, stopRecordingAndTranscribe, cancelTranscription, cancelVoiceInput,
   } = useVoiceRecording({
     token,
     activeSessionId,
@@ -5228,6 +5254,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setInputValue,
     onAuthRequired: () => setShowLoginDialog(true),
   })
+
+  const { host: chatCalls, view: chatCall } = useChatCallHost(token,
+    voiceRecording || voiceTranscribing || voiceOverlayOpen || meetingRecording.phase === 'starting' || meetingRecording.phase === 'recording')
+  const callOpen = voiceOverlayOpen || Boolean(chatCall)
+  const handleVoiceInput = useCallback<typeof startDictation>(async options => {
+    if (!callOpen) await startDictation(options)
+  }, [callOpen, startDictation])
 
   // ── Always-on wake word listener ──────────────────────────────
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
@@ -5261,7 +5294,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
 
   const wakeWord = useWakeWord({
-    enabled: wakeWordEnabled && isAuthenticated && !voiceRecording && !voiceOverlayOpen,
+    enabled: wakeWordEnabled && isAuthenticated && !voiceRecording && !callOpen,
     lang: navigator.language,
     token,
     wakePhrases: WAKE_WORD_PRESETS[wakeWordPreset].phrases,
@@ -5269,7 +5302,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   })
 
   const voiceControlProps = {
-    voiceOverlayOpen,
+    voiceOverlayOpen: callOpen,
     setVoiceOverlayOpen,
     wakeWord,
     wakeWordEnabled,
@@ -5277,7 +5310,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     toggleWakeWord,
     voiceAssistant,
     startVoiceSession,
-    canStartVoice: isAuthenticated,
+    canStartVoice: isAuthenticated && !voiceRecording && !voiceTranscribing && !chatCall,
     isDesktop,
   }
 
@@ -5866,6 +5899,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   )
 
   return (
+    <ChatCallContext.Provider value={chatCalls}>
     <MeetingRecordingContext.Provider value={meetingRecording}>
     <MeetingVoiceProfilesProvider userId={isAuthenticated ? user?.id : undefined}
       canPrompt={!requiresAuthGate && !showNodePermissionsGate && !showFirstProjectSetup}>
@@ -5965,7 +5999,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             {appPlatform === 'web' && isAuthenticated && !authLoading && !showFirstProjectSetup
               && (currentView !== 'chat' || viewMode !== 'developer' || (gatewayReachable === true && projectsInitialLoadComplete))
               && <AndroidInstallNotice isMobile={isMobile} />}
-            <VoiceCallPanel {...voiceControlProps} isMobile={isMobile} hasDesktopHeader={showDesktopHeader} />
+            <VoiceCallPanel {...voiceControlProps} chatCall={chatCall} isMobile={isMobile} hasDesktopHeader={showDesktopHeader} />
 
             {!showDesktopHeader && chatToolbar}
 
@@ -6295,6 +6329,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         hideGatewaySwitch={showDesktopHeader}
                         chatAgent={activeChatAgent}
+                        callSource={currentView === 'chat' && !showTeamChats && !primaryChatPanelCollapsed && !isReadOnlyChatSession(activeSessionRecord) ? {
+                          kind: 'chat', sessionId: activeSessionId, projectId: activeProjectId, agent: activeChatAgent,
+                          messages, busy: isLoading || messageQueue.length > 0,
+                          loading: isLoadingHistory || developerChatSubmitLoading || changingNewChatContext || Boolean(draftSettingsStatus),
+                          send: sendSpokenTurn,
+                        } : undefined}
                         agentPanelOpen={showAgentSidePanel}
                         onToggleAgentPanel={activeChatAgent ? handleToggleAgentPanel : undefined}
                         agentActiveThreads={chatAgentActiveThreads}
@@ -6455,6 +6495,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                               showDivider={panelIndex > 0 || !primaryChatPanelCollapsed}
                               onSessionViewed={markSessionViewed}
                               session={parallelChat.session}
+                              chatAgent={agentControl.members.find(agent => agent.chatSessionId === parallelChat.session.id)}
                               token={token}
                               composerControlRow={developerComposerControlRow}
                               initialPrompt={parallelChat.initialPrompt}
@@ -6722,6 +6763,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     </ScreenShareProvider>
     </MeetingVoiceProfilesProvider>
     </MeetingRecordingContext.Provider>
+    </ChatCallContext.Provider>
   )
 }
 

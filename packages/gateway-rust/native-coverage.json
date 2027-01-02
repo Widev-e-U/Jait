@@ -10395,7 +10395,7 @@
     },
     {
       "reference": "packages/gateway/src/tools/prompts/prompt-registry.ts",
-      "reference_sha256": "b46550cff34ba2ce1b6b08f4fd01bd901d85b722c5b96a164e1b4963b0de8f7b",
+      "reference_sha256": "bd619bb4aecdcd209cc6724b3a6ffbcaca2f600f68806e25ab5b30936d1d3696",
       "status": "verified",
       "native": [
         "packages/gateway-rust/crates/prompts/src/lib.rs",
@@ -10410,10 +10410,18 @@
       "targets": [
         "gateway_rust_prompts"
       ],
-      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review. reconciled 2026-02-14: prompts/mod.rs emits the liveBrowserUpdates block between toolDiscovery and projectArtifacts, matching upstream ordering. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_prompts passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: prompts/assets.json synced to TS shared sections (TOOL_DISCOVERY_INSTRUCTIONS and TOOL_USE_INSTRUCTIONS gained the 260-unit CODE_MODE paragraph; JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE updated, -93 units) and the embedded TOOL_USE copies in variant systems updated to match.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-yDtEhD",
-      "remaining": null
+      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review. reconciled 2026-02-14: prompts/mod.rs emits the liveBrowserUpdates block between toolDiscovery and projectArtifacts, matching upstream ordering. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_prompts passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: prompts/assets.json synced to TS shared sections (TOOL_DISCOVERY_INSTRUCTIONS and TOOL_USE_INSTRUCTIONS gained the 260-unit CODE_MODE paragraph; JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE updated, -93 units) and the embedded TOOL_USE copies in variant systems updated to match. | 2026-12-30 re-review. Only DEFAULT_IDENTITY changed. The embedded identity matches the TypeScript export. All 12 serial gateway_rust_prompts tests passed, including default text, custom identity handling and resolver precedence. This review covers the standalone registry.",
+      "reviewed_at": "2026-12-30",
+      "evidence": "contract-runs/run-1gvjBc",
+      "remaining": null,
+      "previous_reviews": [
+        {
+          "reference_sha256": "b46550cff34ba2ce1b6b08f4fd01bd901d85b722c5b96a164e1b4963b0de8f7b",
+          "reviewed_at": "2026-12-18",
+          "evidence": "contract-runs/run-yDtEhD",
+          "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review. reconciled 2026-02-14: prompts/mod.rs emits the liveBrowserUpdates block between toolDiscovery and projectArtifacts, matching upstream ordering. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_prompts passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: prompts/assets.json synced to TS shared sections (TOOL_DISCOVERY_INSTRUCTIONS and TOOL_USE_INSTRUCTIONS gained the 260-unit CODE_MODE paragraph; JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE updated, -93 units) and the embedded TOOL_USE copies in variant systems updated to match."
+        }
+      ]
     },
     {
       "reference": "packages/gateway/src/tools/prompts/qwen-prompt.ts",

@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { getApiUrl } from '@/lib/gateway-url'
+import type { SecurityAssessmentRun } from '@jait/shared'
 
 const API_URL = getApiUrl()
 
@@ -115,8 +116,8 @@ export function useNetwork(token?: string | null) {
     }
   }, [headers])
 
-  /** Run a network scan (ARP + port probe) */
-  const scan = useCallback(async (subnet?: string) => {
+  /** Start an already authorized service check. Results arrive asynchronously. */
+  const scan = useCallback(async (scopeId: string) => {
     setScanning(true)
     setError(null)
     abortRef.current?.abort()
@@ -125,13 +126,11 @@ export function useNetwork(token?: string | null) {
       const res = await fetch(`${API_URL}/api/network/scan`, {
         method: 'POST',
         headers: headers(),
-        body: JSON.stringify({ subnet, deep: true }),
+        body: JSON.stringify({ scopeId }),
         signal: abortRef.current.signal,
       })
       if (!res.ok) throw new Error(`Scan failed: ${res.status}`)
-      const data = await res.json() as NetworkScanResult
-      setScanResult(data)
-      return data
+      return await res.json() as SecurityAssessmentRun
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setError(err instanceof Error ? err.message : 'Scan failed')

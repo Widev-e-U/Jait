@@ -501,12 +501,27 @@ struct EnvironmentNodes {
 }
 
 impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
-    fn nodes(&self) -> Result<Vec<serde_json::Value>, String> {
-        self.registry
-            .live_nodes()?
-            .into_iter()
-            .map(|node| serde_json::to_value(node).map_err(|error| error.to_string()))
-            .collect()
+    fn nodes<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<serde_json::Value>, String>> {
+        Box::pin(async move {
+            let nodes = self.registry.live_nodes()?;
+            let ids = nodes
+                .iter()
+                .filter(|n| n.id != "gateway")
+                .map(|n| n.id.clone())
+                .collect();
+            let owned = self
+                .registry
+                .owned_node_names(owner.to_owned(), ids)
+                .await?;
+            nodes
+                .into_iter()
+                .filter(|node| node.id == "gateway" || owned.contains_key(&node.id))
+                .map(|node| serde_json::to_value(node).map_err(|error| error.to_string()))
+                .collect()
+        })
     }
 
     fn filesystem_nodes<'a>(
@@ -541,6 +556,7 @@ pub struct Application {
     runtime_mode_sync: RuntimeModeSync,
     loop_wakeups: Option<crate::routes::chat::loops::WakeReceiver>,
     terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
+    managed_machines: super::machines::Machines,
     _database_owner: Arc<DatabaseOwner>,
     _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
@@ -1185,6 +1201,7 @@ impl Application {
             )?;
             super::chat_projection::ensure_cache_schema(&database)?;
             crate::routes::node_pairing::ensure_schema(&database)?;
+            crate::services::machines::store::ensure_schema(&database)?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
@@ -1442,7 +1459,10 @@ impl Application {
                     config.project_root.clone(),
                 ),
             )
-            .with_secrets(secret_input.clone())
+            .with_secrets(
+                secret_input.clone(),
+                crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            )
         });
         let homeassistant = Arc::new(super::homeassistant::HomeAssistant::new(&auth).await);
         let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
@@ -1470,7 +1490,37 @@ impl Application {
             super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
         let graph_routes =
             composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?;
+        let (skill_routes, turn_skills) = super::skills_mount::composed_skill_routes(
+            auth.clone(),
+            &config.project_root,
+            &std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config.project_root.clone()),
+            state_dir.to_str(),
+        );
+        let assessments =
+            super::channels_mount::assessment_registry().map_err(std::io::Error::other)?;
+        assessments
+            .set_database(Arc::new(
+                crate::assessments::store::SqliteAssessmentStore::new(auth.worker()),
+            ))
+            .await
+            .map_err(std::io::Error::other)?;
+        let network_routes = super::channels_mount::network_routes(
+            &auth,
+            assessments.clone(),
+            nodes.network_view(provider_registry.clone()),
+        )
+        .map_err(std::io::Error::other)?;
+        let managed_machines = super::machines::Machines::new(
+            auth.clone(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            Arc::downgrade(&ws_hub),
+            terminal_monitor.clone(),
+        );
         let query_tools = super::query_tools::QueryTools::new(graph_routes.clone())
+            .with_managed_machines(managed_machines.clone())
+            .with_discovery(network_routes.machines.clone(), turn_skills.clone())
             .with_devices(nodes.clone(), Arc::downgrade(&ws_hub));
         let plan_worker = settings_chat.then(|| {
             crate::services::plan_worker::PlanWorker::new(
@@ -1490,14 +1540,21 @@ impl Application {
         .with_plan_worker(plan_worker.clone())
         .with_persona_node_provider_check({
             let nodes = nodes.clone();
+            let registry = provider_registry.clone();
             Arc::new(move |owner, provider| {
                 let nodes = nodes.clone();
+                let registry = registry.clone();
                 Box::pin(async move {
-                    nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
-                        nodes.iter().any(|node| {
-                            node["providers"].as_array().is_some_and(|providers| {
-                                providers.iter().any(|id| id.as_str() == Some(&provider))
-                            })
+                    let Ok(registered) = nodes.filesystem_nodes(owner.clone()).await else {
+                        return false;
+                    };
+                    // A device may offer a new capability, but cannot claim a hidden account.
+                    if registry.lookup_for_user(&provider, &owner).is_err() {
+                        return false;
+                    }
+                    registered.iter().any(|node| {
+                        node["providers"].as_array().is_some_and(|providers| {
+                            providers.iter().any(|id| id.as_str() == Some(&provider))
                         })
                     })
                 })
@@ -1632,10 +1689,8 @@ impl Application {
             config.project_root.clone(),
             auth.clone(),
         );
-        let plugins = super::plugins_host::PluginHub::new(
-            auth.clone(),
-            config.project_root.clone(),
-        );
+        let plugins =
+            super::plugins_host::PluginHub::new(auth.clone(), config.project_root.clone());
         #[cfg(target_os = "linux")]
         let secret_files = super::secret_files::SecretFiles::new(
             auth.clone(),
@@ -1848,14 +1903,6 @@ impl Application {
             }));
             routes
         });
-        let (skill_routes, turn_skills) = super::skills_mount::composed_skill_routes(
-            auth.clone(),
-            &config.project_root,
-            &std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| config.project_root.clone()),
-            state_dir.to_str(),
-        );
         let chat = factory
             .map(|factory| {
                 ChatRoutes::new(
@@ -1967,8 +2014,6 @@ impl Application {
         if let Some(stt) = crate::voice::http::configured_from_env(&voice_config).await {
             voice = voice.with_transcription(Arc::new(stt));
         }
-        let assessments =
-            super::channels_mount::assessment_registry().map_err(std::io::Error::other)?;
         let preview_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
@@ -2049,7 +2094,9 @@ impl Application {
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
         #[cfg(unix)]
-        let managed_sign_in = managed_preview.as_ref().is_some_and(|config| config.has_docker());
+        let managed_sign_in = managed_preview
+            .as_ref()
+            .is_some_and(|config| config.has_docker());
         #[cfg(not(unix))]
         let managed_sign_in = false;
         let command_setup =
@@ -2153,6 +2200,7 @@ impl Application {
             .merge(project_collection.router())
             .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
             .merge(crate::routes::node_pairing::router(auth.clone()))
+            .merge(crate::routes::machines::router(managed_machines.clone()))
             .merge(crate::routes::terminal_chat::TerminalChatRoutes {
                 auth: auth.clone(),
                 sessions: sessions.clone(),
@@ -2512,8 +2560,7 @@ impl Application {
                 .router(),
             )
             .merge(
-                super::channels_mount::network_routes(&auth, assessments.clone())
-                    .map_err(std::io::Error::other)?
+                network_routes
                     .with_terminals(Arc::new(terminal_routes.clone()))
                     .router(),
             )
@@ -2769,6 +2816,7 @@ impl Application {
                 runtime_mode_sync,
                 loop_wakeups: settings_chat.then_some(loop_wakeups),
                 terminal_monitor,
+                managed_machines,
                 _database_owner: database_owner,
                 store_supervisor: None,
                 ws_transport: None,
@@ -3040,6 +3088,12 @@ impl Application {
             })
         });
         let devtools_cleanup_stop = devtools_cleanup.stopped.clone();
+        let machines = self.managed_machines.clone();
+        let mut machine_checks = PeriodicSweepOwner::start_now(15_000, move || {
+            let machines = machines.clone();
+            Box::pin(async move { machines.sweep().await })
+        });
+        let machine_checks_stop = machine_checks.stopped.clone();
         // emailInboxRefresh: warm each mailbox's first inbox page at startup and every
         // 10 minutes (Node EmailService.startInboxRefresh).
         let email_refresh_interval = std::env::var("JAIT_EMAIL_INBOX_REFRESH_INTERVAL_MS")
@@ -3174,16 +3228,12 @@ impl Application {
             });
         let persona_self_check_stop = persona_self_check_sweep.stopped.clone();
         let reviews = self.persona_self_check.clone();
-        let mut project_reviews = PeriodicSweepOwner::start(
-            crate::services::persona_self_check::PROJECT_REVIEW_TICK_MS,
-            move || {
-                let runner = reviews.clone();
-                Box::pin(async move {
-                    runner.drain_reviews().await;
-                })
-            },
-        );
-        let project_reviews_stop = project_reviews.stopped.clone();
+        let project_reviews_stop = crate::execution::process_runner::ProcessCancellation::default();
+        let reviews_stop = project_reviews_stop.clone();
+        let mut project_reviews = PeriodicSweepOwner {
+            stopped: project_reviews_stop.clone(),
+            task: tokio::spawn(async move { reviews.run_reviews(reviews_stop).await }),
+        };
         let private_stop = crate::execution::process_runner::ProcessCancellation::default();
         let mut private_work = crate::services::agent_work::enabled().then(|| {
             let db = self.auth.worker();
@@ -3192,7 +3242,7 @@ impl Application {
             PeriodicSweepOwner {
                 stopped: stop.clone(),
                 task: tokio::spawn(crate::services::agent_work::agent_responsibility_runner(
-                    db, stop, sources,
+                    db, stop, sources, self.persona_self_check.background.clone(),
                 )),
             }
         });
@@ -3312,6 +3362,7 @@ impl Application {
             retention_stop.cancel();
             disk_janitor_stop.cancel();
             devtools_cleanup_stop.cancel();
+            machine_checks_stop.cancel();
             email_refresh_stop.cancel();
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
@@ -3365,6 +3416,7 @@ impl Application {
         retention.stopped.cancel();
         disk_janitor.stopped.cancel();
         devtools_cleanup.stopped.cancel();
+        machine_checks.stopped.cancel();
         email_refresh.stopped.cancel();
         terminal_reaper.stopped.cancel();
         background_sweeps.stopped.cancel();
@@ -3384,6 +3436,7 @@ impl Application {
         let retention_result = (&mut retention.task).await;
         let _ = (&mut disk_janitor.task).await;
         let _ = (&mut devtools_cleanup.task).await;
+        let _ = (&mut machine_checks.task).await;
         let _ = (&mut email_refresh.task).await;
         let _ = (&mut terminal_reaper.task).await;
         let _ = (&mut background_sweeps.task).await;

@@ -3,6 +3,8 @@ import { useId, useRef, useState } from 'react'
 import { Mic, MicOff, Minus, Phone, PhoneOff, RotateCcw, Ear } from 'lucide-react'
 import { playVoiceControlSound } from './voice-control-sounds'
 import { VoiceWireframe, type VoiceOrbState } from './voice-wireframe'
+import { VoiceCallAvatar, VoiceCallRoster } from './voice-call-participants'
+import type { ChatCallView } from '@/lib/chat-call'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipHint } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -127,6 +129,7 @@ type VoiceCallPanelProps = Pick<VoiceHeaderControlsBaseProps,
   'voiceOverlayOpen' | 'setVoiceOverlayOpen' | 'voiceAssistant' | 'startVoiceSession' | 'isDesktop'> & {
   isMobile: boolean
   hasDesktopHeader?: boolean
+  chatCall?: ChatCallView | null
 }
 
 export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls }: VoiceCallPanelProps) {
@@ -134,7 +137,7 @@ export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls
     ? 'bottom-[env(safe-area-inset-bottom)]'
     : hasDesktopHeader ? 'top-[var(--desktop-header-height)]' : 'top-0'
   return (
-    <div className={`pointer-events-none fixed inset-x-0 ${edge} z-[45] flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
+    <div className={`pointer-events-none fixed inset-x-0 ${edge} ${controls.chatCall ? 'z-[55]' : 'z-[45]'} flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
       <AnimatePresence>
         {voiceOverlayOpen && <VoiceActiveControls {...controls} />}
       </AnimatePresence>
@@ -142,8 +145,10 @@ export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls
   )
 }
 
-function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, isMobile }:
+function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant: realtime, chatCall, isDesktop, isMobile }:
   Omit<VoiceCallPanelProps, 'voiceOverlayOpen'>) {
+  const voiceAssistant = chatCall ?? realtime
+  const group = chatCall && chatCall.members.length > 1
   const isPresent = useIsPresent()
   const reducedMotion = useReducedMotion()
   const [minimized, setMinimized] = useState(false)
@@ -153,7 +158,7 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
   const statusId = useId()
   const offscreen = { opacity: 0, y: reducedMotion ? 0 : isMobile ? 168 : -168 }
   const hasError = voiceAssistant.status === 'error'
-  const toolCall = voiceAssistant.toolCall
+  const toolCall = chatCall ? null : realtime.toolCall
   const approvalNeeded = toolCall?.status === 'approval_required'
   const deviceApproval = approvalNeeded && toolCall?.approvalTarget === 'device'
   const toolRunning = toolCall?.status === 'running'
@@ -184,7 +189,12 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
     speaking: 'Jait speaking', thinking: 'Thinking…', listening: 'Listening', idle: 'Mic muted',
     tool: `Running ${toolName}…`, approval: 'Approval needed',
   }[orbState]
-  const status = hasError ? baseStatus : activityLabel ?? baseStatus
+  const status = chatCall?.detail ?? (hasError ? baseStatus : activityLabel ?? baseStatus)
+  const animate = isPresent && !reducedMotion
+  const identity = (compact = false) => chatCall?.members.length
+    ? <VoiceCallAvatar call={chatCall} state={orbState} animate={animate} compact={compact}
+        agent={chatCall.speaker ?? (group ? undefined : chatCall.members[0])} />
+    : <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel} animate={animate} compact={compact} />
   const openChatLabel = approvalNeeded && !deviceApproval ? 'Review approval in call chat' : 'Open call chat'
   const close = () => {
     voiceAssistant.disconnect()
@@ -196,16 +206,16 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
     playVoiceControlSound(voiceAssistant.micActive ? 'mute' : 'unmute')
   }
 
-  const canOpenChat = !hasError || Boolean(voiceAssistant.chatSessionId)
+  const canOpenChat = !chatCall && (!hasError || Boolean(realtime.chatSessionId))
   const openChat = () => {
-    voiceAssistant.openChat()
+    realtime.openChat()
     if (isMobile) {
       focusOnChange.current = true
       setMinimized(true)
     }
   }
   const restore = () => {
-    if (canOpenChat) voiceAssistant.openChat()
+    if (canOpenChat) realtime.openChat()
     focusOnChange.current = true
     setMinimized(false)
   }
@@ -242,7 +252,7 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
         }}
         onLostPointerCapture={() => { drag.current = null }}
         onClick={(event) => { if (event.detail === 0) restore() }}>
-        <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel} animate={isPresent && !reducedMotion} compact />
+        {identity(true)}
         <span id={statusId} role="status" className="sr-only">{status}</span>
       </button>
     )
@@ -253,7 +263,7 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
       ref={(element) => { if (element) element.inert = !isPresent }} aria-hidden={!isPresent}
       initial={offscreen} animate={{ opacity: 1, y: 0 }} exit={offscreen}
       transition={{ duration: reducedMotion ? 0 : 0.26, ease: 'easeInOut' }}
-      className={`relative grid w-full max-w-[16rem] grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-1 rounded-3xl border border-border/70 bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:max-w-[18rem] sm:px-4 ${isPresent ? 'pointer-events-auto' : ''}`}
+      className={`relative grid w-full ${group ? 'max-w-[22rem] grid-cols-[auto_minmax(0,1fr)_auto] sm:max-w-[25rem]' : 'max-w-[16rem] grid-cols-[1fr_auto_1fr] sm:max-w-[18rem]'} items-center gap-x-2 gap-y-1 rounded-3xl border border-border/70 bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:px-4 ${isPresent ? 'pointer-events-auto' : ''}`}
       style={noDragStyle(isDesktop)}>
       {isMobile && <Button type="button" variant="ghost" size="icon"
         className="absolute top-1 right-1 z-10 size-11 rounded-full"
@@ -262,6 +272,14 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
         onClick={() => { focusOnChange.current = true; setMinimized(true) }}>
         <Minus aria-hidden="true" className="size-4" />
       </Button>}
+      {chatCall && (
+        <TooltipHint content={chatCall.title}>
+          <div className="col-span-3 min-w-0 truncate rounded px-9 text-center text-sm font-medium" tabIndex={0}>
+            {chatCall.title}
+          </div>
+        </TooltipHint>
+      )}
+      {group && <VoiceCallRoster call={chatCall} state={orbState} animate={animate} />}
       <div role="status" aria-live="polite" className={hasError ? 'contents' : 'sr-only'}>
         {hasError ? (
           <TooltipHint content={voiceAssistant.error || status}>
@@ -273,23 +291,42 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, i
       </div>
       <TooltipHint content={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'}>
         <button type="button" onClick={toggleMic} disabled={!voiceAssistant.micReady}
-          className={`flex size-10 items-center justify-center justify-self-center rounded-full transition-colors disabled:opacity-40 ${voiceAssistant.micActive ? 'bg-muted text-foreground hover:bg-accent' : 'bg-destructive/15 text-destructive hover:bg-destructive/25'}`}
+          className={`flex size-10 items-center justify-center justify-self-center rounded-full transition-colors disabled:opacity-40 [@media(pointer:coarse)]:size-11 ${voiceAssistant.micActive ? 'bg-muted text-foreground hover:bg-accent' : 'bg-destructive/15 text-destructive hover:bg-destructive/25'}`}
           aria-label={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={!voiceAssistant.micActive}>
           {voiceAssistant.micActive ? <Mic className="size-4" /> : <MicOff className="size-4" />}
         </button>
       </TooltipHint>
-      <TooltipHint content={openChatLabel}>
-        <button type="button" aria-label={openChatLabel} onClick={openChat} disabled={!canOpenChat}
-          className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel}
-            animate={isPresent && !reducedMotion} />
-        </button>
-      </TooltipHint>
+      {chatCall ? group ? (
+        <span aria-hidden="true" className="min-w-0 break-words text-center text-xs text-muted-foreground">
+          {hasError ? 'Call paused' : status}
+        </span>
+      ) : identity() : (
+        <TooltipHint content={openChatLabel}>
+          <button type="button" aria-label={openChatLabel} onClick={openChat} disabled={!canOpenChat}
+            className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {identity()}
+          </button>
+        </TooltipHint>
+      )}
       <TooltipHint content="End voice conversation">
-        <button type="button" onClick={close} className="flex size-10 items-center justify-center justify-self-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
+        <button type="button" onClick={close} className="flex size-10 items-center justify-center justify-self-center rounded-full bg-destructive text-destructive-foreground [@media(pointer:coarse)]:size-11 transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
           <PhoneOff className="size-4" />
         </button>
       </TooltipHint>
+      {chatCall && !hasError && !group && (
+        <span aria-hidden="true" className="col-span-3 min-w-0 break-words text-center text-xs text-muted-foreground">{status}</span>
+      )}
+      {chatCall?.guidance && (
+        <span aria-live="polite" className="col-span-3 flex min-h-8 items-center justify-center text-center text-xs text-muted-foreground [@media(pointer:coarse)]:min-h-11">
+          {chatCall.guidance}
+        </span>
+      )}
+      {chatCall?.assistantSpeaking && (
+        <Button type="button" variant="ghost" size="sm" onClick={chatCall.skip}
+          className="col-span-3 justify-self-center rounded-full text-xs [@media(pointer:coarse)]:min-h-11">
+          Skip spoken reply
+        </Button>
+      )}
       {activityLabel && !hasError ? (
         <div data-voice-activity={toolCall?.status ?? (reconnecting ? 'reconnecting' : undefined)} aria-hidden="true"
           className={`col-span-3 justify-self-center text-center text-[11px] leading-4 ${approvalNeeded ? 'text-amber-600 dark:text-amber-400' : toolCall?.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>

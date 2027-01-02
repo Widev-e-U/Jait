@@ -94,14 +94,14 @@ export function AgentDetailsPanel({
   const [internalBusy, setInternalBusy] = useState(false)
   const [selfCheckingAgentId, setSelfCheckingAgentId] = useState<string | null>(null)
   const selfChecking = selfCheckingAgentId === agent.id
-  const [lastChecks, setLastChecks] = useState<Pick<PersonaAgentDraft, 'id' | 'checkHistory'>>()
+  const [lastChecks, setLastChecks] = useState<Pick<PersonaAgentDraft, 'id' | 'checkHistory' | 'reviewState'>>()
   useEffect(() => {
     if (tab !== 'runs' || selfChecking) return
     let cancelled = false
     const refresh = async () => {
       try {
         const profile = (await agentsApi.listPersonaAgents()).find(item => item.id === agent.id)
-        if (!cancelled && profile) setLastChecks({ id: profile.id, checkHistory: profile.checkHistory })
+        if (!cancelled && profile) setLastChecks({ id: profile.id, checkHistory: profile.checkHistory, reviewState: profile.reviewState })
       } catch {
         if (!cancelled) setLastChecks(undefined)
       }
@@ -110,8 +110,9 @@ export function AgentDetailsPanel({
     const timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 60_000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [agent.id, tab, selfChecking])
-  const recent = lastChecks?.id === agent.id ? lastChecks.checkHistory : undefined
-  const checkHistory = (recent?.[0]?.at ?? 0) > (agent.checkHistory?.[0]?.at ?? 0) ? recent : agent.checkHistory
+  // A new signal can move the next deadline before the next check finishes.
+  const checks = lastChecks?.id === agent.id &&
+    (lastChecks.checkHistory?.[0]?.at ?? 0) >= (agent.checkHistory?.[0]?.at ?? 0) ? lastChecks : agent
   const busy = externalBusy || internalBusy
   const [deleteAnchor, setDeleteAnchor] = useState<ConfirmationAnchor | null>(null)
   const [deleteName, setDeleteName] = useState('')
@@ -352,7 +353,8 @@ export function AgentDetailsPanel({
               {tab === 'runs' && (
                 <div className="space-y-6">
                   <AgentRunsOverview
-                    checkHistory={checkHistory}
+                    checkHistory={checks.checkHistory}
+                    reviewState={checks.reviewState ?? null}
                     key={agent.id}
                     agent={agent}
                     threads={threads}

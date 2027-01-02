@@ -70,7 +70,7 @@ test('starts supervised work on the assigned ticket and reviews the linked execu
   await expect(dialog.getByText('Assigned to Release Writer')).toBeVisible()
   await dialog.getByRole('button', { name: 'Start supervised execution' }).click()
   await expect(dialog.getByRole('link', { name: 'Open execution thread' })).toHaveAttribute('href', `/threads?threadId=${threadId}`)
-  await expect(dialog.getByRole('combobox', { name: 'Execution thread' })).toHaveValue(threadId)
+  await expect(dialog.getByRole('combobox', { name: 'Execution thread' })).toHaveText('Linked execution thread')
 
   const screenshot = process.env.JAIT_TODO_START_SCREENSHOT
   if (screenshot) await page.screenshot({ path: screenshot, animations: 'disabled' })
@@ -114,4 +114,35 @@ test('a previous repository response cannot replace the selected Todo board', as
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await expect(currentWork).toBeVisible()
   await expect(page.getByText(firstTodo.message)).toHaveCount(0)
+})
+
+test.describe('Todo board on touch screens', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('shows the current status and moves a card with the shared picker', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+    const todo = assignedTodo()
+    const updates: unknown[] = []
+    await page.route('**/api/repos', route => route.fulfill({ json: { repos: [{ id: repoId, name: 'Documentation', localPath: '/fixture/docs', defaultBranch: 'main' }] } }))
+    await page.route(`**/api/repos/${repoId}/todos`, route => route.fulfill({ json: { todos: [todo], workActionsAvailable: true } }))
+    await page.route('**/api/persona-agents', route => route.fulfill({ json: { agents: [] } }))
+    await page.route(`**/api/jait-todos/${todoId}`, route => {
+      expect(route.request().method()).toBe('PATCH')
+      updates.push(route.request().postDataJSON())
+      return route.fulfill({ json: { todo: { ...todo, status: 'in_progress' } } })
+    })
+    await page.goto('/src/e2e-fixtures/index.html')
+    await page.evaluate(() => import('/src/e2e-fixtures/todo-work-start.tsx'))
+    await page.getByRole('button', { name: 'Board view' }).tap()
+    const move = page.getByRole('combobox', { name: `Move ${todo.message}` })
+    await expect(move).toHaveText('Open')
+    await move.tap()
+    const menu = page.getByRole('listbox')
+    await expect(menu.getByRole('option', { selected: true })).toHaveText('Open')
+    await menu.getByRole('option', { name: 'In progress', exact: true }).tap()
+    await expect(page.getByRole('region', { name: 'In progress' }).getByText(todo.message)).toBeVisible()
+    await expect(move).toBeEnabled()
+    await expect(move).toHaveText('In progress')
+    expect(updates).toEqual([{ status: 'in_progress' }])
+  })
 })

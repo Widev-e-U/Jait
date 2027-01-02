@@ -56,6 +56,9 @@ pub mod consent_mount;
 pub mod consent_ws;
 mod floorplan_tools;
 mod homeassistant;
+pub(crate) mod machines;
+#[cfg(unix)]
+pub use machines::askpass_entry;
 pub(crate) mod mail_tools;
 pub mod maintenance_mount;
 mod meeting_provider;

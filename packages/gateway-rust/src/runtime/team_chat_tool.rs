@@ -553,6 +553,9 @@ impl Host<'_> {
                         owner_id: opt(5),
                         blocked_reason: opt(6),
                         expected_revision: arg(7).as_u64(),
+                        depends_on: serde_json::from_value(arg(9).clone()).map_err(|_| {
+                            error("Use a list of zero-based criterion indices for dependsOn.")
+                        })?,
                     },
                     &sender,
                 ),

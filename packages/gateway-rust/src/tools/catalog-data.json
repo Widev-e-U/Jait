@@ -122,10 +122,10 @@
           "id": "workspace",
           "description": "Read, edit, search, execute, and preview work in the active project.",
           "toolRefs": [
-            "read",
-            "edit",
+            "file.read",
+            "file.patch",
             "search",
-            "jait.terminal",
+            "terminal.run",
             "browser.open"
           ]
         }
@@ -409,12 +409,15 @@
             "Meine Termine sehen"
           ],
           "description": "Use available connected calendar adapters.",
-          "toolRefs": [],
-          "uiOnlyReason": "Calendar tool availability depends on connected accounts."
+          "toolRefs": [
+            "calendar_events",
+            "calendar_list"
+          ]
         }
       ],
       "toolPrefixes": [
-        "calendar."
+        "calendar.",
+        "calendar_"
       ]
     },
     "memory": {
@@ -484,6 +487,10 @@
       "features": [
         {
           "id": "schedules",
+          "examples": [
+            "Show my scheduled jobs",
+            "Pause a recurring job"
+          ],
           "description": "Create, update, list, and remove executable scheduled jobs.",
           "toolRefs": [
             "cron.add",
@@ -503,7 +510,7 @@
     "network": {
       "title": "Network",
       "path": "/network",
-      "description": "Discover connected nodes and authorized network assets, manage assessment scopes, inspect evidence and findings, and verify improvements.",
+      "description": "View paired devices, saved servers and recent network checks.",
       "examples": [
         "Show my network",
         "Assess an authorized host",
@@ -512,7 +519,66 @@
       "features": [
         {
           "id": "discovery",
-          "description": "Discover assets and inspect network state.",
+          "description": "See known machines and their permissions without contacting them. Past SSH logins don’t confirm access today.",
+          "examples": [
+            "Which of my machines can you access over SSH?",
+            "Show my computers and servers",
+            "My devices and laptops",
+            "Show my connected computers, hosts and PCs",
+            "My PC and laptop",
+            "Which devices are on my network?",
+            "Known hosts and computers on my network",
+            "My home server and NAS",
+            "Which hosts are online?",
+            "Reachable PCs on Tailscale",
+            "Wake-on-LAN on all my devices",
+            "Enable WoL",
+            "Welche meiner Maschinen sind erreichbar?",
+            "Welche Rechner kannst du erreichen?",
+            "Meine Server und Geräte im Netzwerk",
+            "Mit welchen Geräten bist du verbunden?",
+            "Auf welche Computer hast du Zugriff?",
+            "Geräte aufwecken",
+            "Inspect connected nodes"
+          ],
+          "toolRefs": [
+            "network.machines"
+          ]
+        },
+        {
+          "id": "agent-machines",
+          "description": "Set up approved agent work on the gateway, SSH hosts and paired nodes under Network → Machines. Check capacity, run a task or review one command.",
+          "examples": [
+            "Manage agent machines",
+            "Run a build on an available worker",
+            "Remember a machine administrator password",
+            "Use an SSH host for tests"
+          ],
+          "toolRefs": [
+            "machine.list",
+            "machine.doctor",
+            "machine.run",
+            "machine.exec"
+          ]
+        },
+        {
+          "id": "paired_desktops",
+          "description": "See connected paired desktops and their terminal permissions.",
+          "examples": [
+            "List paired desktops",
+            "Paired desktop targets"
+          ],
+          "toolRefs": [
+            "computer.targets"
+          ]
+        },
+        {
+          "id": "scan",
+          "examples": [
+            "Scan the network",
+            "Assess an authorized host"
+          ],
+          "description": "Run an authorized network scan with an explicit scope.",
           "toolRefs": [
             "network.scan"
           ]
@@ -530,7 +596,8 @@
         "network.",
         "security.",
         "node.",
-        "ssh."
+        "ssh.",
+        "machine."
       ]
     },
     "settings": {
@@ -565,6 +632,21 @@
           "toolRefs": [
             "settings.get",
             "settings.update"
+          ]
+        },
+        {
+          "id": "installed-skills",
+          "href": "/settings?tab=skills&skillsTab=installed",
+          "description": "Find installed skills and read their instructions.",
+          "examples": [
+            "Find installed skills",
+            "Search skills by name",
+            "Read a skill",
+            "Installierte Skills finden"
+          ],
+          "toolRefs": [
+            "skills.search",
+            "skills.read"
           ]
         },
         {

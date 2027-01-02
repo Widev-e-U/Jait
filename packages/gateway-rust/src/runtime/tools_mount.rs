@@ -417,7 +417,12 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
     };
     let active_utcp =
         super::utcp::active_for_owner(&state.services.personal_tools.utcp_review, &user.id);
-    if external.is_empty() && plugin_tools.is_empty() && active_utcp.is_empty() {
+    let available = |definition: &Value| state.services.query_tools.supports(definition);
+    if external.is_empty()
+        && plugin_tools.is_empty()
+        && active_utcp.is_empty()
+        && cached.entries.iter().all(available)
+    {
         return (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "application/json")],
@@ -425,7 +430,12 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
         )
             .into_response();
     }
-    let mut tools = cached.entries.clone();
+    let mut tools: Vec<_> = cached
+        .entries
+        .iter()
+        .filter(|tool| available(tool))
+        .cloned()
+        .collect();
     tools.extend(
         external
             .iter()

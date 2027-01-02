@@ -2,12 +2,15 @@
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    process::{Child, Command},
     time::{Duration, Instant},
 };
+
+#[path = "tool_policy/discovery.rs"]
+mod discovery;
+#[path = "support/gateway.rs"]
+mod gateway_process;
 
 struct Gateway {
     child: Child,
@@ -21,52 +24,19 @@ impl Gateway {
     }
 
     fn start_with(configure: impl FnOnce(&mut Command, &std::path::Path)) -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/disposable")
-            .join(format!("binary-tool-policy-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("tool-policy");
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let binary = std::env::var_os("SMOKE_GATEWAY_BIN")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_jait-gateway").into());
-        let mut command = Command::new(binary);
-        command
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-tool-policy-test-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        configure(&mut command, &directory);
-        let mut child = command.spawn().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
+        let setup = |cmd: &mut Command| configure(cmd, &directory);
+        let secret = "isolated-tool-policy-test-secret";
+        let (child, base) = if let Some(binary) = std::env::var_os("SMOKE_GATEWAY_BIN") {
+            gateway_process::launch_binary(binary, &directory, secret, setup)
+        } else {
+            gateway_process::launch(&directory, secret, setup)
         };
-        assert!(address.starts_with("127.0.0.1:"));
         Self {
             child,
             directory,
-            base: format!("http://{address}"),
+            base,
         }
     }
 }
@@ -717,16 +687,20 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
         .map(|tool| tool["name"].as_str().unwrap_or_default())
         .collect();
     names.sort_unstable();
-    // The catalogue lists the tools available for discovery through this gateway.
+    // Check the owner inventory independently of the session-specific tool menu.
+    // The discovery suite separately checks disabled tools and restricted sessions.
     assert_eq!(
         names,
         [
+            "agent.github",
             #[cfg(unix)]
             "browser.check",
             #[cfg(unix)]
             "browser.click",
             #[cfg(unix)]
             "browser.close",
+            #[cfg(unix)]
+            "browser.eval",
             #[cfg(unix)]
             "browser.extract",
             #[cfg(unix)]
@@ -774,15 +748,23 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "browser.workflow.save",
             "calendar_events",
             "calendar_list",
+            "camera.inspect",
+            "camera.install",
+            "camera.live",
+            "camera.plan",
+            "camera.snapshot",
+            "camera.stop",
             "chat.attachment.list",
             "chat.attachment.read",
             "chat.attachment.save",
             "chat.control",
+            "chat.traces",
             "codegraph.index",
             "codegraph.path",
             "codegraph.prepare_graphrag",
             "codegraph.query",
             "codegraph.status",
+            "computer.targets",
             "decision.evaluate",
             "email_accounts",
             #[cfg(target_os = "linux")]
@@ -832,8 +814,15 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "homeassistant.states",
             "jait.catalog",
             "jait.link",
+            "machine.doctor",
+            "machine.exec",
+            "machine.list",
+            "machine.run",
             "mcp.add_server",
             "mcp.review_tools",
+            "memory.forget",
+            "memory.save",
+            "memory.search",
             "messenger.attachment",
             "messenger.connect",
             "messenger.messages",
@@ -842,6 +831,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.rooms",
             "messenger.search",
             "messenger.status",
+            "network.machines",
             "plan.create",
             "plan.run.apply",
             "plan.run.attempts",
@@ -854,11 +844,16 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "plan.run.status",
             "plan.template.list",
             "project.chat.create",
+            "read",
+            "resource.worker",
             #[cfg(unix)]
             "search",
+            "session.search",
             "settings.get",
             "settings.update",
             "skills.propose",
+            "skills.read",
+            "skills.search",
             "team.chat",
             #[cfg(unix)]
             "terminal.execution",
@@ -866,12 +861,34 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "todo",
             "tools.list",
             "tools.search",
+            "tui.layout",
+            "tui.pane",
+            "tui.peek",
+            "tui.snapshot",
+            "tui.tab",
+            "ui.activate",
+            "ui.inspect",
+            "ui.navigate",
+            "ui.show",
             "user.notify",
+            "utcp.list_manuals",
             "web.fetch",
             "web.search"
-        ],
-        "{catalogue}"
+        ]
     );
+    for (name, category, risk) in [
+        ("network.machines", "network", "low"),
+        ("skills.search", "skills", "low"),
+        ("skills.read", "skills", "low"),
+        ("computer.targets", "screen", "low"),
+        ("resource.worker", "terminal", "high"),
+        ("agent.github", "agent", "medium"),
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["source"], "builtin", "{name}");
+        assert_eq!(tool["category"], category, "{name}");
+        assert_eq!(tool["risk"], risk, "{name}");
+    }
     for tool in tools {
         assert!(
             tool["description"]
@@ -2050,6 +2067,9 @@ async fn check_acp_chat_tools(client: &reqwest::Client, base: &str, token: &str,
 
     let list = rpc(core, "tools/list", json!({})).await;
     for name in [
+        "network_machines",
+        "skills_search",
+        "skills_read",
         "email_accounts",
         "email_list",
         "email_read",
@@ -2073,6 +2093,37 @@ async fn check_acp_chat_tools(client: &reqwest::Client, base: &str, token: &str,
             "{name}"
         );
     }
+    let inventory = call(
+        core,
+        "jait_catalog",
+        json!({"query":"Which of my machines can you access over SSH?"}),
+    )
+    .await;
+    assert_eq!(inventory["data"]["matches"][0]["name"], "network.machines");
+    let known = call(core, "network_machines", json!({})).await;
+    assert_eq!(known["data"]["machines"][0]["kind"], "gateway");
+    let settings = call(core, "jait_catalog", json!({"pageId":"settings"})).await;
+    let account = settings["data"]["pages"][0]["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "account")
+        .unwrap();
+    assert_eq!(account["directTools"]["settings.get"], "jait", "{account}");
+    assert_eq!(
+        account["directTools"]["settings.update"], "jait",
+        "{account}"
+    );
+    let chat = call(core, "jait_catalog", json!({"pageId":"chat"})).await;
+    let features = chat["data"]["pages"][0]["features"].as_array().unwrap();
+    let workspace = features.iter().find(|f| f["id"] == "workspace").unwrap();
+    assert_eq!(
+        workspace["directTools"]["jait.terminal"], "jait_core",
+        "{workspace}"
+    );
+    let goal = features.iter().find(|f| f["id"] == "goal_loop").unwrap();
+    assert_eq!(goal["directTools"]["loop.status"], "jait_core", "{goal}");
+
     let accounts = call(core, "email_accounts", json!({})).await;
     assert_eq!(accounts["data"]["accounts"], json!([]), "{accounts}");
     // The test user has no mailbox. An account error proves the second call

@@ -36,6 +36,14 @@ describe("required product page contract", () => {
     expect(getToolPageId("thread.control")).toBe("threads");
     expect(getToolPageId("cron.add")).toBe("jobs");
     expect(getToolPageId("security.results.show")).toBe("network");
+    expect(getToolPageId("network.machines")).toBe("network");
+    for (const tool of ["machine.list", "machine.doctor", "machine.run", "machine.exec"]) {
+      expect(getToolPageId(tool)).toBe("network");
+    }
+    expect(getToolPageId("computer.targets")).toBe("network");
+    expect(getToolPageId("skills.search")).toBe("settings");
+    expect(getToolPageId("skills.read")).toBe("settings");
+    expect(getToolPageId("terminal.run")).toBe("chat");
     expect(getToolPageId("new.adapter", "external")).toBe("settings");
   });
 });

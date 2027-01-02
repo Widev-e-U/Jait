@@ -96,7 +96,7 @@ impl From<OllamaAuthError> for OllamaSnapshotError {
         Self {
             message: error.message,
             status,
-            retry_at_ms: None,
+            retry_at_ms: error.retry_at_ms,
         }
     }
 }

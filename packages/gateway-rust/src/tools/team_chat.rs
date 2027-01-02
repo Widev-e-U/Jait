@@ -171,6 +171,7 @@ impl<C> TeamChat<C> {
                         nullish(input.get("blockedReason")).unwrap_or(json!(null)),
                         nullish(input.get("revision")).unwrap_or(json!(null)),
                         sender,
+                        nullish(input.get("dependsOn")).unwrap_or(json!(null)),
                     ],
                     host,
                 )

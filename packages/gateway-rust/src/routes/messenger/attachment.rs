@@ -30,6 +30,96 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
+    async fn encrypted_upload_checks_current_membership_before_media_and_device_requests() {
+        for case in [
+            "denied", "invalid", "absent", "replaced", "left", "changed", "revoked",
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+            let service = Arc::new(NativeMessengerService::new(dir.clone(), Weak::new()));
+            let session: PersistedSession = serde_json::from_value(json!({
+                "owner_id":"owner", "homeserver":homeserver, "user_id":"@me:local",
+                "device_id":"TEST", "access_token":"fixture",
+                "rooms":[{"id":"!room:local","joined":true,"encrypted":true,"name":"Room"}]
+            }))
+            .unwrap();
+            service
+                .sessions
+                .lock()
+                .unwrap()
+                .insert("owner".into(), session);
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let members = calls.clone();
+            let upload = calls.clone();
+            let other = calls.clone();
+            let current = service.clone();
+            let router = Router::new()
+                .route(
+                    "/_matrix/client/v3/rooms/{room}/joined_members",
+                    routing::get(move |headers: HeaderMap| async move {
+                        assert_eq!(headers["authorization"], "Bearer fixture");
+                        let mut calls = members.lock().unwrap();
+                        calls.push("members");
+                        let mut sessions = current.sessions.lock().unwrap();
+                        let session = sessions.get_mut("owner").unwrap();
+                        match case {
+                            "denied" => return (StatusCode::FORBIDDEN, Json(json!({}))),
+                            "invalid" => {
+                                return (
+                                    StatusCode::OK,
+                                    Json(json!({"joined":{"@me:local":null}})),
+                                );
+                            }
+                            "absent" => {
+                                return (
+                                    StatusCode::OK,
+                                    Json(json!({"joined":{"@other:local":{}}})),
+                                );
+                            }
+                            "replaced" => session.generation = Uuid::new_v4(),
+                            "left" => session.rooms[0].joined = false,
+                            "changed" => session.rooms[0].encrypted = Some(false),
+                            "revoked" if calls.contains(&"upload") => {
+                                return (StatusCode::OK, Json(json!({"joined":{}})));
+                            }
+                            _ => {}
+                        }
+                        (StatusCode::OK, Json(json!({"joined":{"@me:local":{}}})))
+                    }),
+                )
+                .route(
+                    "/_matrix/media/v3/upload",
+                    routing::post(move || async move {
+                        upload.lock().unwrap().push("upload");
+                        Json(json!({"content_uri":"mxc://local/media"}))
+                    }),
+                )
+                .fallback(move || async move {
+                    other.lock().unwrap().push("unexpected");
+                    StatusCode::BAD_REQUEST
+                });
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let input = json!({"roomId":"!room:local", "name":"sample.txt"});
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                service.send_attachment("owner", &input, b"fixture".to_vec()),
+            )
+            .await
+            .expect("membership checks must finish");
+            server.abort();
+            assert!(result.is_err(), "{case}");
+            let expected: &[&str] = if case == "revoked" {
+                &["members", "upload", "members"]
+            } else {
+                &["members"]
+            };
+            assert_eq!(calls.lock().unwrap().as_slice(), expected, "{case}");
+            assert!(!dir.exists(), "{case}");
+        }
+    }
+
+    #[tokio::test]
     async fn encrypted_attachment_upload_round_trips_through_the_matrix_send_endpoint() {
         let uploads = Arc::new(Mutex::new(None));
         let sends = Arc::new(Mutex::new(None));

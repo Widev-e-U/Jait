@@ -694,6 +694,7 @@ fn persona_agent_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
     };
+    object.remove("reviewState");
     object.insert("id".to_string(), Value::String(id));
     object.insert("userId".to_string(), Value::String(user_id));
     object.insert("requiresApproval".to_string(), Value::Bool(false));
@@ -1305,6 +1306,7 @@ async fn list_persona_agents(
              ORDER BY updated_at DESC",
         )?;
         let rows = profiles.query_map([&user_id], persona_agent_json)?;
+        let mut states=crate::services::persona_self_check::review_states(conn,&user_id,None)?;
         let mut agents = Vec::new();
         for row in rows {
             let mut agent = row?;
@@ -1325,6 +1327,9 @@ async fn list_persona_agents(
                 newest.get_or_insert(runtime.state);
                 active_tasks += usize::from(runtime.running);
                 queued |= runtime.state == "queued";
+            }
+            if let Some(state)=states.remove(agent["id"].as_str().unwrap_or_default()){
+                agent["reviewState"]=state;
             }
             agent["checkHistory"] = json!(crate::services::persona_self_check::history(
                 conn,

@@ -88,6 +88,14 @@
       "ignore": "\\b(?:team chat|teamchat|messenger|matrix|telegram|whatsapp) (?:history|verlauf)|(?:previous|earlier|last|old) messages? (?:from|on|in) (?:messenger|matrix|telegram|whatsapp)\\b"
     },
     {
+      "id": "machines",
+      "topic": "\\b(?:machines?(?![ -]learning)|computers?|servers?(?![ -](?:components?|side|rendering|errors?|routes?|framework|tests?|handler|code|function|action|logs?)\\b)|laptops?|desktops?|paired (?:nodes?|devices?)|devices? (?:on|in|can|are|over)|(?:my|our) (?:network|devices?|hosts?|pcs?)|nas|ssh|tailscale|wake[ -]?on[ -]?lan|wol|rechner|maschinen|geräte[n]?|netzwerk|aufwecken)\\b",
+      "ignore": "\\b(?:dev(?:elopment)?|web|api|http|mcp|test|mock|build|database|file upload|rust|language|preview) servers?\\b|\\b(?:client[ -]server|server[.]rs|machine[ -]learning|state machines?|virtual machine instructions?)\\b",
+      "action": "(?:^|\\W)(?:my|our|which|reach|access|connected|available|reachable|online|list|show|wake|enable|wol|meine?[mnrs]?|unsere?[mnrs]?|welche[nrs]?|erreich(?:en|bar)|zugriff|verbunden|aufwecken|zeige?|liste)\\b",
+      "alternatives": [],
+      "shared": []
+    },
+    {
       "id": "homeassistant",
       "topic": "\\b(?:home[ -]?assistant|smart[ -]?home|(?:my|the|our) (?:kitchen|hall|garden|living room|bedroom) lights?|(?:küchen|wohnzimmer|schlafzimmer|garten)licht)\\b",
       "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|turn|switch|toggle|dim|control|schalte|schalt|mach[et]?|dimme?|steuere)\\b",

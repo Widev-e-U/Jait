@@ -6,7 +6,11 @@ use super::{
 };
 use crate::{
     execution::process_runner::ProcessCancellation,
-    runtime::chat_projection::{ReceiptWrite, record_terminal_receipt},
+    runtime::{
+        chat_projection::{ReceiptWrite, record_terminal_receipt},
+        chat_store::terminal_followups::{self, Outcome, Pending},
+        execution_sessions::CHAT_RECOVERY_CONCURRENCY,
+    },
     services::{
         background_command_continuation::{
             ContinuationOptions, build_background_command_continuation_payload,
@@ -29,6 +33,11 @@ use tokio::{sync::mpsc, task::JoinHandle};
 
 const MAX_PENDING: usize = 64;
 const TERMINAL_COMMAND_PREVIEW_CHARS: usize = 2_000;
+
+struct Delivery {
+    pending: Pending,
+    notification: Option<String>,
+}
 
 pub(crate) fn install(
     routes: &ChatRoutes,
@@ -76,12 +85,12 @@ pub(crate) fn install(
                 Some((_, stream)) => Some(stream.serial.lock().await),
                 None => None,
             };
-            let (has_saved_loop, steered) = match record_terminal_receipt(
+            let (followup, steered) = match record_terminal_receipt(
                 &auth, events, settlement.owner_id.clone(), settlement.session_id.clone(),
-                &settlement.snapshot, content,
+                &settlement.snapshot, content, matches!(&settlement.outcome, TerminalOutcome::Exited { .. }),
             ).await {
-                Ok(ReceiptWrite::Recorded { inline, has_saved_loop }) => {
-                    let steered = !has_saved_loop
+                Ok(ReceiptWrite::Recorded { inline, followup }) => {
+                    let steered = followup.is_some()
                         && active.upgrade().is_some_and(|state| steer_active_turn(&state, &settlement));
                     if inline.is_none() && let Some(publish) = &session_events {
                         publish(&settlement.owner_id, &settlement.session_id, "message.system-notice", serde_json::json!({}));
@@ -92,7 +101,7 @@ pub(crate) fn install(
                     {
                         stream.deliver(data, &limits).await;
                     }
-                    (has_saved_loop, steered)
+                    (followup, steered)
                 }
                 Ok(ReceiptWrite::Ignored) => return,
                 Err(error) => {
@@ -101,11 +110,21 @@ pub(crate) fn install(
                 }
             };
             drop(serial);
-            if !has_saved_loop && !steered && matches!(&settlement.outcome, TerminalOutcome::Exited { .. }) {
-                // The owned watcher retains its permit while it waits for queue space.
-                // Shutdown closes the receiver and releases waiting settlements.
-                let _ = dispatch.send(settlement).await;
+            let Some(log_id) = followup else { return };
+            if steered {
+                if let Err(error) = auth.with_database(move |db| {
+                    terminal_followups::consume(db, &settlement.owner_id, &settlement.session_id, log_id)?;
+                    Ok(())
+                }).await {
+                    eprintln!("[background-command] Could not acknowledge active chat delivery: {error}");
+                }
+                return;
             }
+            // Closing the receiver releases the watcher. The committed reference
+            // remains available even if shutdown drops an already queued delivery.
+            let Some(notification) = completion_notification(&settlement) else { return };
+            let pending = Pending { owner: settlement.owner_id, session: settlement.session_id, log_id };
+            let _ = dispatch.send(Delivery {pending, notification: Some(notification)}).await;
         })
     }));
     tokio::spawn(run(routes.clone(), pending, stopped))
@@ -113,11 +132,11 @@ pub(crate) fn install(
 
 async fn run(
     routes: ChatRoutes,
-    mut incoming: mpsc::Receiver<TerminalSettlement>,
+    mut incoming: mpsc::Receiver<Delivery>,
     stopped: ProcessCancellation,
 ) {
     let mut tasks = FuturesUnordered::new();
-    let mut pending = HashMap::<String, VecDeque<TerminalSettlement>>::new();
+    let mut pending = HashMap::<String, VecDeque<Delivery>>::new();
     let mut in_flight = 0;
     loop {
         tokio::select! {
@@ -134,7 +153,7 @@ async fn run(
             next = incoming.recv(), if in_flight < MAX_PENDING => {
                 let Some(next) = next else { break };
                 in_flight += 1;
-                match pending.entry(next.session_id.clone()) {
+                match pending.entry(next.pending.session.clone()) {
                     Entry::Vacant(slot) => {
                         slot.insert(VecDeque::new());
                         tasks.push(dispatch(&routes, next));
@@ -146,48 +165,102 @@ async fn run(
     }
 }
 
-async fn dispatch(routes: &ChatRoutes, settlement: TerminalSettlement) -> String {
-    let session = settlement.session_id.clone();
-    if let Err(error) = continue_chat(routes, settlement).await {
+pub(super) async fn recover(routes: &ChatRoutes, stopped: &ProcessCancellation) {
+    let mut after = None;
+    while !stopped.is_cancelled() {
+        let candidates = match routes
+            .auth
+            .with_read_database(move |db| Ok(terminal_followups::list(db, after.as_deref())?))
+            .await
+        {
+            Ok(batch) if batch.is_empty() => return,
+            Ok(batch) => batch,
+            Err(error) => {
+                eprintln!("[background-command] Could not read pending deliveries: {error}");
+                return;
+            }
+        };
+        after = candidates.last().map(|pending| pending.session.clone());
+        futures_util::stream::iter(candidates)
+            .for_each_concurrent(CHAT_RECOVERY_CONCURRENCY, |pending| async move {
+                if !stopped.is_cancelled() {
+                    dispatch(
+                        routes,
+                        Delivery {
+                            pending,
+                            notification: None,
+                        },
+                    )
+                    .await;
+                }
+            })
+            .await;
+    }
+}
+
+fn restart_notification(outcome: Outcome) -> String {
+    let status = match outcome.code {
+        _ if outcome.status == "timed_out" => "timed out (execution stopped)".to_owned(),
+        Some(0.0) => "succeeded (exit code 0)".to_owned(),
+        Some(code) => format!("failed (exit code {code})"),
+        None => "outcome unknown (exit code unavailable)".to_owned(),
+    };
+    format!(
+        "[system-notification: background command finished]\n\
+        The gateway restarted before delivering this terminal result.\n\
+        Terminal: {}\nExecution: {}\nResult: {status}\n\n\
+        Continue the task from saved progress. Check the actual outcome and verify side effects \
+        before repeating any action. An unavailable exit code does not establish success or failure. \
+        Finish with a user-visible reply.",
+        outcome.terminal, outcome.execution
+    )
+}
+
+async fn dispatch(routes: &ChatRoutes, delivery: Delivery) -> String {
+    let session = delivery.pending.session.clone();
+    if let Err(error) = continue_chat(routes, delivery).await {
         eprintln!("[background-command] Could not continue session {session}: {error}");
     }
     session
 }
 
-async fn continue_chat(routes: &ChatRoutes, settlement: TerminalSettlement) -> Result<(), String> {
-    let Some(notification) = completion_notification(&settlement) else {
-        return Ok(());
-    };
-    let TerminalSettlement {
-        owner_id,
-        session_id,
-        ..
-    } = settlement;
+async fn continue_chat(routes: &ChatRoutes, delivery: Delivery) -> Result<(), String> {
+    let Delivery {
+        pending,
+        notification,
+    } = delivery;
+    let log_id = pending.log_id;
+    let restarting = notification.is_none();
     let lease = loop {
         let changed = routes.active.admission_changed.notified();
-        match routes.try_admit(&owner_id, &session_id, false) {
+        match routes.try_admit(&pending.owner, &pending.session, false) {
             Ok(lease) => break lease,
-            Err(AdmitError::Closed) => return Ok(()),
-            Err(AdmitError::Busy { .. } | AdmitError::Capacity) => changed.await,
+            Err(AdmitError::Busy { .. } | AdmitError::Capacity) if !restarting => changed.await,
+            Err(_) => return Ok(()),
         }
     };
     let ready = routes
         .auth
         .with_database(move |db| {
             let Some(record) = SessionService::new(db)
-                .get(&session_id, Some(&owner_id))?
+                .get(&pending.session, Some(&pending.owner))?
                 .filter(|record| record.status.as_deref() == Some("active"))
             else {
                 return Ok(None);
             };
             if read_chat_loop(record.metadata.as_deref()).is_some() {
+                terminal_followups::consume(db, &pending.owner, &pending.session, log_id)?;
                 return Ok(None);
             }
-            let Some(user) = UserService::new(db).find_by_id(&owner_id)? else {
+            let Some(user) = UserService::new(db).find_by_id(&pending.owner)? else {
                 return Ok(None);
             };
+            let Some(outcome) = terminal_followups::claim(db, &pending, restarting)? else {
+                return Ok(None);
+            };
+            let notification = notification.unwrap_or_else(|| restart_notification(outcome));
             let payload = build_background_command_continuation_payload(ContinuationOptions {
-                session_id: &session_id,
+                session_id: &pending.session,
                 notification: &notification,
                 notice: None,
                 session_state: Some(&SessionStateService::new(db)),
@@ -212,12 +285,14 @@ async fn continue_chat(routes: &ChatRoutes, settlement: TerminalSettlement) -> R
     let mut input =
         parse_chat_request(payload).map_err(|response| response.status().to_string())?;
     input.background_terminal_continuation = true;
-    let response = start_turn(routes, user, input, lease, Admission::Synthetic).await;
+    let response = start_turn(routes, user, input, lease, Admission::Terminal { log_id }).await;
     if !response.status().is_success() {
         return Err(response.status().to_string());
     }
-    let mut body = response.into_body().into_data_stream();
-    while body.next().await.is_some() {}
+    if !restarting {
+        let mut body = response.into_body().into_data_stream();
+        while body.next().await.is_some() {}
+    }
     Ok(())
 }
 

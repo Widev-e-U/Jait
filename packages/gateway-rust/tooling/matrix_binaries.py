@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -31,6 +32,7 @@ EMBEDDED_INPUTS = (
     Path("packages/gateway/src/services/agent-work.json"),
     Path("packages/gateway/src/services/core-skill-routing.json"),
     Path("packages/gateway/skills/dependency-review/SKILL.md"),
+    Path("packages/gateway/skills/machines/SKILL.md"),
     Path("tests/contract/agent-work.json"),
     Path("tests/contract/core-skill-routing.json"),
 )
@@ -195,6 +197,7 @@ GIT_REQUIRED = set(PR_COMMANDS) | GIT_CASES | set(GIT_CONSENT_COMMANDS) | {
     ("binary_git_commit_message", "generate_commit_message_uses_the_owners_model_through_the_binary"),
     ("binary_git_routes", "git_routes_operate_on_owned_repositories_through_the_binary"),
     ("binary_git_routes", "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"),
+    ("binary_plan_run_privacy", "plan_run_reads_prevent_storage_without_changing_the_saved_run"),
     ("binary_plans_routes", "plan_integration_reports_owned_local_review_branch_through_the_binary"),
     ("binary_plans_routes", "worker_acp::plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles"),
     ("binary_profiles_and_services", "project_check::persona_self_check_runs_assigned_project_once_after_a_historical_block"),
@@ -422,7 +425,7 @@ def isolated_command(root, work, hashes, *, git_digest=None, voice=None, preview
             ("provider-version", ("codex",)),
     }
 
-    def mount_probe(cmd, filename):
+    def mount_probe(cmd, filename, *, destination=None):
         relative = Path("tests/fixtures/offline-commands") / filename
         source = manifest / relative
         copy = work / filename
@@ -436,11 +439,16 @@ def isolated_command(root, work, hashes, *, git_digest=None, voice=None, preview
             copy.chmod(0o500)
         if digest(copy) != expected or copy.stat().st_mode & 0o777 != 0o500:
             raise ValueError(f"Offline command fixture changed: {relative}")
-        cmd += ["--mount", f"type=bind,source={copy},destination={source},readonly"]
+        cmd += ["--mount", f"type=bind,source={copy},destination={destination or source},readonly"]
         return source
 
     def command(suite, name):
         cmd = args.copy()
+        if (suite, name) == ("binary_misc_routes",
+                             "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"):
+            # This fixture clears PATH. Bind only the checked forwarder to the
+            # pinned image's Node in the default Linux executable search path.
+            mount_probe(cmd, "plugin-node", destination="/usr/bin/node")
         if (suite, name) == PREVIEW_CASE:
             if preview is None:
                 raise ValueError("Missing managed preview runtime")
@@ -542,9 +550,45 @@ def run_cases(cases, workers, command, evidence, work):
     return results
 
 
+def copy_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def verify_copies(work, expected):
-    if {p.name: digest(p) for p in (work / "bin").iterdir()} != expected:
+    folder = work / "bin"
+    identities = {p.name: copy_identity(p.lstat()) for p in folder.iterdir()}
+    if {name: digest(folder / name) for name in identities} != expected:
         raise ValueError("Copied executables changed")
+    return identities
+
+
+def release_verified_copies(work, identities):
+    """Drop only this successful run's checked copies, under the runner's task lock."""
+    folder = work / "bin"
+    if work.parent != ART / "disposable" or not re.fullmatch(
+            r"matrix-binaries-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", work.name):
+        return
+    try:
+        if folder.resolve(strict=True) != folder or any(
+                os.path.lexists(p / ".keep") for p in (ART, work.parent, work)):
+            return
+        # Apply the same nested pin, checkout and mount protections as the daily sweep.
+        walk = runpy.run_path(str(ROOT / "scripts/artifact-retention.py"))["walk"]
+        if any({".git", ".keep"}.intersection(dirs + files) for _, dirs, files in walk(work)):
+            return
+        fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            files = {name: os.stat(name, dir_fd=fd, follow_symlinks=False) for name in os.listdir(fd)}
+            if (files.keys() != identities.keys()
+                    or any(not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid != os.getuid()
+                           or copy_identity(s) != identities[name] for name, s in files.items())):
+                return
+            for name in files:
+                os.unlink(name, dir_fd=fd)
+        finally:
+            os.close(fd)
+    except (OSError, RuntimeError) as error:
+        print(f"Private copy cleanup deferred: {error}", file=sys.stderr)
 
 
 def run(root, work, cases, requested):
@@ -590,7 +634,7 @@ def run(root, work, cases, requested):
         verify_preview(work, preview)
     summary = evidence / "report.json"
     summary.write_text(json.dumps(report, indent=2) + "\n")
-    verify_copies(work, copied)
+    checked = verify_copies(work, copied)
     if voice is not None:
         verify_voice(work, voice)
     if git_digest is not None and digest(work / "git") != git_digest:
@@ -610,6 +654,7 @@ def run(root, work, cases, requested):
         raise ValueError("Missing or failed cases: " + ", ".join(r["name"] for r in results if not r["passed"]))
     report["verified"] = True
     summary.write_text(json.dumps(report, indent=2) + "\n")
+    release_verified_copies(work, checked)
     print(f"Verified {len(results)} offline binary cases in {elapsed}s with unchanged inputs.")
 
 

@@ -6,33 +6,33 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 553,
-  "native-tested": 553,
+  "httpTotal": 556,
+  "native-tested": 556,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 755,
-  "nativeTestedDenominator": 759,
-  "nativeTestedPct": 99.47,
+  "nativeTested": 760,
+  "nativeTestedDenominator": 762,
+  "nativeTestedPct": 99.74,
   "wsTotal": 165,
   "wsUpgrades": 6,
   "wsInbound": 48,
   "wsOutboundCandidates": 111,
   "wsWithoutDirectionalRustReference": 1,
-  "clientPathCandidates": 302,
-  "clientOnlyRoutes": 16,
-  "rustOnlyRoutes": 73,
-  "clientRequestCalls": 467,
-  "clientNonLiteralRequestCalls": 146,
-  "clientReviewedRequestSites": 112,
+  "clientPathCandidates": 304,
+  "clientOnlyRoutes": 19,
+  "rustOnlyRoutes": 77,
+  "clientRequestCalls": 473,
+  "clientNonLiteralRequestCalls": 151,
+  "clientReviewedRequestSites": 114,
   "backgroundServices": 41,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 553,
+    "native-tested": 556,
     "native-untested": 0,
     "missing": 0
   },
   "wsRustStatus": {
-    "native-tested": 161,
-    "native-untested": 3,
+    "native-tested": 163,
+    "native-untested": 1,
     "missing": 1
   },
   "serviceRustStatus": {
@@ -114,9 +114,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/calendar/connect/google` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | GET | `/api/calendar/events` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | GET | `/api/calendar/oauth/callback` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
-| GET | `/api/channels` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
-| GET | `/api/channels/:id/setup` | native-tested | native-tested | `tests/binary_misc_routes.rs::telegram_setup_guide_is_available_locally_through_the_binary` | routes/channels.ts |
-| GET | `/api/channels/:id/status` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
+| GET | `/api/channels` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary`, `tests/binary_channels_routes.rs::channel_reads_keep_pairing_private_and_head_preserves_the_link` | routes/channels.ts |
+| GET | `/api/channels/:id/setup` | native-tested | native-tested | `tests/binary_misc_routes.rs::telegram_setup_guide_is_available_locally_through_the_binary`, `tests/binary_channels_routes.rs::channel_reads_keep_pairing_private_and_head_preserves_the_link` | routes/channels.ts |
+| GET | `/api/channels/:id/status` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary`, `tests/binary_channels_routes.rs::channel_reads_keep_pairing_private_and_head_preserves_the_link` | routes/channels.ts |
 | GET | `/api/chat/usage` | native-tested | native-tested | `tests/binary_chat_session_routes.rs::chat_usage_reports_owner_history_from_retained_context_flow` | routes/chat.ts |
 | GET | `/api/code-graph` | native-tested | native-tested | `tests/binary_code_graph.rs::code_graph_routes_enforce_owned_project_boundaries` | routes/code-graph.ts |
 | GET | `/api/code-graph/snapshot` | native-tested | native-tested | `tests/binary_code_graph.rs::code_graph_routes_enforce_owned_project_boundaries`, `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |
@@ -138,9 +138,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/messages/:id` | native-tested | native-tested | `tests/binary_email_routes.rs::email_imap_smtp_mailbox_routes_work_through_the_binary` | routes/email.ts |
 | GET | `/api/email/oauth/callback` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | GET | `/api/environment/snapshot` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/environment.ts |
-| GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
-| GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
-| GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
+| GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_filesystem_cache.rs::filesystem_browsing_and_errors_prevent_storage` | routes/filesystem.ts |
+| GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_filesystem_cache.rs::filesystem_browsing_and_errors_prevent_storage` | routes/filesystem.ts |
+| GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_filesystem_cache.rs::filesystem_browsing_and_errors_prevent_storage` | routes/filesystem.ts |
 | GET | `/api/floorplan` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks`, `tests/binary_floorplan.rs::floorplan_status_uses_recorded_graph_build_time`, `tests/binary_floorplan.rs::floorplan_status_accepts_one_utf8_byte_order_mark` | routes/floorplan.ts |
 | GET | `/api/floorplan/api/cloud/prompt` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | GET | `/api/floorplan/api/events` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_events_stream_starts_with_ready` | routes/floorplan.ts |
@@ -185,26 +185,26 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/network/topology` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | GET | `/api/persona-agents` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_profile_runtime_aggregates_owned_threads_through_the_binary`, `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/persona-agents/:id/subscriptions` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_subscriptions_through_the_binary` | routes/agent-work.ts |
-| GET | `/api/plan-runs` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary` | routes/plan-runs.ts |
-| GET | `/api/plan-runs/:runId` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary` | routes/plan-runs.ts |
-| GET | `/api/plan-runs/:runId/integration` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_integration_reports_owned_local_review_branch_through_the_binary` | routes/plan-runs.ts |
-| GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner` | routes/plan-runs.ts |
-| GET | `/api/plan-templates` | native-tested | native-tested | `tests/binary_plans_routes.rs::built_in_plan_templates_are_available_to_signed_in_users_through_the_binary` | routes/plan-runs.ts |
-| GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| GET | `/api/plugins` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| GET | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| GET | `/api/plugins/:id/config` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
+| GET | `/api/plan-runs` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary`, `tests/binary_plan_run_privacy.rs::plan_run_reads_prevent_storage_without_changing_the_saved_run` | routes/plan-runs.ts |
+| GET | `/api/plan-runs/:runId` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary`, `tests/binary_plan_run_privacy.rs::plan_run_reads_prevent_storage_without_changing_the_saved_run` | routes/plan-runs.ts |
+| GET | `/api/plan-runs/:runId/integration` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_integration_reports_owned_local_review_branch_through_the_binary`, `tests/binary_plan_run_privacy.rs::plan_run_reads_prevent_storage_without_changing_the_saved_run` | routes/plan-runs.ts |
+| GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner`, `tests/binary_plan_run_privacy.rs::plan_run_reads_prevent_storage_without_changing_the_saved_run` | routes/plan-runs.ts |
+| GET | `/api/plan-templates` | native-tested | native-tested | `tests/binary_plans_routes.rs::built_in_plan_templates_are_available_to_signed_in_users_through_the_binary`, `tests/binary_plan_run_privacy.rs::plan_run_reads_prevent_storage_without_changing_the_saved_run` | routes/plan-runs.ts |
+| GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary`, `tests/binary_plan_privacy.rs::repository_plan_reads_forbid_storage_for_owners_and_denials` | routes/plans.ts |
+| GET | `/api/plugins` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary`, `tests/binary_plugin_reads.rs::plugin_reads_are_private_and_head_never_scans` | routes/plugins.ts |
+| GET | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary`, `tests/binary_plugin_reads.rs::plugin_reads_are_private_and_head_never_scans` | routes/plugins.ts |
+| GET | `/api/plugins/:id/config` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary`, `tests/binary_plugin_reads.rs::plugin_reads_are_private_and_head_never_scans` | routes/plugins.ts |
 | GET | `/api/preview/inspect/:sessionId` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
 | GET | `/api/preview/logs/:sessionId` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary`, `tests/binary_session_routes.rs::preview_reads_are_owner_scoped_through_the_binary` | routes/preview.ts |
 | GET | `/api/preview/screenshot/:sessionId` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
 | GET | `/api/preview/session/:sessionId` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary`, `tests/binary_session_routes.rs::preview_reads_are_owner_scoped_through_the_binary` | routes/preview.ts |
-| GET | `/api/project/backup` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/download` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/info` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/list` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/read` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/search` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
-| GET | `/api/project/stat` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
+| GET | `/api/project/backup` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/download` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/info` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/list` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/read` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/search` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
+| GET | `/api/project/stat` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary`, `tests/binary_project_cache.rs::project_file_reads_and_denials_prevent_storage` | routes/project.ts |
 | GET | `/api/projects` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary`, `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
 | GET | `/api/projects/:id` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_node_credentials.rs::outbound_primary_link_serves_granted_filesystem_and_shuts_down`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | GET | `/api/projects/:id/members` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
@@ -217,27 +217,27 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/provider-accounts` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | GET | `/api/provider-usage` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | GET | `/api/provider-usage/summary` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
-| GET | `/api/providers` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
+| GET | `/api/providers` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_provider_picker.rs::provider_list_keeps_fast_answers_while_a_cold_check_is_held` | routes/providers.ts |
 | GET | `/api/providers/:id/auth/login/terminal/:terminalId` | native-tested | native-tested | `tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary` | routes/providers.ts |
 | GET | `/api/providers/:id/auth/status` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
 | GET | `/api/providers/:id/models` | native-tested | native-tested | `tests/binary_providers_routes.rs::builtin_provider_models_and_reset_through_the_binary` | routes/providers.ts |
 | GET | `/api/reminders` | native-tested | native-tested | `tests/binary_reminders.rs::engine_memories_are_listed_and_forgotten_through_the_binary` | routes/reminders.ts |
 | GET | `/api/reminders/export.md` | native-tested | native-tested | `tests/binary_reminders.rs::reminders_are_isolated_by_owner_through_the_binary` | routes/reminders.ts |
-| GET | `/api/repos` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/repositories.ts |
-| GET | `/api/repos/:repoId/plans` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| GET | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
+| GET | `/api/repos` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary`, `tests/binary_repository_privacy.rs::repository_metadata_reads_are_private_and_head_is_read_only` | routes/repositories.ts |
+| GET | `/api/repos/:repoId/plans` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary`, `tests/binary_plan_privacy.rs::repository_plan_reads_forbid_storage_for_owners_and_denials` | routes/plans.ts |
+| GET | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped`, `tests/binary_proposal_privacy.rs::proposal_lists_are_private_and_head_cannot_create` | routes/repo-proposals.ts |
 | GET | `/api/repos/:id/pull-requests` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | GET | `/api/repos/:id/pull-requests/:number` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | GET | `/api/repos/:id/pull-requests/:number/diff` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
-| GET | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
-| GET | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
+| GET | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary`, `tests/binary_repository_privacy.rs::repository_metadata_reads_are_private_and_head_is_read_only` | routes/repositories.ts |
+| GET | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped`, `tests/binary_proposal_privacy.rs::proposal_lists_are_private_and_head_cannot_create` | routes/repo-proposals.ts |
 | GET | `/api/screen-share/chat/:chatId` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | GET | `/api/screen-share/devices` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | GET | `/api/screen-share/state` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | GET | `/api/secrets` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | GET | `/api/secrets/requests` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
-| GET | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
-| GET | `/api/security/assessments/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
+| GET | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary`, `tests/binary_assessment_history.rs::assessment_history_headers_never_start_work_and_reads_stay_private` | routes/security-assessments.ts |
+| GET | `/api/security/assessments/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary`, `tests/binary_assessment_history.rs::assessment_history_headers_never_start_work_and_reads_stay_private` | routes/security-assessments.ts |
 | GET | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary`, `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/security/checks/:id/report` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary`, `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/security/engines` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary`, `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
@@ -263,9 +263,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/streaming` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/unread-count` | native-tested | native-tested | `tests/session_unread_count.rs::unread_count_is_owner_scoped_and_clears_when_viewed`, `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/skills` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/skills.ts |
-| GET | `/api/store/packages` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
-| GET | `/api/store/skills` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
-| GET | `/api/store/skills/:slug` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
+| GET | `/api/store/packages` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary`, `tests/binary_store_reads.rs::store_catalog_headers_read_details_without_downloading_or_changing_skills` | routes/store.ts |
+| GET | `/api/store/skills` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary`, `tests/binary_store_reads.rs::store_catalog_headers_read_details_without_downloading_or_changing_skills` | routes/store.ts |
+| GET | `/api/store/skills/:slug` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary`, `tests/binary_store_reads.rs::store_catalog_headers_read_details_without_downloading_or_changing_skills` | routes/store.ts |
 | GET | `/api/surfaces` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | GET | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | GET | `/api/team-rooms/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/team-chat.ts |
@@ -319,7 +319,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PATCH | `/api/sessions/:id/share` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/sessions.ts |
 | PATCH | `/api/sessions/:id/state` | native-tested | native-tested | `tests/binary_thread_turns.rs::patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twice` | routes/sessions.ts |
 | PATCH | `/api/skills/:id` | native-tested | native-tested | `tests/binary_skills_discovery.rs::skill_toggle_updates_the_discovered_registry_through_the_binary` | routes/skills.ts |
-| PATCH | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
+| PATCH | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_paired_account.rs::paired_provider_selection_preserves_private_accounts` | routes/threads.ts |
 | PATCH | `/api/voice/state/:sessionId` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
 | POST | `/api/agent-control/halt` | native-tested | native-tested | `tests/binary_session_routes.rs::agent_control_halt_stops_running_work_through_the_binary`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/agent-control.ts |
 | POST | `/api/agent-control/resume` | native-tested | native-tested | `tests/binary_misc_routes.rs::agent_control_halt_and_resume_are_owner_scoped`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/agent-control.ts |
@@ -417,7 +417,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/messages` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary` | channels/msteams/connector.ts |
 | POST | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
-| POST | `/api/messenger/bridge-reauth/teams/passkey` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
+| POST | `/api/messenger/bridge-reauth/teams/passkey` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`, `tests/binary_teams_passkey_inputs.rs::teams_passkey_rejects_ambiguous_and_invalid_requests_before_lookup` | routes/messenger.ts |
 | POST | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/command` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/keys` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
@@ -549,7 +549,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/terminals/:id/execute` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | POST | `/api/terminals/:id/resize` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | POST | `/api/terminals/:id/write` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
-| POST | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
+| POST | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_paired_account.rs::paired_provider_selection_preserves_private_accounts` | routes/threads.ts |
 | POST | `/api/threads/:id/approve` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_writes_without_approval_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/create-pr` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/interrupt` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
@@ -581,7 +581,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/meeting-recordings/speaker-profiles/collection` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/meeting-recordings.ts |
 | PUT | `/api/messenger/presence` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | PUT | `/api/mobile/routines/:kind` | native-tested | native-tested | `tests/binary_mobile_routes.rs::push_devices_and_routines_are_owner_scoped_through_the_binary` | routes/mobile.ts |
-| PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary`, `tests/binary_boot_services.rs::persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary`, `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential` | routes/threads.ts |
+| PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary`, `tests/binary_boot_services.rs::persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary`, `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_paired_account.rs::paired_provider_selection_preserves_private_accounts` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
 | POST | `/api/agents/{}/github-app/installation-url` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` |  |
@@ -589,6 +589,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/email/draft` | native-tested | native-tested | `tests/binary_email_routes.rs::email_routes_enforce_auth_ownership_and_native_protocol_host_through_the_binary` |  |
 | POST | `/api/jait-todos/{}/start` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
 | POST | `/api/jait-todos/{}/work` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
+| GET | `/api/machines` | native-tested | native-tested | `tests/binary_machine_ownership.rs::machine_enrollment_and_actions_require_owner_and_current_version` |  |
+| POST | `/api/machines` | native-tested | native-tested | `tests/binary_machine_ownership.rs::machine_enrollment_and_actions_require_owner_and_current_version` |  |
+| POST | `/api/machines/actions` | native-tested | native-tested | `tests/binary_machine_ownership.rs::machine_enrollment_and_actions_require_owner_and_current_version` |  |
 | POST | `/api/nodes/pairing` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | GET | `/api/nodes/pairing/{}` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | POST | `/api/nodes/pairing/{}` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
@@ -780,6 +783,8 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/jobs/{}/runs/{}` — GET /api/jobs/:id/runs/:runId — apps/web/src/lib/jobs-api.ts
 - `/api/jobs/{}/trigger` — POST /api/jobs/:id/trigger — apps/web/src/lib/jobs-api.ts
 - `/api/jobs/providers/available` — GET /api/jobs/providers/available — apps/web/src/lib/jobs-api.ts
+- `/api/machines` — client-only row (see HTTP table) — packages/api-client/src/agent-machines.ts
+- `/api/machines/actions` — client-only row (see HTTP table) — packages/api-client/src/agent-machines.ts
 - `/api/meeting-recordings` — reviewed URL prefix — packages/api-client/src/meeting-recordings.ts
 - `/api/meeting-recordings/notes/{}/attachments/{}` — GET /api/meeting-recordings/notes/:id/attachments/:attachmentId — apps/web/src/components/reminders/MeetingNotes.tsx
 - `/api/messenger` — DELETE /api/messenger, GET /api/messenger, POST /api/messenger — apps/web/src/components/manager/responsibility-source.tsx, apps/web/src/lib/messenger/gateway-store.ts
@@ -795,7 +800,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/network/deploy` — POST /api/network/deploy — apps/web/src/components/network/network-panel.tsx, apps/web/src/hooks/useNetwork.ts
 - `/api/network/interfaces` — GET /api/network/interfaces — apps/web/src/hooks/useNetwork.ts
 - `/api/network/nodes` — GET /api/network/nodes — apps/web/src/hooks/useNetwork.ts
-- `/api/network/scan` — POST /api/network/scan — apps/web/src/components/network/network-panel.tsx, apps/web/src/hooks/useNetwork.ts
+- `/api/network/scan` — POST /api/network/scan — apps/web/src/hooks/useNetwork.ts
 - `/api/network/scan/latest` — GET /api/network/scan/latest — apps/web/src/hooks/useNetwork.ts
 - `/api/network/ssh/enable` — POST /api/network/ssh/enable — apps/web/src/hooks/useNetwork.ts
 - `/api/network/ssh/test` — POST /api/network/ssh/test — apps/web/src/hooks/useNetwork.ts
@@ -990,7 +995,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/user-questions/requests` — GET /api/user-questions/requests — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/user-questions/requests/{}/cancel` — POST /api/user-questions/requests/:id/cancel — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/user-questions/requests/{}/submit` — POST /api/user-questions/requests/:id/submit — apps/web/src/components/prompts/input-prompts.tsx, packages/cli/src/lib/chat-gateway.ts
-- `/api/voice/transcribe-audio` — POST /api/voice/transcribe-audio — apps/web/src/hooks/useVoiceRecording.ts
+- `/api/voice/transcribe-audio` — POST /api/voice/transcribe-audio — apps/web/src/hooks/useVoiceRecording.ts, apps/web/src/lib/chat-call-audio.ts
 - `/api/voice/wake-candidate` — POST /api/voice/wake-candidate — apps/web/src/hooks/useWakeWord.ts
 
 ## Client request reviews (non-literal request paths)
@@ -1014,7 +1019,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/App.tsx|App` (1) — health probe of the configured gateway (${getApiUrl()}/health)
 - `apps/web/src/components/consent/action-card.tsx|consentFetch` (1) — helper; the url it receives is ${GATEWAY}/api/consent/pending[/id] built in the caller
 - `apps/web/src/components/messenger/teams-connection-card.tsx|TeamsConnectionCard` (1) — REAUTH_URL, the constant '/api/messenger/bridge-reauth/teams' in this file
-- `apps/web/src/components/network/network-panel.tsx|NodeDetail` (1) — health probe of a node's own gateway address (/health), outside the local /api
+- `apps/web/src/components/network/machines/machine-panel.tsx|MachinePanel` (1) — Sends the two machine routes to the gateway selected when the panel opened. Refuses a gateway change before sending credentials.
 - `apps/web/src/components/network/service-checks.tsx|ServiceChecks.api` (1) — helper; callers pass literal /api/security paths in this file
 - `apps/web/src/components/onboarding/DesktopGatewaySetup.tsx|DesktopGatewaySetup.apply` (1) — health probe of the remote gateway the user entered (/health)
 - `apps/web/src/components/project/folder-picker-dialog.tsx|FolderPickerDialog` (2) — url is ${API_URL}/api/filesystem/browse or /roots, built in the same function
@@ -1048,6 +1053,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/lib/agents-api.ts|AgentsApi.testAgentGithubApp` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /test
 - `apps/web/src/lib/agents-api.ts|AgentsApi.verifyAgentGithubApp` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /verify
 - `apps/web/src/lib/api-fetch.ts|apiFetch` (1) — wrapper; adds auth only to gateway /api/ URLs and forwards the caller's input
+- `apps/web/src/lib/chat-call-audio.ts|transcribeCallTurn` (1) — POST sends one chat dictation turn and its session ID to the active gateway with bearer authentication.
 - `apps/web/src/lib/chat-prewarm.ts|prewarmChatSession` (1) — request from the builder in this file: ${apiUrl}/api/chat/prewarm
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.action` (1) — request() suffix '/command' under /api/messenger
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.attachmentBlob` (1) — request() suffix '/media' under /api/messenger
@@ -1085,6 +1091,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/api-client/src/client.ts|JaitClient` (1) — forwards the API client meeting recording paths to the configured gateway
 - `packages/api-client/src/client.ts|JaitClient.jsonRequest` (1) — helper for security, session and thread endpoints built in this file with encoded IDs
 - `packages/api-client/src/client.ts|JaitClient.health` (1) — health probe (${baseUrl}/health)
+- `packages/api-client/src/agent-machines.ts|createMachineApi` (4) — Check, cancellation, maintenance and display use the fixed /api/machines/actions endpoint.
 - `packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi` (22) — request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths
 - `packages/cli/src/commands/resources.ts|runCronList` (1) — GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
@@ -1271,8 +1278,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `thread.status` — native-tested — `tests/binary_thread_turns.rs::thread_stop_cancels_pending_provider_work_through_the_binary`
 - server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`
 - server-to-client-candidate: `tool_call` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
-- server-to-client-candidate: `tool_result` — native-untested — no binary test — clientOnly
-- server-to-client-candidate: `tool_start` — native-untested — no binary test — clientOnly
+- server-to-client-candidate: `tool_result` — native-tested — `tests/binary_tool_policy.rs::native_chat_file_write_consent_delivers_result_and_continues_streaming`, `tests/binary_thread_turns.rs::acp_displays_registered_mcp_names_through_native_chat` — clientOnly — Chat HTTP stream only. No WebSocket broadcast credit.
+- server-to-client-candidate: `tool_start` — native-tested — `tests/binary_tool_policy.rs::native_chat_file_write_consent_delivers_result_and_continues_streaming`, `tests/binary_thread_turns.rs::acp_displays_registered_mcp_names_through_native_chat` — clientOnly — Chat HTTP stream only. No WebSocket broadcast credit.
 - server-to-client-candidate: `tool.call` — native-tested — `tests/binary_boot_services.rs::ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `tool.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_writes_without_approval_through_the_binary`

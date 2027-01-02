@@ -2095,6 +2095,27 @@
           "ignore_errors": false
         }
       ]
+    },
+    {
+      "id": 109,
+      "name": "agent_review_continuity",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE agent_project_reviews ADD COLUMN lease_until_ms INTEGER NOT NULL DEFAULT 0;",
+          "ignore_errors": true
+        },
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE agent_project_reviews ADD COLUMN idle_rounds INTEGER NOT NULL DEFAULT 0;",
+          "ignore_errors": true
+        },
+        {
+          "kind": "sql",
+          "sql": "SELECT lease_until_ms,idle_rounds FROM agent_project_reviews LIMIT 0;\nCREATE INDEX IF NOT EXISTS agent_review_ready ON agent_project_reviews(max(due_ms,lease_until_ms));\nCREATE INDEX IF NOT EXISTS agent_review_room ON agent_project_reviews(user_id,room_id,goal_revision);\nCREATE TABLE IF NOT EXISTS agent_goal_signals (\n  user_id TEXT NOT NULL,\n  room_id TEXT NOT NULL REFERENCES team_rooms(id) ON DELETE CASCADE,\n  goal_revision INTEGER NOT NULL,\n  agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,\n  kind TEXT NOT NULL,\n  source TEXT NOT NULL,\n  version TEXT NOT NULL,\n  message_id TEXT,\n  created_ms INTEGER NOT NULL,\n  PRIMARY KEY(user_id,room_id,goal_revision,agent_id,kind,source)\n);\nCREATE INDEX IF NOT EXISTS agent_goal_signal_recent ON agent_goal_signals(user_id,room_id,goal_revision,agent_id,created_ms DESC);",
+          "ignore_errors": false
+        }
+      ]
     }
   ]
 }

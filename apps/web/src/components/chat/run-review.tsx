@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { ReportVerification } from './report-verification'
 import { useEffect, useMemo, useState } from 'react'
 import { reportDigest } from '../../../../../scripts/verify-report.mjs'
@@ -148,9 +149,9 @@ export function RunReviewPanel({ sourceKey, id, token, messages, todos, status, 
             <summary className="cursor-pointer">{r.tool} · {r.outcome}{r.exit !== undefined && ` · exit ${r.exit}`}</summary>
             <p className="whitespace-pre-wrap text-xs text-muted-foreground">{r.execution ?? r.id} · {r.summary || 'Inspect the original tool card for details.'}</p>
           </details>
-          <select aria-label={`Relation of ${r.tool} to answer`} className="max-w-full rounded-md border bg-background px-2 py-1 text-sm [@media(pointer:coarse)]:min-h-11" value={links.get(r.id) ?? 'Unassessed'} onChange={event => update(r.id, event.target.value)}>
-            {relations.map(label => <option key={label}>{label}</option>)}
-          </select>
+          <SelectField aria-label={`Relation of ${r.tool} to answer`} className="w-auto"
+            value={links.get(r.id) ?? 'Unassessed'} onValueChange={value => update(r.id, value)}
+            options={relations.map(value => ({ value, label: value }))} />
         </div>)}
       </TabsContent>
       <TabsContent value="Context" className="mt-4">

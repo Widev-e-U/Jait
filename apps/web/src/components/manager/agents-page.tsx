@@ -16,6 +16,8 @@ import { SidePanel } from '@/components/ui/side-panel'
 import { Textarea } from '@/components/ui/textarea'
 import { TooltipHint } from '@/components/ui/tooltip'
 import type { ChatAttachment } from '@/hooks/useChat'
+import { useComposerCall } from '@/hooks/useChatCall'
+import type { SpokenTurn } from '@/lib/chat-call-routing'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { activitiesToMessages } from '@/lib/activity-to-messages'
 import { agentTemplates } from '@/lib/agent-templates'
@@ -337,7 +339,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not delete agent') }
     finally { setBusy(false) }
   }
-  const askAgent = async (_chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => {
+  const askAgent = async (_chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[], spoken?: SpokenTurn) => {
     if (!selected || busy || activeChatStatus === 'running') return
     const message = (segments?.length ? userMessageTextFromSegments(segments) : chatInput).trim()
     const referenceSections = buildReferencedChatTeamPromptSections(segments)
@@ -356,26 +358,39 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         : selected
       if (chatAgent !== selected) { setPendingChatProvider(null); save(chatAgent); syncSchedules(chatAgent) }
       await saveQueue.current
+      spoken?.signal.throwIfAborted()
       const thread = activeChatThreadId
         ? await agentsApi.getThread(activeChatThreadId)
         : await agentsApi.createThread({
             personaAgentId: chatAgent.id, title: displayContent.trim().slice(0, 100) || chatAgent.name,
             providerId: chatAgent.providerId, model: chatAgent.model ?? undefined,
           })
+      spoken?.signal.throwIfAborted()
       if (!activeChatThreadId) {
+        spoken?.onCreated(thread.id)
         save({ ...chatAgent, chatThreadId: thread.id, updatedAt: new Date().toISOString() })
         onRefreshThreads()
       }
       if (thread.providerSessionId) await agentsApi.sendTurn(thread.id, { message: prompt, displayContent, displaySegments })
       else await agentsApi.startThread(thread.id, { message: agentTaskPrompt(chatAgent, prompt, agents), displayContent, displaySegments })
-      setChatActivities(await agentsApi.getActivities(thread.id))
-      setChatStatus('running')
+      const status = spoken ? (await agentsApi.getThread(thread.id)).status : 'running'
+      const activities = await agentsApi.getActivities(thread.id)
+      spoken?.signal.throwIfAborted()
+      setChatActivities(activities)
+      setChatStatus(status)
+      return true
     } catch (error) {
+      if (spoken) throw error
       setChatInput(message)
       setChatInputVersion((version) => version + 1)
       toast.error(error instanceof Error ? error.message : 'Could not message agent')
     } finally { setBusy(false) }
   }
+  const voiceCall = useComposerCall(selected && !creating && tab === 'chat' ? {
+    kind: 'thread', sessionId: activeChatThreadId, agent: selected, messages: chatMessages,
+    busy: busy || activeChatStatus === 'running', loading: chatLoading,
+    send: async turn => (await askAgent(undefined, undefined, [{ type: 'text', text: turn.text }], turn)) ? 'sent' : 'aborted',
+  } : undefined, chatLoading)
   const stopAgent = async () => {
     if (!activeChatThreadId) return
     try { await agentsApi.stopThread(activeChatThreadId); setChatStatus('stopped') }
@@ -544,7 +559,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
                   {(activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}
                 </div>
                 <AgentComposerLurk agent={{ name: selected.name, avatar: selected.avatar }} running={activeChatStatus === 'running'} onAgentClick={() => { setTab('profile'); setChatFullscreen(false) }}>
-                  <PromptInput key={selected.id} availableSkills={availableSkills} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || chatLoading} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatThreadId ?? 'new'}`} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatThreadId} allowPersonalChatNode={false} />
+                  <PromptInput key={selected.id} voiceCall={voiceCall} availableSkills={availableSkills} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || chatLoading} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatThreadId ?? 'new'}`} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatThreadId} allowPersonalChatNode={false} />
                 </AgentComposerLurk>
               </div></div>
             </div>

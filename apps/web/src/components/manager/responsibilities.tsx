@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { ResponsibilitySource, TeamRoomPicker } from './responsibility-source'
 import { useEffect, useState } from 'react'
 import type { AgentResponsibilities, Responsibility } from '@jait/shared'
@@ -68,9 +69,9 @@ export function Responsibilities({ agent, agents, openThread }: {
       void change({ action: 'preview', rule: { ...rule, source, dailyRuns: Number(fields.get('dailyRuns')), peers: fields.getAll('peers') } })
     }}>
       <fieldset disabled={busy || !!preview} className="space-y-3">
-        <label className="block">Listen to<select className="mt-1 block w-full rounded-md border bg-background p-2" value={source} onChange={event => setSource(event.target.value as Source)}>
-          {page.sources.map(s => <option key={s} value={s}>{names[s]}</option>)}
-        </select></label>
+        <label className="block">Listen to<SelectField aria-label="Listen to" className="mt-1" value={source}
+          onValueChange={value => setSource(value as Source)}
+          options={page.sources.map(value => ({ value, label: names[value] }))} /></label>
         <div key={source} className="space-y-2">
           {(source === 'calendar' || source === 'email' || source === 'messenger') && <ResponsibilitySource source={source} />}
           {resources[source] && <label className="block">{resources[source]}<Input required name="resource" /></label>}

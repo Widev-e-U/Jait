@@ -59,14 +59,34 @@ pub(super) fn answer(messages: &[Value]) -> Option<Value> {
 
 #[tokio::test]
 async fn work_ledger_runs_ready_steps_while_a_real_terminal_waits_then_resumes_once() {
+    assert_terminal_followup(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn redeploy_delivers_the_terminal_that_exits_during_gateway_shutdown_once() {
+    assert_terminal_followup(true).await;
+}
+
+async fn assert_terminal_followup(redeploy: bool) {
     let model = Model::default();
     let (model_base, model_task) = serve_model(model.clone()).await;
-    let gateway = Gateway::start();
+    #[allow(unused_mut)]
+    let mut gateway = Gateway::start();
     let client = client();
     let base = &gateway.base;
     let owner = register(&client, base).await;
     configure_model(&client, base, &owner, &model_base).await;
     let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    // Both live and recovered follow-ups require the chat's own saved choice.
+    let (status, saved) = send_json(
+        client
+            .patch(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&owner)
+            .json(&json!({"chat.provider":"jait","chat.cliModels":{"jait":"saved-chat-model"}})),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
     let mut ws = WsClient::connect(base, &owner).await;
     let ((status, events), ()) = tokio::join!(
         chat_send(
@@ -94,7 +114,10 @@ async fn work_ledger_runs_ready_steps_while_a_real_terminal_waits_then_resumes_o
             assert_eq!(status, 200, "{response}");
         }
     );
-    std::fs::write(gateway.directory.join("ledger-release"), "done").unwrap();
+    drop(ws);
+    if !redeploy {
+        std::fs::write(gateway.directory.join("ledger-release"), "done").unwrap();
+    }
     assert_eq!(status, 200, "{events:?}");
     let frames = events
         .iter()
@@ -131,6 +154,40 @@ async fn work_ledger_runs_ready_steps_while_a_real_terminal_waits_then_resumes_o
             .iter()
             .any(|v| v["type"] == "token" && v["content"] == "Independent read finished.")
     );
+    #[cfg(unix)]
+    if redeploy {
+        // The chat has returned its final frame. Closing the terminal during
+        // shutdown delivers its receipt after the in-memory dispatcher stops.
+        assert_eq!(events.last().unwrap()["type"], "done");
+        // SAFETY: this test owns the unreaped gateway child.
+        assert_eq!(
+            unsafe { libc::kill(gateway.child.id() as i32, libc::SIGTERM) },
+            0
+        );
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(status) = gateway.child.try_wait().unwrap() {
+                    assert!(status.success());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("graceful gateway shutdown");
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let pending: i64 = db
+            .query_row(
+                "SELECT count(*) FROM rust_chat_terminal_followups WHERE session_id=?1",
+                [&session],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 1);
+        drop(db);
+        (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, &[]);
+    }
+    let base = &gateway.base;
     wait_for_message(
         &client,
         base,
@@ -158,6 +215,29 @@ async fn work_ledger_runs_ready_steps_while_a_real_terminal_waits_then_resumes_o
             .count(),
         1
     );
+    let request = requests.last().unwrap();
+    assert_eq!(request["model"], "saved-chat-model");
+    let prompt = request["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains(id), "{prompt}");
+    if redeploy {
+        assert!(prompt.contains("exit code unavailable"), "{prompt}");
+        assert!(!prompt.contains("ledger-release"), "{prompt}");
+    } else {
+        assert!(prompt.contains("succeeded (exit code 0)"), "{prompt}");
+        assert!(prompt.contains("ledger-exit-42"), "{prompt}");
+    }
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let pending: i64 = db
+        .query_row(
+            "SELECT count(*) FROM rust_chat_terminal_followups WHERE session_id=?1",
+            [&session],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, 0);
+    assert_eq!(history.matches(r#""role":"user""#).count(), 1);
     assert!(requests.len() >= 5);
     for req in &requests[1..4] {
         let ledgers = req["messages"]

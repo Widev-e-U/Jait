@@ -17,7 +17,7 @@ pub(crate) enum SaveOutcome {
 }
 
 fn remove_runtime_fields(fields: &mut Map<String, Value>) {
-    for field in ["activeTasks", "liveState", "checkHistory"] {
+    for field in ["activeTasks", "liveState", "checkHistory","reviewState"] {
         fields.remove(field);
     }
 }
@@ -58,6 +58,9 @@ pub(crate) fn inspect(conn: &Connection, id: &str, user: &str) -> rusqlite::Resu
         return Ok(None);
     };
     profile["checkHistory"] = json!(super::persona_self_check::history(conn, user, id)?);
+    if let Some(view)=super::persona_self_check::review_states(conn,user,Some(id))?.remove(id) {
+        profile["reviewState"]=view;
+    }
     Ok(Some(profile))
 }
 

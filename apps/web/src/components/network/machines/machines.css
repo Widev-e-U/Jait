@@ -1,0 +1,41 @@
+.machine-workspace {
+  container: agent-machines / inline-size;
+}
+
+.machine-workspace .machine-list {
+  flex: 0 0 clamp(15rem, 26%, 20rem);
+}
+
+.machine-workspace .machine-back {
+  display: none;
+}
+
+.machine-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+}
+
+.machine-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+@container agent-machines (width < 49rem) {
+  .machine-workspace .machine-list {
+    flex: 1;
+    border: 0;
+  }
+
+  .machine-workspace .machine-back {
+    display: inline-flex;
+  }
+
+  .machine-workspace .machine-detail,
+  .machine-selected .machine-list {
+    display: none;
+  }
+
+  .machine-selected .machine-detail {
+    display: block;
+  }
+}

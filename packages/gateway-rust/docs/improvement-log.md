@@ -5702,3 +5702,594 @@ member's successful response. The Rust project route file was the
 only changed review input. All three Rust inputs matched the passing
 binary case and both TypeScript inputs matched the HTTP replay. This
 restores the public project list and project route source comparisons.
+
+### Cycle 594. Distinguish chat tool events from socket messages
+
+The web settings guide receives `tool_start` and `tool_result` on the chat
+HTTP stream. The reference replay (6af15a28) delivered the pair for the
+live session and skipped replay and read-only sharing. The Rust binary
+delivered the matching start and result on approval and rejection and
+preserved the provider call ID (7083b782, matrix-batch-l2859gqs). All nine
+offline cases passed, including both private exclusions and denial of a
+manual write after consent.
+
+The inventory keeps all 759 candidate keys in order. It records both
+stream mappings without socket broadcast credit. A new sender, changed
+consumer or missing test requires review. The session activity reducer's
+local actions (`clear`, `reset`, `snapshot`, `start` and `stream`) are
+distinct from the subscription and socket traffic. The scanner still
+checks identical names in socket handlers and other files.
+
+Strict OpenSpec validation (b2754054), inventory generation and checking
+(d9d488b9) and 104 mapping tests (a31e8312) passed. There are 757 public
+mappings and two private exclusions. The 123 existing comparison records
+are unchanged. The freshness gate flagged 38 of them. The native preflight
+passed (a7333c5f). The separate coverage audit (5ac08ad2) and strict check
+(5fd94d15) reported a changed Messenger service reference and 3,786 pending
+requirements. This transport correction earns no comparative credit.
+
+### Cycle 595. Keep project files out of shared caches
+
+The project router now defaults GET and HEAD replies to `private, no-store`.
+It preserves explicit policies, including the download response's exact
+`no-store` value. The offline TypeScript handlers omitted a cache policy on
+26 of 28 replies across seven paths. The binary regression checks owner
+access, signed-out and foreign requests, path rejection and file bytes.
+
+### Cycle 596. Protect the folder picker
+
+The same default covers node lists, roots and browsing, including local
+errors and unavailable devices. All 18 reference GET and HEAD replies
+omitted a storage policy. The Rust fixture also checks the listing and
+empty HEAD bodies. It uses no remote service.
+
+### Cycle 597. Check the stored owner on a fresh database view
+
+A queued TypeScript add saved a synthetic manual after a second connection
+changed the owner. Its next request was denied. The Rust regression first
+reproduced the stale read. The staging guard now rejects an existing
+transaction or unfinished read cursor and checks gateway ownership, the
+active chat and execution location in one fresh view. It runs before
+consent and again under the document lock. It leaves the caller's
+transaction alone.
+
+The warm runner passed 15 tests (90a5fdb2), including cancellation and
+one-time approval. The candidate check never publishes a file. Manual
+writes remain disabled. The offline reference used a disposable database
+and a fake discovery adapter.
+
+### Cycle 598. Reject ambiguous Teams sign-in requests
+
+The Rust handler checks the original JSON bytes before selecting a sign-in
+flow. It rejects repeated timestamps and reference IDs, including an escaped
+duplicate key. The reference handler reached the fake sign-in adapter for
+all three duplicates. The replay exercised 32 inputs. Both 22-case Rust
+runs (285447d4 and 9f6a69f9) passed their individual tests but failed the
+final integrity check after source changes. Neither run supports credit.
+
+### Cycle 599. Keep initial terminal frames in order
+
+The reference sends the subscription receipt, buffered output if present,
+then the exit of a closed terminal. Unauthorized callers read no buffer.
+Rust now keeps those frames together before announcing size control.
+The new case checks an empty window, resubscription and shell exit. The
+first combined run (959d78a7) timed out in queue admission before testing.
+
+### Cycle 600. Restore the offline plugin runtime
+
+The reference plugin's setup marker appeared only after enablement. The
+isolated Rust lifecycle case clears its search path. The runner now mounts
+a checked, read-only launcher for the existing container Node executable
+only in this case. All 32 runner and eight review tests passed (38ff4f09).
+The original lifecycle assertions and network isolation remain in force.
+
+### Cycle 601. Retain the Network contracts after a client change
+
+The client stopped calling its old node health probe. The inventory now
+rejects its return without review and still requires the scan, topology
+and deployment routes. All 114 mapping tests passed (9b5d341d). The
+matrix check (1f0c7012) retained 757 public mappings, both exact private
+exclusions and 123 frozen reviews.
+
+### Cycle 602. Bound provider sign-in waits
+
+A cold provider list now shares one wait budget across its sign-in checks.
+A caller can stop waiting without cancelling the underlying lookup. An
+unanswered check leaves the sign-in state unknown. Two simultaneous
+reference list requests both waited for the held agent, including during
+startup warm-up. A third read used the completed snapshot (37dac7b4).
+The native fixture holds the agent until both lists return.
+
+### Cycle 603. Reserve another user's private provider ID
+
+The isolated reference accepted a paired device's claim to another user's
+private provider ID for an agent profile, a new thread and a thread edit.
+The new native fixture checks those three writes, normal capabilities,
+another user, revocation and the stored rows. The paired fallback needs
+a passing owner-boundary regression before any comparison is credited.
+
+### Cycle 604. Count machine enrollment separately from listing
+
+The offline client sent eight requests across three distinct method and
+path pairs (9927bdee). Choosing the first Rust method omitted enrollment
+on the listing path. The focused regression failed on the missing POST
+(bd410e8d), then passed after adding both methods and the action endpoint
+(1e144351). The wider check exposed the obsolete client list and three
+missing binary evidence checks (d6658b6d). The exact list now requires
+all three additions and every previous entry (8073a521). The isolated
+fixture uses a disabled local entry and no commands or credentials.
+
+The generated matrix and its check (2c0a1d70) retained the original 1,307
+cells in order. All 757 earlier public mappings and both private exclusions
+remain. The three machine contracts await binary evidence. The review
+gate (3ca4fb4f) found 53 stale records, including 15 previously shown in
+green. The 123 frozen reviews are byte-for-byte unchanged. The live page
+shows 70 of 1,310 green. The count alone cannot identify regressions.
+
+### Verification checkpoint for cycles 595–604
+
+Strict OpenSpec validation passed for all ten changes (03b7898a). The
+eight separate offline replays matched their saved output byte for byte
+(1aa2662f). Native preflight passed all 545 sources (d29ae750). Contract
+coverage (a1a45e3a) and strict parity (ef77299a) failed on the Messenger
+service fingerprint with 3,786 requirements pending. Both protected ledgers
+retain their starting hashes. No cutover or readiness claim follows.
+
+The first two replacement captures stopped on concurrent source changes.
+The next capture passed isolation, then rejected an out-of-range queue
+wait before compilation. The 33-case run uses that same captured source
+with normal queue admission. Its final report is required for credit.
+
+That run (e197ec89) reached the queue deadline before any tests ran.
+The first warm check (5b190f34) found two obsolete machine calls. Another
+edit had already updated them. The next check compiled (f86b2768), but
+the machine store and tests changed before its final integrity check.
+Neither run verifies the current tree.
+
+### Cycle 605. Reject ambiguous manual addresses before consent
+
+The offline TypeScript handler (9b6633e1) saved four addresses that the
+URL parser changed. They contained a literal space, a backslash, a
+nonbreaking space or a line separator. The ordinary address and the one
+with an encoded space stayed intact. The fixture used fake discovery.
+
+Rust now rejects raw whitespace, control and format characters and
+backslashes before it prepares a manual for approval. The new regression
+checks that rejection emits no approval notification. It also checks
+that each accepted address stays identical through a single owner
+approval and the locked candidate check. Public writes remain disabled.
+The earlier 15 owner tests passed on the previous revision (90a5fdb2).
+The expanded Rust run and isolated writer check are pending.
+
+Native preflight passed all 545 sources (a2d705bc). Contract coverage
+(55d90bcd) and strict parity (0ca32496) still report a changed Messenger
+source and 3,786 pending requirements. The inventory check retained all
+757 prior public mappings and both private exclusions. Three of the
+116 mapping checks failed on the three machine routes (fa1dbd17).
+No comparison credit was added.
+
+### Cycle 606. Keep plugin details and configuration private
+
+The isolated TypeScript routes (4b4b1e65) returned 24 replies without a
+cache policy across the list, individual records, configuration, missing
+IDs and login denials. Rust now applies the private read policy to GET
+and HEAD. A HEAD lookup of an ID or configuration uses the read branch.
+The new fixture checks that a lookup of the ID `scan` cannot discover a
+second manifest. The explicit scan and configuration update remain
+separate operations.
+
+The earlier isolated run (af99efb7) also reproduced the paired account
+failure from cycle 603. All three requests accepted another user's private
+provider ID. The fallback now checks the registry for hidden accounts
+after loading the caller's device registrations. The expanded batch
+includes both the positive device case and refusal after revocation.
+
+The prior library command (8331e497) left no test result when its
+processes ended. Its last log entry was a queue wait. The next batch
+uses the registry module so the scheduled ownership tests are included.
+No comparison or mapping is awarded for the pending checks.
+
+### Cycle 607. Separate old worker approvals from live chat decisions
+
+The offline thread and profile handlers (ebed7e25) kept the worker
+running with either a matching or an unrelated response in the activity
+history. An active approval in a separate chat changed the agent's
+displayed status to waiting. The worker stayed running. This agrees with
+the chat-only approval rule and the current Rust action specification.
+
+The retained profile aggregation test in `binary_boot_services.rs`
+expects waiting for the historical event. The older live-view case in
+`binary_coverage_100_batch3.rs` expects a raw port, while the managed
+viewer uses an owner-bound handle outside the port range. The Messenger
+case in `binary_coverage_100_batch4.rs` expects a placeholder recovery
+key to restore history without a complete backup. These requirements
+remain visible. No assertion, ownership check or recovery check was
+weakened. This investigation earns no comparative credit.
+
+The preceding matrix regeneration and check (b27abba4) retained all
+1,310 cells and 123 frozen reviews, with both private events excluded
+from public delivery.
+
+### Cycle 608. Keep machine header requests read-only
+
+The typed client replay (51c66167) used GET for listing and POST for
+saving and the six actions. Cancellation reached both list and frame
+requests. The client never decoded either simulated password failure.
+There is no matching machine handler in the retired gateway.
+
+The Rust router previously sent HEAD to the same handler as GET, which
+only recognized GET before proceeding to enrollment parsing. The new
+read handler receives only headers and lists the authenticated owner's
+machines. Only POST reaches the writer. The isolated fixture tries valid
+create, update and removal bodies with HEAD, checks the saved state and
+then exercises the original POST operations and denials.
+
+The current comparison inputs matched all 22 proposed advantages
+(c872f5c1). The inventory selected 257 cases in 68 suites (e8c5c4c3),
+including the two private exclusions. The 41-case run and library batch
+must still demonstrate the behavior. Another edit changed machine
+recovery after the snapshot (66685c0b). The three machine mappings stay
+open until there is passing evidence for the current inputs.
+
+Native preflight matched 545 files (d3c32d01). Coverage (18134389) and
+strict parity (34b69e1d) failed on the Messenger fingerprint, with
+3,786 requirements pending. Interface capture (39e275b9) detected drift.
+The comparison (1b9630e4) found a new machine schema and changed network
+types. Two retired callers reject an unknown host status (ad51f184).
+Three inventory assertions failed on the missing mappings (f913420b).
+The review gate (7b8cf381) found 53 stale records, including the two
+private comparisons. Their exclusions remain separate from any credit
+for an advantage. The previous matrix check (d0659e85) retained all rows.
+Manual writes remain disabled.
+
+### Cycle 609. Keep worker sessions out of manual approvals
+
+A worker can have an active session owned by the gateway owner. The
+isolated TypeScript handler accepted both that worker and an ordinary
+chat with fake discovery. Rust rejects a worker before it emits a
+consent request, even in Full Access. An ordinary owner chat can still
+review the same proposal exactly once. The saved file stayed unchanged.
+
+The warm library run (9fd39c3b) passed all 55 selected tests, including
+the address checks from cycle 605, cancellation and ownership changes.
+The isolated writer check (9889c9b6) confirmed that an approval cannot
+enable the public tool. The internal checks earn no write capability
+or public comparison credit.
+
+### Cycle 610. Check the stored chat location again under the lock
+
+The offline TypeScript location selector read the last value when
+stored metadata repeated a location field. Six fixtures hid an earlier
+remote designation this way. Rust now requires unique fields before
+asking for approval and after obtaining the document lock. The test
+changes the raw stored metadata during the wait. It rejects ambiguous
+locations, including escaped duplicates, and accepts a local chat
+that reuses a field name in separate objects.
+
+The ownership cases (9fd39c3b) also reject a stale database view held
+by a transaction or an open cursor. They leave the caller's cursor and
+transaction intact. Cancellation releases the lock and the saved manual
+stays unchanged. Manual writes remain disabled.
+
+### Cycle 611. Protect channel setup and pairing details
+
+A request for channel headers now follows the authenticated reader.
+Rust marks lists, status, setup guides and denials private, no-store.
+The isolated reference handlers sent all 20 GET and HEAD replies
+without a cache policy. The Rust fixture checked that reading the setup
+guide preserves the pairing link and keeps the credential hidden.
+
+The first complete 46-case replay (e79a72da) passed. The inventory had
+since changed with the machine panel, so the final comparison used the
+new snapshot (9889c9b6). All five channel cases passed, including
+restart, setup, pairing and shutdown. No live connector was used.
+
+### Cycle 612. Read assessment history without starting work
+
+The history handler used to send HEAD to the branch that starts work.
+GET and HEAD now read the signed-in operator's history. Only POST can
+start an assessment. History, result details and denials prevent storage.
+The isolated reference handled 19 reads without a cache policy and
+started no work.
+
+The new binary fixture stored a single completed result and no scope.
+It checked the owner, a second user and an anonymous reader. HEAD with
+a nonexistent scope returned the history status and no body. POST with
+the same input failed scope validation. An empty POST kept its original
+error. The result data, owner, start time and row counts stayed intact.
+The existing action and cancellation controls passed separately in the
+same isolated batch.
+
+All 47 cases passed (9889c9b6). The review (9bec887d) checked every
+individual log and 96 live inputs against the captured build. Nine
+isolated reference replays matched byte for byte (14c425ca). The 29
+new comparisons cover project and folder reads, Teams sign-in,
+provider status, paired account selections, plugins, channels and
+assessment history. The three machine routes have verified test
+mappings only. There is no matching retired handler.
+
+The inventory (28727825) now links all 760 public entries and both
+private exclusions to 266 exact tests. It retains all 257 earlier
+cases. The mapping and tooling checks passed all 134 tests (7fc2dd42).
+The review check (7dfb5949) still flags 53 of the 123 frozen reviews,
+including both private comparisons. All 29 additions matched their
+recorded inputs (1babc903). The private events earn no broadcast credit.
+
+Native preflight passed all 545 paths (ac4955a4). Coverage (6b87cf34)
+and strict parity (acdbf4d8) failed on the Messenger service fingerprint,
+with 3,786 requirements pending. Interface capture (2a237296) found
+drift. The comparison (fcf4fe45) found a new machine schema file and
+two changed network schemas. The migration type check (877cd715)
+still found two retired network callers that cannot represent an
+unknown host status. Both protected ledgers remain unchanged. These
+checks do not establish replacement readiness.
+
+### Cycle 613. Keep skill detail requests on the read path
+
+A signed-in HEAD request for a skill reached a panic and closed its
+connection (cebe9c98). It now uses the same lookup as GET. Search,
+detail and package reads prevent storage, including sign-in errors and
+a missing catalog item. Reading the headers cannot start an install.
+
+The isolated catalog recorded exactly the expected GET requests,
+including a detail HEAD carrying a version. Anonymous requests made
+no lookups and all local files stayed intact. The original store
+installation and removal case also passed (ad8fba4e). The offline
+TypeScript handlers omitted cache controls on all 17 matching responses
+(c0655c8f). The comparison credits the cache policy only.
+
+### Cycle 614. Separate pull request headers from edits
+
+The detail handler selected the write service for HEAD and returned
+a missing-edit error (cebe9c98). GET and HEAD now select the read
+service for lists, details and diffs. Only PATCH can edit a pull request.
+The private response policy also covers login and ownership errors.
+
+The isolated fake command recorded the same read arguments for GET
+and HEAD. A detail HEAD with a new title, body and closed state only
+read the pull request. Denied callers ran no command. The existing
+approval, rejection and explicit edit checks passed (ad8fba4e).
+The reference handlers made seven reads and no edits but omitted
+the cache policy from all 19 replies (c0655c8f).
+
+### Cycle 615. Give persona fixtures an explicit provider
+
+The full offline run (193f9103) passed 260 of 266 cases. The UTCP
+sign-up timeout cleared on the unchanged capture (b8c156f4).
+Two profile saves failed because the disposable gateway had no
+connected Codex account. The reference saved only with the provider
+registered (43f9c01d). Only the two positive cases now register an
+inert provider. The negative control checks that an unconfigured
+gateway refuses the same selection and stores no profile. This
+fixture repair earns no comparative credit.
+
+All 17 focused cases passed (ad8fba4e), including the private account
+boundary, the unmounted manual writer and both private-event exclusions.
+The review checked each result and 1,082 live files against the frozen
+build (c0f1770e). The three remaining conflicts involve historical
+worker approvals, raw live-view ports and an incomplete Messenger backup.
+Their original assertions and the current safeguards remain in place.
+
+Native preflight matched 545 paths (caecb3da). The separate coverage
+audit (a38057d6) still rejects the Messenger service fingerprint and
+reports 3,786 pending requirements. Both protected ledgers and all
+previous comparisons remain unchanged.
+
+### Cycle 616. Reject manual identifiers that would lose their suffix
+
+The retired tool stored three different names under one 64-character
+identifier. Both longer names replaced the earlier entry for the same
+owner in a disposable file with a fake connector (315f3696). The new
+Rust test first failed because staging requested approval for the longer
+identifier (27e483bc).
+
+Rust now rejects identifiers over 64 bytes before opening the manual
+file or requesting consent. Eligible identifiers are ASCII. Both longer
+proposals produced no event, left no pending request and preserved the
+file. Only the original owner could approve the exact 64-character
+replacement, once. The preview and locked candidate matched. All 78
+focused checks passed, including cancellation and fresh ownership
+checks under the document lock (47786194).
+
+All seven offline cases passed (b5df3754). The public writer stayed
+unmounted after approval. Both private events remained excluded.
+The review matched 1,265 live files to the capture (db51c1e2).
+Staging earns no public writing credit.
+
+Inventory retained 760 public mappings and two private exclusions
+across 267 cases (d2c4bda5). Native preflight passed all 545 paths
+(9ecb32ad). The separate coverage check failed on the protected
+Messenger service record with 3,786 requirements pending (3b9f4785).
+The review check flagged 56 frozen comparisons, including both
+private events (d1e1cae0). All 37 later reviews matched their inputs.
+
+### Cycle 617. Reject repeated Messenger recovery keys
+
+The retired route passed four repeated fields to a fake restore service.
+The real decoder accepted the final value in three cases (9a0e11af).
+Before the fix, the Rust handler returned an error but still requested
+backup metadata. The request counter caught that side effect (bef01020).
+
+The authenticated handler now checks the original field names before
+selecting a key. Literal, escaped, identical and reversed duplicates
+made no backup requests. The old placeholder failed before any lookup.
+The old incomplete version failed before download. A complete synthetic
+backup restored one message and left an unrelated message unreadable.
+The ciphertext appeared only in the initial sync (72a248aa).
+
+The same case failed later during a leave and rejoin. The delayed sync
+held the command lock needed to leave. The original membership and
+notification assertions remain in place. Recovery gets no credit while
+its mapped case fails.
+
+The ten other controls passed (6efa2f4e), including the unmounted manual
+writer and both private exclusions. Both reference replays matched
+(457a2ab7). The review checked 1,268 live files and the Teams passkey
+comparison against all 32 reference requests (6ee5edf9). The review
+gate still flags 56 frozen entries (ca97e68a).
+
+The inventory kept all 762 rows (efd8b2c5). Preflight passed all 545
+paths (8b9a17f5). Contract coverage and strict parity failed on the
+Messenger service record with 3,786 requirements pending (81c65027,
+523ef608). Interface capture failed (902ca2e8). One machine schema
+was added and four files changed (b06d9f64). The migration type
+check found two retired network callers that cannot represent an
+unknown host status (f210e8ff). Protected ledgers remain unchanged.
+
+### Cycle 618. Let the owner leave during a delayed Messenger sync
+
+In the disconnected replay, the retired connection showed a departed
+room as joined after an old reply arrived. Replaying the HTTP command
+and service together gave the same result. Both ignored a callback
+from a replaced connection (31bc1c8e, c8f928ae).
+
+Before the change, leave failed to finish in five seconds (8750046e).
+The background GET now releases the command lock while it waits. Under
+that lock the gateway checks the connection, membership and applied
+sync count again before opening the device store. A stale response
+cannot advance the saved position. The warm run passed 128 tests and
+skipped one manual comparison (cad9c4c5).
+
+The binary passed leave, blocked notification artwork, rejoin and
+connection replacement. A later send held the lock while the test
+waited for a redaction (b68c2edc). The new caller location identified
+the wait at line 2506 without extending its deadline (bce0c497).
+No new green credit while that case fails.
+
+Ten other cases passed on the same captured build (c2430d49).
+Both private exclusions and the unmounted manual writer stayed intact.
+Four replays matched and 1,269 checked files agreed (5be60bc3).
+Only the Teams passkey comparison was refreshed (4ea59a3e).
+The review gate still reports 56 frozen entries (17610a96).
+
+Inventory retained 760 public mappings and two private exclusions
+(ad143e33). Native preflight passed all 545 paths (ac6eb0f0).
+Coverage and strict parity failed on the changed Messenger service
+record with 3,786 requirements pending (c99f610a, 65a98dc5).
+Interface capture still differs by one addition and four changes
+(a4740e35, 7c0d582b). Two retired network callers reject a nullable
+host status (5a0cea70). Protected records were left unchanged.
+
+### Cycle 619. Process redactions while a Messenger send is pending
+
+The old binary could not apply a redaction until the homeserver
+acknowledged the send (bce0c497). The disconnected TypeScript replay
+retained a late edit in its internal event cache when either the edit
+or its target had been removed (ab9c50b1). This check measured stored
+events, not whether a client displayed them.
+
+An outgoing text send or edit now keeps its place in the owner queue
+and releases the shared state lock during the HTTP exchange. Sync can
+record a redaction. Before caching a confirmation, the gateway checks
+the session, membership, room encryption, event ID and edit target.
+The sender still receives confirmation of delivery. The warm run
+passed 130 tests including queue order, cancellation and ownership.
+One manual comparison stayed skipped (365e0572).
+
+The binary applied the redaction before acknowledging the send. It
+also kept both removed edits out of the conversation and passed the
+unread checks. It then attempted an encrypted media upload before
+confirming membership (794ed914). The fixture expected zero uploads.
+All original checks remain. No new credit.
+
+Ten other cases passed on the same captured build (c5fb275a).
+Five replays matched (281cecd9). Both exclusions, the unmounted
+manual writer and 1,269 live inputs checked out (2c240ecd). Only
+the Teams comparison was refreshed (8e8fe6ce). The review gate
+still flags 56 frozen entries (48d1a9f5).
+
+The inventory kept 760 public mappings and two private exclusions
+(2b40700f). Preflight passed all 545 paths (d77e3e9f). Coverage and
+strict parity failed on the changed Messenger service with 3,786
+pending requirements (7df938e4, dc5448fb). The interface checks
+found one addition and four changes (2bf03703, d98a2a14, 63ef2fe9).
+Two migration type errors remain in retired network callers
+(019617f9). Protected records are unchanged.
+
+### Cycle 620. Confirm room membership before uploading encrypted media
+
+The retired Messenger command uploaded encrypted bytes before the
+simulated send reported a membership error. Rust now confirms the
+sender is still in the room before upload, checks the local session
+again and fetches fresh membership before sharing a room key.
+The warm run passed 131 tests with one manual comparison skipped
+(24a1d6c1). The seven failure cases counted uploads and key requests.
+The encrypted round trip and single key share still passed.
+
+The isolated test reached restart and expected a grant from a session
+it had signed out of (7e3f05fc). Both gateways clear access on sign-out.
+The test now checks that access stays off after a delayed sync and a
+different user's request, then obtains the replacement owner's grant.
+All 4,315 previous lines remain in order. All eleven cases passed
+(1f5e7f90), including both private exclusions and the disabled manual
+writer. No production permission changed.
+
+Six offline reference replays matched (f8048e6b). Review compared 2,434
+live and captured files (38b55f7f). It confirmed three advantages for
+the recovery route, attachment command and background connection.
+Four repeated recovery keys caused no backup requests, a failed
+membership check caused no upload, and a late sync could not restore a
+departed room. The Teams comparison was checked again (c92bd249).
+The review gate still flags 56 protected comparisons (a4c8930b).
+
+Inventory retained 760 public mappings and two private exclusions
+(701bc403). Native preflight passed all 545 paths (789fba6f).
+Contract coverage failed on the changed Messenger service (37f98009).
+Strict parity still has 3,786 pending requirements (3be85b5a).
+Interface capture failed on one new and four changed files (247331e0,
+11f8981f). Two retired network callers reject an unknown host status
+(85aa55fb). Protected records and deployment remain unchanged.
+
+### Cycle 621. Preserve unfamiliar settings on a saved UTCP manual
+
+The retired add tool replaced the target and lost four settings in
+the disconnected replay (1d2fdf7b). An entry for another owner kept
+its extra fields. Before the fix, Rust requested consent for a
+replacement that could discard a setting (7e606c67).
+
+The staging code now checks only the matching record against the nine
+fields in the saved manual schema. This check runs before consent and
+again under the document lock. An unknown setting, even with a null
+value or empty name, prevents replacement. A known record may carry
+an old approval, but that approval never enters the new proposal.
+
+The warm run passed 132 tests, including no pending request or event,
+changes during a lock wait, cancellation, a fresh owner read and an
+unchanged file (e79cc9b3). The existing manual Teams comparison was
+skipped. All seven isolated cases passed (ab33acae). A different user
+could not approve and a second decision failed. The writer stayed
+unmounted even after the owner's approval. Both private events stayed
+off the socket. Review matched 1,359 live and captured inputs
+(aca88f0a). No public write or green credit was added.
+
+Inventory retained 760 public mappings and both private exclusions
+(91a7aa50). Native preflight passed all 545 paths (171dbade).
+Contract coverage and strict parity failed on the changed Messenger
+source with 3,786 requirements pending (51374045, 93f396e8).
+Interface capture found one new and four changed files (ee2f1258,
+71b311db). Two retired network callers still reject a nullable host
+status (fffc5982). Protected files and deployment are unchanged.
+
+### Cycle 622. Keep repository privacy checks in the interface inventory
+
+Six GET mappings now require their dedicated storage checks alongside
+the old lifecycle cases. The only inventory changes were those six
+additions. All 760 public mappings and both private exclusions remain,
+with 270 distinct cases (2c7bf630). All 99 tooling tests passed
+(d97358d5).
+
+The disconnected replay used six TypeScript handlers and both request
+hooks with in-memory records. Its 42 GET and HEAD replies had no cache
+directive (7ce43d51). Rust sent `no-store` on repository lists and
+strategies, plan lists and details, todos and proposals, including
+denials. The other account saw an empty repository list. All 14
+isolated cases passed (93a7be22), including the original tests,
+private-event controls and disabled manual writer. Review matched
+1,359 Rust and mapping inputs and checked the reference hashes
+(8fad732a). Six interface comparisons qualify. The 56 stale reviews
+are all in the protected prefix (4396f0fe, b151be18).
+
+Native preflight passed all 545 paths (6e40d397). Both contract checks
+still fail on the changed Messenger service, with 3,786 requirements
+pending (22d9ca2b, a4255301). This cycle changed only evidence and
+coverage links. No service or deployment changed.

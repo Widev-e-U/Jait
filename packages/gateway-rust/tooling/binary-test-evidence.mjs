@@ -50,11 +50,20 @@ function hasEnabledTest(source, name) {
   return false;
 }
 
+// Stream mappings are not evidence of delivery by the Rust socket hub.
+export function checkChatStreamTransport(manifest, socketSource) {
+  for (const { type } of manifest.chatStream ?? []) {
+    if (socketSource.includes(`"${type}"`)) {
+      throw new Error(`Review chat stream evidence for ${type}: Rust socket reference`);
+    }
+  }
+}
+
 export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.http) || !Array.isArray(manifest.ws) || !Array.isArray(manifest.services)) {
     throw new Error('Invalid binary-test evidence manifest');
   }
-  const assign = (items, evidence, keyOf, eligible, exclusion = false) => {
+  const assign = (items, evidence, keyOf, eligible, kind = 'public') => {
     const byKey = new Map(items.map((item) => [keyOf(item), item]));
     const seen = new Set();
     for (const record of evidence) {
@@ -72,12 +81,16 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
         }
       }
       const item = byKey.get(key);
-      if (exclusion) {
+      if (kind === 'exclusion') {
         if (item.binaryTests.length || item.status === 'native-tested') {
           throw new Error(`Conflicting WebSocket exclusion and broadcast evidence: ${key}`);
         }
         item.exclusionTests = record.tests;
       } else {
+        if (kind === 'chat-sse') {
+          item.transport = kind;
+          item.disposition = 'Chat HTTP stream only. No WebSocket broadcast credit.';
+        }
         item.binaryTests = record.tests;
         item.status = 'native-tested';
       }
@@ -88,9 +101,19 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
   assign(http, manifest.http, (entry) => `${entry.method} ${entry.path}`, (entry) => entry.status === 'native-untested');
   const wsKey = (entry) => `${entry.direction} ${entry.type}`;
   assign(ws, manifest.ws, wsKey, (entry) => entry.direction !== 'upgrade' || entry.status === 'native-untested');
+  // The client scanner sees chat events in a module that also handles sockets.
+  // Never reuse HTTP evidence if a server sender or another consumer appears.
+  if (manifest.chatStream !== undefined) {
+    if (!Array.isArray(manifest.chatStream)) throw new Error('Invalid chat stream evidence');
+    const streamCandidate = (entry) =>
+      entry.direction === 'server-to-client-candidate' && ['tool_start', 'tool_result'].includes(entry.type)
+      && entry.status === 'native-untested' && entry.rustReference === true && entry.clientOnly === true
+      && entry.clientFiles?.length === 1 && entry.clientFiles[0] === 'apps/web/src/components/app-shell/ui-guide.tsx';
+    assign(ws, manifest.chatStream, wsKey, streamCandidate, 'chat-sse');
+  }
   if (manifest.wsExclusions !== undefined) {
     if (!Array.isArray(manifest.wsExclusions)) throw new Error('Invalid WebSocket exclusions');
-    assign(ws, manifest.wsExclusions, wsKey, (entry) => entry.direction === 'server-to-client-candidate', true);
+    assign(ws, manifest.wsExclusions, wsKey, (entry) => entry.direction === 'server-to-client-candidate', 'exclusion');
   }
   assign(services, manifest.services, (entry) => entry.name, (entry) => entry.status === 'native-untested');
   const total = http.length + ws.length + services.length;

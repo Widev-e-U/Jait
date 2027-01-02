@@ -33,6 +33,7 @@ export * from "./jait-link.js";
 export * from "./team-chat.js";
 
 export * from "./network-resources.js";
+export * from "./agent-machines.js";
 
 export type * from "./email.js";
 

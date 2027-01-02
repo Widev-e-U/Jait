@@ -2,6 +2,7 @@
 //! definitions. Session transport and execution stay in `acp_provider`.
 
 mod models;
+mod picker;
 mod vibe_login;
 
 use std::{
@@ -238,7 +239,7 @@ pub struct AcpAdapter {
 /// Also owns the single in-flight login, like the Node adapter's `authLoginProcess`.
 struct AuthProbe {
     commands: AuthCommandPool,
-    cached: tokio::sync::Mutex<Option<(ProviderAuthStatus, Instant)>>,
+    cached: Arc<tokio::sync::Mutex<picker::CachedStatus>>,
     login: std::sync::Mutex<Option<(u64, LoginProcess)>>,
     next_login: AtomicU64,
     /// Node `authenticatedHint`: the outcome of the last ACP login/logout.
@@ -272,7 +273,7 @@ impl AuthProbe {
     fn new(commands: AuthCommandPool) -> Self {
         Self {
             commands,
-            cached: tokio::sync::Mutex::new(None),
+            cached: Arc::default(),
             login: std::sync::Mutex::new(None),
             next_login: AtomicU64::new(0),
             hint: std::sync::Mutex::new(None),
@@ -998,36 +999,11 @@ impl ProviderAdapter for AcpAdapter {
             return self.get_auth_status();
         }
         let probe = self.auth_probe.as_ref()?;
-        if let Some(status) = probe.vibe_status() {
-            return Some(Box::pin(async move { Ok(status) }));
-        }
-        let cached = probe.cached.try_lock().ok()?;
-        if let Some((status, expires_at)) = cached.as_ref()
-            && *expires_at > Instant::now()
-        {
-            let status = status.clone();
-            return Some(Box::pin(async move { Ok(status) }));
-        }
-        drop(cached);
-        let adapter = self.clone();
-        let probe = probe.clone();
-        tokio::spawn(async move {
-            let Ok(mut cached) = probe.cached.try_lock() else {
-                return;
-            };
-            if cached
-                .as_ref()
-                .is_some_and(|(_, expires_at)| *expires_at > Instant::now())
-            {
-                return;
-            }
-            let status = adapter.compute_auth_status(&probe).await;
-            *cached = Some((
-                status,
-                Instant::now() + Duration::from_millis(AUTH_STATUS_TTL_MS),
-            ));
-        });
-        None
+        Some(probe.picker_status(|| {
+            let adapter = self.clone();
+            let probe = probe.clone();
+            async move { adapter.compute_auth_status(&probe).await }
+        }))
     }
 
     fn auth_login(&self, user: &str) -> Option<ProviderFuture<'_, AuthResult>> {

@@ -2,7 +2,7 @@
 use super::auth::{self, AuthState, response};
 use crate::{
     services::{
-        input_requests::SecretInputService,
+        input_requests::{SecretInputService, TERMINAL_PASSWORD},
         user_secrets::{SaveSecretParams, UserSecretService},
     },
     text::js_trim,
@@ -145,6 +145,12 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
             if value.is_empty() {
                 return response(400, json!({"error":"Secret value is required"}));
             }
+            // A terminal answer supplies exactly one line, including when a saved value is selected.
+            if request.requested_by.as_deref() == Some("terminal.run")
+                && value.contains(['\r', '\n'])
+            {
+                return response(400, json!({"error":"Enter a single line of private input"}));
+            }
             if request.requested_by.as_deref() == Some("file.write_secret")
                 && !crate::services::input_requests::valid_file_secret(&value)
             {
@@ -168,6 +174,21 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
                     .and_then(Value::as_str)
                     .map(str::to_string)
             {
+                if secret_type == TERMINAL_PASSWORD {
+                    if request.requested_by.as_deref() != Some("terminal.run")
+                        || request.user_id.as_deref() != Some(&user.id)
+                    {
+                        return response(404, json!({"error":"Secret request not found"}));
+                    }
+                    return if state
+                        .secret_input
+                        .submit_for_terminal_save(&id, value, &user.id)
+                    {
+                        response(200, json!({"ok": true}))
+                    } else {
+                        response(404, json!({"error":"Secret request not found"}))
+                    };
+                }
                 let label = request
                     .details
                     .get("rememberLabel")

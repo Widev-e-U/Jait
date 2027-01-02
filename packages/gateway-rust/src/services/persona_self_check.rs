@@ -1,15 +1,16 @@
 //! Periodic saved-agent self-checks (`personaSelfCheck` parity).
 //! Mirrors `packages/gateway/src/services/persona-self-check.ts`.
 mod assigned;
+#[cfg(test)]
+mod continuity;
+mod coordination;
+mod inspection;
+pub(crate) use inspection::review_states;
 mod project;
+pub(crate) use coordination::{answer_received, stop_check};
 pub(crate) use project::assigned_room;
 mod reviews;
-pub(crate) use assigned::AssignedCheck;
-use futures_util::StreamExt;
-#[cfg(test)]
-pub(crate) use project::tests::{active_provider_check, provider_check_at};
-use reviews::Review;
-pub(crate) const PROJECT_REVIEW_TICK_MS: u64 = reviews::TICK_MS;
+use super::agent_runtime::{self, scheduler};
 use crate::{
     db::{identifiers::uuidv7, worker::DatabaseWorker},
     execution::process_runner::ProcessCancellation,
@@ -21,7 +22,12 @@ use crate::{
     },
     time::{Clock, default_clock, iso},
 };
+pub(crate) use assigned::AssignedCheck;
+use futures_util::StreamExt;
+#[cfg(test)]
+pub(crate) use project::tests::{active_provider_check, provider_check_at};
 use project::{ProjectCheck, Workspace};
+use reviews::Review;
 pub(crate) use reviews::{milestones_changed, queue_project_review};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -56,7 +62,9 @@ const POLICY: &str = concat!(
     "Avoid duplicate updates, routine acknowledgements and creating work just to stay busy. Leave explicitly scheduled jobs to their own schedule. ",
     "Follow time windows in the profile. A clock tick alone is not a reason to do anything. Respect explicit stops and unknown interruptions. ",
     "For gatewayRestart=true on your active assignment choose work to verify unfinished progress before continuing safely. ",
-    "For a project, choose work only for a concrete step on an assigned open milestone or an authorized source review due under the adaptive rules. ",
+    "For a project, choose work only for an assigned open milestone, an authorized source review due under the adaptive rules, or a specific coordination step on delegated milestones. ",
+    "Use a new answer or dependency change to verify progress. A manager with coordinationOnly can request a review but cannot take over a report's work. ",
+    "If delegated work is stalled or ready for verification, coordinate it. Respect explicit waits and never repeat an unchanged handoff. ",
     "When sourceReviewOnly is true, never take ownership of an item. A project review may wait for a known future dependency. ",
     "Prefer idle for unchanged blockers with no known due time. A wake reason is context only and never overrides a stop."
 );
@@ -90,7 +98,7 @@ enum CheckTrigger<'a> {
     Manual,
     Startup(Option<&'a str>),
     Scheduled,
-    ProjectReview(&'a str),
+    ProjectReview(&'a str, i64),
 }
 
 impl CheckTrigger<'_> {
@@ -99,7 +107,7 @@ impl CheckTrigger<'_> {
             Self::Manual => "manual",
             Self::Startup(_) => "gateway startup",
             Self::Scheduled => "scheduled",
-            Self::ProjectReview(_) => "project review",
+            Self::ProjectReview(..) => "project review",
         }
     }
 }
@@ -113,6 +121,7 @@ struct SelfCheckSnapshot {
     revision: String,
     state: String,
     has_work: bool,
+    periodic_duty: bool,
     project: Option<ProjectCheck>,
 }
 
@@ -160,6 +169,8 @@ pub struct PersonaSelfCheck {
     clock: Clock,
     interval_ms: u64,
     active: Reservations,
+    pub(crate) background: agent_runtime::Background,
+    rollout: scheduler::Rollout,
     sweeping: AtomicBool,
     first_sweep: AtomicBool,
     closed: AtomicBool,
@@ -180,6 +191,8 @@ impl PersonaSelfCheck {
             clock: default_clock(),
             interval_ms,
             active: Arc::new(Mutex::new(HashMap::new())),
+            background: Default::default(),
+            rollout: scheduler::Rollout::from_env(),
             sweeping: AtomicBool::new(false),
             first_sweep: AtomicBool::new(true),
             closed: AtomicBool::new(false),
@@ -355,55 +368,51 @@ impl PersonaSelfCheck {
 
     async fn sweep_inner(&self) -> Result<(), String> {
         let startup = self.first_sweep.load(Ordering::SeqCst);
-        let now = (self.clock)();
-        let agents: Vec<(String, String, Option<String>)> = self
+        let agents = self
             .db
             .run(move |db| {
-                // A restart signal can only wake its own project. Admission below
-                // compares the token with the live room, goal and assignment.
-                let mut stmt = db.prepare(
-                    "SELECT p.id, p.user_id,
-                        (SELECT w.token FROM agent_project_reviews w
-                         WHERE ?1 AND w.user_id=p.user_id AND w.agent_id=p.id
-                           AND w.reason='restart' AND w.due_ms<=?2
-                         ORDER BY w.due_ms,w.room_id LIMIT 1)
-                     FROM persona_agents p ORDER BY p.id",
-                )?;
-                let rows = stmt
-                    .query_map(params![startup, now], |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                let mut rows = db.prepare("SELECT id,user_id FROM persona_agents ORDER BY id")?;
+                Ok(rows
+                    .query_map([], |row| {
+                        let agent: String = row.get(0)?;
+                        let owner: String = row.get(1)?;
+                        let ticket = scheduler::for_agent(db, &owner, &agent)?;
+                        Ok((agent, owner, ticket))
                     })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows)
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
             })
             .await
             .map_err(|e| e.to_string())?;
         self.first_sweep.store(false, Ordering::SeqCst);
-        // A slow decision or private provider must not stall every other profile.
-        // Manual and event checks share the same per-owner, per-agent reservation.
+        self.background.reviews.notify_one();
         futures_util::stream::iter(agents)
-            .for_each_concurrent(4, |(agent, owner, token)| async move {
-                let cause = if startup {
-                    CheckTrigger::Startup(token.as_deref())
-                } else {
-                    CheckTrigger::Scheduled
-                };
-                if let Some(guard) = self.reserve(&owner, &agent) {
-                    let _ = self
-                        .assess(&owner, &agent, guard.cancel.clone(), cause)
+            .for_each_concurrent(
+                agent_runtime::DECISIONS,
+                |(agent, owner, ticket)| async move {
+                    // A due review has its own clock. Never let a regular profile
+                    // sweep consume the next generation or overwrite its diagnostics.
+                    if !startup && ticket.is_some() {
+                        return;
+                    }
+                    if let Some(guard) = self.reserve(&owner, &agent) {
+                        self.background_check(guard, ticket, startup).await;
+                    } else if !self.closed.load(Ordering::SeqCst) {
+                        self.record_outcome(
+                            &owner,
+                            &agent,
+                            if startup {
+                                "gateway startup"
+                            } else {
+                                "scheduled"
+                            },
+                            &Ok(json!({
+                                "status":"busy", "reason":"A self-check is already in progress."
+                            })),
+                        )
                         .await;
-                } else if !self.closed.load(Ordering::SeqCst) {
-                    self.record_outcome(
-                        &owner,
-                        &agent,
-                        cause.label(),
-                        &Ok(json!({
-                            "status":"busy", "reason":"A self-check is already in progress."
-                        })),
-                    )
-                    .await;
-                }
-            })
+                    }
+                },
+            )
             .await;
         Ok(())
     }
@@ -470,10 +479,12 @@ impl PersonaSelfCheck {
             }
         };
         let mut row = json!({"at": now,"trigger":trigger,"status":status,"summary":summary,"threadId":thread});
-        if let Ok(value) = result
-            && let Some(due) = value["reviewAt"].as_i64()
-        {
-            row["reviewAt"] = json!(due);
+        if let Ok(value) = result {
+            for field in ["reviewAt", "durationMs", "lateMs"] {
+                if let Some(n) = value[field].as_i64() {
+                    row[field] = json!(n);
+                }
+            }
         }
         if self
             .db
@@ -499,13 +510,22 @@ impl PersonaSelfCheck {
     ) -> Result<Value, String> {
         let token = match cause {
             CheckTrigger::Startup(token) => token,
-            CheckTrigger::ProjectReview(token) => Some(token),
+            CheckTrigger::ProjectReview(token, _) => Some(token),
             _ => None,
         };
         let manual = matches!(cause, CheckTrigger::Manual);
-        let result = self
-            .assess_inner(user_id, agent_id, cancel.clone(), manual, token)
+        let started = std::time::Instant::now();
+        let at = (self.clock)();
+        let startup = matches!(cause, CheckTrigger::Startup(_));
+        let mut result = self
+            .assess_inner(user_id, agent_id, cancel.clone(), manual, token, startup)
             .await;
+        if let Ok(value) = &mut result {
+            value["durationMs"] = json!(started.elapsed().as_millis() as u64);
+            if let CheckTrigger::ProjectReview(_, due) = cause {
+                value["lateMs"] = json!(at.saturating_sub(due).max(0));
+            }
+        }
         if !cancel.is_cancelled() {
             let trigger = cause.label();
             if let Err(reason) = &result {
@@ -524,12 +544,14 @@ impl PersonaSelfCheck {
         cancel: ProcessCancellation,
         manual: bool,
         token: Option<&str>,
+        startup: bool,
     ) -> Result<Value, String> {
         if cancel.is_cancelled() {
             return Ok(json!({"status":"skipped"}));
         }
         // Only a matching due event may go ahead of the periodic cooldown.
-        let immediate = manual || token.is_some();
+        let claimed = token.is_some();
+        let immediate = manual || claimed;
         let cooldown_ms = if immediate {
             0
         } else {
@@ -556,16 +578,36 @@ impl PersonaSelfCheck {
             Ok(pair) => pair,
             Err(reason) => return Ok(json!({"status":"skipped","reason":reason})),
         };
-        if token.is_some_and(|id| pending.as_ref().is_none_or(|p| p.token != id)) {
+        if !manual && before.project.as_ref().and_then(ProjectCheck::scope)
+            .is_some_and(|(room,_)|!self.rollout.active(room)) {
+            return Ok(json!({"status":"observing","reason":"Automatic project reviews are in observation mode."}));
+        }
+        if token.is_some_and(|id| {
+            pending
+                .as_ref()
+                .is_none_or(|p| p.token != id || p.lease <= now)
+        }) {
             return Ok(json!({"status":"skipped","reason":"The project review was rescheduled."}));
         }
-        if !manual && let Some(review) = pending.as_ref().filter(|p| p.due > now) {
+        // The token is acquired on the writer lane before any inference. A
+        // regular sweep which raced a new event leaves that event to its owner.
+        if !manual
+            && token.is_none()
+            && let Some(review) = &pending
+        {
             return Ok(json!({
                 "status":"waiting", "reason":"A project review is pending.", "reviewAt":review.due
             }));
         }
+        if !manual && !startup && !before.has_work && !before.periodic_duty {
+            return Ok(
+                json!({"status":"idle","choice":"idle","reason":"No active responsibility is due."}),
+            );
+        }
         let reason = if manual {
             "manual"
+        } else if startup && pending.as_ref().is_some_and(|p| p.reason == "review") {
+            "gateway startup"
         } else {
             pending
                 .as_ref()
@@ -637,7 +679,12 @@ impl PersonaSelfCheck {
             choice,
             SelfCheckChoice::Wait15 | SelfCheckChoice::WaitHour | SelfCheckChoice::WaitDay
         );
-        if waiting || choice == SelfCheckChoice::Idle {
+        let coordinate = choice == SelfCheckChoice::Work
+            && before
+                .project
+                .as_ref()
+                .is_some_and(|p| p.evidence["coordinationOnly"] == true);
+        if waiting || choice == SelfCheckChoice::Idle || coordinate {
             if before.project.is_some() {
                 let clock = self.clock.clone();
                 let saved = self
@@ -657,26 +704,50 @@ impl PersonaSelfCheck {
                             .as_ref()
                                 != Some(&before)
                             || Review::read(&tx, &before)? != pending
+                            || (claimed && pending.as_ref().is_none_or(|p| p.lease <= now))
                         {
-                            return Ok(false);
+                            return Ok(None);
                         }
+                        let coordinated =
+                            coordinate && coordination::coordinate(&tx, &before, now)?;
+                        let escalated =
+                            !waiting && !coordinated && coordination::escalate(&tx, &before, now)?;
                         reviews::finish(&tx, &before, now, choice)?;
+                        let due = Review::read(&tx, &before)?.map(|p| p.due);
                         tx.commit()?;
-                        Ok(true)
+                        Ok(due.map(|time| (time, coordinated, escalated)))
                     })
                     .await
                     .map_err(|_| "Self-check storage operation failed")?;
-                if !saved {
+                let Some((due, coordinated, escalated)) = saved else {
                     return Ok(json!({"status":"skipped"}));
-                }
+                };
                 if waiting {
                     let reason = match choice {
                         SelfCheckChoice::Wait15 => "Check again in 15 minutes.",
                         SelfCheckChoice::WaitHour => "Check again in one hour.",
                         _ => "Check again in 24 hours.",
                     };
-                    return Ok(json!({"status":"waiting","choice":"wait","reason":reason}));
+                    return Ok(
+                        json!({"status":"waiting","choice":"wait","reason":reason,"reviewAt":due}),
+                    );
                 }
+                if coordinated {
+                    return Ok(
+                        json!({"status":"waiting","choice":"coordinate","reason":"Requested a review of the delegated work.","reviewAt":due}),
+                    );
+                }
+                if escalated {
+                    return Ok(
+                        json!({"status":"waiting","choice":"escalate","reason":"Asked the manager to review the stalled work.","reviewAt":due}),
+                    );
+                }
+                if coordinate {
+                    return Ok(
+                        json!({"status":"waiting","choice":"coordinate","reason":"No new handoff is available. Waiting for evidence or an authorized next step.","reviewAt":due}),
+                    );
+                }
+                return Ok(json!({"status":"idle","choice":"idle","reviewAt":due}));
             }
             return Ok(json!({"status":"idle","choice":"idle"}));
         }
@@ -691,6 +762,16 @@ impl PersonaSelfCheck {
             .project
             .as_ref()
             .filter(|_| choice == SelfCheckChoice::Work);
+        let _turn = if manual {
+            None
+        } else {
+            let Ok(turn) = self.background.turns.clone().try_acquire_owned() else {
+                return Ok(
+                    json!({"status":"skipped","reason":"Waiting for a background execution slot."}),
+                );
+            };
+            Some(turn)
+        };
         let workspace = if let Some(check) = project {
             if self.chat.is_none()
                 || self
@@ -774,6 +855,7 @@ impl PersonaSelfCheck {
             cancel: cancel.clone(),
         };
         let clock = self.clock.clone();
+        let execution_limit = self.background.execution_limit;
         let result = self.db
             .run_mut(move |db| {
                 // Recheck authority and persist the thread and cooldown together.
@@ -786,10 +868,14 @@ impl PersonaSelfCheck {
                 };
                 if current != before
                     || Review::read(&tx,&current)? != pending
+                    || (claimed && pending.as_ref().is_none_or(|p|p.lease<=now_ms))
                     || (choice == SelfCheckChoice::Work && !current.has_work)
                     || cancel.is_cancelled()
                 {
                     return Ok(json!({"status":"skipped"}));
+                }
+                if !manual && workspace.is_some() && !agent_runtime::execution_room(&tx,execution_limit)? {
+                    return Ok(json!({"status":"skipped","reason":"Waiting for a background execution slot."}));
                 }
                 let now = iso(now_ms).map_err(|e| e.to_string())?;
                 let thread=if let Some((thread, answer)) = private_answer {
@@ -798,11 +884,15 @@ impl PersonaSelfCheck {
                 } else {
                     record_self_check_thread(&tx, &current, &now, workspace.as_ref())?
                 };
+                let mut outcome=json!({"status":"started","reason":outcome,"threadId":thread,"choice":if choice==SelfCheckChoice::Work {"work"} else {"update"}});
                 if workspace.is_some() {
                     reviews::finish(&tx,&current,now_ms,choice)?;
+                    if let Some(review)=Review::read(&tx,&current)? {
+                        outcome["reviewAt"]=json!(review.due);
+                    }
                 }
                 tx.commit()?;
-                Ok(json!({"status":"started","reason":outcome,"threadId":thread,"choice":if choice==SelfCheckChoice::Work {"work"} else {"update"}}))
+                Ok(outcome)
             })
             .await
             .map_err(|_| "Self-check storage operation failed")?;
@@ -935,7 +1025,7 @@ impl PersonaSelfCheck {
                 "instructions": POLICY,
                 "criteria": {
                     "idle": "Nothing worth doing or saying now, or no safe actionable next step.",
-                    "work": "Take a concrete step on assigned work or a direct request, or review an authorized project source when due.",
+                    "work": "Advance assigned work, coordinate a stalled or completed delegation, answer a direct request, or review an authorized source when due.",
                     "update": "Review a due standing commitment, requested result or alert, problem requiring user action, or significant change to the user’s plans. Verify delivery or identify the specific blocker.",
                 }
             }
@@ -974,11 +1064,16 @@ pub(crate) fn recover_checks(db: &mut Connection, now: &str) -> rusqlite::Result
     let tx = db.transaction()?;
     let rows = tx
         .prepare(
-            "SELECT t.user_id,t.persona_agent_id,t.id FROM thread_recovery q
-         JOIN agent_threads t ON t.id=q.thread_id
+            // A crash between admission and starting the provider leaves an
+            // idle self-check with no recovery row. Release only this gateway's
+            // own unstarted checks before enforcing the durable turn limit.
+            "SELECT t.user_id,t.persona_agent_id,t.id,t.status='idle' FROM agent_threads t
+         LEFT JOIN thread_recovery q ON t.id=q.thread_id
          JOIN persona_agents a ON a.id=t.persona_agent_id AND a.user_id=t.user_id
          JOIN session_state c ON c.session_id=t.id AND c.key=?1
-         WHERE q.pending=1 AND t.kind='delivery' AND t.status='interrupted' AND t.error=?2
+         WHERE t.kind='delivery'
+           AND ((q.pending=1 AND t.status='interrupted' AND t.error=?2)
+             OR (q.thread_id IS NULL AND t.status='idle' AND t.error IS NULL))
            AND t.provider_session_id IS NULL AND coalesce(t.execution_node_id,'') IN ('','gateway')
            AND NOT EXISTS(SELECT 1 FROM team_room_deliveries d WHERE d.session_id=t.id)",
         )?
@@ -992,12 +1087,21 @@ pub(crate) fn recover_checks(db: &mut Connection, now: &str) -> rusqlite::Result
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
                 ))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (owner, agent, id) in rows {
-        crate::services::thread_recovery::clear_recovery(&tx, &id)?;
+    for (owner, agent, id, unstarted) in rows {
+        if unstarted {
+            tx.execute(
+                "UPDATE agent_threads SET status='interrupted',error=?3,updated_at=?4
+                 WHERE id=?1 AND user_id=?2 AND status='idle'",
+                params![id,owner,crate::services::thread_recovery::RESTART_ERROR,now],
+            )?;
+        } else {
+            crate::services::thread_recovery::clear_recovery(&tx, &id)?;
+        }
         if let Some(at) = parse_iso(now) {
             reviews::queue_restart(&tx, &owner, &agent, &id, at)?;
         }
@@ -1330,6 +1434,12 @@ fn snapshot_excluding(
                 .collect(),
         );
     }
+    let periodic_duty = state["profile"]["adaptiveRules"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+        || state["savedTasks"]
+            .as_array()
+            .is_some_and(|tasks| !tasks.is_empty());
     let state = state.to_string();
     let Some(provider_id) = profile["providerId"]
         .as_str()
@@ -1351,6 +1461,7 @@ fn snapshot_excluding(
         revision: updated_at,
         state,
         has_work,
+        periodic_duty,
         project,
     }))
 }

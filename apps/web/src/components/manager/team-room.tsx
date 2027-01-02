@@ -33,6 +33,7 @@ import { SessionChatIcon } from '@/components/chat/session-chat-icon'
 import { formatAgo } from '@/lib/relative-time'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useAuth } from '@/hooks/useAuth'
+import { useComposerCall } from '@/hooks/useChatCall'
 import {
   UserQuestionForm, blankUserQuestionAnswers, cancelUserQuestionRequest, submitUserQuestionAnswers,
   type UserQuestionAnswer, type UserQuestionRequest,
@@ -315,20 +316,33 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     id: message.id, body: message.content, timestamp: Date.parse(message.createdAt), own: message.sender.kind === 'user',
   })) ?? [], [messages])
   const takeArrival = useMessageArrival(roomId, arrivalInputs)
-  const refreshQuestions = async () => {
+  // Include the prompt and all ten possible replies in a single refresh.
+  const latestPageSize = useRef(TEAM_PAGE_SIZE)
+  const refreshRoom = async () => {
     try {
-      const next = await teamChatApi.get(roomId, { limit: TEAM_PAGE_SIZE })
+      const next = await teamChatApi.get(roomId, { limit: latestPageSize.current })
       setSnapshot(prev => mergeLatestPage(prev, next))
     } catch { /* The next poll reconciles; the just-resolved question also clears server-side. */ }
   }
   const retryKey = useRef<{ content: string; signature: string; key: string } | null>(null)
+  const voiceCall = useComposerCall(snapshot?.room.id === roomId ? {
+    kind: 'team', snapshot,
+    send: async (turn, recipientIds) => {
+      const { message } = await teamChatApi.post(roomId, {
+        content: turn.text, recipientIds, clientKey: turn.clientMessageId,
+      }, turn.signal)
+      if (!turn.signal.aborted) void refreshRoom()
+      return message.id
+    },
+  } : undefined, sending || Boolean(listError))
+  latestPageSize.current = voiceCall?.active ? 30 : TEAM_PAGE_SIZE
 
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
       try {
-        const next = await teamChatApi.get(roomId, { limit: TEAM_PAGE_SIZE })
+        const next = await teamChatApi.get(roomId, { limit: latestPageSize.current })
         if (!active) return
         setSnapshot(prev => mergeLatestPage(prev, next)); setListError(null)
         // Deliveries are persisted history; confirm execution before animating.
@@ -404,7 +418,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     try {
       await teamChatApi.post(roomId, { content, attachments, clientKey: key })
       retryKey.current = null; changeInput('')
-      const next = await teamChatApi.get(roomId, { limit: TEAM_PAGE_SIZE })
+      const next = await teamChatApi.get(roomId, { limit: latestPageSize.current })
       setSnapshot(prev => mergeLatestPage(prev, next))
     } catch (error) { changeInput(content); attachments.forEach(attachment => composer.current?.addAttachment(attachment)); setError(error instanceof Error ? error.message : 'Could not send message') }
     finally { setSending(false) }
@@ -513,10 +527,10 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
             </div>
             })}
             </ConversationBubble>
-            {roomQuestions.filter(question => question.roomMessageId === message.id).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshQuestions()} />)}
+            {roomQuestions.filter(question => question.roomMessageId === message.id).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshRoom()} />)}
           </div>
         })}
-        {roomQuestions.filter(question => !question.roomMessageId || !messageById.has(question.roomMessageId)).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshQuestions()} />)}
+        {roomQuestions.filter(question => !question.roomMessageId || !messageById.has(question.roomMessageId)).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshRoom()} />)}
       </Conversation>
     </div>
     <Dialog open={!!decisionMessage} onOpenChange={open => { if (!open) setDecisionMessage(null) }}>
@@ -543,7 +557,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
           <AgentAvatar avatar={member.avatar || 'Nova'} running stateBadge={false} className="size-6" />
         </span>)}
       </ConversationTypingIndicator>
-      <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
+      <PromptInput key={roomId} ref={composer} voiceCall={voiceCall} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
         mentionMembers={identity?.members ?? []} disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
       {!embedded && <p className="mt-2 text-xs text-muted-foreground">Use @ to mention a team member directly; otherwise the team chooses who responds based on roles and conversation context.</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}

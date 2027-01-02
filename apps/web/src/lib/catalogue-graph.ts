@@ -61,7 +61,9 @@ export function buildCatalogueGraph(
     const page = JAIT_PAGES[pageId]
     const pageMatch = matches([page.title, page.description, ...page.examples].join(' '))
     const pageTools = tools.filter((tool) => isJaitPageTool(tool, pageId))
-    const matchingFeatures = page.features.filter((feature) => matches(feature.id + ' ' + feature.description))
+    const matchingFeatures = page.features.filter((feature) => matches([
+      feature.id, feature.description, ...('examples' in feature ? feature.examples : []),
+    ].join(' ')))
     const matchingTools = pageTools.filter((tool) => matches([tool.name, tool.description, integrationFor(tool)?.label, integrationFor(tool)?.id].join(' ')))
     const toolNames = new Set(matchingTools.map(tool => tool.name))
     const matchesTool = (name: string) => matches(name) || toolNames.has(name)
@@ -72,16 +74,6 @@ export function buildCatalogueGraph(
     const pageNodeId = 'page:' + pageId
     nodes.set(pageNodeId, { id: pageNodeId, label: page.title, description: page.description, kind: 'page', pageId, match: pageMatch })
     addLink('jait', pageNodeId)
-    if (pageId === 'settings' && (!query.trim() || matchingSkills.length)) {
-      const branchId = 'feature:settings:installed-skills'
-      nodes.set(branchId, { id: branchId, label: 'Installed skills', description: 'Browse the skills installed on this gateway.', kind: 'feature', pageId, match: matches('installed skills') })
-      addLink(pageNodeId, branchId)
-      for (const skill of matchingSkills) {
-        const id = 'skill:' + skill.id
-        nodes.set(id, { id, label: skill.name, description: skill.description, kind: 'skill', pageId, skill, match: true })
-        addLink(branchId, id)
-      }
-    }
     const linkedTools = new Set<string>()
     const addTool = (name: string, parent: string) => {
       const tool = toolMap.get(name)
@@ -92,13 +84,20 @@ export function buildCatalogueGraph(
       linkedTools.add(name)
     }
     for (const feature of page.features) {
+      const isSkills = pageId === 'settings' && feature.id === 'installed-skills'
       const featureMatches = matchingFeatures.includes(feature)
-        || feature.toolRefs.some(matchesTool)
-      if (!featureMatches) continue
+      if (!featureMatches && !feature.toolRefs.some(matchesTool) && !(isSkills && matchingSkills.length)) continue
       const id = 'feature:' + pageId + ':' + feature.id
-      nodes.set(id, { id, label: feature.id.replace(/[-_]/g, ' '), description: feature.description,
-        kind: 'feature', pageId, match: matchingFeatures.includes(feature) })
+      nodes.set(id, { id, label: isSkills ? 'Installed skills' : feature.id.replace(/[-_]/g, ' '),
+        description: feature.description, kind: 'feature', pageId, match: featureMatches })
       addLink(pageNodeId, id)
+      if (isSkills) {
+        for (const skill of matchingSkills) {
+          const skillId = 'skill:' + skill.id
+          nodes.set(skillId, { id: skillId, label: skill.name, description: skill.description, kind: 'skill', pageId, skill, match: true })
+          addLink(id, skillId)
+        }
+      }
       for (const name of feature.toolRefs) if (matchesTool(name)) addTool(name, id)
     }
     for (const tool of matchingTools) {

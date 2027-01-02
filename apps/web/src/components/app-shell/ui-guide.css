@@ -93,7 +93,16 @@
   .guide-surface {
     bottom: calc(var(--guide-height, 4rem) + max(.5rem, env(safe-area-inset-bottom, 0px)) + .5rem);
   }
-  .guide-controls { padding: .25rem; gap: .125rem; }
+  .guide-controls { padding: 4px; gap: 2px; }
+  /* Keep the page picker beside the grip and leave room for Stop when
+     enlarged text would otherwise double every icon button's dimensions. */
+  .guide-controls > button { height: auto; min-height: 44px; padding-block: 0; }
+  .guide-controls > button:has(> svg:only-child) { width: 44px; min-width: 44px; }
+  .guide-controls .guide-picker {
+    flex-basis: min(7rem, calc(100% - 46px));
+    min-width: min(6rem, calc(100% - 46px));
+    padding-inline: 8px;
+  }
 }
 
 /* Give the contents wrapper a real flex box while it expands back home. */

@@ -151,6 +151,92 @@ class MatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             matrix.verify_copies(self.work, hashes)
 
+    def private_batch(self, base):
+        task = base / "disposable/matrix-binaries-12345678-1234-4234-8234-123456789abc"
+        (task / "bin").mkdir(parents=True)
+        for name in ("jait-gateway", "binary_a"):
+            (task / "bin" / name).write_bytes(name.encode())
+        return task
+
+    @unittest.skipUnless(sys.platform == "linux", "the offline runner requires Linux")
+    def test_release_only_after_success_and_verified_report(self):
+        for result in ("pass", "fail", "report error"):
+            with self.subTest(result=result):
+                base = self.work / result
+                output = base / "evidence"
+                task = self.private_batch(base)
+                output.mkdir()
+                source = base / "input"
+                source.write_text("unchanged")
+                hashes = {"input": matrix.digest(source)}
+                copies = {p.name: matrix.digest(p) for p in (task / "bin").iterdir()}
+                (task / "build-stats.json").write_text('{"shared":true}')
+                write = Path.write_text
+
+                def publish(path, text, *args, **kwargs):
+                    if path.name == "report.json" and json.loads(text)["verified"]:
+                        self.assertTrue((task / "bin/jait-gateway").exists())
+                        if result == "report error":
+                            raise OSError("publication failed")
+                    return write(path, text, *args, **kwargs)
+
+                def cases(rows, workers, command, evidence, work):
+                    (evidence / "case.log").write_text("case output")
+                    return [dict(name="example", passed=result != "fail")]
+
+                with (patch.object(matrix, "ART", base), patch.object(matrix, "OUTPUT", output),
+                      patch.object(matrix, "inputs", return_value=(hashes, None)),
+                      patch.object(matrix, "review_check", return_value={"stale": []}),
+                      patch.object(matrix, "build", return_value=copies),
+                      patch.object(matrix, "isolated_command", return_value=("image", None)),
+                      patch.object(matrix, "run_cases", cases), patch.object(Path, "write_text", publish),
+                      redirect_stdout(StringIO())):
+                    if result == "pass":
+                        matrix.run(base, task, [("binary_a", "example")], 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError if result == "fail" else OSError,
+                                                    "failed cases|publication failed"):
+                            matrix.run(base, task, [("binary_a", "example")], 1)
+                evidence, = output.iterdir()
+                report = json.loads((evidence / "report.json").read_text())
+                self.assertEqual(report["verified"], result == "pass")
+                self.assertEqual(report["binaries"], copies)
+                self.assertEqual((evidence / "case.log").read_text(), "case output")
+                self.assertEqual((evidence / "inputs.sha256").read_bytes(), (task / "inputs.sha256").read_bytes())
+                self.assertEqual(source.read_text(), "unchanged")
+                self.assertEqual({p.name for p in (task / "bin").iterdir()},
+                                 set() if result == "pass" else set(copies))
+
+    @unittest.skipUnless(sys.platform == "linux", "the offline runner requires Linux")
+    def test_release_skips_protected_changed_or_unmanaged_copies(self):
+        for condition in ("pin", "git", "linked pin", "link", "changed", "extra", "outside", "error"):
+            with self.subTest(condition=condition):
+                base = self.work / condition
+                task = self.private_batch(base)
+                folder = task / "bin"
+                hashes = {p.name: matrix.digest(p) for p in folder.iterdir()}
+                checked = matrix.verify_copies(task, hashes)
+                if condition in ("pin", "git"):
+                    (task / "tmp").mkdir()
+                    (task / "tmp" / (".keep" if condition == "pin" else ".git")).touch()
+                elif condition == "linked pin":
+                    (task / "tmp").mkdir()
+                    (task / "tmp/.keep").symlink_to(base, target_is_directory=True)
+                elif condition == "link":
+                    folder.rename(base / "saved")
+                    folder.symlink_to(base / "saved")
+                elif condition == "changed":
+                    (folder / "binary_a").write_bytes(b"replacement")
+                elif condition == "extra":
+                    (folder / "notes").touch()
+                with patch.object(matrix, "ART", self.work if condition == "outside" else base):
+                    if condition == "error":
+                        with patch.object(os, "unlink", side_effect=PermissionError()), patch.object(sys, "stderr", StringIO()):
+                            matrix.release_verified_copies(task, checked)
+                    else:
+                        matrix.release_verified_copies(task, checked)
+                self.assertTrue(all((folder / name).is_file() for name in hashes))
+
     def test_rejects_escaping_and_ambiguous_snapshot_entries(self):
         (self.work / "link").symlink_to(self.work)
         for key in ["../escape", "/absolute", "ok\nbad", ".env", ".git/config", "link/input"]:
@@ -452,6 +538,44 @@ for (const name of ['jait-gateway', ...suites]) {
         self.assertNotEqual(self.work.joinpath("npm").stat().st_ino,
                             self.work.joinpath("registry/npm").stat().st_ino)
 
+    def test_only_the_plugin_lifecycle_gets_the_image_node_launcher(self):
+        (self.work / "bin").mkdir()
+        relative = matrix.GATEWAY / "tests/fixtures/offline-commands/plugin-node"
+        source = self.work / relative
+        source.parent.mkdir(parents=True)
+        launcher = b'#!/bin/sh\nexec /usr/local/bin/node "$@"\n'
+        self.assertEqual((matrix.ROOT / relative).read_bytes(), launcher)
+        source.write_bytes(launcher)
+        hashes = {str(relative): matrix.digest(source)}
+        with patch.object(matrix.sp, "check_output", side_effect=["sha256:" + "0" * 64, ""]):
+            _, command = matrix.isolated_command(self.work, self.work, hashes)
+
+        suite = "binary_misc_routes"
+        case = "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        for pair in [(suite, "other"), ("binary_other", case)]:
+            self.assertNotIn("/usr/bin/node", " ".join(command(*pair)))
+        source.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Offline command fixture changed"):
+            command(suite, case)
+        source.write_bytes(launcher)
+        cmd = command(suite, case)
+        copy = self.work / "plugin-node"
+        self.assertEqual(copy.read_bytes(), launcher)
+        self.assertEqual(copy.stat().st_mode & 0o777, 0o500)
+        self.assertEqual([arg for arg in cmd if "/usr/bin/node" in arg],
+                         [f"type=bind,source={copy},destination=/usr/bin/node,readonly"])
+        self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+        self.assertIn("--read-only", cmd)
+        self.assertIn("--pull=never", cmd)
+        self.assertTrue(all("noexec" in cmd[i+1] for i, flag in enumerate(cmd) if flag == "--tmpfs"))
+        copy.chmod(0o700)
+        with self.assertRaisesRegex(ValueError, "Offline command fixture changed"):
+            command(suite, case)
+        copy.write_bytes(b"changed")
+        copy.chmod(0o500)
+        with self.assertRaisesRegex(ValueError, "Offline command fixture changed"):
+            command(suite, case)
+
     def test_provider_versions_have_separate_commands(self):
         (self.work / "bin").mkdir()
         hashes = {}
@@ -533,6 +657,7 @@ for (const name of ['jait-gateway', ...suites]) {
             ("binary_git_commit_message", "generate_commit_message_uses_the_owners_model_through_the_binary"),
             ("binary_git_routes", "git_routes_operate_on_owned_repositories_through_the_binary"),
             ("binary_git_routes", "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"),
+            ("binary_plan_run_privacy", "plan_run_reads_prevent_storage_without_changing_the_saved_run"),
             ("binary_plans_routes", "plan_integration_reports_owned_local_review_branch_through_the_binary"),
             ("binary_plans_routes", "worker_acp::plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles"),
             ("binary_profiles_and_services", "project_check::persona_self_check_runs_assigned_project_once_after_a_historical_block"),

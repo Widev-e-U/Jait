@@ -466,13 +466,29 @@ fn discovery_skill(s: &Skill) -> InstalledSkill {
         enabled: s.enabled,
     }
 }
-impl SkillLookup for SkillRegistry {
+/// A read-only view over records already validated by discovery. A caller
+/// narrowing an installation should not register the same skills a second time.
+pub(crate) struct SkillView<'a>(pub(crate) &'a [Skill]);
+
+impl SkillLookup for SkillView<'_> {
     fn list_enabled(&self) -> Vec<InstalledSkill> {
-        self.skills
+        self.0
             .iter()
             .filter(|s| s.enabled && !s.disable_model_invocation)
             .map(discovery_skill)
             .collect()
+    }
+    fn get(&self, id: &str) -> Option<InstalledSkill> {
+        self.0
+            .iter()
+            .find(|s| s.id == id && s.enabled && !s.disable_model_invocation)
+            .map(discovery_skill)
+    }
+}
+
+impl SkillLookup for SkillRegistry {
+    fn list_enabled(&self) -> Vec<InstalledSkill> {
+        SkillView(&self.skills).list_enabled()
     }
     fn get(&self, id: &str) -> Option<InstalledSkill> {
         SkillRegistry::get(self, id).map(discovery_skill)

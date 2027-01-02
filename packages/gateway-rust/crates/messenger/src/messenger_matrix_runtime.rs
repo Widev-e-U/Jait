@@ -2298,6 +2298,17 @@ impl NativeMatrixCryptoStore {
             .collect()
     }
 
+    /// A legacy request to a bridge contact cannot be answered by the
+    /// device that owns the session. Allow one request to the actual bot.
+    pub fn needs_bridge_key_request(&mut self, room_id: &str, session_id: &str, bot: &str) -> bool {
+        let room = self.load_room(room_id);
+        !room.inbound.contains_key(session_id)
+            && room
+                .requested_sessions
+                .get(session_id)
+                .is_none_or(|(requested, _)| requested != bot)
+    }
+
     pub fn mark_key_requested(
         &mut self,
         room_id: &str,
@@ -2573,6 +2584,19 @@ impl CryptoBackend for NativeMatrixCryptoStore {
         event: &EncryptedRoomEvent,
         room_id: &str,
     ) -> Result<Value, String> {
+        self.decrypt_room_event_with_bridge(event, room_id, None)
+    }
+}
+
+impl NativeMatrixCryptoStore {
+    /// The caller resolves a bridge from joined room state for this sender.
+    /// The authenticated session owner remains distinct from the timeline sender.
+    pub fn decrypt_room_event_with_bridge(
+        &self,
+        event: &EncryptedRoomEvent,
+        room_id: &str,
+        bridge_bot: Option<&str>,
+    ) -> Result<Value, String> {
         if event.algorithm() != Some(MEGOLM_ALGORITHM) {
             return Err("Unsupported Matrix encryption algorithm".to_string());
         }
@@ -2592,7 +2616,8 @@ impl CryptoBackend for NativeMatrixCryptoStore {
             .inbound_session(room_id, session_id)
             .ok_or_else(|| "Unknown Megolm session".to_string())?;
         if let Some(sender) = &inbound.matrix_sender
-            && (event.event()["sender"].as_str() != Some(sender.as_str())
+            && ((event.event()["sender"].as_str() != Some(sender.as_str())
+                && bridge_bot != Some(sender.as_str()))
                 || content.get("sender_key").is_some_and(|k| {
                     k.as_str()
                         != inbound
@@ -2814,6 +2839,27 @@ mod e2ee_tests {
         );
         raw["sender"] = json!("@other:local");
         assert!(machines.decrypt_event(room, &raw).is_err());
+
+        // The same key can be used on behalf of a contact only when the
+        // room identifies the authenticated key owner as its bridge.
+        let contact = EncryptedRoomEvent::new(raw.clone()).unwrap();
+        assert!(
+            store
+                .decrypt_room_event_with_bridge(&contact, room, Some("@unrelated:local"))
+                .is_err()
+        );
+        let bridged = store
+            .decrypt_room_event_with_bridge(&contact, room, Some("@bob:local"))
+            .expect("the declared bridge owns this signed session");
+        assert_eq!(bridged["content"]["body"], "hello");
+        assert_eq!(bridged["sender"], "@other:local");
+        raw["content"]["sender_key"] = json!("wrong");
+        let wrong_device = EncryptedRoomEvent::new(raw).unwrap();
+        assert!(
+            store
+                .decrypt_room_event_with_bridge(&wrong_device, room, Some("@bob:local"))
+                .is_err()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

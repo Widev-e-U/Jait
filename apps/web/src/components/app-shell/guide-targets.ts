@@ -10,7 +10,7 @@ export const useGuidedPage = () => useContext(GuidedPage)
 // Keep the names stable and explanations independent of message text, account names and
 // field values. Adding a catalog page requires an explicit set of targets here.
 export const GUIDE_LABELS = {
-  chat: { composer: 'Write a message', attach: 'Attach a file', voice: 'Dictate a message' },
+  chat: { composer: 'Write a message', attach: 'Attach a file', call: 'Call this chat', voice: 'Dictate a message' },
   messenger: {
     homeserver: 'Enter the Matrix homeserver URL', search: 'Search conversations and messages',
     connections: 'Manage connections', all: 'Show all conversations', unread: 'Find unread conversations',
@@ -42,7 +42,7 @@ export const GUIDE_LABELS = {
     threads: 'Review thread context', search: 'Search memories', add: 'Add a memory',
   },
   jobs: { 'new-job': 'Create a scheduled job', refresh: 'Refresh jobs', previous: 'Previous jobs', next: 'Next jobs' },
-  network: { nodes: 'Toggle Jait nodes', resource: 'Inspect a resource', refresh: 'Refresh the network', checks: 'View security checks' },
+  network: { machines: 'Open agent machines', enroll: 'Set up a machine for a project', 'machine-policy': 'Review machine access and limits', 'machine-health': 'Check the selected machine', nodes: 'Toggle Jait nodes', resource: 'Inspect a resource', refresh: 'Refresh the network', checks: 'View security checks' },
   settings: {
     search: 'Search settings', general: 'General preferences', voice: 'Configure voice',
     api: 'Manage providers and API access', browser: 'Browser preferences', tools: 'Manage tools',

@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useEffect, useRef, useState } from 'react'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
@@ -102,7 +103,11 @@ function ConnectMailboxForm({ onConnected }: { onConnected: () => Promise<void> 
           <fieldset key={kind} className="min-w-0 space-y-2"><legend className="text-sm font-medium">{kind.toUpperCase()}</legend>
             <Label className="block space-y-1"><span>Server hostname</span><Input ignorePasswordManagers required value={settings[kind].host} placeholder={kind + '.example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], host: event.target.value } }))} /></Label>
             <Label className="block space-y-1"><span>Port</span><Input ignorePasswordManagers type="number" required min={1} max={65535} value={settings[kind].port} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], port: Number(event.target.value) } }))} /></Label>
-            <Label className="block space-y-1"><span>Encryption</span><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={settings[kind].secure ? 'tls' : 'starttls'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], secure: event.target.value === 'tls' } }))}><option value="tls">TLS</option><option value="starttls">STARTTLS (required)</option></select></Label>
+            <Label className="block space-y-1"><span>Encryption</span><SelectField
+              aria-label={`${kind.toUpperCase()} encryption`} value={settings[kind].secure ? 'tls' : 'starttls'}
+              onValueChange={value => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], secure: value === 'tls' } }))}
+              options={[{ value: 'tls', label: 'TLS' }, { value: 'starttls', label: 'STARTTLS (required)' }]}
+            /></Label>
             <Label className="block space-y-1"><span>Username</span><Input ignorePasswordManagers value={settings[kind].user} placeholder={email || 'you@example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], user: event.target.value } }))} /></Label>
           </fieldset>
         ))}

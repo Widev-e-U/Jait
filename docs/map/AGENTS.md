@@ -10,6 +10,7 @@ Start with the behavior you want to change. Each page links to the owning code o
 | Restart recovery for chats or threads | [Execution session lifecycle](chat-sessions-threads.md#execution-session-lifecycle) |
 | Starting, routing, or stopping an execution worker | [Execution threads](chat-sessions-threads.md#execution-threads) |
 | A tool name, schema, registration, or how a provider sees it | [Tool discovery and dispatch](tools-consent-execution.md#tool-discovery-and-dispatch) |
+| Agent machine connections, scheduling, recovery and private displays | [Agent machines](tools-consent-execution.md#agent-machines) |
 | Approval or execution authority | [Consent](tools-consent-execution.md#consent) |
 | A missing or stale waiting-for-approval indicator after a chat reconnects | [Chat approval across reconnects](tools-consent-execution.md#chat-approval-across-reconnects) |
 | Terminal initial wait, timeouts, inspection, or cancellation | [Tracked terminal commands](tools-consent-execution.md#tracked-terminal-commands) |

@@ -606,6 +606,10 @@
         {
           "file": "tests/binary_channels_routes.rs",
           "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ]
     },
@@ -636,6 +640,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "telegram_setup_guide_is_available_locally_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ]
     },
@@ -656,6 +664,10 @@
         {
           "file": "tests/binary_channels_routes.rs",
           "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ]
     },
@@ -1198,6 +1210,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ]
     },
@@ -1212,6 +1228,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ]
     },
@@ -1226,6 +1246,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ]
     },
@@ -2028,6 +2052,36 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/machines",
+      "tests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/machines",
+      "tests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/machines/actions",
+      "tests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
+        }
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/maintenance/run",
       "tests": [
@@ -2384,6 +2438,10 @@
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        },
+        {
+          "file": "tests/binary_teams_passkey_inputs.rs",
+          "name": "teams_passkey_rejects_ambiguous_and_invalid_requests_before_lookup"
         }
       ]
     },
@@ -2848,6 +2906,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ]
     },
@@ -2908,6 +2970,10 @@
         {
           "file": "tests/binary_coverage_90.rs",
           "name": "plan_run_views_include_live_approvals_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ]
     },
@@ -2918,6 +2984,10 @@
         {
           "file": "tests/binary_coverage_90.rs",
           "name": "plan_run_views_include_live_approvals_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ]
     },
@@ -2958,6 +3028,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ]
     },
@@ -2978,6 +3052,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ]
     },
@@ -2988,6 +3066,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "built_in_plan_templates_are_available_to_signed_in_users_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ]
     },
@@ -3018,6 +3100,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_privacy.rs",
+          "name": "repository_plan_reads_forbid_storage_for_owners_and_denials"
         }
       ]
     },
@@ -3082,6 +3168,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ]
     },
@@ -3110,6 +3200,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ]
     },
@@ -3124,6 +3218,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ]
     },
@@ -3350,6 +3448,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3390,6 +3492,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3400,6 +3506,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3410,6 +3520,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3440,6 +3554,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3470,6 +3588,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3480,6 +3602,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ]
     },
@@ -3876,6 +4002,10 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_provider_picker.rs",
+          "name": "provider_list_keeps_fast_answers_while_a_cold_check_is_held"
         }
       ]
     },
@@ -4092,6 +4222,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_repository_privacy.rs",
+          "name": "repository_metadata_reads_are_private_and_head_is_read_only"
         }
       ]
     },
@@ -4212,6 +4346,10 @@
         {
           "file": "tests/binary_repos.rs",
           "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_repository_privacy.rs",
+          "name": "repository_metadata_reads_are_private_and_head_is_read_only"
         }
       ]
     },
@@ -4246,6 +4384,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_privacy.rs",
+          "name": "repository_plan_reads_forbid_storage_for_owners_and_denials"
         }
       ]
     },
@@ -4266,6 +4408,10 @@
         {
           "file": "tests/binary_repo_proposals_routes.rs",
           "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_proposal_privacy.rs",
+          "name": "proposal_lists_are_private_and_head_cannot_create"
         }
       ]
     },
@@ -4286,6 +4432,10 @@
         {
           "file": "tests/binary_repo_proposals_routes.rs",
           "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_proposal_privacy.rs",
+          "name": "proposal_lists_are_private_and_head_cannot_create"
         }
       ]
     },
@@ -4560,6 +4710,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_assessment_history.rs",
+          "name": "assessment_history_headers_never_start_work_and_reads_stay_private"
         }
       ]
     },
@@ -4580,6 +4734,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_assessment_history.rs",
+          "name": "assessment_history_headers_never_start_work_and_reads_stay_private"
         }
       ]
     },
@@ -5208,6 +5366,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ]
     },
@@ -5218,6 +5380,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ]
     },
@@ -5238,6 +5404,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ]
     },
@@ -5454,6 +5624,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ]
     },
@@ -5484,6 +5658,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ]
     },
@@ -7760,6 +7938,36 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection"
+        }
+      ]
+    }
+  ],
+  "chatStream": [
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool_result",
+      "tests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "native_chat_file_write_consent_delivers_result_and_continues_streaming"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_displays_registered_mcp_names_through_native_chat"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool_start",
+      "tests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "native_chat_file_write_consent_delivers_result_and_continues_streaming"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_displays_registered_mcp_names_through_native_chat"
         }
       ]
     }

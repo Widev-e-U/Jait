@@ -56,6 +56,9 @@ impl PluginRoutes {
             .route("/api/plugins/{id}/enable", post(handle))
             .route("/api/plugins/{id}/disable", post(handle))
             .route("/api/plugins/{id}/config", get(handle).patch(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .with_state(self)
     }
 }
@@ -108,7 +111,7 @@ async fn handle(State(state): State<PluginRoutes>, request: Request) -> Response
                 .map(|v| response(200, v));
         }
         match (method, action) {
-            (Method::GET, "" | "config") => {
+            (Method::GET | Method::HEAD, "" | "config") => {
                 let plugin = (state.manager)(PluginOperation::Get(id)).await?;
                 if !truthy(&plugin) {
                     return Ok(response(404, json!({"error":"Plugin not found"})));

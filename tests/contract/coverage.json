@@ -3747,7 +3747,7 @@
     },
     {
       "path": "packages/gateway/src/cli-onboarding.test.ts",
-      "fingerprint": "190c0efbe820fba3",
+      "fingerprint": "39a897d84cc9939c",
       "lane": "http-tools-config",
       "direct_source_imports": [],
       "declaration_count": 7,
@@ -14788,7 +14788,7 @@
     },
     {
       "path": "packages/gateway/src/routes/agent-runtime.test.ts",
-      "fingerprint": "42beed9bc90703f4",
+      "fingerprint": "060aa9e03ece93d4",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -93415,7 +93415,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/prompt-registry.ts",
-      "fingerprint": "09f8039864c98109",
+      "fingerprint": "0a6fd6fcc503cb47",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts"
@@ -93477,7 +93477,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "ad2a25e3397413ce",
+      "fingerprint": "2cfc8921dc40f25a",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",

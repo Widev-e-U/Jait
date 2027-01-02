@@ -510,7 +510,12 @@ mod tests {
                 .filter(|s| core_skills::is_core(&s.id))
                 .map(|s| skill(&s.id, &s.name, &s.description))
                 .collect();
-        assert_eq!(skills.len(), 13);
+        // Every routing rule needs its own bundled workflow, including new ones.
+        let mut installed: Vec<_> = skills.iter().map(|skill| skill.id.as_str()).collect();
+        let mut expected: Vec<_> = core_skills::ids().collect();
+        installed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(installed, expected);
         for skill in &skills {
             assert_eq!(skill.id, skill.name);
         }
@@ -600,6 +605,51 @@ mod tests {
                 match_explicit_skill_invocations(m, &collision),
                 ["himalaya"]
             );
+        }
+    }
+
+    #[test]
+    fn machine_discovery_routes_access_questions_without_hijacking_coding_tasks() {
+        let skills = [skill(
+            "machines",
+            "machines",
+            "SSH Wake-on-LAN computers servers",
+        )];
+        let cached: Vec<_> = skills
+            .iter()
+            .map(|s| PrecomputedRoutingSkill::from_skill(&s.id, &s.name, &s.description))
+            .collect();
+        for question in [
+            "Which of my machines can you access over SSH?",
+            "Can we activate Wake-on-LAN on all my devices?",
+            "Welche Rechner kannst du erreichen?",
+            "Mit welchen Geräten bist du verbunden?",
+            "Can you see my NAS?",
+            "list my servers",
+            "how can I access my devices over Tailscale?",
+        ] {
+            assert_eq!(match_skills(question, &skills), ["machines"], "{question}");
+            assert!(
+                precomputed_may_match_any(question, cached.iter()),
+                "{question}"
+            );
+            let ranked = turn_skill_shortlist(question, &skills);
+            for order in [None, Some(ranked.as_slice())] {
+                assert_eq!(
+                    select_turn_skills(question, &skills, order),
+                    ["machines"],
+                    "{question}"
+                );
+            }
+        }
+        for question in [
+            "Show my dev server logs",
+            "List the state machines in this module",
+            "Which machine learning model is available?",
+            "Show my React server components",
+            "Enable my MCP server",
+        ] {
+            assert!(match_skills(question, &skills).is_empty(), "{question}");
         }
     }
 

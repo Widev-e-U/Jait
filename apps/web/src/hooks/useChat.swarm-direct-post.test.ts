@@ -37,13 +37,12 @@ import { createStreamRenderScheduler } from '@/lib/stream-render-scheduler'
 
 /** Frozen clock: rAF/deadline callbacks are captured but NEVER fired. */
 function makeClock() {
-  let frame: (() => void) | null = null
-  let deadline: (() => void) | null = null
-  const requestFrame = vi.fn((cb: () => void) => { frame = cb; return 7 })
-  const cancelFrame = vi.fn(() => { frame = null })
-  const setDeadline = vi.fn((cb: () => void) => { deadline = cb; return 9 })
-  const clearDeadline = vi.fn(() => { deadline = null })
-  return { requestFrame, cancelFrame, setDeadline, clearDeadline }
+  return {
+    requestFrame: vi.fn(() => 7),
+    cancelFrame: vi.fn(),
+    setDeadline: vi.fn(() => 9),
+    clearDeadline: vi.fn(),
+  }
 }
 
 type Gate = 'flushNow' | 'waitUntilIdle'
@@ -179,17 +178,18 @@ async function runDirectPostLoop(body: string, gate: Gate): Promise<LoopInternal
   return { stream, scheduler, releaseGate, commits, done }
 }
 
-/**
- * Read the REAL `useChat.ts` and detect which tool-event gating the `handleEvent`
- * function currently uses. This lets the reader loop be driven with the gate the
- * actual production code uses, so the test genuinely captures a regression even
- * though the full React hook cannot be mounted here.
- */
-function detectDirectPostGate(): Gate {
+function readStreamingHandlers(): string {
   const src = readFileSync(new URL('./useChat.ts', import.meta.url), 'utf8')
   const start = src.indexOf('const handleEvent = (data: Record<string, unknown>) => {')
-  const end = src.indexOf("data.type === 'done'", start)
-  const block = src.slice(start, end)
+  // The settings observer also mentions 'done' before any token or tool handler.
+  const end = src.indexOf("} else if (data.type === 'done') {", start)
+  expect(start, 'handleEvent not found in useChat.ts').toBeGreaterThan(-1)
+  expect(end, 'handleEvent done terminal not found in useChat.ts').toBeGreaterThan(start)
+  return src.slice(start, end)
+}
+
+function detectDirectPostGate(): Gate {
+  const block = readStreamingHandlers()
   // A blocking text drain (`waitUntilIdle()` / a text pacer) before tool events
   // is the regression. Production ingests text directly, so this is 'flushNow'.
   return /waitUntilIdle|textPacer/.test(block) ? 'waitUntilIdle' : 'flushNow'
@@ -319,19 +319,7 @@ describe('swarm: tool content is committed synchronously (no text animation drai
 
 describe('swarm: the REAL useChat.ts must not wait for text animation (source guard)', () => {
   it('the handleEvent tool-event handlers in useChat.ts ingest text directly and gate no tool event behind a text drain', () => {
-    const src = readFileSync(new URL('./useChat.ts', import.meta.url), 'utf8')
-
-    // Extract the `handleEvent` function, the single place that processes
-    // subscription events (token / mode_notice / tool_* / approval_required).
-    const start = src.indexOf('const handleEvent = (data: Record<string, unknown>) => {')
-    // Slice up to the `done` terminal handler so the only gate usages captured
-    // are the tool-event handlers (the legit terminal handling in `done` comes
-    // AFTER this marker).
-    const endMarker = src.indexOf("data.type === 'done'", start)
-    expect(start, 'handleEvent not found in useChat.ts').toBeGreaterThan(-1)
-    expect(endMarker, 'handleEvent done terminal not found in useChat.ts').toBeGreaterThan(start)
-
-    const block = src.slice(start, endMarker)
+    const block = readStreamingHandlers()
 
     // Production ingests stream text straight into the message stream.
     expect(block).toMatch(/stream\.pushText\(|stream\.pushThinking\(/)

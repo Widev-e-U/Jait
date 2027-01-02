@@ -471,3 +471,96 @@ async fn enabled_channels_auto_start_on_gateway_restart_through_the_binary() {
     assert_eq!(status["config"]["enabled"], json!(true));
     assert_ne!(status["status"], json!("stopped"));
 }
+
+#[tokio::test]
+async fn channel_reads_keep_pairing_private_and_head_preserves_the_link() {
+    use reqwest::{Method, header::CACHE_CONTROL};
+
+    let (telegram_base, _polls) = spawn_mock_telegram().await;
+    let gw = Gateway::spawn(&telegram_base);
+    let http = client();
+    let token = sign_in(&http, &gw.base, "channels-reader", None).await;
+    let base = format!("{}/api/channels", gw.base);
+    let credential = "12345678:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
+    let config = http
+        .patch(format!("{base}/telegram/config"))
+        .bearer_auth(&token)
+        .json(&json!({"token": credential}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(config.status(), 200);
+    assert!(!config.headers().contains_key(CACHE_CONTROL));
+    let start = http
+        .post(format!("{base}/telegram/start"))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start.status(), 200);
+    assert!(!start.headers().contains_key(CACHE_CONTROL));
+    let started: Value = start.json().await.unwrap();
+    let original = started["link"].as_str().unwrap();
+    assert_pairing_link(original);
+
+    // Check the pairing again *after* the HEAD requests, including on the list.
+    for (suffix, status) in [
+        ("/unknown/status", 404),
+        ("/unknown/setup", 404),
+        ("/telegram/setup", 200),
+        ("/telegram/status", 200),
+        ("", 200),
+    ] {
+        for signed_in in [false, true] {
+            for method in [Method::HEAD, Method::GET] {
+                let mut request = http.request(method.clone(), format!("{base}{suffix}"));
+                if signed_in {
+                    request = request.bearer_auth(&token);
+                }
+                let response = request.send().await.unwrap();
+                assert_eq!(
+                    response.status().as_u16(),
+                    if signed_in { status } else { 401 },
+                    "{method} {suffix}"
+                );
+                let policies = response.headers().get_all(CACHE_CONTROL);
+                let mut headers = policies.iter();
+                assert_eq!(headers.next().unwrap(), "private, no-store");
+                assert!(headers.next().is_none());
+                let bytes = response.bytes().await.unwrap();
+                if method == Method::HEAD {
+                    assert!(bytes.is_empty());
+                    continue;
+                }
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(!body.to_string().contains(credential));
+                if !signed_in || status == 404 {
+                    assert!(body.get("link").is_none());
+                    assert!(body.get("qr").is_none());
+                    assert!(!body.to_string().contains(original));
+                    continue;
+                }
+                if suffix == "/telegram/setup" {
+                    assert!(body["link"].as_str().unwrap().contains("BotFather"));
+                    assert!(body["qr"].as_str().unwrap().starts_with("data:image/png"));
+                    continue;
+                }
+                let channel = if suffix.is_empty() {
+                    body.as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|row| row["id"] == "telegram")
+                        .unwrap()
+                } else {
+                    &body
+                };
+                assert_eq!(channel["id"], "telegram");
+                assert_eq!(channel["status"], "qr");
+                assert_eq!(channel["link"], original);
+                assert_eq!(channel["config"]["tokenSet"], true);
+                assert!(channel["config"].get("token").is_none());
+            }
+        }
+    }
+}

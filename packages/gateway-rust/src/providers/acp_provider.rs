@@ -6396,6 +6396,11 @@ while IFS= read -r line; do :; done"#;
     fn unwraps_jait_mcp_calls_across_all_acp_naming_conventions() {
         let cases = [
             (
+                "mcp__jait__settings_update",
+                json!({ "theme": "dark" }),
+                "settings.update",
+            ),
+            (
                 "mcp_jait_file_read",
                 json!({ "path": "README.md" }),
                 "file.read",

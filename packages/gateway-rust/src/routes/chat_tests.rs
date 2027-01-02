@@ -8,6 +8,9 @@ use crate::{
 use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 
+#[path = "chat_terminal_restart_tests.rs"]
+mod terminal_restart;
+
 #[test]
 fn paired_auto_start_checks_owned_account_and_persists_concrete_selection() {
     let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
@@ -2774,6 +2777,7 @@ async fn chat_restart_reconciles_owned_terminal_settlements_before_dispatch() {
                 session.into(),
                 &receipt,
                 "Test terminal receipt".into(),
+                true,
             )
             .await
             .unwrap();

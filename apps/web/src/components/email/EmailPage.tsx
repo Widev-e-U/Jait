@@ -377,22 +377,25 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
 
       {/* Message list */}
       <section data-desktop-side-panel aria-label="Messages" className={cn('min-h-0 min-w-0 flex-col border-r border-border/60 bg-background', isMobile ? 'flex-1' : 'w-80 shrink-0', isMobile && showDetailPane ? 'hidden' : 'flex')}>
-        {isMobile && <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] items-center gap-2 border-b p-2">
+        {isMobile && <div className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] items-center gap-[8px] border-b p-[8px]">
           <Select value={activeAccount?.id} onValueChange={changeAccount}>
-            <SelectTrigger {...guideTarget('email', 'account')} aria-label="Email account" className="h-11 min-w-0"><SelectValue /></SelectTrigger>
-            <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
+            <SelectTrigger {...guideTarget('email', 'account')} aria-label="Email account" className="h-[max(44px,1.5rem)] min-w-0 px-[8px] py-0 [&>span]:truncate"><SelectValue /></SelectTrigger>
+            <SelectContent collisionPadding={8} className="max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-[var(--radix-select-content-available-width)]">
               {accounts.map(account => <SelectItem key={account.id} value={account.id} className="[overflow-wrap:anywhere]">{account.email}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Select value={activeFolder} onValueChange={changeFolder}>
-            <SelectTrigger {...guideTarget('email', 'folders')} aria-label="Email folder" className="h-11 min-w-0"><SelectValue placeholder="Folder" /></SelectTrigger>
-            <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
-              {mailboxFolders.map(folder => <SelectItem key={folder.id} value={folder.id} className="[overflow-wrap:anywhere]">{folder.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Button size="icon" variant="ghost" asChild><MessageLink {...guideTarget('email', 'settings')} aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 aria-hidden="true" /></MessageLink></Button>
+          <div className="flex min-w-0 items-center gap-[8px]">
+            <Select value={activeFolder} onValueChange={changeFolder}>
+              <SelectTrigger {...guideTarget('email', 'folders')} aria-label="Email folder" className="h-[max(44px,1.5rem)] min-w-0 px-[8px] py-0 [&>span]:truncate"><SelectValue placeholder="Folder" /></SelectTrigger>
+              <SelectContent collisionPadding={8} className="max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-[var(--radix-select-content-available-width)]">
+                {mailboxFolders.map(folder => <SelectItem key={folder.id} value={folder.id} className="[overflow-wrap:anywhere]">{folder.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button size="icon" variant="ghost" className="size-[44px] shrink-0" asChild><MessageLink {...guideTarget('email', 'settings')} aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 aria-hidden="true" /></MessageLink></Button>
+          </div>
         </div>}
-        <form role="search" aria-label="Mail" onSubmit={(event) => { event.preventDefault(); if (!loadingList) submitSearch() }} className="ui-panel-toolbar">
+        <form role="search" aria-label="Mail" onSubmit={(event) => { event.preventDefault(); if (!loadingList) submitSearch() }}
+          className={cn('ui-panel-toolbar', isMobile && 'gap-[4px] px-[8px] [&>button]:size-[44px] [&>button]:min-w-[44px] [&>input]:h-[max(44px,1.5rem)] [&>input]:px-[8px] [&>input]:py-0')}>
           <Input {...guideTarget('email', 'search')} type="search" aria-label="Search mail" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mail" className="h-8 min-w-0 flex-1 text-compact-label [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base" />
           <Button type="submit" variant="ghost" size="panel-icon" disabled={loadingList} aria-label={query !== appliedQuery ? 'Search mail' : 'Refresh messages'}>
             {query !== appliedQuery ? <Search /> : <RefreshCw className={cn(loadingList && 'animate-spin')} />}

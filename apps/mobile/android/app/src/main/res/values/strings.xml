@@ -4,4 +4,6 @@
     <string name="title_activity_main">Jait</string>
     <string name="package_name">dev.jait.mobile</string>
     <string name="custom_url_scheme">dev.jait.mobile</string>
+    <string name="renderer_stopped">Jait couldn’t keep this page open. Try loading it again?</string>
+    <string name="retry_renderer">Try again</string>
 </resources>

@@ -1,0 +1,86 @@
+.network-workspace {
+  container: network / inline-size;
+}
+
+.network-tools {
+  display: contents;
+}
+
+.network-shortcut > svg {
+  display: none;
+}
+
+@container network (width < 36rem) {
+  .network-workspace .network-header {
+    position: relative;
+    padding: 5px 10px;
+    gap: 4px;
+  }
+
+  .network-header > :first-child {
+    min-height: 44px;
+    padding-inline-end: 48px;
+    gap: 6px;
+  }
+
+  .network-header .network-refresh {
+    position: absolute;
+    top: 5px;
+    inset-inline-end: 10px;
+  }
+
+  .network-header .network-actions {
+    width: 100%;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  /* Wrap the shortcuts as a group when the picker needs a full row. */
+  .network-tools {
+    display: flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .network-actions button[aria-label] {
+    min-width: 44px;
+    height: 44px;
+    padding-inline: 8px;
+  }
+
+  .network-actions .network-inspect {
+    flex: 1 1 auto;
+    max-width: 100%;
+    gap: 4px;
+  }
+
+  .network-shortcut > svg {
+    display: block;
+  }
+
+  .network-shortcut > span {
+    display: none;
+  }
+}
+
+@container network (width < 30rem) {
+  .network-actions .network-label-tail {
+    display: none;
+  }
+}
+
+@container network (width < 22rem) {
+  .network-discover > span {
+    display: none;
+  }
+
+  .network-actions .network-tools > button,
+  .network-zoom > button:not([aria-label="Reset zoom"]) {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+}

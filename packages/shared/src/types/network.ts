@@ -7,14 +7,14 @@ export interface NetworkHost {
   vendor: string | null
   /** True when this host is inferred to be the local network router/default gateway */
   isRouter?: boolean
-  /** Whether the host responded to ping / ARP */
-  alive: boolean
+  /** Response at the time of the observation. Saved addresses have no live status. */
+  alive: boolean | null
   /** Open ports discovered (e.g. 22, 80, 443) */
   openPorts: number[]
-  /** Whether SSH (port 22) appears reachable */
+  /** Port 22 was observed open. This cannot establish that an SSH login succeeded. */
   sshReachable: boolean
   /** Gateway agent status on this host */
-  agentStatus: 'not-installed' | 'installed' | 'running' | 'unreachable'
+  agentStatus: 'not-installed' | 'installed' | 'running' | 'unreachable' | 'unknown'
   /** Detected OS version string (e.g. "Windows 11 Pro 23H2", "Ubuntu 22.04") */
   osVersion: string | null
   /** AI providers available on this host (if running jait-gateway) */
@@ -29,8 +29,8 @@ export interface NetworkScanResult {
   /** Inferred default-gateway IP for the scanned network, if detected */
   routerIp?: string | null
   scannedAt: string
-  /** Duration of the scan in ms */
-  durationMs: number
+  /** Duration in milliseconds when the source reports it. */
+  durationMs: number | null
 }
 
 export interface SshTestResult {

@@ -3,6 +3,7 @@
  * template's placeholders and validates the result; every task arrives as
  * proposed, so the owner still approves each one before a run can start.
  */
+import { SelectField } from '@/components/ui/select'
 import { useEffect, useState } from 'react'
 import type { AutomationPlan, PlanTemplate } from '@jait/shared'
 import { Loader2 } from 'lucide-react'
@@ -30,14 +31,13 @@ export function PlanTemplateForm({
     <div className="space-y-2 border-b px-4 py-3 text-xs">
       <label className="flex flex-col gap-1">
         <span className="font-medium">Template</span>
-        <select
+        <SelectField
           aria-label="Plan template"
-          className="h-9 rounded border bg-background px-2 text-xs"
+          className="text-xs"
           value={templateId}
-          onChange={(event) => onTemplateChange(event.target.value)}
-        >
-          {templates.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-        </select>
+          onValueChange={onTemplateChange}
+          options={templates.map(entry => ({ value: entry.id, label: entry.title }))}
+        />
       </label>
       {template && (
         <>

@@ -30,7 +30,7 @@ export const teamChatApi = {
   create: (input: { name: string; memberIds: string[] }) => request<{ room: TeamRoom }>('/api/team-rooms', { method: 'POST', body: JSON.stringify(input) }),
   get: (roomId: string, page?: { limit: number; before?: string }) => request<TeamRoomSnapshot>('/api/team-rooms/' + encodeURIComponent(roomId) +
     (page ? '?limit=' + page.limit + (page.before ? '&before=' + encodeURIComponent(page.before) : '') : '')),
-  post: (roomId: string, input: { content: string; attachments?: TeamRoomMessage["attachments"]; clientKey: string; targetSessionId?: string; recipientIds?: string[]; kind?: TeamMessageKind }) =>
-    request<{ message: TeamRoomMessage }>('/api/team-rooms/' + encodeURIComponent(roomId) + '/messages', { method: 'POST', body: JSON.stringify(input) }),
+  post: (roomId: string, input: { content: string; attachments?: TeamRoomMessage["attachments"]; clientKey: string; targetSessionId?: string; recipientIds?: string[]; kind?: TeamMessageKind }, signal?: AbortSignal) =>
+    request<{ message: TeamRoomMessage }>('/api/team-rooms/' + encodeURIComponent(roomId) + '/messages', { method: 'POST', body: JSON.stringify(input), signal }),
   remove: (roomId: string) => request<never>('/api/team-rooms/' + encodeURIComponent(roomId), { method: 'DELETE' }),
 }

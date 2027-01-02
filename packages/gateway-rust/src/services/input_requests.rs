@@ -540,6 +540,8 @@ pub(crate) fn valid_file_secret(value: &str) -> bool {
         && !value.bytes().any(|b| b.is_ascii_control())
 }
 
+pub(crate) const TERMINAL_PASSWORD: &str = "terminal-password";
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretInput {
@@ -640,6 +642,15 @@ impl SecretInputService {
     }
     pub fn list_pending(&self, session: Option<&str>, user: Option<&str>) -> Vec<InputRequest> {
         self.registry.list(session, user)
+    }
+    /// Terminal commands must finish successfully before committing a password.
+    pub(crate) fn submit_for_terminal_save(&self, id: &str, secret: String, user: &str) -> bool {
+        self.registry.resolve(
+            id,
+            Some(serde_json::json!({"rememberAfterSuccess": secret})),
+            "submitted",
+            InputAccess::IfRecorded(Some(user)),
+        ) == SubmitOutcome::Submitted
     }
     pub fn submit(&self, id: &str, secret: String, user: Option<&str>) -> bool {
         self.registry.resolve(

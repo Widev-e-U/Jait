@@ -1,3 +1,4 @@
+import type { AgentReviewState } from '@jait/shared'
 import type { AgentLiveState } from './agent-live-state'
 
 export type PersonaSchedule = { kind: 'adaptive'; rules: string } | { kind: 'cron'; cron: string }
@@ -14,6 +15,8 @@ export interface PersonaTask {
 export interface AgentCheckOutcome {
   at: number
   reviewAt?: number
+  durationMs?: number
+  lateMs?: number
   status: string
   trigger: string
   summary: string
@@ -22,6 +25,7 @@ export interface AgentCheckOutcome {
 
 export interface PersonaAgentDraft {
   checkHistory?: AgentCheckOutcome[]
+  reviewState?: AgentReviewState
   id: string
   name: string
   role?: string

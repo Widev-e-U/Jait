@@ -67,9 +67,7 @@ pub fn plugin_manager_port(
     super::plugins_host::PluginHub::new(auth.clone(), project_root.to_path_buf()).port()
 }
 
-/// Network routes on the canonical assessment registry and bounded Docker inventory.
-/// The local view is empty until a native platform view exists; scans still require
-/// an explicit owner-scoped assessment scope.
+/// The network map and authorized service inventory share one assessment registry.
 pub fn assessment_registry() -> Result<crate::assessments::service::AssessmentRegistry, String> {
     use crate::assessments::service::{AssessmentOptions, AssessmentRegistry};
     let vantage = std::env::var("HOSTNAME")
@@ -82,24 +80,14 @@ pub fn assessment_registry() -> Result<crate::assessments::service::AssessmentRe
 pub fn network_routes(
     auth: &crate::routes::auth::AuthState,
     registry: crate::assessments::service::AssessmentRegistry,
+    local: crate::routes::network::LocalNetworkView,
 ) -> Result<crate::routes::network::NetworkRoutes, String> {
     use crate::{
-        routes::network::{LocalNetworkSnapshot, LocalNetworkView, NetworkRoutes},
+        routes::network::NetworkRoutes,
         services::network_resources::{
             DockerResourceInventory, LocalDockerRunner, SystemDockerHost,
         },
     };
-    let local: LocalNetworkView = std::sync::Arc::new(|_| {
-        Box::pin(async {
-            Ok(LocalNetworkSnapshot {
-                interfaces: Vec::new(),
-                local_addresses: Vec::new(),
-                gateway: serde_json::Value::Null,
-                filesystem_nodes: Vec::new(),
-                companion_devices: Vec::new(),
-            })
-        })
-    });
     let inventory = std::sync::Arc::new(DockerResourceInventory::new(LocalDockerRunner::new(
         SystemDockerHost::new(),
     )));
@@ -1128,6 +1116,7 @@ impl McpBearerAuth {
             project_root: Some(grant.scope.project_root.clone()),
             question_resume: Some(grant.scope),
             settings_access,
+            settings_on_deferred: grant.settings && personal && project_tools,
             acp_project_tools: project_tools,
             acp_personal_chat: personal,
             acp_terminal: grant.terminal,
@@ -1293,11 +1282,28 @@ fn allows_project_chat(ctx: &crate::routes::mcp_server::McpToolContext) -> bool 
             .is_some_and(|grant| !grant.is_cancelled())
 }
 
+fn allows_machine_access(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
+    !ctx.session_id_inferred
+        && ctx
+            .session_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty() && !id.starts_with("channel:"))
+        && ctx.paired_grant.is_none()
+        && ctx
+            .acp_revoked
+            .as_ref()
+            .is_none_or(|grant| ctx.acp_project_tools && !grant.is_cancelled())
+        && ctx.question_resume.as_ref().is_none_or(|scope| {
+            scope.selection.assigned_check.is_none() && scope.selection.handoff.is_none()
+        })
+}
+
 // The same filter applies to direct discovery, scripts and nested registry calls.
 fn assigned_project_tool(name: &str, terminals: bool) -> bool {
     match name {
         "terminal.run" | "jait.terminal" | "terminal.execution" => terminals,
         CREATE | CONTROL | super::utcp::LIST => false,
+        name if crate::tools::tool_names::requires_owned_session(name) => false,
         _ => {
             !personal_chat_tool(name)
                 && !account_name(name)
@@ -1341,6 +1347,44 @@ fn allows_external_tools(ctx: &crate::routes::mcp_server::McpToolContext) -> boo
 }
 
 impl ProjectMcpTools {
+    // The core and deferred servers share a live ACP lease, but its settings
+    // signature is sent only to the latter. Describe direct bindings from the
+    // actual provider descriptors without granting execution to the registry.
+    fn direct_catalog_routes(
+        &self,
+        ctx: &crate::routes::mcp_server::McpToolContext,
+    ) -> crate::tools::catalog::DirectTools {
+        let mut routes = crate::tools::catalog::DirectTools::new();
+        if ctx.paired_grant.is_some() || ctx.session_id_inferred || ctx.session_id.is_none() {
+            return routes;
+        }
+        for tool in &self.descriptors {
+            let name = tool.name.as_str();
+            let exposed = if account_name(name) && (ctx.settings_on_deferred || ctx.settings_access)
+            {
+                name
+            } else if crate::tools::loop_tools::is_loop_tool(name)
+                && ctx.acp_revoked.is_some()
+                && ctx.acp_loops
+                && self.saved_loops.is_some()
+            {
+                name
+            } else if name == "terminal.run"
+                && ctx.acp_project_tools
+                && self.services.chat_terminals.is_some()
+            {
+                "jait.terminal"
+            } else {
+                continue;
+            };
+            routes.insert(
+                exposed.to_owned(),
+                if tool.core { "jait_core" } else { "jait" },
+            );
+        }
+        routes
+    }
+
     fn manual_listing_allowed(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
         ctx.user_id.is_some()
             && ctx.session_id.is_some()
@@ -1362,6 +1406,14 @@ impl ProjectMcpTools {
         {
             return assigned_project_tool(name, self.services.chat_terminals.is_some())
                 || (name == "thread.control" && allows_assigned_thread_creation(ctx));
+        }
+        if super::machines::tools::NAMES.contains(&name) {
+            return allows_machine_access(ctx);
+        }
+        if super::query_tools::is_personal_query(name)
+            && (ctx.session_id_inferred || ctx.session_id.is_none() || ctx.paired_grant.is_some())
+        {
+            return false;
         }
         if matches!(name, CREATE | CONTROL) {
             return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
@@ -1412,6 +1464,9 @@ impl ProjectMcpTools {
                         disabled.insert(mail_tool.to_owned());
                     }
                 }
+                if crate::tools::remote_executor::disabled("terminal.run", &disabled) {
+                    disabled.extend(super::machines::tools::NAMES.map(str::to_owned));
+                }
                 // Match the chat executor when listing tools, including nested discovery.
                 if ["file.read", "file.list"]
                     .iter()
@@ -1438,9 +1493,11 @@ impl ProjectMcpTools {
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
             .chain(std::iter::once(super::utcp::definition().clone()))
+            .filter(|definition| services.query_tools.supports(definition))
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
+                    name if super::query_tools::is_personal_query(name) => "read",
                     "file.read"
                     | "file.list"
                     | "file.stat"
@@ -1449,13 +1506,14 @@ impl ProjectMcpTools {
                     | "tools.list"
                     | "tools.search"
                     | "decision.evaluate"
+                    | "machine.list"
                     | "calendar_list"
                     | "calendar_events"
                     | "chat.attachment.list"
                     | super::account_tools::GET
                     | super::utcp::LIST
                     | "chat.attachment.read" => "read",
-                    "terminal.run" => "execute",
+                    "terminal.run" | "machine.run" | "machine.exec" | "machine.doctor" => "execute",
                     "user.ask" => "low",
                     name if name.starts_with("messenger.")
                         || matches!(
@@ -1665,6 +1723,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 personal_chat_tool(name) && !(name == "thread.control" && assigned_thread_creation);
             let discovery = matches!(name, "jait.catalog" | "tools.search" | "tools.list");
             let personal_discovery = discovery && allows_project_chat(&ctx);
+            let mut direct_tools = if name == "jait.catalog" {
+                self.direct_catalog_routes(&ctx)
+            } else {
+                Default::default()
+            };
             let manual_listing = name == super::utcp::LIST;
             if manual_listing && !Self::manual_listing_allowed(&ctx) {
                 return Err(format!("Unknown tool: {name}"));
@@ -1698,6 +1761,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let chat_reviewer = allows_project_chat(&ctx)
                 .then(|| self.services.team_tools.chat_reviewer())
                 .flatten();
+            // Keep nested catalogs and script calls within the same session grant.
+            let session_disabled: Vec<_> = crate::tools::tool_names::owned_session_tools()
+                .filter(|name| !self.acp_tool_allowed(name, &ctx))
+                .map(str::to_owned)
+                .collect();
             let paired = ctx.paired_grant;
             let (user_id, session_id, project_root, memory) = if let Some(grant) = &paired {
                 if !crate::providers::paired_mcp::paired_mcp_tool_allowed(
@@ -1853,6 +1921,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let supervised_handoff =
                 handoff_scope.is_some_and(|grant| grant.requires_supervision());
             let mut disabled_tools = self.disabled_tools(&user_id).await?;
+            disabled_tools.extend(session_disabled);
             if assigned_check.is_some() {
                 let terminals = self.services.chat_terminals.is_some();
                 disabled_tools.extend(
@@ -1865,6 +1934,17 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .map(|tool| tool.name.clone()),
                 );
             }
+            direct_tools.retain(|name, _| {
+                let canonical = if name == "jait.terminal" {
+                    "terminal.run"
+                } else {
+                    name.as_str()
+                };
+                !crate::tools::tool_names::is_tool_disabled(canonical, &disabled_tools)
+                    && handoff_allowed
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(canonical) && allowed.contains(name))
+            });
             if personal_discovery {
                 // Personal services share a registry with manual and account tools.
                 // Discovery must honor their separate access rules.
@@ -1943,6 +2023,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 self.consent.clone(),
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
+                    direct_tools,
                     chat_reviewer,
                     proposal_db: Some(self.auth.worker()),
                     allowed_tools: allowed_tools.as_ref(),
@@ -2138,9 +2219,51 @@ mod project_chat_tests {
         ] {
             assert!(!assigned_project_tool(name, true), "{name}");
         }
+        for name in crate::tools::tool_names::PERSONAL_QUERIES
+            .into_iter()
+            .chain(crate::tools::tool_names::MACHINE_TOOLS)
+        {
+            assert!(!assigned_project_tool(name, true), "{name}");
+        }
         for tool in personal_chat_definitions() {
             assert!(!assigned_project_tool(tool["name"].as_str().unwrap(), true));
         }
+    }
+
+    #[test]
+    fn managed_machines_need_an_explicit_local_session_without_a_handoff() {
+        let (_db, session, mut scope) =
+            crate::services::persona_self_check::active_provider_check(true);
+        let mut ctx = McpToolContext::default();
+        assert!(!allows_machine_access(&ctx));
+        ctx.session_id = Some("channel:external".into());
+        assert!(!allows_machine_access(&ctx));
+        ctx.session_id = Some(session);
+        assert!(allows_machine_access(&ctx));
+        ctx.session_id_inferred = true;
+        assert!(!allows_machine_access(&ctx));
+        ctx.session_id_inferred = false;
+        ctx.acp_revoked = Some(Default::default());
+        assert!(!allows_machine_access(&ctx));
+        ctx.acp_project_tools = true;
+        ctx.question_resume = Some(scope.clone());
+        assert!(!allows_machine_access(&ctx));
+        scope.selection.assigned_check = None;
+        scope.selection.handoff = Some(
+            crate::services::team_handoff_authority::ThreadHandoff::relay(
+                false,
+                Some(vec!["machine.run".into()]),
+                "owner-session",
+                None,
+            ),
+        );
+        ctx.question_resume = Some(scope.clone());
+        assert!(!allows_machine_access(&ctx));
+        scope.selection.handoff = None;
+        ctx.question_resume = Some(scope);
+        assert!(allows_machine_access(&ctx));
+        ctx.acp_revoked.as_ref().unwrap().cancel();
+        assert!(!allows_machine_access(&ctx));
     }
 
     #[test]

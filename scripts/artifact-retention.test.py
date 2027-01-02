@@ -145,6 +145,13 @@ class RetentionTests(unittest.TestCase):
         self.age()
         self.assertEqual(r.cleanup(self.root, 7, True), [])
 
+    def test_linked_directory_markers_protect_scratch(self):
+        for name in ('.keep', '.git'):
+            folder = self.file('disposable/task-' + name + '/nested/out').parent
+            (folder / name).symlink_to(self.root, target_is_directory=True)
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+
     def test_cache_name_alone_does_not_authorize_deletion(self):
         self.file('contracts/debug/source.rs')
         self.file('source-review/123/source.ts')
@@ -245,6 +252,54 @@ class RetentionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 r.cleanup(self.root, 7, True)
         self.assertTrue(file.exists())
+
+    def test_unwritable_build_kept_intact_while_other_build_expires(self):
+        first = self.file('disposable/mixed/first')
+        locked = self.file('disposable/mixed/target/.rustc_info.json')
+        other = self.file('disposable/other/output')
+        self.age()
+        access = os.access
+        with patch.object(r, 'process_paths', return_value=set()), patch.object(
+                os, 'access', side_effect=lambda p, mode: p != locked.parent and access(p, mode)):
+            self.assertEqual(r.cleanup(self.root, 7, True), [other.parent])
+        self.assertTrue(first.exists())
+        self.assertTrue(locked.exists())
+        self.assertFalse(other.exists())
+
+    def test_manager_requires_systemd_pid(self):
+        uid = os.getuid()
+        self.file('99/status', 'PPid: 1')
+        self.file('99/comm', 'systemd')
+        self.file('99/cgroup', f'0::/user.slice/user-{uid}.slice/user@{uid}.service/init.scope')
+        with patch.object(subprocess, 'run') as run:
+            run.return_value.stdout = b'99'
+            self.assertTrue(r.is_system_service(self.root / '99'))
+            run.return_value.stdout = b'98'
+            self.assertFalse(r.is_system_service(self.root / '99'))
+            run.side_effect = OSError()
+            self.assertFalse(r.is_system_service(self.root / '99'))
+
+    def test_document_worker_requires_known_parent_and_roots(self):
+        uid = os.getuid()
+        group = f'0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/jait-gateway.service'
+        self.file('99/status', 'PPid: 98')
+        self.file('99/comm', 'zword-mcp')
+        self.file('99/cgroup', group)
+        self.file('98/cgroup', group)
+        binary = self.file('.local/bin/zword-mcp')
+        store = self.file('zword/store/a').parent
+        samples = self.file('zword/samples/a').parent
+        args = [str(binary), '--worker-process', '--store', str(store), '--import-root', str(samples)]
+        cmd = self.file('99/cmdline', chr(0).join(args))
+        with patch.object(Path, 'home', return_value=self.root):
+            proc = self.root / '99'
+            self.assertFalse(r.is_system_service(proc))
+            (self.root / '98/exe').symlink_to(binary)
+            self.assertTrue(r.is_system_service(proc))
+            cmd.write_text(chr(0).join(args + ['/tmp/other']))
+            self.assertFalse(r.is_system_service(proc))
+            cmd.write_text(chr(0).join(args[:-1] + [str(self.root)]))
+            self.assertFalse(r.is_system_service(proc))
 
     def test_uninspectable_process_aborts_before_deletion(self):
         file = self.file('disposable/old/file')

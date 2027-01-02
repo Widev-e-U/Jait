@@ -1,12 +1,8 @@
 //! Network, security-assessment, code-graph and repo-scoped routes through the production binary.
+#[path = "support/gateway.rs"]
+mod gateway_process;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::Duration,
-};
+use std::{path::PathBuf, process::Child, time::Duration};
 
 struct Gateway {
     child: Child,
@@ -16,49 +12,13 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-net-store-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory = gateway_process::directory("network-security");
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
-            .env_clear()
-            .env("HOME", &directory)
-            .env("JAIT_RUST_APPLICATION", "1")
-            .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
-            .env("JWT_SECRET", "isolated-repos-secret")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["event"] == "gateway.ready"
-                {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
-                }
-            }
-        });
-        let address = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(address) => address,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("gateway failed to become ready: {error}");
-            }
-        };
-        assert!(address.starts_with("127.0.0.1:"));
+        let (child, base) = gateway_process::launch(&directory, "isolated-repos-secret", |_| {});
         Self {
             child,
             directory,
-            base: format!("http://{address}"),
+            base,
         }
     }
 }
@@ -261,9 +221,34 @@ async fn network_security_codegraph_through_the_binary() {
     assert!(st == 200 && b["devices"] == json!([]), "{b}");
     let (st, b) = call(M::GET, "/api/network/topology".into(), o.clone(), None).await;
     assert!(
-        st == 200 && b["hosts"] == json!([]) && b["gateway"].is_null(),
+        st == 200
+            && b["hosts"] == json!([])
+            && b["gateway"]["id"] == "gateway"
+            && b["gateway"]["online"] == true
+            && b["gateway"]["ip"].is_string()
+            && b["gateway"]["name"].is_string()
+            && b["gateway"]["providers"].is_array(),
         "{b}"
     );
+    // A persisted host is private to the installation owner. Its saved port
+    // must not be presented as a successful SSH login.
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO network_hosts(ip,hostname,open_ports,ssh_reachable,first_seen_at,last_seen_at,scanned_at)
+             VALUES ('192.0.2.77','saved-workstation','[22]',1,?1,?1,?1)",
+            ["2026-03-01T10:00:00.000Z"],
+        )
+        .unwrap();
+    }
+    let (st, map) = call(M::GET, "/api/network/topology".into(), o.clone(), None).await;
+    assert_eq!(st, 200);
+    assert_eq!(map["hosts"][0]["name"], "saved-workstation");
+    assert_eq!(map["hosts"][0]["sshReachable"], true);
+    assert!(map["hosts"][0]["sshVerifiedAt"].is_null());
+    let (st, other_map) = call(M::GET, "/api/network/topology".into(), x.clone(), None).await;
+    assert_eq!(st, 200);
+    assert_eq!(other_map["hosts"], json!([]));
     let (st, b) = call(
         M::POST,
         "/api/network/nodes/register".into(),

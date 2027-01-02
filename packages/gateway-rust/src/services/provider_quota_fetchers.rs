@@ -1,6 +1,6 @@
 //! Provider quota parsing and read-only requests. Process and HTTP dependencies are explicit.
 use super::ollama_device_auth::{
-    OllamaAuthError, OllamaAuthRequest, OllamaAuthTransport, OllamaCloudAccount,
+    OllamaAuthError, OllamaAuthRequest, OllamaAuthTransport, OllamaCloudAccount, OllamaDeviceAuth,
 };
 use super::subscription_usage_fetchers::js_date_parse;
 use crate::{
@@ -224,6 +224,11 @@ async fn request_ollama_usage(
             timeout_ms,
         })
         .await?;
+    if response.status == 429 {
+        return Err(OllamaAuthError::rate_limited(
+            response.retry_after.as_deref(),
+        ));
+    }
     if !(200..300).contains(&response.status) {
         return Err(OllamaAuthError::usage(
             format!("Ollama usage request failed ({})", response.status),
@@ -243,14 +248,65 @@ pub async fn fetch_ollama_usage(
     api_key: &str,
     timeout_ms: u64,
 ) -> Result<Value, OllamaAuthError> {
-    fetch_ollama_usage_from(transport, "https://ollama.com", Some(api_key), timeout_ms).await
+    let result = request_ollama_usage(
+        transport,
+        "https://ollama.com",
+        Some(api_key),
+        timeout_ms,
+        true,
+    )
+    .await;
+    match result {
+        Err(error) if matches!(error.status, Some(404 | 405)) => {
+            // Some connections expose subscription limits only through the
+            // balance endpoint. Never send a key to a configured daemon URL.
+            fetch_ollama_balance(transport, Some(api_key), None, timeout_ms).await
+        }
+        other => other,
+    }
 }
+
+pub(crate) async fn fetch_ollama_balance(
+    transport: &dyn OllamaAuthTransport,
+    key: Option<&str>,
+    daemon: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Value, OllamaAuthError> {
+    let (base, authorization) = match (key, daemon) {
+        (Some(key), None) => ("https://ollama.com", Some(format!("Bearer {key}"))),
+        (None, Some(url)) => (base_url(url), None),
+        _ => return Err(OllamaAuthError::plain("Invalid Ollama connection")),
+    };
+    let response = transport
+        .send(OllamaAuthRequest {
+            url: format!("{base}/api/balance"),
+            method: "GET",
+            authorization,
+            accept: Some("application/json"),
+            reject_redirects: true,
+            timeout_ms,
+        })
+        .await?;
+    if response.status == 429 {
+        return Err(OllamaAuthError::rate_limited(
+            response.retry_after.as_deref(),
+        ));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(OllamaAuthError::usage(
+            format!("Ollama balance request failed ({})", response.status),
+            response.status,
+        ));
+    }
+    OllamaDeviceAuth::parse_balance(&response.body?)
+}
+
 /// Validate a draft key at the fixed Ollama Cloud origin before it may be stored.
 pub async fn verify_ollama_usage_key(
     transport: &dyn OllamaAuthTransport,
     api_key: &str,
 ) -> Result<(), OllamaAuthError> {
-    request_ollama_usage(transport, "https://ollama.com", Some(api_key), 10_000, true)
+    fetch_ollama_usage(transport, api_key, 10_000)
         .await
         .map(|_| ())
 }
@@ -277,7 +333,7 @@ pub async fn probe_ollama_account(
                     .filter(|v| !v.is_empty())
                     .map(|v| format!("Bearer {v}")),
                 accept: None,
-                reject_redirects: false,
+                reject_redirects: api_key.is_some(),
                 timeout_ms,
             })
             .await?;
@@ -408,17 +464,57 @@ pub(crate) async fn fetch_private_codex_rate_limits(
     Ok(result)
 }
 
-pub(crate) async fn fetch_private_cli_usage(
+/// Ask the installed CLI to check its own session. Never parse its output,
+/// prompt for login or pass a refresh token through the process environment.
+pub(crate) async fn check_private_claude_session(
     account: &AccountScope,
     executable: &std::path::Path,
-) -> Result<Value, String> {
-    const FAILED: &str = "Usage probe failed";
-    const LIMIT: u64 = 512_000;
+) -> Result<(), String> {
+    const FAILED: &str = "Could not check the Claude Code session.";
     let Prepared {
         mut command, guard, ..
     } = account.prepare(
         executable.to_str().ok_or(FAILED)?,
-        &["usage".into(), "--json".into()],
+        &["auth".into(), "status".into()],
+        &[
+            ("CLAUDE_CONFIG_DIR".into(), String::new()),
+            ("ANTHROPIC_API_KEY".into(), String::new()),
+            (
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+                "1".into(),
+            ),
+        ],
+        AgentIsolationKind::Probe,
+    )?;
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| FAILED)?;
+    drop(command);
+    let mut child = guard.supervise(child);
+    tokio::time::timeout(Duration::from_secs(8), child.wait())
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| FAILED)?;
+    account.verify()
+}
+
+pub(crate) async fn fetch_private_cli_usage(
+    account: &AccountScope,
+    executable: &std::path::Path,
+    mut args: Vec<String>,
+) -> Result<Value, String> {
+    const FAILED: &str = "Usage probe failed";
+    const LIMIT: u64 = 512_000;
+    args.extend(["usage".into(), "--json".into()]);
+    let Prepared {
+        mut command, guard, ..
+    } = account.prepare(
+        executable.to_str().ok_or(FAILED)?,
+        &args,
         &[],
         AgentIsolationKind::Probe,
     )?;
@@ -441,7 +537,10 @@ pub(crate) async fn fetch_private_cli_usage(
     if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| FAILED)?.success() {
         return Err(FAILED.into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| FAILED.into())
+    // Muse can print a startup notice before its JSON document. Retain the
+    // byte limit and require one complete object with no trailing output.
+    let start = bytes.iter().position(|byte| *byte == b'{').ok_or(FAILED)?;
+    serde_json::from_slice(&bytes[start..]).map_err(|_| FAILED.into())
 }
 
 enum CodexUsageChild {
@@ -713,6 +812,118 @@ mod tests {
                     retry_after,
                 })
             })
+        }
+    }
+
+    #[tokio::test]
+    async fn usage_refresh_ollama_key_can_read_balance_when_usage_is_unavailable() {
+        struct BalancePeer(u16);
+        impl OllamaAuthTransport for BalancePeer {
+            fn send<'a>(
+                &'a self,
+                request: OllamaAuthRequest,
+            ) -> BoxFuture<'a, Result<OllamaAuthResponse, OllamaAuthError>> {
+                Box::pin(async move {
+                    assert_eq!(request.method, "GET");
+                    assert_eq!(request.authorization.as_deref(), Some("Bearer fixture"));
+                    let (status, body) = match request.url.as_str() {
+                        "https://ollama.com/api/usage" => (self.0, Value::Null),
+                        "https://ollama.com/api/balance" if self.0 == 404 => {
+                            assert!(request.reject_redirects);
+                            (
+                                200,
+                                json!({"included":{"session":{"remaining_percent":75,
+                                "resets_at":"2099-01-01T00:00:00Z"}}}),
+                            )
+                        }
+                        _ => panic!("unexpected destination or retry"),
+                    };
+                    Ok(OllamaAuthResponse {
+                        status,
+                        body: Ok(body),
+                        retry_after: None,
+                    })
+                })
+            }
+        }
+        for status in [401, 403, 429] {
+            let error = fetch_ollama_usage(&BalancePeer(status), "fixture", 1000)
+                .await
+                .unwrap_err();
+            assert_eq!(error.status, Some(status));
+        }
+        let usage = fetch_ollama_usage(&BalancePeer(404), "fixture", 1000)
+            .await
+            .unwrap();
+        assert_eq!(usage["source"], "balance");
+        assert_eq!(usage["limits"]["session"]["usage"], 0.25);
+        verify_ollama_usage_key(&BalancePeer(404), "fixture")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn usage_refresh_ollama_remote_balance_never_uses_gateway_credentials() {
+        use super::super::{
+            ollama_device_auth::SystemDeviceKeyReader, ollama_usage_setup::UsageHost,
+        };
+        use std::sync::Arc;
+        struct Remote(u16);
+        impl OllamaAuthTransport for Remote {
+            fn send<'a>(
+                &'a self,
+                request: OllamaAuthRequest,
+            ) -> BoxFuture<'a, Result<OllamaAuthResponse, OllamaAuthError>> {
+                Box::pin(async move {
+                    assert!(request.authorization.is_none());
+                    let (status, body) = match request.url.as_str() {
+                        "http://office.test/api/usage" => (self.0, Value::Null),
+                        "http://office.test/api/balance" if self.0 == 405 => {
+                            assert!(request.reject_redirects);
+                            (
+                                200,
+                                json!({"included":{"weekly":{"remaining_percent":50,
+                                "resets_at":"2099-01-01T00:00:00Z"}}}),
+                            )
+                        }
+                        _ => panic!("unexpected destination or retry"),
+                    };
+                    Ok(OllamaAuthResponse {
+                        status,
+                        body: Ok(body),
+                        retry_after: Some("45".into()),
+                    })
+                })
+            }
+        }
+        let account = OllamaCloudAccount {
+            name: Some("office".into()),
+            email: None,
+            plan: None,
+        };
+        for status in [405, 429] {
+            let auth = OllamaDeviceAuth::standard(
+                Arc::new(Remote(status)),
+                Arc::new(SystemDeviceKeyReader),
+                UsageHost {
+                    host: "fixture".into(),
+                    platform: "linux".into(),
+                    gateway_user: "fixture".into(),
+                    uid: 1000,
+                    home_dir: "/nonexistent".into(),
+                    configured_key_path: None,
+                },
+            );
+            let result = auth
+                .fetch_signed_in_ollama_usage("http://office.test/", &account)
+                .await;
+            if status == 429 {
+                let error = result.unwrap_err();
+                assert_eq!(error.status, Some(429));
+                assert!(error.retry_at_ms.unwrap() > chrono::Utc::now().timestamp_millis());
+            } else {
+                assert_eq!(result.unwrap()["limits"]["weekly"]["usage"], 0.5);
+            }
         }
     }
 

@@ -148,7 +148,8 @@ pub(crate) fn is_gateway_local_restricted_tool(name: &str) -> bool {
             | "settings.get"
             | "settings.update"
             | "tools.execute"
-    ) || name.starts_with("computer.")
+    ) || crate::tools::tool_names::requires_owned_session(name)
+        || name.starts_with("computer.")
         || name.starts_with("surfaces.")
         || name.starts_with("screen.")
 }
@@ -480,6 +481,20 @@ mod tests {
         assert!(!paired_mcp_tool_allowed("settings.get", None));
         assert!(!paired_mcp_tool_allowed("settings.update", None));
         assert!(!paired_mcp_tool_allowed("tools.execute", None));
+        let private: Vec<_> = crate::tools::tool_names::PERSONAL_QUERIES
+            .into_iter()
+            .chain(crate::tools::tool_names::MACHINE_TOOLS)
+            .collect();
+        let explicit = crate::services::team_handoff_authority::ThreadHandoff::relay(
+            false,
+            Some(private.iter().map(|name| (*name).to_owned()).collect()),
+            "source-session",
+            None,
+        );
+        for name in private {
+            assert!(!paired_mcp_tool_allowed(name, None), "{name}");
+            assert!(!paired_mcp_tool_allowed(name, Some(&explicit)), "{name}");
+        }
         // file.batch only carries file.read/list/patch/write steps; listing it
         // for a paired session would promise gateway-disk access that the
         // executor's allowed-scope check then denies step by step.

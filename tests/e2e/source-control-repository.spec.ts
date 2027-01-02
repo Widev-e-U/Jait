@@ -85,6 +85,13 @@ for (const mobile of [false, true]) {
     if (!mobile) {
       await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/source-control-worktrees.png') })
     }
+    const mode = repository.getByRole('combobox', { name: 'Create', exact: true })
+    await mode.click()
+    await page.getByRole('option', { name: 'Worktree with new branch' }).click()
+    await expect(mode).toHaveText('Worktree with new branch')
+    await mode.press('Enter')
+    await page.getByRole('option', { name: 'Branch and switch' }).click()
+    await expect(mode).toHaveText('Branch and switch')
     await repository.getByRole('button', { name: /Branches.*Worktrees/ }).click()
     await expect(branchMenu).toBeFocused()
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { MeetingChatPanel } from './MeetingChatPanel'
 import type { DictationCommand, MeetingVoiceState } from './MeetingChatVoice'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { useMeetingRecording } from '@/hooks/useMeetingRecording'
@@ -28,7 +29,66 @@ export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 're
 
 type EditLine = MeetingPanelActions['editLine']
 
-function TranscriptLine({ line, names, editable, edit }: { line: LiveMeetingLine; names: string; editable: boolean; edit: EditLine }) {
+function SpeakerInput({ names, label, value, disabled, onChange, inputRef }: {
+  names: string[]
+  label: string
+  value: string
+  disabled: boolean
+  onChange: (speaker: string) => void
+  inputRef: React.RefObject<HTMLInputElement | null>
+}) {
+  const listId = useId()
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const matches = names.filter(name => name.length <= 80 && name !== value && name.toLowerCase().includes(value.trim().toLowerCase()))
+  const visible = open && !disabled && matches.length > 0
+  const choose = (name: string) => {
+    onChange(name)
+    setOpen(false)
+  }
+
+  return (
+    <Popover open={visible} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>
+        <input ref={inputRef} className={`${inputStyle} w-full`} placeholder="Speaker" aria-label={label}
+          role="combobox" autoComplete="off" aria-autocomplete="list" aria-expanded={visible}
+          aria-controls={visible ? listId : undefined} aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
+          maxLength={80} value={value} disabled={disabled}
+          onFocus={() => { setOpen(true); setActive(-1) }}
+          onChange={event => { onChange(event.target.value); setOpen(true); setActive(-1) }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || !matches.length) return
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              const next = event.key === 'ArrowDown' ? (active + 1) % matches.length : active <= 0 ? matches.length - 1 : active - 1
+              setOpen(true)
+              setActive(next)
+              requestAnimationFrame(() => document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: 'nearest' }))
+            } else if (visible && event.key === 'Enter' && matches[active]) {
+              event.preventDefault()
+              choose(matches[active])
+            } else if (visible && event.key === 'Escape') {
+              event.stopPropagation()
+              setOpen(false)
+            } else if (event.key === 'Tab') setOpen(false)
+          }}
+        />
+      </PopoverAnchor>
+      <PopoverContent align="start" collisionPadding={8} onOpenAutoFocus={event => event.preventDefault()}
+        onCloseAutoFocus={event => event.preventDefault()} className="w-52 max-w-[calc(100vw-1rem)] p-1">
+        <div id={listId} role="listbox" aria-label="Suggested speakers" className="max-h-48 overflow-y-auto">
+          {matches.map((name, index) => (
+            <button type="button" key={name} id={`${listId}-${index}`} role="option" aria-selected={index === active} tabIndex={-1}
+              className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent aria-selected:bg-accent [overflow-wrap:anywhere] [@media(pointer:coarse)]:min-h-11"
+              onMouseDown={event => event.preventDefault()} onClick={() => choose(name)}>{name}</button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function TranscriptLine({ line, names, editable, edit }: { line: LiveMeetingLine; names: string[]; editable: boolean; edit: EditLine }) {
   const textInput = useRef<HTMLTextAreaElement>(null)
   const speakerInput = useRef<HTMLInputElement>(null)
   const [text, setText] = useState(line.text)
@@ -40,8 +100,8 @@ function TranscriptLine({ line, names, editable, edit }: { line: LiveMeetingLine
     <li className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 min-[540px]:grid-cols-[6.5rem_minmax(0,1fr)] min-[540px]:gap-3">
       <div className="flex min-w-0 items-center gap-2 min-[540px]:flex-col min-[540px]:items-stretch">
         <time className="shrink-0 px-1 font-mono text-[11px] tabular-nums text-muted-foreground">{timestamp}</time>
-        <input ref={speakerInput} className={`${inputStyle} w-full`} placeholder="Speaker" aria-label={`Speaker at ${timestamp}`} list={names} maxLength={80}
-          value={speaker} disabled={!editable} onChange={event => { setSpeaker(event.target.value); edit(line.id, { speaker: event.target.value }) }} />
+        <SpeakerInput inputRef={speakerInput} names={names} label={`Speaker at ${timestamp}`} value={speaker} disabled={!editable}
+          onChange={name => { setSpeaker(name); edit(line.id, { speaker: name }) }} />
       </div>
       <div className="flex min-w-0 items-start gap-1">
         <textarea ref={textInput} rows={2} className={`${inputStyle} min-h-14 flex-1 resize-y leading-relaxed`} aria-label={`Transcript at ${timestamp}`}
@@ -185,7 +245,6 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   const reviewInput = useRef<HTMLTextAreaElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  const names = useId()
   const { phase, seconds, transcript, job, pending, error, saving, configured } = state
   const { start, stop, editLine, editReview, saveTranscript, retry, discard, hide, openNote, askMeeting, toggleChat, addAttachment, removeAttachment, retryAttachments } = actions
   const attachments = state.attachments ?? []
@@ -268,9 +327,8 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
         </div> : <>
           {transcript.hasGap && (active || processing) && <p className="mb-3 rounded-md border bg-card px-3 py-2 text-sm text-muted-foreground">Jait will transcribe any missed audio after you stop and keep your live edits in the note.</p>}
           {(transcript.lines.length > 0 || partial) ? <>
-            <datalist id={names}>{suggestedSpeakers.map(name => <option key={name} value={name} />)}</datalist>
             <ul className="space-y-2">
-              {transcript.lines.map(line => <TranscriptLine key={line.id} line={line} names={names} editable={active} edit={editLine} />)}
+              {transcript.lines.map(line => <TranscriptLine key={line.id} line={line} names={suggestedSpeakers} editable={active} edit={editLine} />)}
               {partial && <TranscriptDraft key={partial.offset} text={partial.text} onReveal={scrollToLatest} />}
             </ul>
           </> : (active || starting || processing) && <div className="flex min-h-40 flex-col items-center justify-center gap-2 px-4 text-center">

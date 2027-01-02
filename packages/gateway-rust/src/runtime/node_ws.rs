@@ -36,6 +36,8 @@ use std::{
 };
 use tokio::runtime::Handle;
 
+mod topology;
+
 pub const GATEWAY_NODE_ID: &str = "gateway";
 
 /// Choose from the owner's visible devices in their original order. A match
@@ -947,6 +949,102 @@ mod tests {
         assert!(!blocking(nodes.clone(), |n| n.can_access("owner", "laptop")).await);
         // An unknown node has no credential owner, so nobody may manage it.
         assert!(!blocking(nodes.clone(), |n| n.can_access("owner", "missing")).await);
+    }
+
+    #[tokio::test]
+    async fn network_devices_follow_live_support_grants_and_credential_owner() {
+        let nodes = controls();
+        assert!(
+            nodes
+                .network_devices("owner".into())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["online"], false);
+        assert_eq!(devices[0]["accessMethods"], json!([]));
+        let mut laptop = UpsertNodeInput {
+            id: "laptop".into(),
+            name: "Laptop".into(),
+            platform: NodePlatform::Macos,
+            role: NodeRole::Desktop,
+            client_id: "hidden-socket".into(),
+            is_gateway: None,
+            protocol_version: None,
+            app_version: Some("1.2.3".into()),
+            // Legacy clients can stream output without supporting commands.
+            capabilities: Some(CapabilityUpdate {
+                surfaces: Some(vec![NodeSurfaceType::Terminal, NodeSurfaceType::Computer]),
+                ..Default::default()
+            }),
+        };
+        nodes.publish_paired(laptop.clone(), None);
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["online"], true);
+        assert_eq!(devices[0]["accessMethods"], json!([]));
+        laptop.capabilities = Some(CapabilityUpdate {
+            interactive_terminal: Some(true),
+            providers: Some(vec!["example".to_owned()]),
+            tools: Some(vec!["computer.act".into()]),
+            ..Default::default()
+        });
+        nodes.publish_paired(
+            laptop,
+            Some(FilesystemRegistration {
+                owner: "guest".into(),
+                credential_hash: "fixture".into(),
+                providers: None,
+                provider_statuses: None,
+            }),
+        );
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["accessMethods"], json!(["terminal"]));
+        assert_eq!(devices[0]["version"], "1.2.3");
+        assert!(!devices[0].to_string().contains("hidden-socket"));
+        assert!(!devices[0].to_string().contains("fixture"));
+        nodes
+            .worker
+            .run(|db| {
+                db.execute(
+                    "UPDATE node_permissions SET granted=0 WHERE node_id='laptop'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["accessMethods"], json!([]));
+
+        nodes
+            .worker
+            .run(|db| {
+                db.execute(
+                    "INSERT INTO node_permissions(node_id,capability,granted,updated_at)
+                        VALUES('laptop','filesystem',1,'x'),('laptop','input',1,'x')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["accessMethods"], json!(["filesystem", "input"]));
+        nodes
+            .worker
+            .run(|db| {
+                db.execute("DELETE FROM node_credentials WHERE node_id='laptop'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["online"], false);
+        assert_eq!(devices[0]["accessMethods"], json!([]));
+        nodes.disconnect_client("hidden-socket");
+        let devices = nodes.network_devices("guest".into()).await.unwrap();
+        assert_eq!(devices[0]["online"], false);
     }
 
     #[tokio::test]

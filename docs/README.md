@@ -10,6 +10,7 @@ Public project documentation for Jait lives primarily in the repository root and
 - [what-is-jait.md](what-is-jait.md) — capability summary and what Jait is not
 - [vision.md](vision.md)
 - [Local camera analysis](local-camera-vision.md) — device selection, YOLO setup, consent and validation
+- [Agent machines](agent-machines.md) — run approved tasks on paired devices, SSH hosts and the gateway
 - [Saved agent responsibilities](agent-autonomy.md) — opt-in setup, team access and implementation limits
 - [channel-assistant.md](channel-assistant.md) — Jait over a messenger: continuity, reminders, model fallback
 - [security-roadmap.md](security-roadmap.md) — security tools, implementation plan, and owned-network pilot

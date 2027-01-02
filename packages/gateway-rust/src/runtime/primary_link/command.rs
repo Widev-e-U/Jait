@@ -128,6 +128,12 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     {
         link.hello["payload"]["capabilities"]["tools"] =
             serde_json::json!(crate::services::primary_link::NODE_TOOLS);
+        if link.endpoint.scheme() == "wss" {
+            link.hello["payload"]["capabilities"]["tools"]
+                .as_array_mut()
+                .expect("node tools")
+                .push(serde_json::json!("terminal.machine-service"));
+        }
     }
     let mut token = if options.browser_approval {
         browser_approval::request(&link).await?

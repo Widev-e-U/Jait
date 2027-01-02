@@ -341,8 +341,10 @@ test.describe('phone with a connected mailbox and Messenger', () => {
     await expect(input).toBeFocused()
     await expect(panel).toHaveAttribute('data-mini', 'false')
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
-    await expect(panel.getByRole('button', { name: 'Stop' })).toBeInViewport()
+    await expect(panel.getByRole('button', { name: 'Stop' })).toBeInViewport({ ratio: 1 })
+    await expect(panel.getByRole('combobox', { name: 'Page beside chat' })).toBeInViewport({ ratio: 1 })
     expect(await panel.locator('.guide-controls').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: path.join(shots, 'guide-picker-large-type.png') })
     await page.evaluate(() => { document.documentElement.style.fontSize = '' })
     await page.evaluate(() => {
       const decision = document.createElement('div')

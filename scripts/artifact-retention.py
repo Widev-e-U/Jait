@@ -50,6 +50,9 @@ def walk(path):
         base = Path(directory)
         if any(not (base / d).is_symlink() and (base / d).stat().st_dev != device for d in dirs):
             raise RuntimeError(f'mounted content: {base}')
+        # os.walk lists links to directories in dirs. Keep protection markers
+        # visible to both cleanup paths without descending into their targets.
+        files.extend(d for d in dirs if d in ('.keep', '.git') and (base / d).is_symlink())
         dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
         count += len(dirs) + len(files) + 1
         if count > MAX_ENTRIES:
@@ -137,24 +140,47 @@ def candidates(root):
                     dirs.remove(profile)
 
 
+def user_manager(pid):
+    # The user manager itself can be non-dumpable, including its exe link.
+    result = subprocess.run(
+        ['/usr/bin/systemctl', '--no-pager', 'show', f'user@{os.getuid()}.service',
+         '--property=MainPID', '--value'], capture_output=True, timeout=5, check=True)
+    return pid != '0' and result.stdout.strip() == pid.encode()
+
+
 def is_system_service(proc):
-    # sd-pam intentionally disables ptrace; it cannot be a build worker. Require
-    # both the systemd user init scope and the real systemd parent executable.
+    uid = os.getuid()
+    scope = f'0::/user.slice/user-{uid}.slice/user@{uid}.service/'
     try:
         status = (proc / 'status').read_text().splitlines()
         parent = next(line.split()[1] for line in status if line.startswith('PPid:'))
         comm = (proc / 'comm').read_text().strip()
-        if comm == 'gpg-agent':
-            return ((proc / 'cgroup').read_text().strip()
-                    == f'0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice/gpg-agent.service'
-                    and Path(os.readlink(Path('/proc') / parent / 'exe')).resolve()
-                    == Path('/usr/lib/systemd/systemd').resolve())
-        return (comm == '(sd-pam)'
-                and (proc / 'cgroup').read_text().strip()
-                == f'0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/init.scope'
-                and Path(os.readlink(Path('/proc') / parent / 'exe')).resolve()
-                == Path('/usr/lib/systemd/systemd').resolve())
-    except (OSError, StopIteration):
+        group = (proc / 'cgroup').read_text().strip()
+        if comm == 'systemd':
+            return parent == '1' and group == scope + 'init.scope' and user_manager(proc.name)
+        if comm in ('(sd-pam)', 'gpg-agent'):
+            unit = 'init.scope' if comm == '(sd-pam)' else 'app.slice/gpg-agent.service'
+            return group == scope + unit and user_manager(parent)
+        if comm != 'zword-mcp' or group != scope + 'app.slice/jait-gateway.service':
+            return False
+        # Only the isolated child of the installed document server. Its parent
+        # remains subject to full inspection, including inherited paths.
+        server = proc.parent / parent
+        binary = Path.home() / '.local/bin/zword-mcp'
+        args = (proc / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
+        if (server.stat().st_uid != uid or (server / 'cgroup').read_text().strip() != group
+                or (server / 'exe').resolve(strict=True) != binary.resolve(strict=True)
+                or args[0] != os.fsencode(binary) or b'--worker-process' not in args):
+            return False
+        roots = {b'--store': 'store', b'--import-root': 'samples'}
+        for flag, name in roots.items():
+            expected = Path.home() / 'zword' / name
+            if (args.count(flag) != 1 or args[args.index(flag) + 1] != os.fsencode(expected)
+                    or expected.resolve(strict=True) != expected):
+                return False
+        return [arg for arg in args[1:] if b'/' in arg] == [
+            os.fsencode(Path.home() / 'zword' / name) for name in roots.values()]
+    except (OSError, StopIteration, IndexError, subprocess.SubprocessError):
         return False
 
 
@@ -225,9 +251,15 @@ def package_placeholder(base, runtime):
 def eligible(path, cutoff, active, bookkeeping=False, release=False):
     if path in active:
         return False, 'active process', None
+    # Removing a file requires write/search access on its containing directory.
+    # Check before rmtree can partially remove a mixed-owner build.
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        return False, 'unwritable parent', None
     entries = {}
     device = path.stat().st_dev
     for base, dirs, files in walk(path):
+        if not os.access(base, os.W_OK | os.X_OK):
+            return False, 'unwritable directory', None
         if ('.git' in dirs or '.git' in files or '.keep' in dirs
                 or ('.keep' in files and not (release and package_placeholder(base, path)))):
             return False, 'source checkout or .keep', None

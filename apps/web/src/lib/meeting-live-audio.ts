@@ -1,28 +1,11 @@
 import { MEETING_PREVIEW_SECONDS } from '@jait/shared'
+import { pcmWav } from './pcm-wav'
 import processorUrl from './meeting-audio-processor.js?url&no-inline'
 
 const sampleRate = 16000
 const updateSeconds = 1
 const aacSampleRates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
 export type MeetingPreviewClip = { offset: number; mimeType: 'audio/wav' | 'audio/aac'; audio: Blob; final: boolean }
-
-function wav(pcm: ArrayBuffer): Blob {
-  const header = new DataView(new ArrayBuffer(44))
-  header.setUint32(0, 0x52494646) // RIFF
-  header.setUint32(4, 36 + pcm.byteLength, true)
-  header.setUint32(8, 0x57415645) // WAVE
-  header.setUint32(12, 0x666d7420) // fmt
-  header.setUint32(16, 16, true)
-  header.setUint16(20, 1, true) // PCM
-  header.setUint16(22, 1, true)
-  header.setUint32(24, sampleRate, true)
-  header.setUint32(28, sampleRate * 2, true)
-  header.setUint16(32, 2, true)
-  header.setUint16(34, 16, true)
-  header.setUint32(36, 0x64617461) // data
-  header.setUint32(40, pcm.byteLength, true)
-  return new Blob([header.buffer, pcm], { type: 'audio/wav' })
-}
 
 export async function startMeetingAudioPreview(stream: MediaStream, onClip: (clip: MeetingPreviewClip) => void) {
   const context = new AudioContext({ sampleRate })
@@ -41,7 +24,7 @@ export async function startMeetingAudioPreview(stream: MediaStream, onClip: (cli
     let onFlush: (() => void) | undefined
     node.port.onmessage = ({ data }: MessageEvent<{ pcm: ArrayBuffer; final: boolean } | null>) => {
       if (!data) { onFlush?.(); return }
-      onClip({ offset, mimeType: 'audio/wav', audio: wav(data.pcm), final: data.final })
+      onClip({ offset, mimeType: 'audio/wav', audio: pcmWav(data.pcm, sampleRate), final: data.final })
       if (data.final) offset += data.pcm.byteLength / 2 / sampleRate
     }
     // The worklet emits silence to the graph while it sends captured PCM to Jait.

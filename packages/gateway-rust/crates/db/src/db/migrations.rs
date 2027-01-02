@@ -365,6 +365,24 @@ mod ordering_tests {
     use super::*;
 
     #[test]
+    fn interrupted_review_migration_preserves_existing_deadlines() {
+        let db = Connection::open_in_memory().unwrap();
+        apply_migrations_through(&db, 108).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;
+            INSERT INTO agent_project_reviews(user_id,agent_id,room_id,goal_revision,token,reason,due_ms,attempts)
+            VALUES('u','a','r',2,'original','follow-up',1000,1);
+            ALTER TABLE agent_project_reviews ADD COLUMN lease_until_ms INTEGER NOT NULL DEFAULT 0;").unwrap();
+        apply_migrations_through(&db, 109).unwrap();
+        // Simulate an interruption immediately before the tracking insert.
+        db.execute("DELETE FROM _migrations WHERE id=109", [])
+            .unwrap();
+        apply_migrations_through(&db, 109).unwrap();
+        assert!(db.prepare("SELECT 1 FROM agent_project_reviews WHERE user_id='u' AND token='original'
+            AND reason='follow-up' AND due_ms=1000 AND attempts=1 AND lease_until_ms=0 AND idle_rounds=0")
+            .unwrap().exists([]).unwrap());
+    }
+
+    #[test]
     fn historical_prefix_20_upgrades_sessions_and_preserves_data() {
         let db = Connection::open_in_memory().unwrap();
         apply_migrations_through(&db, 20).unwrap();

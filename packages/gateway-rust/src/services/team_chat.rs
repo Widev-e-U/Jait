@@ -53,6 +53,7 @@ pub enum TeamChatError {
     NoActiveGoal,
     StaleGoalRevision,
     InvalidCriterion,
+    InvalidDependencies,
     InvalidMilestoneStatus,
     MilestoneUnknownMember,
     MilestoneOwnerMissing,
@@ -102,6 +103,9 @@ impl TeamChatError {
                 "The team goal changed since you read it. Re-read the goal and retry with its current revision."
             }
             TeamChatError::InvalidCriterion => "Choose a valid criterion index for this goal.",
+            TeamChatError::InvalidDependencies => {
+                "Use distinct criterion indices from this goal. Remove the circular dependency or invalid index."
+            }
             TeamChatError::InvalidMilestoneStatus => "Choose a valid milestone status.",
             TeamChatError::MilestoneUnknownMember => "Agent is not a saved team member.",
             TeamChatError::MilestoneOwnerMissing => {
@@ -210,6 +214,7 @@ pub struct MilestoneUpdate {
     pub owner_id: Option<String>,
     pub blocked_reason: Option<String>,
     pub expected_revision: Option<u64>,
+    pub depends_on: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,7 +509,13 @@ pub fn team_goal_milestones(goal: &Value, root_agent_id: &str) -> Vec<Value> {
                 "ownerId": owner_id,
                 "evidence": evidence,
             });
-            for key in ["assignedBy", "blockedReason", "updatedAt", "updatedBy"] {
+            for key in [
+                "assignedBy",
+                "blockedReason",
+                "updatedAt",
+                "updatedBy",
+                "dependsOn",
+            ] {
                 if let Some(value) = existing
                     .and_then(|stored| stored.get(key))
                     .filter(|value| !value.is_null())
@@ -553,6 +564,36 @@ pub fn normalize_team_goal(goal: &Value, root_agent_id: &str) -> Value {
         }
         None => goal.clone(),
     }
+}
+
+/// At most twenty criteria. Walk the proposed edges before changing anything.
+/// An omitted field retains the old edges, an empty array removes them.
+fn validate_dependencies(items: &[Value], index: usize, proposed: &[usize]) -> TeamChatResult<()> {
+    if proposed.len() >= items.len()
+        || proposed.iter().collect::<HashSet<_>>().len() != proposed.len()
+    {
+        return Err(TeamChatError::InvalidDependencies);
+    }
+    let mut pending = proposed.to_vec();
+    let mut visited = HashSet::new();
+    while let Some(next) = pending.pop() {
+        if next == index || next >= items.len() {
+            return Err(TeamChatError::InvalidDependencies);
+        }
+        if visited.insert(next)
+            && let Some(entries) = items[next]["dependsOn"].as_array()
+        {
+            for entry in entries {
+                pending.push(
+                    entry
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or(TeamChatError::InvalidDependencies)?,
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reporting chain from the root coordinator to the agent, inclusive.
@@ -930,11 +971,13 @@ impl<'a> TeamChatService<'a> {
     }
 
     pub fn members(&self, user_id: &str, root_agent_id: &str) -> Vec<PersonaAgentProfile> {
-        self.agents(user_id)
-            .into_iter()
-            .filter(|agent| {
-                team_root(&agent.id, &self.agents(user_id)).as_deref() == Ok(root_agent_id)
-            })
+        // A self-check can take several snapshots. Load this owner's roster
+        // once per snapshot, never once for every possible team member.
+        let agents = self.agents(user_id);
+        agents
+            .iter()
+            .filter(|agent| team_root(&agent.id, &agents).as_deref() == Ok(root_agent_id))
+            .cloned()
             .collect()
     }
 
@@ -1440,6 +1483,9 @@ impl<'a> TeamChatService<'a> {
             return Err(TeamChatError::SenderNotMember);
         }
         let mut milestones = team_goal_milestones(&goal, &room.root_agent_id);
+        if let Some(dependencies) = &input.depends_on {
+            validate_dependencies(&milestones, criterion as usize, dependencies)?;
+        }
         let target = milestones
             .get_mut(criterion as usize)
             .ok_or(TeamChatError::InvalidCriterion)?;
@@ -1508,6 +1554,9 @@ impl<'a> TeamChatService<'a> {
             return Err(TeamChatError::MilestoneBlockedNeedsReason);
         }
         let now = now_iso();
+        if let Some(dependencies) = &input.depends_on {
+            target["dependsOn"] = serde_json::json!(dependencies);
+        }
         target["status"] = Value::String(status.to_string());
         target["ownerId"] = Value::String(owner_id);
         if !evidence.is_empty() {

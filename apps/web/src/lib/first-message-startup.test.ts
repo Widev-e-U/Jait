@@ -4,13 +4,18 @@ import { describe, expect, it } from 'vitest'
 describe('first-message startup', () => {
   it('starts the optimistic send before a new session request resolves', () => {
     const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
-    const start = source.indexOf('const handleSubmit = async')
-    const end = source.indexOf('/** Submit to an automation thread', start)
-    const handleSubmit = source.slice(start, end)
+    const start = source.indexOf('const chatSendOptions =')
+    const typed = source.indexOf('const handleSubmit = async', start)
+    const end = source.indexOf('/** Submit to an automation thread', typed)
+    const shared = source.slice(start, typed)
+    const handleSubmit = source.slice(typed, end)
 
-    expect(handleSubmit).toContain('onSendStart: startSessionSend')
-    expect(handleSubmit).toContain('createSession: sid ? undefined : async (beforeActivate) =>')
-    expect(handleSubmit).toMatch(/createSession\(undefined, undefined, \{ beforeActivate[ ,]/)
+    expect(shared).toContain('onSendStart: startSessionSend')
+    expect(shared).toContain('createSession: sid ? undefined : async (adoptDraft) =>')
+    expect(shared).toMatch(/createSession\(undefined, undefined, \{[\s\S]*?beforeActivate: id => \{\s*spoken\?\.onCreated\(id\)\s*adoptDraft\(id\)/)
+    expect(shared).toContain('sendMessage(turn.text, chatSendOptions(turn.text, turn))')
+    expect(handleSubmit).toContain('const options = chatSendOptions(displayContent)')
+    expect(handleSubmit).toMatch(/sendMessage\(promptText, \{\s*\.\.\.options,/)
 
     const chatSource = readFileSync(new URL('../hooks/useChat.ts', import.meta.url), 'utf8')
     const sendStart = chatSource.indexOf('const sendMessage = useCallback(async')
@@ -27,10 +32,9 @@ describe('first-message startup', () => {
 
   it('carries the device picked before the first message into session creation', () => {
     const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
-    const start = source.indexOf('const handleSubmit = async')
-    const end = source.indexOf('/** Submit to an automation thread', start)
-    const handleSubmit = source.slice(start, end)
-    expect(handleSubmit).toContain('nodeId: draftChatNodeId')
+    const start = source.indexOf('const chatSendOptions =')
+    const end = source.indexOf('const sendSpokenTurn =', start)
+    expect(source.slice(start, end)).toContain('nodeId: draftChatNodeId')
     expect(source).toContain('onDraftChatNodeChange={setDraftChatNodeId}')
     expect(source).toContain('draftChatNodeId={draftChatNodeId}')
 

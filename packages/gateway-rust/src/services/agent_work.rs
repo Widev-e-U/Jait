@@ -119,9 +119,23 @@ fn claim(db: &mut Connection, now: i64) -> rusqlite::Result<Option<Work>> {
     claim_from(db, now, SOURCES)
 }
 
+#[cfg(test)]
 fn claim_from(db: &mut Connection, now: i64, sources: &[&str]) -> rusqlite::Result<Option<Work>> {
+    claim_with_budget(db, now, sources, super::agent_runtime::EXECUTIONS)
+}
+
+fn claim_with_budget(
+    db: &mut Connection,
+    now: i64,
+    sources: &[&str],
+    limit: usize,
+) -> rusqlite::Result<Option<Work>> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute(&SQL["recover"], params![now, now, now])?;
+    if !super::agent_runtime::execution_room(&tx, limit)? {
+        tx.commit()?;
+        return Ok(None);
+    }
     let id = tx
         .query_row(
             &SQL["next"],

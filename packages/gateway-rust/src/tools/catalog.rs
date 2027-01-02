@@ -35,7 +35,10 @@ fn terms(text: &str) -> HashSet<String> {
     }
     tokens
         .into_iter()
-        .filter(|word| word.encode_utf16().count() > 2 && !COMMON_WORDS.contains(&word.as_str()))
+        .filter(|word| {
+            word == "pc"
+                || (word.encode_utf16().count() > 2 && !COMMON_WORDS.contains(&word.as_str()))
+        })
         .collect()
 }
 fn overlap(query: &HashSet<String>, text: &str) -> usize {
@@ -161,6 +164,10 @@ impl<C: Clone> CatalogRegistry for NativeCatalog<'_, C> {
     }
 }
 
+/// Direct routes are supplied by the authenticated transport. They describe
+/// actions outside this registry and never install an executor or a schema.
+pub(crate) type DirectTools = std::collections::BTreeMap<String, &'static str>;
+
 pub struct CatalogTool<R> {
     pub registry: R,
 }
@@ -169,6 +176,15 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         Self { registry }
     }
     pub fn execute(&self, input: &Value, context: &Value) -> Value {
+        self.execute_with_direct(input, context, &DirectTools::new())
+    }
+
+    pub(crate) fn execute_with_direct(
+        &self,
+        input: &Value,
+        context: &Value,
+        direct: &DirectTools,
+    ) -> Value {
         let mcp = context["requestedBy"] == "mcp-client";
         let owner = self.registry.caller(context);
         let mut registered = self.registry.list(mcp);
@@ -176,8 +192,6 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         // search candidates, including when a registry returns a broad list.
         registered
             .retain(|d| d["source"] != "utcp" || super::registry::matches_utcp_owner(d, owner));
-        let registered_names: HashSet<String> =
-            registered.iter().map(|t| name(t).to_string()).collect();
         let handoff_scope: Option<HashSet<String>> =
             context["handoffToolScope"].as_array().map(|values| {
                 values
@@ -195,7 +209,15 @@ impl<R: CatalogRegistry> CatalogTool<R> {
             })
             .cloned()
             .collect();
-        let available_names: HashSet<String> = tools.iter().map(|t| name(t).to_string()).collect();
+        let available_names: HashSet<&str> = tools
+            .iter()
+            .map(name)
+            .chain(direct.keys().map(String::as_str).filter(|name| {
+                handoff_scope
+                    .as_ref()
+                    .is_none_or(|scope| scope.contains(*name))
+            }))
+            .collect();
         let account = context.get("account");
         let integration_availability = |integration: &str| -> String {
             account
@@ -241,15 +263,25 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                         Some(integration) => integration_availability(integration),
                         None => "available".to_string(),
                     };
-                    let refs = f["toolRefs"].as_array().unwrap();
-                    let restricted = feature_availability == "available"
-                        && !refs.is_empty()
-                        && refs
-                            .iter()
-                            .any(|n| registered_names.contains(n.as_str().unwrap_or_default()))
-                        && refs
-                            .iter()
-                            .all(|n| !available_names.contains(n.as_str().unwrap_or_default()));
+                    let refs: Vec<_> = f["toolRefs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|name| match name {
+                            "terminal.run" if available_names.contains("jait.terminal") => {
+                                "jait.terminal"
+                            }
+                            _ => name,
+                        })
+                        .collect();
+                    let (available, missing): (Vec<_>, Vec<_>) = refs
+                        .iter()
+                        .copied()
+                        .partition(|name| available_names.contains(name));
+                    let restricted = !refs.is_empty()
+                        && available.is_empty()
+                        && feature_availability == "available";
                     let feature_score = f["examples"]
                         .as_array()
                         .map(|examples| {
@@ -272,21 +304,35 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                     {
                         feature["setup"] = setup;
                     }
-                    feature["availableToolRefs"] = json!(
-                        refs.iter()
-                            .filter(|n| available_names.contains(n.as_str().unwrap_or_default()))
-                            .collect::<Vec<_>>()
-                    );
-                    feature["missingToolRefs"] = json!(
-                        refs.iter()
-                            .filter(|n| !available_names.contains(n.as_str().unwrap_or_default()))
-                            .collect::<Vec<_>>()
-                    );
+                    if integration.is_some() {
+                        feature["integrationAvailability"] = json!(feature_availability);
+                    }
+                    feature["toolAvailability"] = json!(if refs.is_empty() {
+                        "ui-only"
+                    } else if available.is_empty() {
+                        "unavailable"
+                    } else if missing.is_empty() {
+                        "available"
+                    } else {
+                        "partial"
+                    });
+                    let routes: DirectTools = available
+                        .iter()
+                        .filter_map(|name| {
+                            direct.get(*name).map(|route| (name.to_string(), *route))
+                        })
+                        .collect();
+                    if !routes.is_empty() {
+                        feature["directTools"] = json!(routes);
+                    }
+                    feature["toolRefs"] = json!(refs);
+                    feature["availableToolRefs"] = json!(available);
+                    feature["missingToolRefs"] = json!(missing);
                     feature["featureScore"] = json!(feature_score);
                     feature
                 })
                 .collect();
-            let mut page_score = (overlap(
+            let page_score = (overlap(
                 &words,
                 &format!("{id} {}", page["title"].as_str().unwrap_or("")),
             ) * 4)
@@ -310,7 +356,6 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                     .max()
                     .unwrap_or(0),
             );
-            let _ = &mut page_score;
             let listed: Vec<Value> = resolved
                 .iter()
                 .skip(offset)
@@ -419,6 +464,10 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                                 },
                                 "score": feature["featureScore"],
                             });
+                            rec["toolAvailability"] = feature["toolAvailability"].clone();
+                            if let Some(routes) = feature.get("directTools") {
+                                rec["directTools"] = routes.clone();
+                            }
                             if let Some(setup) = feature.get("setup") {
                                 rec["setup"] = setup.clone();
                             }
@@ -556,6 +605,6 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                 .unwrap()
                 .push(removed["name"].clone());
         }
-        json!({"ok":true,"message":if count>0{format!("{count} Jait page(s). Use pageId for details and tools.search for exact tool schemas.")}else{"No matching Jait capability. Try a broader query or omit it to inspect all pages.".into()},"data":data})
+        json!({"ok":true,"message":if count>0{format!("{count} Jait page(s). Use pageId for details and tools.search for schemas. Use directTools on the indicated server only.")}else{"No matching Jait capability. Try a broader query or omit it to inspect all pages.".into()},"data":data})
     }
 }

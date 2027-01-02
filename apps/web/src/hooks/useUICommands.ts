@@ -876,7 +876,9 @@ export function useUICommands(opts: UseUICommandsOptions) {
       }
     }
 
+    let healthTimer: ReturnType<typeof setTimeout> | undefined
     const closeSocket = () => {
+      clearTimeout(healthTimer)
       const ws = wsRef.current
       if (!ws) return
       ws.onclose = null
@@ -902,8 +904,32 @@ export function useUICommands(opts: UseUICommandsOptions) {
       )
       wsRef.current = ws
 
+      // Browser JS cannot observe protocol pongs. After foreground silence,
+      // ask for the existing streaming snapshot before replacing the socket.
+      // Desktop sockets also own device access and have separate wake rules.
+      let lastReceived = Date.now()
+      const checkHealth = () => {
+        if (wsRef.current !== ws || !mountedRef.current) return
+        const idle = Date.now() - lastReceived
+        if (document.hidden || idle < 30_000) {
+          healthTimer = setTimeout(checkHealth, document.hidden ? 30_000 : 30_000 - idle)
+          return
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resource.subscribe', payload: { resource: 'root:/streaming-sessions' } }))
+        }
+        const beforeProbe = lastReceived
+        healthTimer = setTimeout(() => {
+          if (wsRef.current !== ws || !mountedRef.current) return
+          if (document.hidden || lastReceived !== beforeProbe) checkHealth()
+          else reconnectAfterWake(true)
+        }, 15_000)
+      }
+      if (!isAlwaysOnNode && typeof document !== 'undefined') healthTimer = setTimeout(checkHealth, 30_000)
+
       ws.onopen = () => {
         if (wsRef.current !== ws || tokenRef.current !== socketToken) return
+        lastReceived = Date.now()
         invalidateTerminalSnapshot()
         ws.send(JSON.stringify({ type: 'resource.subscribe', payload: { resource: 'root:/chat-notifications' } }))
         const reconnected = hasConnectedRef.current
@@ -1038,6 +1064,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
 
       ws.onmessage = (event) => {
         if (wsRef.current !== ws || tokenRef.current !== socketToken) return
+        lastReceived = Date.now()
         handleMessage(event, handleDeviceRegistration)
       }
 
@@ -1064,6 +1091,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
 
       ws.onclose = () => {
         if (wsRef.current !== ws) return
+        clearTimeout(healthTimer)
         // A remote controller must re-authorize after the node link drops.
         if (detectPlatform() === 'desktop') void window.jaitDesktop?.toolOp?.('computer.revoke', {}, {}).catch(() => {})
         wsRef.current = null

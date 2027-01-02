@@ -75,8 +75,11 @@ impl StoreRoutes {
         Router::new()
             .route("/api/store/skills", get(handle))
             .route("/api/store/skills/{slug}", get(handle).delete(handle))
-            .route("/api/store/skills/{slug}/install", post(handle))
             .route("/api/store/packages", get(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
+            .route("/api/store/skills/{slug}/install", post(handle))
             .with_state(self)
     }
 }
@@ -204,7 +207,7 @@ async fn run(
         return Ok(json!({"results":enriched}));
     }
     match *method {
-        Method::GET => {
+        Method::GET | Method::HEAD => {
             let detail = call(context.clone(), StoreOperation::GetSkill(slug.clone())).await?;
             let installed = call(context.clone(), StoreOperation::IsInstalled(slug)).await?;
             let mut result = spread(&detail);

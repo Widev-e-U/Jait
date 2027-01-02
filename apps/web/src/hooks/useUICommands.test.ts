@@ -150,6 +150,7 @@ it.each(['active-chat', undefined])('shares an authenticated socket and restores
     readyState = 1
     onopen?: () => void
     onclose?: () => void
+    onmessage?: (event: { data: string }) => void
     send = vi.fn()
     close = vi.fn()
     constructor() { sockets.push(this) }
@@ -187,6 +188,21 @@ it.each(['active-chat', undefined])('shares an authenticated socket and restores
     sockets[1]!.onopen?.()
     expect(sockets[1]!.send).toHaveBeenCalledWith(binding)
     expect(refresh).toHaveBeenCalledTimes(2)
+    Object.assign(document, { hidden: false })
+    vi.advanceTimersByTime(30_000)
+    expect(sockets[1]!.send).toHaveBeenLastCalledWith(JSON.stringify({
+      type: 'resource.subscribe', payload: { resource: 'root:/streaming-sessions' },
+    }))
+    sockets[1]!.onmessage?.({ data: JSON.stringify({
+      type: 'session.streaming-snapshot', payload: { sessionIds: [] },
+    }) })
+    vi.advanceTimersByTime(15_000)
+    expect(sockets).toHaveLength(2)
+    vi.advanceTimersByTime(30_000)
+    expect(sockets).toHaveLength(3)
+    expect(sockets[1]!.close).toHaveBeenCalledOnce()
+    sockets[2]!.onopen?.()
+    expect(sockets[2]!.send).toHaveBeenCalledWith(binding)
     expect(sockets[1]!.send).not.toHaveBeenCalledWith(JSON.stringify({ type: 'nodes.forget' }))
   } finally {
     unsubscribe()

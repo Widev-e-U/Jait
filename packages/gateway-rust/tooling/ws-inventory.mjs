@@ -132,6 +132,20 @@ export function exportedFrameBuilders(sf, names) {
   return found;
 }
 
+// This hook also sends resource.subscribe. Its local React reducer checks
+// Update.type independently of the socket. Keep scanning every other receiver.
+function localStreamAction(sf, node) {
+  if (sf.fileName !== 'apps/web/src/hooks/useSessionStreaming.ts'
+      || node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken
+      || !isStringValue(node.right) || !['clear', 'reset', 'snapshot', 'start', 'stream'].includes(node.right.text)
+      || !ts.isPropertyAccessExpression(node.left) || node.left.name.text !== 'type'
+      || !ts.isIdentifier(node.left.expression) || node.left.expression.text !== 'update') return false;
+  const fn = ts.findAncestor(node, ts.isFunctionLike);
+  if (!fn || !ts.isFunctionDeclaration(fn) || fn.parent !== sf || fn.name?.text !== 'updateStreams') return false;
+  const parameter = fn.parameters[1];
+  return parameter?.name.getText(sf) === 'update' && parameter.type?.getText(sf) === 'Update';
+}
+
 // `send(JSON.stringify(frame))` can build a frame in a separate function. Resolve reviewed local
 // builders at their declarations, and require review for any other computed argument of a socket send.
 export function clientFrameLiterals(sf, frameBuilders = [], declared = new Map(), commandForwarder = false) {
@@ -173,7 +187,7 @@ export function clientFrameLiterals(sf, frameBuilders = [], declared = new Map()
     if (ts.isBinaryExpression(node) && [
       ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
       ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
-    ].includes(node.operatorToken.kind)) {
+    ].includes(node.operatorToken.kind) && !localStreamAction(sf, node)) {
       if (isFrameType(unwrap(node.left))) readLiteral(node.right, consumed);
       if (isFrameType(unwrap(node.right))) readLiteral(node.left, consumed);
     } else if (ts.isCaseClause(node) && isFrameType(unwrap(node.parent.parent.expression))) {

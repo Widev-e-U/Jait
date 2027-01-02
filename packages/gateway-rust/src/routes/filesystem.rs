@@ -84,6 +84,9 @@ impl FilesystemRoutes {
             .route("/api/filesystem/nodes", get(handle))
             .route("/api/filesystem/roots", get(handle))
             .route("/api/filesystem/browse", get(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .with_state(self)
     }
 }

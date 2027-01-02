@@ -76,6 +76,9 @@ impl ChannelRoutes {
             .route("/api/channels", get(handle))
             .route("/api/channels/{id}/status", get(handle))
             .route("/api/channels/{id}/setup", get(handle))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .route("/api/channels/{id}/start", post(handle))
             .route("/api/channels/{id}/stop", post(handle))
             .route("/api/channels/{id}/pair", post(handle))
@@ -189,7 +192,7 @@ async fn run(
     let host = state.host.as_ref();
     let missing = || (404, raw(json!({"error":"Channel not found"})));
     let value = match (method, action) {
-        (&Method::GET, "list") => raw(host
+        (&Method::GET | &Method::HEAD, "list") => raw(host
             .list()?
             .into_iter()
             .map(|mut row| {
@@ -203,7 +206,7 @@ async fn run(
                 Ok(row)
             })
             .collect::<ChannelResult<Vec<_>>>()?),
-        (&Method::GET, "status") => {
+        (&Method::GET | &Method::HEAD, "status") => {
             let Some(record) = host.get(id)? else {
                 return Ok(missing());
             };
@@ -214,7 +217,7 @@ async fn run(
             out.insert("config".into(), raw(public_config(host.config(id)?)?));
             raw(out)
         }
-        (&Method::GET, "setup") => {
+        (&Method::GET | &Method::HEAD, "setup") => {
             let Some(guide) = host.setup(id.to_owned()).await? else {
                 return Ok((404, raw(json!({"error":"Channel needs no setup step"}))));
             };

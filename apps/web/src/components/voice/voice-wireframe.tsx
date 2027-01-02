@@ -22,7 +22,7 @@ for (const [from, a] of points.entries()) {
   }
 }
 
-const motions = {
+export const voiceMotions = {
   idle: { colors: ['#29476b', '#4b79a9', '#8eb7e0'], speed: 0.00026, pulse: 0.10, period: 4200 },
   connecting: { colors: ['#2d4376', '#557cce', '#a3c2ff'], speed: 0.0021, pulse: 0.46, period: 850 },
   listening: { colors: ['#225464', '#3695a9', '#7ed8e2'], speed: 0.00056, pulse: 0.16, period: 2300 },
@@ -34,7 +34,7 @@ const motions = {
   error: { colors: ['#613343', '#b95b6d', '#ff9bac'], speed: 0.00048, pulse: 0.32, period: 1600 },
 }
 
-export type VoiceOrbState = keyof typeof motions
+export type VoiceOrbState = keyof typeof voiceMotions
 
 const tilt = 0.48
 const sinTilt = Math.sin(tilt)
@@ -56,13 +56,15 @@ export function VoiceWireframe({ state, getPlaybackLevel, animate, compact }: Vo
   useEffect(() => {
     const ctx = canvasRef.current?.getContext('2d')
     if (!ctx) return
-    const { colors, speed, pulse, period } = motions[state]
+    const { colors, speed, pulse, period } = voiceMotions[state]
     let frame = 0
     let lastTime = performance.now()
 
     const draw = (now: number) => {
-      const dt = Math.min(now - lastTime, 50)
-      lastTime = now
+      // The first animation timestamp can predate the effect on a busy frame.
+      // Keep smoothing monotonic so it cannot produce negative canvas radii.
+      const dt = Math.max(0, Math.min(now - lastTime, 50))
+      lastTime = Math.max(lastTime, now)
       if (animate) elapsedRef.current += dt
       const elapsed = elapsedRef.current
       const audioLevel = animate && state === 'speaking' ? getPlaybackLevel() : 0

@@ -85,6 +85,8 @@ test('mini meeting chat uses the standard composer at desktop window widths', as
 })
 
 test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context, browserName }) => {
+  // This scenario includes timed dictation, saving, reopening and editing the note.
+  test.setTimeout(60_000)
   await page.setViewportSize({ width: 1120, height: 740 })
   await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
   let floating: Page | undefined
@@ -328,7 +330,13 @@ The team agreed to ship the release on Thursday after the design review.
   })
   await dialog.getByRole('button', { name: 'Split transcript at 00:00:00' }).click()
   await dialog.getByLabel('Speaker at 00:00:00').nth(1).fill('Maya')
-  await dialog.getByLabel('Speaker at 00:00:05').fill('Jakob')
+  const speaker = dialog.getByRole('combobox', { name: 'Speaker at 00:00:05' })
+  await speaker.fill('May')
+  await expect(floating!.getByRole('option', { name: 'Maya' })).toBeVisible()
+  await speaker.press('ArrowDown')
+  await speaker.press('Enter')
+  await expect(speaker).toHaveValue('Maya')
+  await speaker.fill('Jakob')
   await hide.click()
   await expect.poll(() => visible).toBe(false)
   await expect.poll(() => floating!.evaluate(() => (window as any).dragCalls)).toBe(1)

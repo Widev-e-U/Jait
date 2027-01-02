@@ -663,8 +663,9 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   const createSession = useCallback(async (
     projectIdOverride?: string | null,
     name?: string,
-    { activate = true, beforeActivate, runtimeMode, nodeId }: {
+    { activate = true, beforeActivate, runtimeMode, nodeId, signal }: {
       activate?: boolean
+      signal?: AbortSignal
       beforeActivate?: (sessionId: string) => void
       runtimeMode?: RuntimeMode
       /** Execution device chosen for a new personal chat; project chats inherit theirs. */
@@ -685,6 +686,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       const res = await fetch(url, {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify({ name, ...(runtimeMode ? { chat: { runtimeMode } } : {}), ...(!targetProjectId && nodeId ? { nodeId } : {}) }),
       })
       if (res.status === 401) {
@@ -693,6 +695,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       }
       if (!res.ok) return null
       const session = await res.json() as ProjectSession
+      if (signal?.aborted) return null
       if (targetProjectId) {
         setProjects((prev) => prev.map((project) => (
           project.id === targetProjectId
@@ -716,7 +719,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       }
       return session
     } catch (err) {
-      console.error('Failed to create session:', err)
+      if (!signal?.aborted) console.error('Failed to create session:', err)
       return null
     }
   }, [activeProjectId, onLoginRequired, persistSelection, token])

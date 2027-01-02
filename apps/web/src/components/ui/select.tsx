@@ -142,6 +142,40 @@ const SelectSeparator = React.forwardRef<
 ))
 SelectSeparator.displayName = SelectPrimitive.Separator.displayName
 
+type SelectFieldProps = Pick<React.ComponentProps<typeof Select>,
+  "name" | "value" | "defaultValue" | "onValueChange" | "disabled" | "required"
+> & {
+  id?: string
+  "aria-label"?: string
+  className?: string
+  options: readonly { value: string; label: string }[]
+  /** Also offers a choice to return to the empty value. */
+  emptyLabel?: string
+}
+
+/** Use the same trigger, menu, keyboard controls and form binding for simple fields. */
+export function SelectField({ id, "aria-label": label, className, options, emptyLabel, ...props }: SelectFieldProps) {
+  return (
+    <Select {...props}>
+      <SelectTrigger id={id} aria-label={label}
+        className={cn("h-9 min-w-0 max-w-full gap-2 px-2.5 text-left [@media(pointer:coarse)]:min-h-11 [&>span]:truncate", className)}>
+        <SelectValue placeholder={emptyLabel}>
+          {options.find(option => option.value === props.value)?.label}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent collisionPadding={8}
+        className="max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-[calc(100vw-1rem)]">
+        {emptyLabel !== undefined && <SelectItem value="" className="[@media(pointer:coarse)]:min-h-11">{emptyLabel}</SelectItem>}
+        {options.map(option => (
+          <SelectItem key={option.value} value={option.value} className="[overflow-wrap:anywhere] [@media(pointer:coarse)]:min-h-11">
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 export {
   Select,
   SelectGroup,

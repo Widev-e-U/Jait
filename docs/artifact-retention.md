@@ -37,17 +37,29 @@ their established project locations outside `disposable`. Copy useful results
 out before finishing. Pin unfinished work with `.keep` and remove it when done.
 Keep valuable source changes in their normal source locations.
 
-The default is seven days since the last content change. In a disposable task,
-an empty top-level `.retention.lock` and its parent directory timestamp do not
-count as output. The cleaner must hold both the task directory lock and that
-file lock before removing old content. It checks every child timestamp.
-`.keep` or any nested Git checkout protects a candidate. Live same-user processes using the
-candidate through cwd, executable, open files, absolute arguments or environment
-also protect it. Known systemd login and GPG helpers and exited zombies are excluded from activity
-checks. Other inaccessible live processes or incomplete/oversized scans stop
-the sweep safely. These process checks supplement the lock for legacy jobs;
-launch new scratch jobs through the helper to avoid start/delete races. A remote
-consumer without a local process must pin output with `.keep`.
+The offline test runner releases its own private executable copies after all
+cases pass, integrity checks finish and the verified report is saved. The
+runner checks file identities again before removal. Failed runs, pins, nested
+checkouts and changed files defer removal. The original compiler output and
+the input list, test logs and report in `.jait/artifacts/gateway-rust/matrix-batch-*`
+remain available.
+
+The daily cleaner defaults to seven days since the last content change. In a
+disposable task, an empty top-level `.retention.lock` and its parent directory
+timestamp do not count as output. The cleaner must hold both the task directory
+lock and that file lock before removing old content. It checks every child
+timestamp and keeps a candidate if a directory lacks write or search access.
+
+`.keep` or any nested Git checkout protects a candidate. Live same-user processes
+using the candidate through cwd, executable, open files, absolute arguments or
+environment also protect it. The systemd user manager (verified by MainPID), its
+login and GPG helpers, and exited zombies are excluded from activity checks.
+The restricted Zword worker is recognized only under the installed server in the
+gateway service with its standard store and samples paths. The server itself
+is still inspected. Other inaccessible live processes or incomplete/oversized
+scans stop the sweep safely. These process checks supplement the lock for
+legacy jobs. Launch new scratch jobs through the helper to avoid start/delete
+races. A remote consumer without a local process must pin output with `.keep`.
 
 Legacy discovery covers only:
 

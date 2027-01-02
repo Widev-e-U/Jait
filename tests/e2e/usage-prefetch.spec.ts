@@ -129,11 +129,79 @@ test('switches duplicate Codex profiles by device and shows the weekly-only plan
   await expect(dialog.getByRole('button', { name: 'Claude Code Work' })).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('provider warnings clear independently and failed retries keep the latest saved usage', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const providers = [
+    ['claude-code', 'Claude Code', 'Personal', 'five_hour', 100, 18],
+    ['mistral-vibe', 'Mistral Vibe', 'Personal', 'monthly', 25, 28],
+    ['muse-code', 'Muse Code', 'Personal', 'window', 62, 33],
+    ['ollama', 'Ollama', 'Local', 'monthly', 90, 45],
+    ['ollama', 'Ollama', 'Office', 'seven_day', 100, 71],
+  ] as const
+  const started = Date.now()
+  let phase = 0
+  const error = 'Usage is temporarily unavailable.'
+  await page.route('**/api/provider-usage/summary*', route => {
+    const query = new URL(route.request().url()).searchParams
+    const force = query.get('refresh') === 'force'
+    const selected = query.get('profileId')
+    if (force && phase === 1 && selected === 'profile-4') return route.fulfill({ status: 503 })
+    const profiles = providers.map(([providerType, providerLabel, profileLabel, rateLimitType, saved, live], index) => {
+      const id = `profile-${index}`
+      const percent = force ? live : phase && index === 4 ? 93 : saved
+      return {
+        id, providerType, providerLabel, profileLabel, nodeId: 'gateway',
+        locationLabel: providerType === 'ollama' ? 'Jait backend' : 'Gateway profile',
+        error: query.get('refresh') === '1' ? error : null,
+        quotas: [{
+          accountId: id, providerType, rateLimitType, utilization: percent / 100,
+          status: percent === 100 ? 'rejected' : 'allowed', models: [], credits: null,
+          updatedAt: new Date(started - (2 - phase) * 60_000).toISOString(),
+          resetsAt: new Date(started + 10_800_000).toISOString(), resetSource: 'provider-reported',
+        }],
+      }
+    })
+    return route.fulfill({ json: {
+      generatedAt: new Date().toISOString(),
+      profiles: force ? profiles.filter(profile => profile.id === selected) : profiles,
+    } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+  await page.getByRole('button', { name: 'Show usage' }).click()
+  const dialog = page.getByRole('dialog')
+  const warnings = dialog.getByRole('button', { name: /Refresh issue/ })
+  await expect(warnings).toHaveCount(5)
+  await warnings.first().getByText('Refresh issue', { exact: true }).locator('..').hover()
+  await expect(page.getByRole('tooltip')).toContainText(error)
+  const refresh = dialog.getByRole('button', { name: 'Refresh', exact: true })
+  phase = 1
+  await refresh.click()
+  await expect(warnings).toHaveCount(1)
+  await expect(warnings).toHaveAccessibleName('Ollama Office 93% Refresh issue')
+  await warnings.click()
+  await expect(dialog.getByText('93% used')).toBeVisible()
+  await expect(dialog.getByText(/Usage request failed/)).toBeVisible()
+  phase = 2
+  await refresh.click()
+  await expect(dialog.getByText('71% used')).toBeVisible()
+  await expect(warnings).toHaveCount(0)
+  for (const [, provider, profile, , , percent] of providers) {
+    await expect(dialog.getByRole('button', { name: `${provider} ${profile} ${percent}%` })).toBeVisible()
+  }
+  await expect(dialog.getByText(/Usage request failed/)).toHaveCount(0)
+  await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(0)
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-provider-recovery.png'), animations: 'disabled' })
+})
+
 test('Refresh starts every supported profile and updates each as it finishes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const rounds = [[0.2, 0.3, 0.1, 0.4], [0.45, 0.6, 0.15, 0.5], [0.5, 0.65, 0.2, 0.55]]
+  const startedAt = Date.now()
   const summary = (round: number) => {
-    const updatedAt = new Date().toISOString()
+    const updatedAt = new Date(startedAt - (2 - round) * 60_000).toISOString()
     const profile = (index: number, id: string, providerType: string, providerLabel: string, profileLabel: string, nodeId = 'gateway') => ({
       id, providerType, providerLabel, profileLabel, nodeId, nodeName: nodeId === 'gateway' ? 'Gateway' : 'Windows PC',
       locationLabel: nodeId === 'gateway' ? 'Gateway profile' : 'Remote profile', planType: null, error: null,

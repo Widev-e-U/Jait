@@ -3,7 +3,6 @@
 use super::*;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
-const PARALLEL_TURNS: usize = 4;
 const DAY: i64 = 86_400_000;
 const FAILURE: &str = "Source, model or checkpoint unavailable. Check access and retry.";
 
@@ -153,48 +152,81 @@ pub(crate) async fn agent_responsibility_runner(
     worker: DatabaseWorker,
     stop: ProcessCancellation,
     sources: Sources,
+    background: crate::services::agent_runtime::Background,
 ) {
-    let mut ticks = tokio::time::interval(Duration::from_secs(2));
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Connector refresh and queue dispatch are independent. In particular a
+    // burst of internal changes never causes an extra network sync.
+    let mut refresh_at = tokio::time::Instant::now();
     let mut cleanup_at = 0;
     let mut active = FuturesUnordered::new();
     let mut refresh = FuturesUnordered::new();
     let mut warm = false;
+    let mut dispatch_at = refresh_at;
+    let limit = background.execution_limit;
     loop {
         tokio::select! {
             biased;
-            _=stop.wait_cancelled()=> break,
-            Some(())=active.next(),if !active.is_empty()=>{},
-            Some(())=refresh.next(),if !refresh.is_empty()=>{warm=true;},
-            _=ticks.tick()=>{
-                if refresh.is_empty() {
-                    refresh.push(sources.sync(&worker,&stop));
-                }
-                let now=default_clock()();
-                if now>=cleanup_at {
-                    if worker.run_mut(move|db|Ok(cleanup(db,now)?)).await.is_err() {
-                        eprintln!("Could not clean up expired responsibility records");
-                        continue;
+            _ = stop.wait_cancelled() => break,
+            Some(()) = active.next(), if !active.is_empty() => {},
+            Some(()) = refresh.next(), if !refresh.is_empty() => {
+                warm = true;
+                refresh_at = tokio::time::Instant::now()+Duration::from_secs(5);
+            },
+            _ = tokio::time::sleep_until(refresh_at), if refresh.is_empty() => {
+                refresh.push(sources.sync(&worker,&stop));
+            },
+            _ = background.private.notified(), if active.len() < limit => {},
+            _ = tokio::time::sleep_until(dispatch_at), if active.len() < limit => {},
+        }
+        let now = default_clock()();
+        if now >= cleanup_at {
+            if worker
+                .run_mut(move |db| Ok(cleanup(db, now)?))
+                .await
+                .is_err()
+            {
+                eprintln!("Could not clean up expired responsibility records");
+            }
+            cleanup_at = now.saturating_add(3_600_000);
+        }
+        let available = if warm { SOURCES } else { INTERNAL_SOURCES };
+        while active.len() < limit && !stop.is_cancelled() {
+            let Ok(permit) = background.turns.clone().try_acquire_owned() else {
+                break;
+            };
+            let stopped = stop.clone();
+            match worker
+                .run_mut(move |db| {
+                    if stopped.is_cancelled() {
+                        return Ok(None);
                     }
-                    cleanup_at=now+3_600_000;
+                    Ok(claim_with_budget(db, default_clock()(), available, limit)?)
+                })
+                .await
+            {
+                Ok(Some(work)) => {
+                    let turn = execute(&worker, &sources, &stop, work);
+                    active.push(async move {
+                        let _permit = permit;
+                        turn.await;
+                    });
                 }
-                let available=if warm { SOURCES } else { INTERNAL_SOURCES };
-                while active.len()<PARALLEL_TURNS && !stop.is_cancelled() {
-                    let stopped=stop.clone();
-                    match worker.run_mut(move |db|{
-                        if stopped.is_cancelled(){return Ok(None);}
-                        Ok(claim_from(db,default_clock()(),available)?)
-                    }).await {
-                        Ok(Some(work))=>active.push(execute(&worker,&sources,&stop,work)),
-                        Ok(None)=>break,
-                        Err(_)=> {
-                            eprintln!("Could not claim private agent work");
-                            break;
-                        }
-                    }
+                Ok(None) => break,
+                Err(_) => {
+                    eprintln!("Could not claim private agent work");
+                    break;
                 }
             }
         }
+        // Already-due but ineligible work must not create a spin loop. Pauses,
+        // grants, quiet hours, freshness and budgets are checked by claim.
+        let delay = worker.run(move |db| {
+            let next: Option<i64> = db.query_row(
+                "SELECT min(due_ms) FROM agent_work WHERE state IN ('ready','waiting') AND due_ms>?1",
+                [now],|r|r.get(0))?;
+            Ok(next.map(|due|due.saturating_sub(now).clamp(1,5000) as u64).unwrap_or(5000))
+        }).await.unwrap_or(5000);
+        dispatch_at = tokio::time::Instant::now() + Duration::from_millis(delay);
     }
 }
 

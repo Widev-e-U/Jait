@@ -1,3 +1,4 @@
+import { SelectField } from '@/components/ui/select'
 import { useEffect, useState } from 'react'
 import type { MessengerSnapshot } from '@jait/shared'
 import { apiFetch } from '@/lib/api-fetch'
@@ -7,7 +8,7 @@ import { getApiUrl } from '@/lib/gateway-url'
 import { teamChatApi } from '@/lib/team-chat-api'
 
 interface Choice { id: string, name: string }
-const selectClass = 'mt-1 block w-full min-w-0 rounded-md border bg-background p-2'
+const choice = ({ id, name }: Choice) => ({ value: id, label: name })
 
 export function TeamRoomPicker() {
   const [rooms, setRooms] = useState<Choice[]>([])
@@ -16,10 +17,8 @@ export function TeamRoomPicker() {
     void teamChatApi.list().then(data => { if (!closed) setRooms(data.rooms) }).catch(() => {})
     return () => { closed = true }
   }, [])
-  return <label className="block">Team room<select className={selectClass} name="roomId" defaultValue="">
-    <option value="">Choose a team room</option>
-    {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-  </select></label>
+  return <label className="block">Team room<SelectField aria-label="Team room" className="mt-1" name="roomId" defaultValue=""
+    emptyLabel="Choose a team room" options={rooms.map(choice)} /></label>
 }
 
 export function ResponsibilitySource({ source }: { source: 'calendar' | 'email' | 'messenger' }) {
@@ -64,18 +63,18 @@ export function ResponsibilitySource({ source }: { source: 'calendar' | 'email' 
     return () => { closed = true }
   }, [source, account])
   return <>
-    <label className="block">Account<select name="accountId" className={selectClass} required value={account} onChange={event => {
-      setAccount(event.target.value)
-      if (source === 'calendar') { setResources([]); setError('') }
-    }}>
-      {source !== 'messenger' && <option value="">Choose an account</option>}
-      {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-    </select></label>
+    <label className="block">Account<SelectField aria-label="Account" name="accountId" className="mt-1" required
+      value={account} onValueChange={value => {
+        setAccount(value)
+        if (source === 'calendar') { setResources([]); setError('') }
+      }}
+      emptyLabel={source === 'messenger' ? undefined : 'Choose an account'}
+      options={accounts.map(choice)} /></label>
     {source !== 'email' && <label className="block">{source === 'calendar' ? 'Calendar' : 'Conversation'}
-      <select key={account} name="resource" className={selectClass} required defaultValue="">
-        <option value="">{source === 'calendar' ? 'Choose a calendar' : 'Choose a conversation'}</option>
-        {resources.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
+      <SelectField key={account} aria-label={source === 'calendar' ? 'Calendar' : 'Conversation'}
+        name="resource" className="mt-1" required defaultValue=""
+        emptyLabel={source === 'calendar' ? 'Choose a calendar' : 'Choose a conversation'}
+        options={resources.map(choice)} />
     </label>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
   </>

@@ -1,32 +1,32 @@
 {
   "summary": {
-    "httpTotal": 553,
-    "native-tested": 553,
+    "httpTotal": 556,
+    "native-tested": 556,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 755,
-    "nativeTestedDenominator": 759,
-    "nativeTestedPct": 99.47,
+    "nativeTested": 760,
+    "nativeTestedDenominator": 762,
+    "nativeTestedPct": 99.74,
     "wsTotal": 165,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 111,
     "wsWithoutDirectionalRustReference": 1,
-    "clientPathCandidates": 302,
-    "clientOnlyRoutes": 16,
-    "rustOnlyRoutes": 73,
-    "clientRequestCalls": 467,
-    "clientNonLiteralRequestCalls": 146,
-    "clientReviewedRequestSites": 112,
+    "clientPathCandidates": 304,
+    "clientOnlyRoutes": 19,
+    "rustOnlyRoutes": 77,
+    "clientRequestCalls": 473,
+    "clientNonLiteralRequestCalls": 151,
+    "clientReviewedRequestSites": 114,
     "backgroundServices": 41,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 553,
+      "native-tested": 556,
       "native-untested": 0,
       "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 161,
-      "native-untested": 3,
+      "native-tested": 163,
+      "native-untested": 1,
       "missing": 1
     },
     "serviceRustStatus": {
@@ -1224,6 +1224,10 @@
         {
           "file": "tests/binary_channels_routes.rs",
           "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ],
       "rustStatus": "native-tested"
@@ -1241,6 +1245,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "telegram_setup_guide_is_available_locally_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ],
       "rustStatus": "native-tested"
@@ -1258,6 +1266,10 @@
         {
           "file": "tests/binary_channels_routes.rs",
           "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        },
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_reads_keep_pairing_private_and_head_preserves_the_link"
         }
       ],
       "rustStatus": "native-tested"
@@ -1656,6 +1668,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -1677,6 +1693,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -1698,6 +1718,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_filesystem_cache.rs",
+          "name": "filesystem_browsing_and_errors_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2487,6 +2511,10 @@
         {
           "file": "tests/binary_coverage_90.rs",
           "name": "plan_run_views_include_live_approvals_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ],
       "rustStatus": "native-tested"
@@ -2504,6 +2532,10 @@
         {
           "file": "tests/binary_coverage_90.rs",
           "name": "plan_run_views_include_live_approvals_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ],
       "rustStatus": "native-tested"
@@ -2521,6 +2553,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ],
       "rustStatus": "native-tested"
@@ -2538,6 +2574,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ],
       "rustStatus": "native-tested"
@@ -2555,6 +2595,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "built_in_plan_templates_are_available_to_signed_in_users_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_run_privacy.rs",
+          "name": "plan_run_reads_prevent_storage_without_changing_the_saved_run"
         }
       ],
       "rustStatus": "native-tested"
@@ -2572,6 +2616,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_privacy.rs",
+          "name": "repository_plan_reads_forbid_storage_for_owners_and_denials"
         }
       ],
       "rustStatus": "native-tested"
@@ -2593,6 +2641,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ],
       "rustStatus": "native-tested"
@@ -2614,6 +2666,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ],
       "rustStatus": "native-tested"
@@ -2635,6 +2691,10 @@
         {
           "file": "tests/binary_plugins_routes.rs",
           "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plugin_reads.rs",
+          "name": "plugin_reads_are_private_and_head_never_scans"
         }
       ],
       "rustStatus": "native-tested"
@@ -2728,6 +2788,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2745,6 +2809,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2762,6 +2830,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2779,6 +2851,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2796,6 +2872,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2813,6 +2893,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -2830,6 +2914,10 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_cache.rs",
+          "name": "project_file_reads_and_denials_prevent_storage"
         }
       ],
       "rustStatus": "native-tested"
@@ -3071,6 +3159,10 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_provider_picker.rs",
+          "name": "provider_list_keeps_fast_answers_while_a_cold_check_is_held"
         }
       ],
       "rustStatus": "native-tested"
@@ -3177,6 +3269,10 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_repository_privacy.rs",
+          "name": "repository_metadata_reads_are_private_and_head_is_read_only"
         }
       ],
       "rustStatus": "native-tested"
@@ -3194,6 +3290,10 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_plan_privacy.rs",
+          "name": "repository_plan_reads_forbid_storage_for_owners_and_denials"
         }
       ],
       "rustStatus": "native-tested"
@@ -3211,6 +3311,10 @@
         {
           "file": "tests/binary_repo_proposals_routes.rs",
           "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_proposal_privacy.rs",
+          "name": "proposal_lists_are_private_and_head_cannot_create"
         }
       ],
       "rustStatus": "native-tested"
@@ -3279,6 +3383,10 @@
         {
           "file": "tests/binary_repos.rs",
           "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_repository_privacy.rs",
+          "name": "repository_metadata_reads_are_private_and_head_is_read_only"
         }
       ],
       "rustStatus": "native-tested"
@@ -3296,6 +3404,10 @@
         {
           "file": "tests/binary_repo_proposals_routes.rs",
           "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_proposal_privacy.rs",
+          "name": "proposal_lists_are_private_and_head_cannot_create"
         }
       ],
       "rustStatus": "native-tested"
@@ -3410,6 +3522,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_assessment_history.rs",
+          "name": "assessment_history_headers_never_start_work_and_reads_stay_private"
         }
       ],
       "rustStatus": "native-tested"
@@ -3427,6 +3543,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_assessment_history.rs",
+          "name": "assessment_history_headers_never_start_work_and_reads_stay_private"
         }
       ],
       "rustStatus": "native-tested"
@@ -3897,6 +4017,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ],
       "rustStatus": "native-tested"
@@ -3914,6 +4038,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ],
       "rustStatus": "native-tested"
@@ -3931,6 +4059,10 @@
         {
           "file": "tests/binary_store_routes.rs",
           "name": "store_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_store_reads.rs",
+          "name": "store_catalog_headers_read_details_without_downloading_or_changing_skills"
         }
       ],
       "rustStatus": "native-tested"
@@ -4877,6 +5009,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ],
       "rustStatus": "native-tested"
@@ -6719,6 +6855,10 @@
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        },
+        {
+          "file": "tests/binary_teams_passkey_inputs.rs",
+          "name": "teams_passkey_rejects_ambiguous_and_invalid_requests_before_lookup"
         }
       ],
       "rustStatus": "native-tested"
@@ -9079,6 +9219,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ],
       "rustStatus": "native-tested"
@@ -9667,6 +9811,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        },
+        {
+          "file": "tests/binary_paired_account.rs",
+          "name": "paired_provider_selection_preserves_private_accounts"
         }
       ],
       "rustStatus": "native-tested"
@@ -9796,6 +9944,63 @@
         {
           "file": "tests/binary_repo_proposals_routes.rs",
           "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/machines",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/agent-machines.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/machines.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/machines",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/agent-machines.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/machines.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/machines/actions",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/agent-machines.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/machines.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_machine_ownership.rs",
+          "name": "machine_enrollment_and_actions_require_owner_and_current_version"
         }
       ],
       "rustStatus": "native-tested"
@@ -11995,9 +12200,20 @@
       "clientFiles": [
         "apps/web/src/components/app-shell/ui-guide.tsx"
       ],
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "native_chat_file_write_consent_delivers_result_and_continues_streaming"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_displays_registered_mcp_names_through_native_chat"
+        }
+      ],
+      "transport": "chat-sse",
+      "disposition": "Chat HTTP stream only. No WebSocket broadcast credit.",
+      "rustStatus": "native-tested"
     },
     {
       "type": "tool_start",
@@ -12007,9 +12223,20 @@
       "clientFiles": [
         "apps/web/src/components/app-shell/ui-guide.tsx"
       ],
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "native_chat_file_write_consent_delivers_result_and_continues_streaming"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_displays_registered_mcp_names_through_native_chat"
+        }
+      ],
+      "transport": "chat-sse",
+      "disposition": "Chat HTTP stream only. No WebSocket broadcast credit.",
+      "rustStatus": "native-tested"
     },
     {
       "type": "tool.call",
@@ -14327,6 +14554,22 @@
       ]
     },
     {
+      "path": "/api/machines",
+      "files": [
+        "packages/api-client/src/agent-machines.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
+      "path": "/api/machines/actions",
+      "files": [
+        "packages/api-client/src/agent-machines.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
       "path": "/api/meeting-recordings",
       "files": [
         "packages/api-client/src/meeting-recordings.ts"
@@ -14488,7 +14731,6 @@
     {
       "path": "/api/network/scan",
       "files": [
-        "apps/web/src/components/network/network-panel.tsx",
         "apps/web/src/hooks/useNetwork.ts"
       ],
       "serverPathReference": true,
@@ -16593,7 +16835,8 @@
     {
       "path": "/api/voice/transcribe-audio",
       "files": [
-        "apps/web/src/hooks/useVoiceRecording.ts"
+        "apps/web/src/hooks/useVoiceRecording.ts",
+        "apps/web/src/lib/chat-call-audio.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16710,9 +16953,10 @@
       "reason": "REAUTH_URL, the constant '/api/messenger/bridge-reauth/teams' in this file"
     },
     {
-      "key": "apps/web/src/components/network/network-panel.tsx|NodeDetail",
+      "key": "apps/web/src/components/network/machines/machine-panel.tsx|MachinePanel",
       "count": 1,
-      "reason": "health probe of a node's own gateway address (/health), outside the local /api"
+      "expression": "gateway + path",
+      "reason": "Sends the two machine routes to the gateway selected when the panel opened. Refuses a gateway change before sending credentials."
     },
     {
       "key": "apps/web/src/components/network/service-checks.tsx|ServiceChecks.api",
@@ -16883,6 +17127,13 @@
       "key": "apps/web/src/lib/api-fetch.ts|apiFetch",
       "count": 1,
       "reason": "wrapper; adds auth only to gateway /api/ URLs and forwards the caller's input"
+    },
+    {
+      "key": "apps/web/src/lib/chat-call-audio.ts|transcribeCallTurn",
+      "count": 1,
+      "expression": "getApiUrl() + '/api/voice/transcribe-audio'",
+      "endpoint": "/api/voice/transcribe-audio",
+      "reason": "POST sends one chat dictation turn and its session ID to the active gateway with bearer authentication."
     },
     {
       "key": "apps/web/src/lib/chat-prewarm.ts|prewarmChatSession",
@@ -17070,6 +17321,17 @@
       "reason": "health probe (${baseUrl}/health)"
     },
     {
+      "key": "packages/api-client/src/agent-machines.ts|createMachineApi",
+      "count": 4,
+      "expressions": [
+        "actionPath",
+        "actionPath",
+        "actionPath",
+        "actionPath"
+      ],
+      "reason": "Check, cancellation, maintenance and display use the fixed /api/machines/actions endpoint."
+    },
+    {
       "key": "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi",
       "count": 22,
       "reason": "request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths"
@@ -17242,11 +17504,13 @@
     "DELETE /api/plugins/scan",
     "GET /_matrix/client/v3/rooms/{}/event/{}",
     "GET /_matrix/client/v3/rooms/{}/joined_members",
+    "GET /_matrix/client/v3/rooms/{}/messages",
     "GET /_matrix/client/v3/sync",
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
     "GET /api/consent/reviewed-batch",
+    "GET /api/machines",
     "GET /api/meeting-recordings/summary-models",
     "GET /api/nodes/pairing/{}",
     "GET /api/plugins/scan",
@@ -17278,6 +17542,8 @@
     "POST /api/email/draft",
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
+    "POST /api/machines",
+    "POST /api/machines/actions",
     "POST /api/me",
     "POST /api/nodes/pairing",
     "POST /api/nodes/pairing/{}",

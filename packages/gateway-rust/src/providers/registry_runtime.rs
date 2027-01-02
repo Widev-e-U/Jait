@@ -60,9 +60,14 @@ pub fn gateway_snapshot(registry: ProviderRegistry) -> ProviderSnapshotCache {
 
 type ProviderRow = (Arc<dyn ProviderAdapter>, Value);
 
+const PICKER_AUTH_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
+
 fn probe_gateway_provider(
     (provider, snapshot_row): (Arc<dyn ProviderAdapter>, Option<Value>),
 ) -> BoxFuture<'static, ProviderRow> {
+    // All rows are prepared together. Spend the budget once, including time
+    // queued behind other rows in the bounded stream.
+    let deadline = tokio::time::Instant::now() + PICKER_AUTH_BUDGET;
     Box::pin(async move {
         let mut row = if let Some(row) = snapshot_row {
             row
@@ -82,7 +87,7 @@ fn probe_gateway_provider(
                     Value::String("Provider command is unavailable on the gateway".into());
             }
         } else if let Some(status) = provider.picker_auth_status()
-            && let Ok(status) = status.await
+            && let Ok(Ok(status)) = tokio::time::timeout_at(deadline, status).await
         {
             if status.authenticated == Some(false) {
                 row["available"] = Value::Bool(false);
@@ -280,6 +285,9 @@ impl ProviderRuntime for RegistryRuntime {
         self.registry.get_for_user(id, user).map(|p| p.info())
     }
 }
+
+#[cfg(test)]
+mod picker_deadline;
 
 #[cfg(test)]
 mod tests {

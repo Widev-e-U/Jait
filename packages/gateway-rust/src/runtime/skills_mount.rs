@@ -4,6 +4,8 @@
 //! (throttled), so skills added or removed on disk need no restart. Enabled flags are in-memory,
 //! as in the Node registry, and survive rescans. Tool installation validates npm package specs
 //! and runs `npm install -g -- <package>` in an isolated environment via a bounded process pool.
+mod discovery;
+
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -137,6 +139,12 @@ impl LiveSkills {
         self.scanned = Some(Instant::now());
     }
 
+    fn is_bundled(&self, skill: &Skill) -> bool {
+        matches!(self.dirs.first(), Some((root, SkillSource::Bundled))
+            if skill.source == SkillSource::Bundled
+            && skill.file_path == root.join(&skill.id).join("SKILL.md"))
+    }
+
     fn enabled(&self, skill: &Skill) -> bool {
         self.enabled
             .get(&skill.id)
@@ -172,6 +180,11 @@ impl LiveSkills {
             .iter()
             .filter(|skill| self.enabled(skill))
             .cloned()
+            .map(|mut skill| {
+                // Stored overrides can change in either direction between scans.
+                skill.enabled = true;
+                skill
+            })
             .collect())
     }
 
@@ -462,11 +475,7 @@ impl WorkerSkillScope {
             }
             if !thread_router::is_core_skill(&skill.id) {
                 selected.discoverable.push(skill);
-            } else if let Some((root, SkillSource::Bundled)) = live.dirs.first()
-                && skill.source == SkillSource::Bundled
-                && skill.file_path == root.join(&skill.id).join("SKILL.md")
-            {
-                // Additional scan roots may also be tagged Bundled.
+            } else if live.is_bundled(&skill) {
                 selected.bundled.push(skill);
             }
         }
@@ -559,10 +568,21 @@ impl TurnSkills {
         let owner = context.user_id.clone();
         let session = context.session_id.clone();
         let thread = thread.to_owned();
-        let (scope, sources) = auth
+        let (scope, sources, can_discover) = auth
             .with_read_database(move |db| {
                 let scope = WorkerSkillScope::read(db, &owner, &session, &thread)?;
-                Ok((scope, ProjectSourceRestrictions::load(db, &owner)?))
+                let disabled = UserService::new(db).get_disabled_tools(&owner)?;
+                let can_discover = !disabled.iter().any(|name| {
+                    matches!(
+                        name.as_str(),
+                        "skills.search" | "skills.read" | "tools.search"
+                    )
+                });
+                Ok((
+                    scope,
+                    ProjectSourceRestrictions::load(db, &owner)?,
+                    can_discover,
+                ))
             })
             .await
             .ok()?;
@@ -571,9 +591,12 @@ impl TurnSkills {
         let cancellation = context.cancellation.clone();
         let message = message.to_owned();
         tokio::task::spawn_blocking(move || {
-            let selected = scope
+            let mut selected = scope
                 .select(&message, &mut *live.lock().ok()?, &sources, &cancellation)
                 .ok()?;
+            if !can_discover {
+                selected.discoverable.clear();
+            }
             selected.load(&reader, &cancellation)
         })
         .await
@@ -1029,7 +1052,7 @@ mod worker_skill_tests {
         }
     }
 
-    fn registry() -> (LiveSkills, ScopedSkillFileReader) {
+    pub(super) fn registry() -> (LiveSkills, ScopedSkillFileReader) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()

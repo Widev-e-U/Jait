@@ -138,6 +138,9 @@ impl PlanRunRoutes {
             )
             .route("/api/plan-runs/{runId}/cancel", post(cancel))
             .route("/api/plan-runs/{runId}/resume", post(resume))
+            .route_layer(axum::middleware::map_response(
+                super::private_read::prevent_storage,
+            ))
             .with_state(self)
     }
 }
